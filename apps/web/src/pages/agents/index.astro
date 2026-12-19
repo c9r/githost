@@ -7,19 +7,15 @@
 // A site administrator's ?everyone=1 is every agent here (./everyone.astro); who started whom is
 // ./tree.astro.
 import { isAgentId } from "@githost/directory/read";
-import AgentStatus from "../../components/agents/AgentStatus.astro";
+import AgentsSaid from "../../components/agents/AgentsSaid.astro";
 import Blankslate from "../../components/Blankslate.astro";
-import Icon from "../../components/Icon.astro";
 import ListState from "../../components/ListState.astro";
 import PageHeader from "../../components/PageHeader.astro";
-import Pagination from "../../components/Pagination.astro";
 import Layout from "../../layouts/Layout.astro";
+import { goalAnswer } from "../../lib/account/goal-call";
 import { myOrgs } from "../../lib/account/orgs";
-import { readSpoke, readStopped, type Stopped, type Whose } from "../../lib/account/spoke";
-import { causeOfMany, causeWords } from "../../lib/account/cause-words";
-import { mentionOf, spokeAt, type Spoke } from "../../lib/account/spoke-words";
+import { readSpoke, readStopped, type Whose } from "../../lib/account/spoke";
 import { readStatusLinks } from "../../lib/status-links";
-import { accountPath, agentShown, dayOf, momentDay } from "../../lib/format";
 
 const { services, me } = Astro.locals;
 const q = Astro.url.searchParams;
@@ -36,90 +32,23 @@ if (org === undefined) return Astro.rewrite("/404");
 const isAgent = isAgentId(services.viewerId);
 const whose: Whose = org !== null ? { kind: "org", org: org.org } : isAgent || q.get("mine") === "1" ? { kind: "own" } : { kind: "all" };
 const before = q.get("before") ?? undefined;
+const here = (params: Record<string, string>) => {
+  const at = new URLSearchParams({ ...(org !== null ? { org: org.org } : q.get("mine") === "1" ? { mine: "1" } : {}), ...params }).toString();
+  return `/agents${at === "" ? "" : `?${at}`}`;
+};
+// An answer to an agent that says its goal is done (components/agents/GoalBeside.astro).
+const answer = await goalAnswer(services, Astro.request, Astro.url, here);
+if (answer !== null && "redirect" in answer) return Astro.redirect(answer.redirect, 303);
 const [page, stopped] = await Promise.all([
   readSpoke(services, whose, before),
   // What stopped is on the newest page, for who may put it right: an organization's owners, not its members.
   before === undefined && !isAgent && org?.role !== "member" ? readStopped(services) : null,
 ]);
 const rows = page?.rows ?? [];
-const links = await readStatusLinks(services, rows.flatMap((r) => (r.said === null ? [] : [r.said])));
+const links = await readStatusLinks(services, rows.flatMap((r) => [...(r.said === null ? [] : [r.said]), ...(r.goal === null ? [] : [{ text: r.goal.sentence, issue: null }])]));
 
 const self = me?.name?.toLowerCase() ?? "";
-const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
-// Whose an agent is, said only where this page holds more than one owner's.
-const several = new Set(rows.map((r) => ownerOf(r.login).toLowerCase())).size > 1;
-const whoseAgent = (a: Spoke) => (!several ? null : ownerOf(a.login).toLowerCase() === self ? "Yours" : ownerOf(a.login));
-const mayAct = (a: Spoke) => ownerOf(a.login).toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === ownerOf(a.login).toLowerCase());
-
-const mine = (x: Stopped) => whose.kind === "all" || x.owner.toLowerCase() === (org === null ? self : org.org.toLowerCase());
-/** One cause, however it's spelled: an agent's row says "budget-spent" where the stops say "budget". */
-const causeKey = (cause: string) => (cause === "budget-spent" ? "budget" : cause);
-const faultOf = (r: Spoke) => (r.trouble?.kind === "fault" ? causeKey(r.trouble.cause) : null);
-/** A line at the top: an owner's agents stopped by one cause, one of them named where it's on this page. */
-interface Top {
-  readonly owner: string;
-  readonly cause: string;
-  readonly agent: string | null;
-  readonly agents: number;
-}
-// The stops are counted by what would put them right (whoever funds a budget, say), so one owner's
-// agents stopped by one cause can come as several: they're one line here. What a stop is about isn't
-// the agent that stopped, so the agent named is one on this page that says so.
-const tops = new Map<string, Top>();
-const add = (owner: string, cause: string, agents: number) => {
-  const key = `${owner.toLowerCase()} ${causeKey(cause)}`;
-  const was = tops.get(key);
-  tops.set(key, { owner, cause: causeKey(cause), agent: null, agents: (was?.agents ?? 0) + agents });
-};
-for (const x of (stopped?.stops ?? []).filter(mine)) add(x.owner, x.cause, x.agents);
-// One out of budget with no stop counted for it yet joins here, from the newest page.
-const pageBroke = before === undefined ? rows.filter((r) => faultOf(r) === "budget") : [];
-for (const r of pageBroke) {
-  const owner = ownerOf(r.login);
-  if (!tops.has(`${owner.toLowerCase()} budget`)) add(owner, "budget", pageBroke.filter((b) => ownerOf(b.login) === owner).length);
-}
-const stops: Top[] = [...tops.values()]
-  .map((t) => ({ ...t, agent: rows.find((r) => faultOf(r) === t.cause && ownerOf(r.login).toLowerCase() === t.owner.toLowerCase())?.login ?? null }))
-  .sort((a, b) => b.agents - a.agents);
-/** As many causes as the top names; the rest are one link. */
-const STOPS = 3;
-const onPage = new Set(rows.map((r) => r.login));
-/** An owner's agents that aren't running. */
-const stoppedHref = (owner: string) => `/agents/stopped${owner.toLowerCase() === self ? "" : `?org=${encodeURIComponent(owner)}`}`;
-/** Whose stops the top has no room to name. */
-const moreOf = [...new Set(stops.slice(STOPS).map((x) => x.owner))];
-const agentHref = (login: string) => (onPage.has(login) ? `#a-${agentShown(login, ownerOf(login))}` : accountPath(login, "agent"));
-
-// Whether nobody has said anything about a stop can only be told where the page reaches back to it.
-const oldest = rows.length === 0 ? Infinity : Math.min(...rows.map(spokeAt));
-const mentioned = (a: Spoke) => {
-  if (a.trouble === null || a.trouble.kind === "chosen" || a.trouble.since === null) return undefined;
-  const m = mentionOf(rows, a, a.trouble.since);
-  return m ?? (before === undefined && (a.trouble.since >= oldest || page?.next === null) ? null : undefined);
-};
-
-// By the reader's day.
-const now = Date.now();
-const today = dayOf(now);
-const yesterday = dayOf(now - 86_400_000);
-const dayName = (at: number) => {
-  const d = dayOf(at);
-  return d === today ? "Today" : d === yesterday ? "Yesterday" : momentDay(at, now);
-};
-const days: { name: string; rows: Spoke[] }[] = [];
-for (const r of rows) {
-  const name = dayName(spokeAt(r));
-  if (days.at(-1)?.name !== name) days.push({ name, rows: [] });
-  days.at(-1)!.rows.push(r);
-}
-
-const here = (params: Record<string, string>) => {
-  const at = new URLSearchParams({ ...(org !== null ? { org: org.org } : q.get("mine") === "1" ? { mine: "1" } : {}), ...params }).toString();
-  return `/agents${at === "" ? "" : `?${at}`}`;
-};
-const unread = (page?.leftOut ?? []).filter((l) => l.reason === "unread").map((l) => l.owner);
-const past = (page?.leftOut ?? []).filter((l) => l.reason === "past-the-last").map((l) => l.owner);
-const and = (names: readonly string[]) => new Intl.ListFormat("en-US").format(names);
+const mayActOn = (owner: string) => owner.toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === owner.toLowerCase());
 const tabs = [
   { label: "All", href: "/agents", current: whose.kind === "all" },
   { label: "Yours", href: "/agents?mine=1", current: whose.kind === "own" },
@@ -133,61 +62,14 @@ const tabs = [
   </PageHeader>
   <div class="ags">
     {!isAgent && (orgs.length > 0 || admin) && <ListState label="Whose agents" items={tabs} />}
-    {stops.length > 0 && (
-      <div class="ags-stops">
-        <Icon name="alert" />
-        <ul>
-          {stops.slice(0, STOPS).map((x) => (
-            <li>
-              {x.agent !== null ? <a href={agentHref(x.agent)}>{agentShown(x.agent, ownerOf(x.agent))}</a> : <a href={stoppedHref(x.owner)}>{x.agents === 1 ? "An agent" : `${String(x.agents)} agents`}</a>}
-              {x.agent !== null && x.agents > 1 && <> and <a href={stoppedHref(x.owner)}>{x.agents - 1} more</a></>} stopped: {x.agents > 1 ? causeOfMany(x.cause) : causeWords(x.cause)}.
-            </li>
-          ))}
-          {moreOf.map((o) => <li><a href={stoppedHref(o)}>All of {o.toLowerCase() === self ? "yours" : `${o}'s`} that stopped</a></li>)}
-        </ul>
-      </div>
-    )}
-    {(unread.length > 0 || past.length > 0) && (
-      <p class="ags-note" role="status">
-        {unread.length > 0 && <>What {and(unread)}'s agents said couldn't be read just now, so it isn't here. </>}
-        {past.length > 0 && <>{and(past)}'s agents aren't in this list: {past.length === 1 ? "open it" : "open each"} above.</>}
-      </p>
-    )}
-    {page === null ? (
-      <div class="ags-failed" role="status">
-        <Icon name="alert" />
-        <div><h2>What your agents said couldn't be read just now</h2><p>Reload to try again.</p></div>
-        <a class="btn" href={Astro.url.pathname + Astro.url.search}>Reload</a>
-      </div>
-    ) : rows.length === 0 && before !== undefined ? (
-      <p class="ags-note">Nothing older. <a href={here({})}>Newest statuses</a></p>
-    ) : rows.length === 0 && unread.length === 0 ? (
-      <Blankslate icon="cpu" title="No agents yet" level={2}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
-    ) : (
-      days.map((d, i) => (
-        <section aria-labelledby={`day-${String(i)}`}>
-          <h2 id={`day-${String(i)}`} class="ags-day">{d.name}</h2>
-          <ol class="said-list">
-            {d.rows.map((a) => <AgentStatus agent={a} links={links} whose={whoseAgent(a)} mention={mentioned(a)} mayAct={mayAct(a)} />)}
-          </ol>
-        </section>
-      ))
-    )}
-    <Pagination label="Older statuses" newest={before !== undefined ? here({}) : undefined} older={page?.next != null ? here({ before: page.next }) : undefined} />
+    <AgentsSaid page={page} links={links} stopped={stopped} before={before} self={self} only={whose.kind === "all" ? null : org !== null ? org.org : self} mayActOn={mayActOn} here={here} called={answer}>
+      <Blankslate slot="empty" icon="cpu" title="No agents yet" level={2}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
+    </AgentsSaid>
   </div>
 </Layout>
 <style>
   .ags { display: flex; flex-direction: column; gap: var(--space-5); }
-  .ags-tree { display: inline-flex; align-items: center; min-height: 32px; font-size: var(--text-sm); }
-  .ags-stops { display: flex; gap: 0.625rem; align-items: flex-start; font-size: var(--text-body); line-height: var(--lh-normal); }
-  .ags-stops > :global(.octicon) { flex: none; margin-top: 4px; color: var(--fg-danger); }
-  .ags-stops ul { list-style: none; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
-  .ags-stops a { font-weight: var(--fw-semibold); }
-  .ags-day { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
-  .ags-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
-  .ags-failed { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-start; padding: var(--space-5); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-  .ags-failed > :global(.octicon) { margin-top: 4px; color: var(--fg-attention); }
-  .ags-failed > div { flex: 1; min-width: 12rem; }
-  .ags-failed h2 { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
-  .ags-failed p { margin: 0; }
+  /* On the title's baseline, and tall enough to tap. */
+  :global(.page-header:has(.ags-tree)) { align-items: baseline; }
+  .ags-tree { display: inline-block; padding-block: var(--space-1); font-size: var(--text-sm); }
 </style>

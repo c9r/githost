@@ -40,6 +40,12 @@ const SIMILAR_MAX = 5;
 const MAX_SUB_ISSUES = 100;
 /** The most issues one is blocked by, and the most it blocks. */
 const MAX_DEPENDENCIES = 50;
+/**
+ * The most issues a new link's check for a loop reaches (IssuesSql.blocksThrough). Each blocks at most
+ * MAX_DEPENDENCIES, so the check reads at most about 200 × 50 links. A loop longer than that isn't
+ * seen, and the link is made: refusing one nobody could check would hold up real work.
+ */
+const MAX_LOOP_WALK = 200;
 const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
@@ -129,8 +135,13 @@ interface IssueFile {
   readonly path: string;
   /** The branch it's on when that isn't the default one; null for the default branch. */
   readonly branch: string | null;
-  /** Its author as git names them, whether or not they have an account. */
+  /**
+   * Who it's credited to by name: whoever githost saw push its commit (record/record-credit.ts), as
+   * their commit names them where that's them; "ghost" where githost saw no push.
+   */
   readonly author: string | null;
+  /** What its commit's author line names, where that isn't who pushed it: a claim, never the author. */
+  readonly claimed?: string | undefined;
   /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
   readonly assignees: readonly string[];
   /** An issue's board column, its front matter's state as written ("doing"); null for a comment. */
@@ -178,8 +189,14 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly closedBy: Repo.Actor | null;
   /** A pull request's merge time; null for an issue and an unmerged pull request. */
   readonly mergedAt: Repo.Millis | null;
-  /** Its parent's number (GitHub's sub-issues), null for none. */
+  /** Its parent's number (GitHub's sub-issues), null for none or for one in another repository. */
   readonly parent: number | null;
+  /**
+   * Its parent in another repository, as this end of the link names it: a link there only while
+   * the parent's end agrees (issues-subs.ts), so whoever shows it asks the parent's repository, as
+   * the reader. Null for none or one here.
+   */
+  readonly parentElsewhere: IssueElsewhere | null;
   /** Its sub-issues, counted: GitHub's sub_issues_summary. */
   readonly subIssues: IssueSubIssues;
   /** Its dependencies, counted: GitHub's issue_dependencies_summary. Blocked while blockedBy > 0. */
@@ -263,6 +280,45 @@ interface IssueDependencies {
   readonly blocking: readonly IssueDependency[];
 }
 
+/** An issue in another repository, as a link to it keeps it: its repository's id and its number, nothing else. */
+interface IssueElsewhere {
+  readonly repoId: number;
+  readonly number: number;
+}
+
+/** A sub-issue as its parent's order names it: one here (`repoId` null) or in another repository. */
+interface SubIssueKey {
+  readonly repoId: number | null;
+  readonly number: number;
+}
+
+/**
+ * GET /issues/:n/sub_issues: a page of its sub-issues in their order. `items` are those here, whole;
+ * `order` is the page's every sub-issue, here or elsewhere, so a reader that can open the others
+ * puts them in their places.
+ */
+interface SubIssuePage {
+  readonly items: readonly IssueVal[];
+  readonly order: readonly SubIssueKey[];
+  readonly next: string | null;
+}
+
+/**
+ * PUT /issues/:n/parent-elsewhere, at the sub-issue's end: `parent` in repository `repoId` taken as
+ * its parent. The answer says how many levels hang from it, itself included, for the parent's end
+ * to judge the depth.
+ */
+interface ParentElsewhereTake {
+  readonly parent: IssueElsewhere;
+  readonly replaceParent: boolean;
+}
+
+/** POST /issues/:n/sub-issues-elsewhere, at the parent's end: `sub`, `below` levels deep, made its last. */
+interface SubIssueElsewhereAdd {
+  readonly sub: IssueElsewhere;
+  readonly below: number;
+}
+
 /** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
 interface SubIssueAdd {
   readonly subIssue: number;
@@ -272,9 +328,9 @@ interface SubIssueAdd {
 
 /** PATCH /issues/:n/sub_issues/priority: a sub-issue moved just after or just before a sibling. */
 interface SubIssueMove {
-  readonly subIssue: number;
-  readonly after?: number | undefined;
-  readonly before?: number | undefined;
+  readonly subIssue: SubIssueKey;
+  readonly after?: SubIssueKey | undefined;
+  readonly before?: SubIssueKey | undefined;
 }
 
 /**
@@ -308,7 +364,11 @@ interface IssueCreate {
 /** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
 interface IssuePatch {
   readonly title?: string | undefined;
+  /** The title the edit began from: 409 when it has changed since (IssuesOps.mustBeAsRead). */
+  readonly titleWas?: string | undefined;
   readonly body?: string | undefined;
+  /** The body the edit began from, as `titleWas`. */
+  readonly bodyWas?: string | undefined;
   readonly state?: IssueState | undefined;
   readonly stateReason?: IssueStateReason | null | undefined;
   readonly labels?: readonly string[] | undefined;
@@ -833,6 +893,13 @@ interface IssueAllowance {
   readonly hint: string | null;
 }
 
+/** A reaction the caller left on something a page carries. */
+interface IssueReacted {
+  readonly subject: IssueReactionSubject;
+  readonly subjectId: number;
+  readonly content: IssueReaction;
+}
+
 interface IssueViewer {
   /** null for an anonymous caller. */
   readonly account: Repo.AccountId | null;
@@ -840,6 +907,8 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /** The caller's own reactions on the comments this page carries, so a second press takes one back. */
+  readonly reacted?: readonly IssueReacted[];
   /**
    * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
    * not, and what subscribed it; null for an anonymous caller or one who never was.
@@ -995,6 +1064,7 @@ export type {
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
   IssueReactionSubject as ReactionSubject,
+  IssueReacted as Reacted,
   IssueReactionVal as ReactionVal,
   IssueReactionMade as ReactionMade,
   IssueState as State,
@@ -1020,6 +1090,11 @@ export type {
   IssueFamily as Family,
   SubIssueAdd,
   SubIssueMove,
+  SubIssueKey,
+  SubIssuePage,
+  ParentElsewhereTake,
+  SubIssueElsewhereAdd,
+  IssueElsewhere as Elsewhere,
   IssueKept as Kept,
   IssueOpened as Opened,
   IssueCreate as Create,
@@ -1076,6 +1151,7 @@ export {
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
   MAX_DEPENDENCIES,
+  MAX_LOOP_WALK,
   NO_DEPENDENCIES,
   MAX_TITLE,
   REACTIONS,

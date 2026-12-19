@@ -275,7 +275,7 @@ void test("a backup that doesn't verify sends nothing", async () => {
       upload(dir, "git.example.com", SHA, target, async () => [
         "tables/issues.jsonl has changed",
       ]),
-      /1 repositories don't verify, so nothing was uploaded/,
+      /1 repositories or Projects don't verify, so nothing was uploaded/,
     );
     assert.equal(b.seen.length, 0);
     await assert.rejects(
@@ -432,16 +432,21 @@ void test("through BackupEgress's binding: the Container's upload and download, 
       new Request(`http://githost.internal${req.url ?? ""}`, init),
       {
         run: true,
-        gateway: "https://githost.example",
+        api: {
+          ApiService: {
+            fetch: () =>
+              Promise.reject(new Error("the bucket never calls githost")),
+          },
+          origin: "https://githost.example",
+          seal: () => Promise.reject(new Error("the bucket needs no seal")),
+        },
         host: "githost.example",
-        mint: () => Promise.reject(new Error("the bucket needs no seal")),
         bucket: store,
         heard: () => {
           heard++;
           return Promise.resolve();
         },
         report: () => Promise.reject(new Error("an upload sends no report")),
-        send: () => Promise.reject(new Error("the bucket never calls githost")),
       },
     ).then(async (answer) => {
       res.writeHead(answer.status, Object.fromEntries(answer.headers));
@@ -639,7 +644,7 @@ void test("a stored copy that differs from what was sent is a failed upload, and
   }
 });
 
-void test("a backup reads back from its bucket, one repository at a time, and a damaged object is named", async () => {
+void test("a backup reads back from its bucket, a few repositories at a time each in a folder of its own, and a damaged object is named", async () => {
   const root = mkdtempSync(join(tmpdir(), "backup-readback-"));
   const b = await bucket();
   try {
@@ -658,13 +663,15 @@ void test("a backup reads back from its bucket, one repository at a time, and a 
     const scratch = join(root, "scratch");
     const seen: string[] = [];
     const same = async (dir: string): Promise<string[]> => {
-      const repo = relative(scratch, dir).split("\\").join("/");
+      const [own = "", owner = "", name = ""] = relative(scratch, dir)
+        .split("\\")
+        .join("/")
+        .split("/");
+      const repo = owner + "/" + name;
       seen.push(repo);
-      // One repository at a time: nothing of another is in the scratch folder.
-      assert.deepEqual(readdirSync(scratch), [repo.split("/")[0]!]);
-      assert.deepEqual(readdirSync(join(scratch, repo.split("/")[0]!)), [
-        repo.split("/")[1]!,
-      ]);
+      // Each repository in a folder of its own: nothing of another is in it.
+      assert.deepEqual(readdirSync(join(scratch, own)), [owner]);
+      assert.deepEqual(readdirSync(join(scratch, own, owner)), [name]);
       return JSON.stringify(tree(dir)) ===
         JSON.stringify(tree(join(folder, repo)))
         ? []

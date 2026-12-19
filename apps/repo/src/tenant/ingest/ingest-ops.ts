@@ -6,6 +6,7 @@
 // past, and kept whole: `POST /ingest/replay` applies it again once a deploy has fixed the cause.
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
 // throws denies its agent (fails closed) or, where it can't, stalls the stream as before (AUTHORITY).
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { failedCause, failedWhy } from "@githost/lib/failed-turn";
 import { HttpError, errorText } from "@githost/lib/http-error";
@@ -28,6 +29,8 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
+import { isAgentSize } from "@githost/lib/agent-size";
+import { isIdleMinutes, isMachineState } from "@githost/lib/machine-state";
 import { excerptIn } from "../../events/excerpt.ts";
 import { withoutSentence } from "../../events/words.ts";
 import * as ViewsOps from "../views/views-ops.ts";
@@ -38,6 +41,7 @@ import type * as Usage from "../usage/usage.ts";
 import * as TimelineSql from "../timeline/timeline-sql.ts";
 import type * as Listing from "../listing/listing.ts";
 import * as ListingFillOps from "../listing/listing-fill-ops.ts";
+import * as ListingGoal from "../listing/listing-goal.ts";
 import * as ListingSql from "../listing/listing-sql.ts";
 import * as RetiredSql from "../listing/retired-sql.ts";
 import * as SpendOps from "../listing/spend-ops.ts";
@@ -228,6 +232,44 @@ function labelOf(v: unknown): Reviews.Label | null {
     : null;
 }
 
+const BRANCH_STATES = ["passing", "failing", "none"] as const;
+const NEWER = ["checking", "unchecked"] as const;
+
+/** Whether a default branch passes, as repo/checks carries it. */
+function checksOf(v: unknown): DefaultChecks.Val | null {
+  if (!isObject(v)) return null;
+  const state = BRANCH_STATES.find((s) => s === v.state);
+  const newer = v.newer === null ? null : NEWER.find((n) => n === v.newer);
+  const check = v.check === null ? null : checkOf(v.check);
+  const on = v.on === null ? null : onOf(v.on);
+  return state !== undefined &&
+    newer !== undefined &&
+    check !== undefined &&
+    on !== undefined &&
+    isIntOrNull(v.since) &&
+    (v.commit === null || isStr(v.commit))
+    ? { state, since: v.since, commit: v.commit, check, newer, on }
+    : null;
+}
+
+function checkOf(v: unknown): DefaultChecks.Check | undefined {
+  return isObject(v) &&
+    isStr(v.name) &&
+    (v.url === null || isStr(v.url)) &&
+    isIntOrNull(v.run)
+    ? { name: v.name, url: v.url, run: v.run }
+    : undefined;
+}
+
+function onOf(v: unknown): DefaultChecks.On | undefined {
+  return isObject(v) &&
+    isInt(v.number) &&
+    isStr(v.title) &&
+    typeof v.isPull === "boolean"
+    ? { number: v.number, title: v.title, isPull: v.isPull }
+    : undefined;
+}
+
 /** Who a review/upsert adds: its mentions, at most the Repo's 50 a text, and a comment's author. */
 function addedOf(v: unknown): Reviews.PeopleAdded | null {
   return isObject(v) &&
@@ -368,6 +410,32 @@ function parseEvent(v: unknown): StreamEvent | null {
             ownSince: v.ownSince ?? null,
           }
         : null;
+    case "account/machine": {
+      const m: unknown = v.machine;
+      if (!isInt(v.accountId)) return null;
+      if (m === null)
+        return { ...base, type: v.type, accountId: v.accountId, machine: null };
+      if (typeof m !== "object") return null;
+      const size: unknown = Reflect.get(m, "size");
+      const state: unknown = Reflect.get(m, "state");
+      const since: unknown = Reflect.get(m, "since");
+      const idle: unknown = Reflect.get(m, "idleMinutes");
+      const repoId: unknown = Reflect.get(m, "repoId");
+      const loginOf: unknown = Reflect.get(m, "loginOf");
+      return isAgentSize(size) &&
+        (state === null || isMachineState(state)) &&
+        isIntOrNull(since) &&
+        (idle === null || isIdleMinutes(idle)) &&
+        isIntOrNull(repoId) &&
+        isIntOrNull(loginOf)
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            machine: { size, state, since, idleMinutes: idle, repoId, loginOf },
+          }
+        : null;
+    }
     case "account/model": {
       const allowed = v.modelsAllowed;
       const models = Array.isArray(allowed)
@@ -389,6 +457,34 @@ function parseEvent(v: unknown): StreamEvent | null {
             effort: v.effort,
             modelsAllowed: models,
             effortMax: v.effortMax,
+          }
+        : null;
+    }
+    case "account/goal": {
+      const state = ListingGoal.STATES.find((g) => g === v.state);
+      const claim = v.claim === null ? null : ListingGoal.claimOf(v.claim);
+      const lastCall =
+        v.lastCall === null ? null : ListingGoal.callOf(v.lastCall);
+      return isInt(v.accountId) &&
+        state !== undefined &&
+        isStr(v.sentence) &&
+        v.sentence.length <= ListingGoal.MAX_WORDS &&
+        isInt(v.setBy) &&
+        isInt(v.setAt) &&
+        claim !== undefined &&
+        lastCall !== undefined
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            state,
+            sentence: v.sentence,
+            setBy: v.setBy,
+            setAt: v.setAt,
+            claim,
+            lastCall,
+            // A fact told before facts carried it has none.
+            version: isInt(v.version) ? v.version : null,
           }
         : null;
     }
@@ -511,6 +607,12 @@ function parseEvent(v: unknown): StreamEvent | null {
               : { publicStatuses: v.publicStatuses }),
           }
         : null;
+    case "repo/checks": {
+      const checks = checksOf(v.checks);
+      return isInt(v.repoId) && checks !== null
+        ? { ...base, type: v.type, repoId: v.repoId, checks }
+        : null;
+    }
     case "repo/label": {
       const label = labelOf(v.label);
       return isInt(v.repoId) && label !== null
@@ -665,6 +767,8 @@ function applyEvent(
     case "account/run":
     case "account/spend":
     case "account/model":
+    case "account/goal":
+    case "account/machine":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -672,6 +776,7 @@ function applyEvent(
     case "repo/renamed":
     case "repo/visibility":
     case "repo/facts":
+    case "repo/checks":
     case "repo/label":
     case "repo/deleted":
     case "repo/removed":
@@ -754,6 +859,25 @@ function applyEvent(
         e.at,
       );
       return true;
+    case "account/goal":
+      ListingSql.setGoal(
+        sql,
+        e.accountId,
+        {
+          state: e.state,
+          sentence: e.sentence,
+          setBy: e.setBy,
+          setAt: e.setAt,
+          claim: e.claim,
+          lastCall: e.lastCall,
+          version: e.version,
+        },
+        e.at,
+      );
+      return true;
+    case "account/machine":
+      ListingSql.setMachine(sql, e.accountId, e.machine, e.at);
+      return true;
     case "account/deleted":
       ListingSql.remove(sql, e.accountId);
       RetiredSql.remove(sql, e.accountId);
@@ -791,7 +915,7 @@ function applyEvent(
       // What it last said stays in its team's list, marked retired.
       RetiredSql.place(sql, e.accountId);
       if (
-        AuditActs.following(context, e.at, "agent-retired", () =>
+        AuditActs.following(context, e.at, "retired", () =>
           ReachSql.removeMember(sql, e.accountId),
         ) !== undefined
       )
@@ -814,6 +938,8 @@ function applyEvent(
         sql,
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
+        e.at,
+        !TimelineSql.spokeBefore(sql, e.accountId, e.at),
       );
       if (e.chain !== "unreadable")
         ListingSql.setChain(sql, owner, e.accountId, e.chain);
@@ -891,6 +1017,10 @@ function applyEvent(
         archived: e.archived ?? null,
         publicStatuses: e.publicStatuses ?? null,
       });
+      return true;
+    case "repo/checks":
+      // As with facts: a repository not listed here takes none, and its restore sends them.
+      DirectorySql.setChecks(sql, e.repoId, e.checks);
       return true;
     case "repo/label":
       ReviewsSql.putLabel(sql, e.repoId, e.label);
@@ -1124,9 +1254,12 @@ const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
   "account/run",
   "account/spend",
   "account/model",
+  "account/goal",
+  "account/machine",
   "repo/renamed",
   "repo/visibility",
   "repo/facts",
+  "repo/checks",
 ]);
 
 /** Apply one readable event: undefined when it applied, else why it's refused (or it throws: AUTHORITY). */

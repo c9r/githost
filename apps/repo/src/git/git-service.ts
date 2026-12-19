@@ -833,6 +833,7 @@ async function postReceive(
       hooks: verdict,
       session,
       propose: proposeOptions(head.options.pushOptions),
+      repoPath: head.repo.owner + "/" + head.repo.name,
       staged: engineAnswer !== STALLED && engineAnswer.staged,
     })
   ).json<{ report: Report }>();

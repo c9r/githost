@@ -41,6 +41,7 @@ const repo: Repo.Val = {
     allowAutoMerge: false,
     deleteBranchOnMerge: false,
     publicStatuses: false,
+    secretScanningPushProtection: true,
   },
   version: "7",
   createdAt: T0,
@@ -118,6 +119,7 @@ const issue: Issues.Val = {
   closedBy: null,
   mergedAt: null,
   parent: null,
+  parentElsewhere: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
     blockedBy: 0,

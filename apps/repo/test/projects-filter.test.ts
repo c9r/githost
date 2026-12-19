@@ -191,10 +191,10 @@ describe("a view's filter", () => {
   });
 
   it("reports what doesn't parse and applies the rest", () => {
-    const r = run("login reviewers:x status:Nope is:weird updated:soon");
+    const r = run("login nosuchfield:x status:Nope is:weird updated:soon");
     expect(r.ids).toEqual([1]);
     expect(r.errors).toEqual([
-      "reviewers:x",
+      "nosuchfield:x",
       "status:Nope",
       "is:weird",
       "updated:soon",

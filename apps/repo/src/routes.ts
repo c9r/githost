@@ -7,7 +7,10 @@
 import type { Consumer, ObjectRows, Route } from "@githost/lib/route-table";
 import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
-import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
+import {
+  COMMITS_ROUTES,
+  COMMITS_SERVICE_ROUTES,
+} from "./commits/commits-routes.ts";
 import { OBJECTS_ROUTES } from "./objects/objects-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import {
@@ -33,11 +36,15 @@ import { CODESPACES_CLAUDE_ROUTES } from "./codespaces/codespaces-claude-routes.
 import { KEYS_ROUTES, REPO_KEYS_ROUTES } from "./keys/keys-routes.ts";
 import { MIRROR_ROUTES } from "./mirror/mirror-routes.ts";
 import { NETWORK_ROUTES } from "./network/network-routes.ts";
-import { PROJECTS_ROUTES } from "./projects/projects-routes.ts";
+import {
+  PROJECTS_ROUTES,
+  PROJECTS_SERVICE_ROUTES,
+} from "./projects/projects-routes.ts";
 import { DEAD_CONSUMERS } from "./dead/dead-table.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
+import { SECRET_SCANNING_ROUTES } from "./secret-scanning/secret-scanning-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
 import {
   RELEASES_ROUTES,
@@ -79,6 +86,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...CI_ROUTES,
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
+    ...SECRET_SCANNING_ROUTES,
     ...COMMITS_ROUTES,
     ...OBJECTS_ROUTES,
     ...RELEASES_ROUTES,
@@ -110,7 +118,9 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...READS_ROUTES,
   ...RANK_ROUTES,
   ...REPO_SERVICE_ROUTES,
+  ...PROJECTS_SERVICE_ROUTES,
   ...RELEASES_SERVICE_ROUTES,
+  ...COMMITS_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
   ...IMPORTS_SERVICE_ROUTES,
   ...CODE_SERVICE_ROUTES,
@@ -140,8 +150,11 @@ const ALARM_BUDGETS = {
   RunnerQueueDomain: 4,
   /** Settle 1, judge 1, and the push drain's 8 (src/inbox/inbox-domain.ts). */
   InboxDomain: 10,
-  /** A page of its audit log's copies to the owner's Tenant (projects-audit.ts) 1; auto-archive's counts 1. */
-  ProjectDomain: 2,
+  /**
+   * A page of its audit log's copies to the owner's Tenant (projects-audit.ts) 1, auto-archive's
+   * counts 1, and a restore given up (projects-restore.ts) 1.
+   */
+  ProjectDomain: 3,
 } as const satisfies Readonly<Record<string, number>>;
 
 /** The Beacon entrypoint's own invocation, on a miss: the directory's name lookup and RepoDomain's read. */

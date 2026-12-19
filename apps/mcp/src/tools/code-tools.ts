@@ -12,7 +12,10 @@
 import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
 import { codeClient } from "@githost/repo/code-client";
 import * as PullsClient from "@githost/repo/pulls-client";
-import * as WikiLinks from "@githost/repo/wiki-links";
+import { HttpError } from "@githost/lib/http-error";
+import * as WikiClient from "@githost/repo/wiki-client";
+import type * as Wiki from "@githost/repo/wiki";
+import { repoAndLogins } from "@githost/directory/read";
 import type {
   CodeAnswered,
   CodeBytes,
@@ -711,10 +714,60 @@ function matchesOf(
   return out;
 }
 
+/** What a code search asks that a wiki's doesn't: qualifiers (`path:`, `language:`) and /regexes/. */
+const NOT_WORDS = /(?:^|\s)(?:-?[a-z_]+:\S+|\/(?:[^/\\]|\\.)+\/)(?=\s|$)/gi;
+
+/** A wiki's search answers at most this many pages at once (`GET /wiki/search`). */
+const WIKI_PER_PAGE = 50;
+
+/** The wiki's index, asked as the caller; undefined when `owner/wikiName` is no wiki. Throws 404 and 422. */
+async function askWiki(
+  ctx: ToolContext,
+  owner: string,
+  wikiName: string,
+  ask: Wiki.Search,
+): Promise<Wiki.Found | undefined> {
+  // Found by its name, as wiki_pages finds it: not resolve(), since search's first page is about another.
+  const { repo: wiki } = await repoAndLogins(
+    ctx.directory,
+    owner,
+    wikiName,
+    [],
+  );
+  if (wiki === undefined) return undefined;
+  return ctx.call(
+    "repo",
+    (token) => WikiClient.search(collab(ctx, token), wiki.id, ask),
+    COLLAB_PURPOSE,
+  );
+}
+
+/** Found pages with their lines, at most MATCHES_PER_FILE a page and `cap` in all; `at` is the wiki's address. */
+function foundPages(found: Wiki.Found, at: string, cap: number) {
+  let left = cap;
+  return found.pages.map((p) => {
+    const lines = p.lines.slice(
+      0,
+      Math.max(0, Math.min(MATCHES_PER_FILE, left)),
+    );
+    left -= lines.length;
+    return {
+      name: p.name,
+      path: p.path,
+      matches: lines.map((l) => ({
+        line: l.line,
+        fragment: l.text.slice(0, MAX_FRAGMENT),
+        ranges: l.ranges.filter(([, end]) => end <= MAX_FRAGMENT),
+      })),
+      page: at + encodeURIComponent(p.name),
+    };
+  });
+}
+
 /**
- * The pages of `r`'s wiki that match, for search's first page: the wiki is the repository
- * `owner/name.wiki`, read as the caller, so whoever can't read it gets none of it. Undefined with no
- * wiki, or none that matches. It never fails the search it's beside.
+ * The pages of `r`'s wiki that say `q`, for search's first page, from the wiki's own index: words in
+ * any of their forms, read as the caller, so whoever can't read it gets none of it. Undefined with no
+ * wiki, no words for it to look for, or none that matches. It never fails the search it's beside.
  */
 async function wikiMatches(
   ctx: ToolContext,
@@ -722,45 +775,78 @@ async function wikiMatches(
   q: string,
 ): Promise<Readonly<Record<string, unknown>> | undefined> {
   const repo = r.owner + "/" + r.name + ".wiki";
-  const found = await readCode(
-    ctx,
-    { owner: r.owner, name: r.name + ".wiki" },
-    "search",
-    { q: WikiLinks.pagesOnly(q), page: 1, per_page: WIKI_PAGES },
-    "search",
-  ).catch((e: unknown) => {
+  const words = q.replace(NOT_WORDS, " ").trim();
+  if (words === "") return undefined;
+  try {
+    const found = await askWiki(ctx, r.owner, r.name + ".wiki", {
+      q: words,
+      perPage: WIKI_PAGES,
+    });
+    if (found === undefined) return undefined;
+    if (found.total === 0 && found.state === "current") return undefined;
+    return {
+      repo,
+      total_count: found.total,
+      ...(found.state === "current" ? {} : { index_behind: true }),
+      pages: foundPages(found, repoPage(ctx, r) + "/wiki/", MAX_WIKI_MATCHES),
+    };
+  } catch (e) {
+    // Not readable by this caller, or no words the wiki looks for: nothing of it. Else: unread.
+    if (e instanceof HttpError && (e.status === 404 || e.status === 422))
+      return undefined;
     console.warn("search: the wiki wasn't read", e);
-    return null;
-  });
-  if (found === null) return { repo, unread: true };
-  if (isError(found))
-    return found.structuredContent.status === 404
-      ? undefined
-      : { repo, unread: true };
-  if (found.total_count === 0 && !found.behind) return undefined;
-  const budget = { left: MAX_WIKI_MATCHES, cut: false };
-  const at = repoPage(ctx, r) + "/wiki/";
-  return {
-    repo,
-    total_count: found.total_count,
-    ...(found.behind ? { index_behind: true } : {}),
-    pages: found.items.map((i) => {
-      const name = WikiLinks.nameOfFile(i.path) ?? i.path;
-      return {
-        name,
-        path: i.path,
-        matches: matchesOf(i, budget),
-        page: at + encodeURIComponent(name),
-      };
-    }),
-  };
+    return { repo, unread: true };
+  }
+}
+
+/** search on a wiki's own repository (`owner/name.wiki`): its index alone, page by page. */
+async function searchWiki(
+  ctx: ToolContext,
+  r: RepoArg,
+  q: string,
+  page: number,
+  per: number,
+): Promise<ToolResult> {
+  const words = q.replace(NOT_WORDS, " ").trim();
+  if (words === "")
+    return badArguments(
+      "a wiki's search looks for words: path:, language: and /regexes/ aren't read there",
+    );
+  const of = { owner: r.owner, name: r.name.replace(/\.wiki$/i, "") };
+  try {
+    const found = await askWiki(ctx, r.owner, r.name, {
+      q: words,
+      page,
+      perPage: Math.min(per, WIKI_PER_PAGE),
+    });
+    if (found === undefined)
+      return failed(404, "not-found", "Not Found", "search");
+    return toolResult(false, {
+      total_count: found.total,
+      incomplete_results: found.state !== "current" || found.truncated,
+      ...(found.state === "current" ? {} : { index_behind: true }),
+      pages: foundPages(found, repoPage(ctx, of) + "/wiki/", MAX_MATCHES),
+      page:
+        repoPage(ctx, of) +
+        "/search" +
+        qs({ q: words, type: "wiki", page: page > 1 ? page : undefined }),
+    });
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404)
+      return failed(404, "not-found", "Not Found", "search");
+    if (e instanceof HttpError && e.status === 422)
+      return badArguments(
+        "there's no word in the query for a wiki's search to look for",
+      );
+    throw e;
+  }
 }
 
 const search: Tool = {
   name: "search",
   title: "Search code and wiki",
   description:
-    "Search a repository's files, and its wiki's pages with them, with each match's line and text (at most 5 a file, 100 in all; matches_truncated says when more matched): words match anywhere (case-insensitive), \"an exact phrase\", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md. The first page's `wiki` has the best 5 wiki pages that match, beside the files in `items`: read one with read_file on `wiki.repo` at its `path`. For more of them, search \"owner/name.wiki\".",
+    'Search a repository\'s files, and its wiki\'s pages with them, with each match\'s line and text (at most 5 a file, 100 in all; matches_truncated says when more matched): words match anywhere (case-insensitive), "an exact phrase", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md. The first page\'s `wiki` has the best 5 wiki pages that match, beside the files in `items`: there a word matches in any of its forms ("deploying" finds "deploy"), "phrases", NOT and OR work, word* is a word\'s start, and path: and /regex/ are left out. Read one with read_file on `wiki.repo` at its `path`. For more of them, search the wiki\'s own repository, owner/name.wiki: there `pages` answers from its index alone, with `page` and `per_page` (at most 50).',
   inputSchema: object(
     {
       repo: S.repo,
@@ -772,8 +858,9 @@ const search: Tool = {
   ),
   annotations: { title: "Search code and wiki", ...READ },
   purpose: CODE_PURPOSE,
-  // The repository's search, its wiki's.
-  bound: 2,
+  otherPurposes: [COLLAB_PURPOSE],
+  // The repository's search; the wiki's name in the directory, then its index.
+  bound: 3,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -787,6 +874,9 @@ const search: Tool = {
     if (typeof page === "string") return badArguments(page);
     const per = int(a, "per_page", 1, 100);
     if (typeof per === "string") return badArguments(per);
+    // A wiki's own repository: its index answers, as the wiki's search does.
+    if (/\.wiki$/i.test(r.name))
+      return searchWiki(ctx, r, q, page ?? 1, per ?? 30);
     const [found, wiki] = await Promise.all([
       readCode(
         ctx,
@@ -795,9 +885,7 @@ const search: Tool = {
         { q, page: page ?? 1, per_page: per ?? 30 },
         "search",
       ),
-      (page ?? 1) > 1 || /\.wiki$/i.test(r.name)
-        ? undefined
-        : wikiMatches(ctx, r, q),
+      (page ?? 1) > 1 ? undefined : wikiMatches(ctx, r, q),
     ]);
     if (isError(found)) return found;
     const budget = { left: MAX_MATCHES, cut: false };

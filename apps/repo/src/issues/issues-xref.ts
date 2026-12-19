@@ -27,9 +27,11 @@
 import type * as Issues from "./issues.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
+import * as NotifyRecord from "../notify/notify-record.ts";
 import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesRefs from "./issues-refs.ts";
@@ -46,6 +48,8 @@ interface WrittenSource {
 
 interface XrefOutMessage {
   readonly type: "issues/xref-out";
+  /** The text was edited or deleted: each target named before or now hears what it says now. */
+  readonly rewrite?: true | undefined;
   /** Who wrote the body: whom a reference that turns out to be this repository's own credits. */
   readonly by: Repo.Actor;
   readonly act: Acts.Id;
@@ -63,6 +67,55 @@ interface XrefSendMessage {
 type XrefMessage = XrefOutMessage | XrefSendMessage;
 
 /**
+ * A text that named issues was edited or deleted (`now` "" for a delete), inside its write's
+ * transaction: whoever holds a line its naming made hears what it says now, nothing once it names the
+ * issue no more. Only what it named before can be held: an issue it names only now is told by its
+ * first naming (outgoing). This repository's are told from one queued notify/named-page, a page a
+ * turn; another repository's, at most MAX_CROSS_REFS of them, through one issues/xref-out, as a first
+ * naming is. A restore isn't followed: what was taken back stays so.
+ */
+function rewritten(
+  context: Repo.Context,
+  acting: Pick<Issues.Acting, "actor" | "act">,
+  source: WrittenSource,
+  was: string,
+  now: string,
+  at: number,
+): void {
+  const numbers = new Set<number>();
+  for (const r of IssuesRefs.ownRefsOf(was))
+    if (r.number !== source.number) numbers.add(r.number);
+  NotifyRecord.enqueueNamedPage(context.sql, {
+    numbers: [...numbers],
+    sourceRepoId: context.entity.repoId,
+    sourceNumber: source.number,
+    commentId: source.commentId ?? null,
+    after: 0,
+  });
+  const said = new Map<string, IssuesRefs.CrossRef>();
+  const nameOf = (r: IssuesRefs.CrossRef): string =>
+    (r.owner + "/" + r.name + "#" + String(r.number)).toLowerCase();
+  for (const r of IssuesRefs.crossRefsOf(now)) said.set(nameOf(r), r);
+  // At most MAX_CROSS_REFS already (crossRefsOf).
+  const refs = IssuesRefs.crossRefsOf(was).map(
+    (r) => said.get(nameOf(r)) ?? { ...r, sentence: "" },
+  );
+  if (refs.length === 0) return;
+  const message: XrefOutMessage = {
+    type: "issues/xref-out",
+    by: acting.actor,
+    act: ActsSql.put(context.sql, acting.act),
+    refs,
+    source,
+    rewrite: true,
+  };
+  QueueSql.enqueue(context.sql, message, {
+    priority: Queue.PRIORITY_BACKGROUND,
+    scheduled: at,
+  });
+}
+
+/**
  * At a body's write by `acting`, inside its transaction: each issue here it names records it, and
  * telling the other repositories it names is enqueued.
  */
@@ -73,6 +126,12 @@ function outgoing(
   text: string,
   now: number,
 ): void {
+  DefaultChecksOps.written(
+    context,
+    source.number,
+    source.title + "\n" + text,
+    now,
+  );
   const by = { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) };
   for (const r of IssuesRefs.ownRefsOf(text))
     received(
@@ -111,10 +170,15 @@ async function outStep(
     message.refs.map((r) => ({ owner: r.owner, name: r.name })),
   );
   const own = context.entity.repoId;
+  // A private source's lines hold none of its words, so its edit has nothing to say.
+  if (message.rewrite === true && context.entity.visibility !== "public")
+    return;
   context.storage.transactionSync(() => {
     for (const r of message.refs) {
       const target = ids.get((r.owner + "/" + r.name).toLowerCase());
       if (target === undefined) continue;
+      // Named here in full: its line follows `#n`'s (rewritten).
+      if (target === own && message.rewrite === true) continue;
       if (target === own) {
         const source = ownSource(context, message.source, r.sentence);
         received(context, r.number, source, now, {
@@ -138,6 +202,11 @@ async function outStep(
               : undefined,
           // Its writer, where its words go (CrossRefsPort.Source.by).
           ...(context.entity.visibility === "public" ? { by: message.by } : {}),
+          // The text its line is held under (NotifyState.referencedKey).
+          ...(message.source.commentId === undefined
+            ? {}
+            : { commentId: message.source.commentId }),
+          ...(message.rewrite === true ? { rewrite: true } : {}),
         },
       };
       QueueSql.enqueue(context.sql, send, {
@@ -196,6 +265,19 @@ function received(
     const row = IssuesSql.selectRow(context.sql, number);
     if (row === undefined) return false;
     const here = source.repoId === context.entity.repoId;
+    // Another repository's text edited since it named this one: its line's holders hear it as it is.
+    if (source.rewrite === true) {
+      if (!here && source.said !== undefined)
+        NotifyRecord.enqueueNamedPage(context.sql, {
+          numbers: [number],
+          sourceRepoId: source.repoId,
+          sourceNumber: source.number,
+          commentId: source.commentId ?? null,
+          said: source.said,
+          after: 0,
+        });
+      return true;
+    }
     if (
       !(here && source.number === number) &&
       !IssuesSql.hasCrossReference(
@@ -284,4 +366,11 @@ export type {
   XrefOutMessage as OutMessage,
   XrefSendMessage as SendMessage,
 };
-export { outgoing, outStep, received, sendStep, xrefPolicies as policies };
+export {
+  outgoing,
+  outStep,
+  received,
+  rewritten,
+  sendStep,
+  xrefPolicies as policies,
+};

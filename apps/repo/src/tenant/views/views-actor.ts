@@ -1,6 +1,6 @@
 // The views aspect's queued work: one delivery per home at a time, under the cursor's due_at mark
 // (views-ops.ts scheduleDelivery).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
 import * as AgentReachOps from "./agent-reach-ops.ts";
 import * as ViewsOps from "./views-ops.ts";
@@ -30,7 +30,11 @@ const viewsPolicies: Queue.Policies<ViewsMessage> = {
     kind: "must-not-be-lost",
     why: "The marks wait in agent_reach_marks until written, and only this writes them: lost, an agent's count on the administrators' list stays stale until its next grant change. The receiver never throws: a failed write marks them again and queues its own successor a minute on.",
     cost: 1,
-    rows: { read: 30, written: 6 },
+    // A full page by construction (MECHANISMS.md: a use over a list is priced per page): REACH_PAGE
+    // (50) agents at about 10 rows read and 2 written each (its mark read and cleared, its account,
+    // its count), and a fixed 20 read. A batch holds as many as coalesced, so the round's read 15 to
+    // 42. An agent's count reads its own grants, so this holds while an agent reaches few repositories.
+    rows: { read: 520, written: 100 },
   },
 };
 
@@ -47,6 +51,8 @@ async function receiveViewsMessage(
       );
     case "views/agent-reach":
       return AgentReachOps.write(access.context, Date.now());
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

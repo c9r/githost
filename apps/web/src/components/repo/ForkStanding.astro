@@ -1,0 +1,72 @@
+---
+/**
+ * On a fork's front pages: how the branch shown stands against its parent's, and Sync fork for
+ * whoever may push to it, as GitHub has it there. The page says what a sync did. Nothing for a
+ * repository that isn't a fork, or where the viewer can't read the parent.
+ * What a sync did comes back as the page's note, marked `at=sync` (pages/[owner]/[repo]/sync.ts), and
+ * is said here, inside the card; the page shows it above only where there's no card to say it in.
+ *
+ * @example <ForkStanding repo={repo} fork={fork} back={Astro.url.pathname + Astro.url.search} />
+ */
+import Button from "../Button.astro";
+import Icon from "../Icon.astro";
+import Ref from "../Ref.astro";
+import type { RepoDetail } from "../../lib/api";
+import { viewerCan } from "../../lib/can";
+import { plural, repoPath, syncForkPath } from "../../lib/format";
+import { flash } from "../../lib/page";
+import { forkShown, type ForkOf } from "../../lib/repo/forks";
+
+interface Props {
+  repo: RepoDetail;
+  fork: ForkOf | null;
+  /** This page, which a sync comes back to. */
+  back: string;
+}
+const { repo, fork, back } = Astro.props;
+const shown = forkShown(fork);
+const note = shown && Astro.url.searchParams.get("at") === "sync" ? flash(Astro.url) : null;
+const at = fork?.standing ?? null;
+const name = repo.full_name ?? repo.name;
+const canSync = at !== null && at.behind > 0 && !repo.archived && viewerCan(repo, "contents:write");
+---
+{shown && fork !== null && fork.parent !== null && at !== null && (
+  <section class="box fork-at" aria-label="Against the repository this was forked from">
+    <Icon name="git-branch" class="fork-i" />
+    <p class="fork-t">
+      <Ref name={at.branch} max={40} />
+      {at.ahead === 0 && at.behind === 0 ? <> is up to date with </> : <>
+        {" is "}
+        {at.ahead > 0 && <strong>{plural(at.ahead, "commit")} ahead of</strong>}
+        {at.ahead > 0 && at.behind > 0 && " and "}
+        {at.behind > 0 && <strong>{plural(at.behind, "commit")} behind</strong>}
+        {" "}
+      </>}
+      <a href={repoPath(fork.parent)}>{fork.parent}</a>.
+      {canSync && at.ahead > 0 && <span class="muted"> Syncing merges the two.</span>}
+    </p>
+    {note !== null && <p class:list={["fork-note", note.kind === "bad" ? "fork-bad" : "fork-ok"]} role={note.kind === "bad" ? "alert" : "status"}>{note.text}</p>}
+    {canSync && (
+      <form method="post" action={syncForkPath(name)}>
+        <input type="hidden" name="branch" value={at.branch} />
+        <input type="hidden" name="back" value={back} />
+        <Button size="sm" type="submit" icon="sync">Sync fork</Button>
+      </form>
+    )}
+  </section>
+)}
+<style>
+  .fork-at {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--sheet-inset);
+  }
+  .fork-at > :global(.fork-i) { color: var(--fg-muted); flex: none; }
+  .fork-t { flex: 1 1 14rem; min-width: 0; margin: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .fork-t strong { font-weight: var(--fw-medium); }
+  .fork-note { flex: 1 0 100%; order: 3; margin: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .fork-bad { color: var(--fg-danger); }
+  .fork-ok { color: var(--fg-success); }
+</style>

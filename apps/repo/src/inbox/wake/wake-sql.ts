@@ -1,13 +1,14 @@
 // The wake aspect's tables (wake, wake_state). Only this module writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/wake/0001-wake.sql";
-import migration0002 from "../../../migrations/wake/0002-asleep.sql";
+import gone0001 from "../../../migrations/wake-gone/0001-gone.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type { MarkSpec } from "../inbox-marks.ts";
 
 const wakeMigrations: readonly Migration[] = [
   { aspect: "wake", version: 1, name: "wake", sql: migration0001 },
-  { aspect: "wake", version: 2, name: "asleep", sql: migration0002 },
+  // A column of wake: an aspect of its own, after the table it adds to.
+  { aspect: "wake-gone", version: 1, name: "gone", sql: gone0001 },
 ];
 
 /** wake/judge's mark. */
@@ -20,12 +21,15 @@ type WakeRow = {
   readonly tries: number;
   readonly said: string | null;
   readonly tookPending: number;
-  /** 1 from the session's going to sleep until the agent next listens. */
-  readonly asleep: number;
+  /**
+   * Null: nothing said since the agent last listened. 0: its runner said its session slept. Later: when
+   * auth was told nothing listens any more (wake-ops.ts "gone"). Either way, it's judged at once.
+   */
+  readonly goneAt: number | null;
 };
 
 const COLUMNS =
-  "took_at AS tookAt, sent_at AS sentAt, tries, said, took_pending AS tookPending, asleep";
+  "took_at AS tookAt, sent_at AS sentAt, tries, said, took_pending AS tookPending, gone_at AS goneAt";
 
 function selectWake(sql: SqlStorage): WakeRow | undefined {
   return sql
@@ -34,47 +38,72 @@ function selectWake(sql: SqlStorage): WakeRow | undefined {
 }
 
 /**
- * Whether a listen changes anything: an Inbox never listened to, a session that slept, or a wake
- * said since the agent last listened. Otherwise a listen writes nothing (MECHANISMS.md §6: connecting
- * writes nothing; presence is the open socket).
+ * Whether a listen changes anything: an Inbox never listened to, a session that slept or was told
+ * gone, or a wake said since the agent last listened. Otherwise a listen writes nothing (MECHANISMS.md
+ * §6: connecting writes nothing; presence is the open socket).
  */
 const listenChanges = (row: WakeRow | undefined): boolean =>
   row === undefined ||
   row.tookAt === null ||
-  row.asleep !== 0 ||
+  row.goneAt !== null ||
   row.sentAt !== null;
 
 /**
  * The agent is listening, and that changes something (listenChanges): the Inbox has been listened
- * to, the session is awake, and a wake said since is cleared. When one was, a "took" is owed (sent by
- * wake/judge). Whether one is.
+ * to, the session is awake, and a wake or a gone said since is cleared. When one was, a "took" is owed
+ * (sent by wake/judge). Whether one is.
  */
 function listened(
   sql: SqlStorage,
   at: number,
   row: WakeRow | undefined,
 ): boolean {
-  const said = row?.sentAt ?? null;
+  const owed =
+    row !== undefined && (row.sentAt !== null || (row.goneAt ?? 0) > 0);
   sql
     .exec(
-      "INSERT INTO wake (id, took_at, sent_at, tries, said, took_pending, asleep) VALUES (1, ?, NULL, 0, NULL, ?, 0) " +
+      "INSERT INTO wake (id, took_at, sent_at, tries, said, took_pending, gone_at) VALUES (1, ?, NULL, 0, NULL, ?, NULL) " +
         "ON CONFLICT (id) DO UPDATE SET took_at = COALESCE(wake.took_at, excluded.took_at), sent_at = NULL, tries = 0, " +
-        "said = NULL, asleep = 0, took_pending = MAX(wake.took_pending, excluded.took_pending) RETURNING id",
+        "said = NULL, gone_at = NULL, took_pending = MAX(wake.took_pending, excluded.took_pending) RETURNING id",
       at,
-      said === null ? 0 : 1,
+      owed ? 1 : 0,
     )
     .toArray();
-  return said !== null;
+  return owed;
 }
 
 /**
- * The session went to sleep: what settles is judged at once until the agent listens again. A wake
- * said since the agent last listened (sent_at, which a listen clears) is kept with its tries: a
- * session that wakes and sleeps again without ever taking what waits is woken on the backoff
- * (REWAKE_MS, at most WAKE_TRIES), never again at once. An Inbox nobody listened to stays so.
+ * The session went to sleep: what settles is judged at once until the agent listens again, and auth,
+ * which said so, isn't told it's gone (gone_at 0). A wake said since the agent last listened (sent_at,
+ * which a listen clears) is kept with its tries: a session that wakes and sleeps again without ever
+ * taking what waits is woken on the backoff (REWAKE_MS, at most WAKE_TRIES), never again at once.
+ * A session put to sleep before it ever listened (its first take failed, say) took nothing: its row
+ * is made, so what already waits wakes it, on the same backoff.
  */
 function slept(sql: SqlStorage): void {
-  sql.exec("UPDATE wake SET asleep = 1 WHERE id = 1 RETURNING id").toArray();
+  sql
+    .exec(
+      "INSERT INTO wake (id, took_at, sent_at, tries, said, took_pending, gone_at) VALUES (1, 0, NULL, 0, NULL, 0, 0) " +
+        "ON CONFLICT (id) DO UPDATE SET gone_at = 0 RETURNING id",
+    )
+    .toArray();
+}
+
+/** auth is being told, at `at`, that nothing listens any more (marked first). */
+function setGone(sql: SqlStorage, at: number): void {
+  sql
+    .exec("UPDATE wake SET gone_at = ? WHERE id = 1 RETURNING id", at)
+    .toArray();
+}
+
+/** The gone marked told at `at` wasn't sent: unmarked, unless a listen since cleared it. */
+function unsayGone(sql: SqlStorage, at: number): void {
+  sql
+    .exec(
+      "UPDATE wake SET gone_at = NULL WHERE id = 1 AND gone_at = ? RETURNING id",
+      at,
+    )
+    .toArray();
 }
 
 /** The owed "took" is being sent (cleared first; set again if the send fails). */
@@ -132,8 +161,10 @@ export {
   listened,
   sayWake,
   selectWake as select,
+  setGone,
   setTookPending,
   slept,
+  unsayGone,
   unsayWake,
   wakeMigrations as migrations,
 };

@@ -12,6 +12,7 @@ import Flash from "./Flash.astro";
 import AddFileMenu from "./repo/AddFileMenu.astro";
 import { flash } from "../lib/page";
 import RecentPushes from "./collab/RecentPushes.astro";
+import ForkStanding from "./repo/ForkStanding.astro";
 import RepoReadme from "./repo/RepoReadme.astro";
 import RepoSide from "./repo/RepoSide.astro";
 import RepoStart from "./repo/RepoStart.astro";
@@ -22,13 +23,15 @@ import { archivePath, branchesPath, cloneUrl, newBranchPath, refName, shortRef, 
 import { viewerCan } from "../lib/can";
 import { recentPushes } from "../lib/propose";
 import { proposedTips } from "../lib/repo/ref-log";
+import { forkShown } from "../lib/repo/forks";
 
 interface Props extends CodeHomeData {
   name: string;
   /** `?ref=`, if the page was asked for one. */
   asked: string | undefined;
 }
-const { name, asked, repo, openCount, refs, capped, log, openPulls, added, tree, latestList, entryCommits, readme } = Astro.props;
+const { name, asked, repo, openCount, refs, capped, log, openPulls, added, tree, latestList, entryCommits, readme, fork } = Astro.props;
+const header = fork === null ? repo : { ...repo, forked_from: fork.parent };
 const { me } = Astro.locals;
 // Asked for no branch, and the default isn't there: say so, not another branch's files under its name.
 const missing = asked === undefined ? missingDefault(repo.defaultBranch, refs, capped) : undefined;
@@ -44,7 +47,7 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, p
 const canAdd = current.startsWith("refs/heads/") && viewerCan(repo, "contents:write");
 const note = flash(Astro.url);
 ---
-<Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: openCount, primary: true }}>
+<Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: header, openPulls: openCount, primary: true }}>
   <div class="cols">
     <div class="stack-lg main">
       {!tree ? (
@@ -53,7 +56,8 @@ const note = flash(Astro.url);
         <NoDefault name={name} repo={repo} missing={missing} refs={refs} />
       ) : (
         <>
-          {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+          {note && !(forkShown(fork) && Astro.url.searchParams.get("at") === "sync") && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+          <ForkStanding repo={repo} fork={fork} back={Astro.url.pathname + Astro.url.search} />
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
           <RefBar create={canAdd ? newBranchPath(name, refName(current)) : undefined} repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => shortRef(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped}>
             {canAdd && <AddFileMenu repo={name} branch={refName(current)} dir="" />}

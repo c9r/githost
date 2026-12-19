@@ -1,7 +1,7 @@
 // GitHub's issue, issue comment, label, milestone and reactions JSON (docs/api/v3.md), from Repo's
 // own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
 // name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
-import { issueTypeNodeId, nodeId } from "./ids.ts";
+import { issueId, issueTypeNodeId, nodeId } from "./ids.ts";
 import { issueSlug } from "@githost/lib/record-page";
 import {
   actor,
@@ -9,6 +9,7 @@ import {
   reachShape,
   repoApiUrl,
   repoPageUrl,
+  performedVia,
   type ActorFacts,
   type ReachFacts,
   type Shaping,
@@ -86,6 +87,8 @@ export interface IssueFacts {
     | "duplicate"
     | null;
   readonly locked: boolean;
+  /** Why it was locked, as GitHub words it (off-topic, too heated, resolved, spam); null or absent when it isn't. */
+  readonly lockReason?: string | null | undefined;
   readonly labels: readonly LabelFacts[];
   readonly assignees: readonly number[];
   readonly milestone: MilestoneFacts | null;
@@ -140,6 +143,8 @@ export interface FileFacts {
   readonly path: string;
   readonly branch: string | null;
   readonly truncated: boolean;
+  /** What its commit's author line names, where that isn't who pushed it. */
+  readonly claimed?: string | undefined;
 }
 
 /** Issues.MentionHeard: an agent a comment mentions, and when it heard it. */
@@ -254,6 +259,8 @@ const githostFile = (f: FileFacts | undefined) =>
           path: f.path,
           branch: f.branch,
           ...(f.truncated ? { truncated: true } : {}),
+          // Words anyone can write in a commit: `user` is who githost saw push it.
+          ...(f.claimed === undefined ? {} : { claimed_author: f.claimed }),
         },
       };
 
@@ -307,7 +314,7 @@ export function issueShape(
   const url = `${api}/issues/${i.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   return {
-    id: i.number,
+    id: issueId(s.repo.id, i.number),
     node_id: nodeId(i.isPull ? "PullRequest" : "Issue", s.repo, i.number),
     url,
     repository_url: api,
@@ -325,12 +332,13 @@ export function issueShape(
     // Repo keeps no body as ""; GitHub's JSON says null.
     body: textOrNull(i.body),
     user: actor(s, i.author),
+    performed_via_github_app: performedVia(s, i.author),
     labels: i.labels.map((l) => labelShape(s, l)),
     assignee: assignees[0] ?? null,
     assignees,
     milestone: i.milestone === null ? null : milestoneShape(s, i.milestone),
     locked: i.locked,
-    active_lock_reason: null,
+    active_lock_reason: i.locked ? (i.lockReason ?? null) : null,
     comments: i.comments,
     ...(i.isPull
       ? {
@@ -374,6 +382,7 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     issue_url: `${api}/issues/${m.issue}`,
     body: m.body,
     user: actor(s, m.author),
+    performed_via_github_app: performedVia(s, m.author),
     created_at: iso(m.createdAt),
     updated_at: iso(m.updatedAt ?? m.createdAt),
     author_association: "COLLABORATOR",

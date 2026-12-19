@@ -72,10 +72,11 @@ export const REACTIONS: readonly {
   { content: "rocket", emoji: "🚀", name: "rocket" },
   { content: "eyes", emoji: "👀", name: "eyes" },
 ];
-export type Reactions = { total_count: number } & Record<
-  ReactionContent,
-  number
->;
+export type Reactions = {
+  total_count: number;
+  /** Those the viewer gave, shown pressed: pressing one again takes it back. */
+  mine?: readonly ReactionContent[] | undefined;
+} & Record<ReactionContent, number>;
 
 /** Abilities as the API reports them (`viewer` on an issue or pull request). */
 export type Ability =
@@ -220,6 +221,8 @@ export interface Issue {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
@@ -227,6 +230,8 @@ export interface Issue {
   parent?: number | undefined;
   /** Its sub-issues, counted; absent for none. */
   sub_issues?: { total: number; completed: number } | undefined;
+  /** Whether an open issue blocks it. */
+  blocked?: boolean | undefined;
   /** Its organization's issue type; absent for none. */
   type?:
     | { name: string; description: string | null; color: string | null }
@@ -243,12 +248,28 @@ export interface Issue {
   /** Where it was imported from; absent when it wasn't. */
   imported_from?: ImportedFrom | undefined;
 }
+/** One end of an issue dependency, as the other's page links it. */
+export interface IssueDependency {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  state_reason: string | null;
+}
+/** What an issue is blocked by and what it blocks, as far as the viewer may know. */
+export interface IssueDependencies {
+  blocked_by: IssueDependency[];
+  blocking: IssueDependency[];
+  /** It's blocked by an open issue the viewer can't see: said, with nothing of what it is. */
+  hidden: boolean;
+}
 export interface IssueComment {
   id: number;
   body: string;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   updated_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   reactions: Reactions;
@@ -290,6 +311,8 @@ export function heardBy(c: IssueComment, me: string | null): Mentioned[] {
 export interface IssueEvent {
   id: number;
   actor: User | null;
+  /** Ours: the program its actor did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   event: string;
   created_at: string;
   /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …); auto_merge_refused: the push hook's lines. */
@@ -320,7 +343,7 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
-  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  /** The other issue: a sub-issue, the parent, one that blocks this, or one this blocks. */
   related?: { number: number };
   /** issue_type_added, _changed and _removed: the type's name now, and before. */
   issue_type?: { name: string | null; from: string | null };
@@ -369,12 +392,20 @@ export interface Pull {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   labels: Label[];
   milestone: Milestone | null;
   assignees: User[];
   requested_reviewers: User[];
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
-  head: { ref: string; sha: string; fork?: boolean | undefined };
+  head: {
+    ref: string;
+    sha: string;
+    fork?: boolean | undefined;
+    /** The fork holding it was deleted. */
+    gone?: boolean | undefined;
+  };
   base: { ref: string; sha: string | null };
   /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
   head_not_copied?: string | null;
@@ -496,6 +527,8 @@ export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
 export interface PullReview {
   id: number;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   body: string | null;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
@@ -520,6 +553,8 @@ export interface ReviewComment {
   commit_id: string | null;
   original_commit_id: string | null;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   body: string;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
@@ -561,7 +596,7 @@ export interface PullFile {
   changes: number;
   patch?: string;
   /** githost's: why the diff budget left `patch` out (docs/api/repositories.md). */
-  omitted?: "budget" | "large" | "binary" | "generated";
+  omitted?: "budget" | "large" | "binary" | "generated" | "whitespace";
   previous_filename?: string;
   /** With hl=1 (ours): per patch line, highlighting tokens or null (as compare's files[]). */
   hl?: (Array<[string, string]> | null)[];

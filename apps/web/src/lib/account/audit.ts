@@ -8,6 +8,7 @@
 //
 // Bounds, in subrequests: auditOf 1 (the Tenant).
 
+import { modelLabel } from "@githost/lib/agent-model";
 import type * as Audit from "@githost/lib/audit";
 import * as Tenant from "@githost/repo/tenant";
 import { moment } from "../format.ts";
@@ -68,6 +69,7 @@ const WHAT: Readonly<Record<string, string>> = {
   "computer-use": "who may use a computer",
   rule: "branch rule",
   bypass: "branch rule skipped",
+  "push-protection-bypass": "push protection bypassed",
   import: "issue imported from a file",
   webhook: "webhook",
   visibility: "visibility",
@@ -83,6 +85,7 @@ const WHAT: Readonly<Record<string, string>> = {
 const WHY: Readonly<Record<string, string>> = {
   "already-there": "already there when recording began",
   restored: "restored from a backup",
+  "no-owner": "as no owner could act",
   "organization-made": "as the organization was made",
   "repository-made": "as the repository was made",
   "chain-roles-removed": "chain roles taken back",
@@ -93,9 +96,12 @@ const WHY: Readonly<Record<string, string>> = {
   "key-deleted": "as the key was deleted",
   "maker-shut-out": "as its maker was shut out",
   "maker-left": "as its maker left the organization",
+  retired: "as the agent was retired",
+  // As entries from before the causes table have it.
   "agent-retired": "as the agent was retired",
   "agent-ended": "as the agent was revoked or retired",
   "revoked-above": "as an agent above it was revoked",
+  budget: "as its budget ran out",
   "budget-spent": "as its budget ran out",
   "supervisor-stopped": "as its supervisor was stopped",
   "start-undone": "as its start was undone",
@@ -133,8 +139,13 @@ const FIELD: Readonly<Record<string, string>> = {
   savedBy: "Saved by",
   savedAt: "Saved",
 };
-const fieldName = (k: string): string => {
-  const known = FIELD[k];
+/** A grant's own words for a field, where another kind's differ: a choice's effort is what it runs at. */
+const GRANT_FIELD: Readonly<Record<string, string>> = {
+  models: "Can start agents on",
+  effort: "Starts agents at most at",
+};
+const fieldName = (k: string, what = ""): string => {
+  const known = (what === "grant" ? GRANT_FIELD[k] : undefined) ?? FIELD[k];
   if (known !== undefined) return known;
   const spaced = k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
@@ -183,7 +194,16 @@ function valueWords(
   k: string,
   v: unknown,
   named: (id: number) => string,
+  what = "",
 ): string {
+  // What a grant lets its agent start agents on: any, left out; models by their names.
+  if (what === "grant" && (k === "models" || k === "effort")) {
+    if (v === undefined || v === null) return "any";
+    if (Array.isArray(v))
+      return v.length === 0
+        ? "none"
+        : v.map((m) => modelLabel(String(m))).join(", ");
+  }
   if (v === undefined) return "—";
   if (k === "rule") return ruleWords(v);
   if ((k === "pattern" || k === "refs") && typeof v === "string")
@@ -264,12 +284,12 @@ function changesOf(
       // A rule's branches are in its sentence.
       .filter((k) => what !== "rule" || (k !== "pattern" && k !== "refs"))
       .map((k) => ({
-        name: fieldName(k),
-        before: before === null ? "—" : valueWords(k, before[k], named),
+        name: fieldName(k, what),
+        before: before === null ? "—" : valueWords(k, before[k], named, what),
         after:
           k === "repos" && Array.isArray(after[k])
             ? reposMoved(before?.[k], after[k])
-            : valueWords(k, after[k], named),
+            : valueWords(k, after[k], named, what),
       }))
       .filter((c) => !whole || !NO_LIMIT.has(c.after))
   );
@@ -286,6 +306,8 @@ function sentenceOf(
   after: Audit.State | null,
   accepted: boolean,
   named: (id: number) => string,
+  /** The account that did it. */
+  byId: number | null,
 ): string {
   const by = r.by ?? "githost";
   const who = r.who ?? r.on;
@@ -352,6 +374,7 @@ function sentenceOf(
         : `${by} suspended ${r.on}`;
     case "creator": {
       const to = after?.["creator"];
+      if (r.why === null && to === byId) return `${by} adopted ${r.on}`;
       return typeof to === "number"
         ? `${by} moved ${r.on} under ${named(to)}`
         : `${by} changed who ${r.on} works for`;
@@ -440,7 +463,14 @@ export function rowOf(
   };
   return {
     ...row,
-    sentence: sentenceOf(row, e.before, e.after, accepted, named),
+    sentence: sentenceOf(
+      row,
+      e.before,
+      e.after,
+      accepted,
+      named,
+      e.by === null ? null : Number(e.by.id),
+    ),
     changes: changesOf(e.what, e.before, e.after, named),
   };
 }

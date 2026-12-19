@@ -10,7 +10,8 @@
 //   every table, and that no aspect leaves the migrations;
 // - any migration: packages/rest's suite, which runs its queries on the directory's real schema;
 // - crates/: clippy over the workspace, and the touched crates' own tests.
-// What the config decides (config/check.ts) runs only when config changed.
+// What the config decides (config/check.ts) runs when config changed, or when a changed file imports the directory's
+// modules, whose one-writer rule it holds (a read of directory/d1 from packages/rest reached main past every check).
 //
 // What it can't see: a test that reaches a changed route over HTTP and doesn't import it, and the suites that
 // serve githost. Every suite runs on main (`gate.ts --all`), which finds those; a red there is fixed on main.
@@ -36,6 +37,21 @@ const changed = changedFiles(root, base);
 if (changed === undefined) {
   console.error(
     `check: git can't say what changed since ${base}: fetch it, or set GATE_BASE`,
+  );
+  process.exit(2);
+}
+// A change that seems to touch hundreds of files is usually a base that's hours behind main (an origin/main
+// nobody fetched), and checking it runs nearly every suite on this machine: say so instead.
+const MANY = 300;
+if (
+  changed.length > MANY &&
+  process.env.GATE_BASE === undefined &&
+  process.env.GATE_FILES === undefined &&
+  !args.includes("--list")
+) {
+  console.error(
+    `check: ${String(changed.length)} files changed since ${base}, which is probably behind main. ` +
+      "Fetch main and set GATE_BASE to it (land.ts does), or run it on GitHub with away.ts.",
   );
   process.exit(2);
 }
@@ -172,7 +188,17 @@ if (changed.some((f) => f.endsWith(".sql")))
     "./packages/rest",
     "test",
   );
+/** Whether a changed file imports one of the directory's modules, by name or by path into the package. */
+const readsDirectory = changed.some(
+  (f) =>
+    /\.(?:ts|tsx|astro)$/.test(f) &&
+    existsSync(f) &&
+    /@githost\/directory\/|packages\/directory\/src\//.test(
+      readFileSync(f, "utf8"),
+    ),
+);
 if (
+  readsDirectory ||
   changed.some((f) =>
     /^(?:config\/|apps\/[^/]+\/(?:resources|cloudflare\.config|wrangler\.config)\.ts$)/.test(
       f,

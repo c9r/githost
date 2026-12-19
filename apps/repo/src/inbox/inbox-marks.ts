@@ -130,5 +130,19 @@ function takeMark(
   return "run";
 }
 
+/** When the mark is due; null when nothing is armed. Reads its row, writes nothing. */
+function markDue(sql: SqlStorage, spec: MarkSpec): number | null {
+  const [row] = sql
+    .exec<{ dueAt: number | null }>(
+      "SELECT " +
+        spec.column +
+        " AS dueAt FROM " +
+        spec.table +
+        " WHERE id = 1",
+    )
+    .toArray();
+  return row?.dueAt ?? null;
+}
+
 export type { MarkSpec };
-export { SUCCESSOR, armMark, takeMark };
+export { SUCCESSOR, armMark, markDue, takeMark };

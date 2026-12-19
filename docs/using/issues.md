@@ -53,11 +53,26 @@ The list filters by state, label, assignee and milestone:
 
 ![Issues, filtered](../shots/issues-filtered.webp)
 
+## Say what blocks it
+
+An issue that has to wait for another can say so. Under **Relationships** in the sidebar, choose
+**Edit**, then **Mark as blocked by** or **Mark as blocking**, with the other issue's number. Both
+issues then link each other, with the other's title and whether it's open. The issues list shows
+**Blocked** beside an issue while any issue blocking it is open, and stops by itself when the last one
+closes. The × beside a link takes it off.
+
+It takes triage access, and both issues have to be in the same repository.
+
 ## Edit it, or take it back
 
 Editing a description or a comment replaces its words everywhere they show, Activity included, and
 deleting a comment removes them. For 90 days the author, and anyone with the triage role or above,
 can still read and restore what was there.
+
+If someone else saves the same title, description, comment or review while you're editing it, yours
+isn't saved over theirs. githost says **Not saved.**, keeps what you typed, and shows what's there now
+beside it: **Save my version** replaces theirs, and **Cancel** leaves it. An edit through the API that
+doesn't say what it began from replaces what's there, as on GitHub.
 
 A title is different. Renaming an issue or a pull request shows the old title on its timeline, to
 everyone who can read it, as on GitHub, so never put a secret in a title. If a secret was readable

@@ -500,6 +500,7 @@ function graphqlProject(s: Sent): Answer | undefined {
         },
       ],
       autoArchive: { enabled: false, filter: "", updatedAt: null },
+      autoArchivePaused: null,
       autoAdds: [],
     } satisfies Projects.FramedWorkflows);
   if (path.endsWith("/convert")) return ok({ ...FRAMED, item: ITEM }, 201);
@@ -1261,6 +1262,84 @@ describe("gh repo list, release list and view, pr view --json files, repo create
     });
     expect(files.pageInfo.hasNextPage).toBe(false);
     bounded(r);
+  });
+
+  it("lists a pull request's commits with their messages and authors, as gh pr view --json commits asks", async () => {
+    const w = world();
+    // gh 2.107's prCommits, as `gh pr view --json commits` sends it.
+    const r = await gql(
+      w,
+      "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {commits(first: 100) {nodes {commit {authors(first:100) {nodes {name,email,user{id,login}}},messageHeadline,messageBody,oid,committedDate,authoredDate}}},id,number} } }",
+      { owner: "acceptance", repo: "pin", pr_number: PULL.issue.number },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    const nodes = (
+      answerOf(r).data as {
+        repository: {
+          pullRequest: {
+            commits: {
+              nodes: {
+                commit: {
+                  oid: string;
+                  messageHeadline: string;
+                  messageBody: string;
+                  committedDate: string;
+                  authoredDate: string;
+                  authors: { nodes: { name: string; email: string }[] };
+                };
+              }[];
+            };
+          };
+        };
+      }
+    ).repository.pullRequest.commits.nodes.map((n) => n.commit);
+    expect(nodes.map((c) => c.oid)).toEqual(["b".repeat(40), "c".repeat(40)]);
+    // The fake's commits are at 1,700,000,000 ms, as the engine gives a time.
+    expect(nodes[0]).toMatchObject({
+      messageHeadline: "Pins b",
+      messageBody: "",
+      committedDate: "1970-01-20T16:13:20Z",
+      authoredDate: "1970-01-20T16:13:20Z",
+    });
+    expect(nodes[1]?.messageHeadline).toBe("Pins c");
+    expect(nodes[1]?.messageBody).toBe(
+      "So the version holds.\n\nCo-authored-by: Hubot <hubot@example.com>",
+    );
+    const authors = nodes[1]?.authors.nodes ?? [];
+    expect(authors.map((a) => [a.name, a.email])).toEqual([
+      ["Mona", "mona@example.com"],
+      ["Hubot", "hubot@example.com"],
+    ]);
+    // One read of the list, whatever the page.
+    const compares = w.sent.filter((s) => s.path === "/code/compare");
+    expect(compares.map((s) => s.body)).toMatchObject([
+      { pull: PULL.issue.number, params: { perPage: 250 } },
+    ]);
+    bounded(r);
+
+    // The head alone stays the pull's view's: gh's checks and status read no list.
+    const head = await gql(
+      w,
+      '{ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+        String(PULL.issue.number) +
+        "){ commits(last:1){ totalCount nodes{ commit{ oid } } } } } }",
+    );
+    expect(answerOf(head).errors).toEqual([]);
+    expect(w.sent.filter((s) => s.path === "/code/compare")).toHaveLength(1);
+    bounded(head);
+
+    // A commit reached otherwise (a review's) has no list to answer from: said before any read.
+    const elsewhere = answerOf(
+      await gql(
+        w,
+        '{ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+          String(PULL.issue.number) +
+          "){ reviews(first:1){ nodes{ commit{ messageHeadline } } } } } }",
+      ),
+    );
+    expect(JSON.stringify(elsewhere.errors)).toContain(
+      "answered on a pull request's `commits`",
+    );
   });
 
   it("creates in an organization gh names by its node id, and refuses another person's account", async () => {
@@ -2184,6 +2263,115 @@ describe("sub-issues (gh issue view)", () => {
     expect(
       w.sent.filter((s) => s.to === "repo" && s.path === "/issues/7"),
     ).toHaveLength(1);
+  });
+});
+
+describe("sub-issue mutations", () => {
+  const sub = (n: number): string => nodeId("Issue", PIN, n);
+  const add =
+    "mutation($i:AddSubIssueInput!){ addSubIssue(input:$i){ clientMutationId issue{ number subIssuesSummary{ total } } subIssue{ id } } }";
+  const writes = (w: FakeWorld) =>
+    w.sent
+      .filter((s) => s.to === "repo" && s.method !== "GET")
+      .map((s) => [s.method, s.path, s.body]);
+
+  it("adds a sub-issue by its id or its URL, one write on the parent each", async () => {
+    const w = world();
+    const byId = await gql(w, add, {
+      i: { issueId: ISSUE_ID, subIssueId: sub(8), clientMutationId: "c" },
+    });
+    bounded(byId);
+    expect(answerOf(byId).errors).toEqual([]);
+    expect(answerOf(byId).data).toMatchObject({
+      addSubIssue: {
+        clientMutationId: "c",
+        issue: { number: 1 },
+        subIssue: { id: sub(8) },
+      },
+    });
+    const byUrl = await gql(w, add, {
+      i: {
+        issueId: ISSUE_ID,
+        subIssueUrl: "https://githost.test/Acceptance/pin/issues/9",
+        replaceParent: true,
+      },
+    });
+    bounded(byUrl);
+    expect(answerOf(byUrl).errors).toEqual([]);
+    expect(writes(w)).toEqual([
+      [
+        "POST",
+        "/issues/1/sub_issues",
+        { sub_issue_id: 8, replace_parent: false },
+      ],
+      [
+        "POST",
+        "/issues/1/sub_issues",
+        { sub_issue_id: 9, replace_parent: true },
+      ],
+    ]);
+  });
+
+  it("removes a sub-issue, and moves one beside a sibling", async () => {
+    const w = world();
+    const gone = await gql(
+      w,
+      "mutation($i:RemoveSubIssueInput!){ removeSubIssue(input:$i){ issue{ number } subIssue{ id } } }",
+      { i: { issueId: ISSUE_ID, subIssueId: sub(8) } },
+    );
+    bounded(gone);
+    expect(answerOf(gone)).toEqual({
+      data: {
+        removeSubIssue: { issue: { number: 1 }, subIssue: { id: sub(8) } },
+      },
+      errors: [],
+    });
+    const move =
+      "mutation($i:ReprioritizeSubIssueInput!){ reprioritizeSubIssue(input:$i){ issue{ number } } }";
+    const moved = await gql(w, move, {
+      i: { issueId: ISSUE_ID, subIssueId: sub(8), afterId: sub(9) },
+    });
+    bounded(moved);
+    expect(answerOf(moved).errors).toEqual([]);
+    expect(writes(w)).toEqual([
+      ["DELETE", "/issues/1/sub_issue", { sub_issue_id: 8 }],
+      [
+        "PATCH",
+        "/issues/1/sub_issues/priority",
+        { sub_issue_id: 8, after_id: 9 },
+      ],
+    ]);
+  });
+
+  it("refuses another repository's issue, and an input that doesn't say which, before any write", async () => {
+    const w = world();
+    const move =
+      "mutation($i:ReprioritizeSubIssueInput!){ reprioritizeSubIssue(input:$i){ clientMutationId } }";
+    for (const [q, i, says] of [
+      [
+        add,
+        {
+          issueId: ISSUE_ID,
+          subIssueUrl: "https://githost.test/acceptance/other/issues/8",
+        },
+        "parent's repository only",
+      ],
+      [
+        add,
+        { issueId: ISSUE_ID, subIssueUrl: "https://githost.test/acceptance" },
+        "isn't an issue's URL",
+      ],
+      [add, { issueId: ISSUE_ID }, "one of subIssueId and subIssueUrl"],
+      [
+        move,
+        { issueId: ISSUE_ID, subIssueId: sub(8) },
+        "one of afterId and beforeId",
+      ],
+    ] as const) {
+      const r = await gql(w, q, { i });
+      expect(JSON.stringify(answerOf(r).errors)).toContain(says);
+    }
+    expect(writes(w)).toEqual([]);
   });
 });
 

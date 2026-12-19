@@ -1,5 +1,5 @@
 ---
-title: Projects
+title: Projects API
 description: "Projects, statuses and plans, found by convention in every repository: the list, a project's page, and making one."
 order: 14
 ---
@@ -69,12 +69,14 @@ Merge commits are left out of `last` and `authors` (the work is the merged commi
 activity, with `"merge": true`.
 
 ## `GET /api/repos/:owner/:repo/projects[?under=<path>][&after=<path>]`
+
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most), whatever the repository's size. The projects at and below `under` (all of them without it,
 the root first), in path order, at most 100: `{projects: Project[], next: string | null, truncated,
 pending}`. Pass `next` as `after` for the next page. 404 when `under` names no project.
 
 ## `GET /api/repos/:owner/:repo/projects?path=<path>`
+
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most), whatever the repository's size. One project's page: `path` is its directory
 (`projects/platform`), and `path=` (empty) is the root's, which every repository has. Without
@@ -85,6 +87,7 @@ Every list in it is capped, so its size is bounded whatever the project: sub-pro
 their own caps (below).
 
 ## `POST /api/repos/:owner/:repo/projects`
+
 Writers of the default branch. `{"name": "Web", "parent": "projects"}` makes a project: the folder
 `<parent>/<slug of name>/` with its status file (`STATUS.md`, or the first `status:` name), reading
 `# Web` and "Just started.", in one commit as the caller on the default branch. `parent` is any
@@ -94,6 +97,7 @@ after the push's pass, a second or two later. 409 when the folder already holds 
 through pull requests, 422 where `status: []` turns status files off. Subrequests: `authorize`, one Repo DO read, one commit.
 
 ## `GET /api/repos/:owner/:repo/record[?project=<path>][&brief=true]`
+
 Readers of the repository. The `Record` below: a `ProjectPage` with the root's branches. `project`
 asks for a project's page instead of the root's, and `brief=true` for the top of it
 ([what `brief` keeps](mcp.md#protocol)). 404 when `project` names no project.

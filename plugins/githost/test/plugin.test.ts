@@ -20,6 +20,7 @@ import {
   PERSON_SAID,
   CD_GIT_HINT,
   cdGitRefusal,
+  refusalOf,
   Purse,
   Refused,
   SPENT,
@@ -56,7 +57,14 @@ import {
   parseSince,
   renderAsk,
 } from "../hooks/register.ts";
-import { startStub, type Stub, type StubLine } from "./stub.ts";
+import {
+  NO_FILES,
+  NO_PROCESS,
+  NO_TRANSCRIPT,
+  startStub,
+  type Stub,
+  type StubLine,
+} from "./stub.ts";
 
 /** Claude Code's `$.store`, in memory. */
 function memoryStore(): Store & { held: Map<string, unknown> } {
@@ -116,7 +124,12 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
   let n = 0;
   return {
     // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-    fs: { write: async () => undefined, rename: async () => undefined },
+    fs: {
+      write: async () => undefined,
+      rename: async () => undefined,
+      ...NO_FILES,
+    },
+    process: NO_PROCESS,
     mcp: {
       async call(server, tool, args) {
         assert.equal(server, "githost");
@@ -158,6 +171,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
     store: memoryStore(),
     session: {
       messages: async () => session.transcript.map((text) => ({ text })),
+      ...NO_TRANSCRIPT,
     },
     clock: {
       every: () => undefined,
@@ -165,7 +179,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
       sleep: (ms) => new Promise((r) => void setTimeout(r, ms).unref()),
     },
     env: { get: async () => undefined },
-    ui: { log: (t) => void logs.push(t) },
+    ui: { log: (t) => void logs.push(t), status: () => undefined },
   };
 }
 
@@ -235,6 +249,31 @@ void describe("the message", () => {
     assert.equal(
       renderMessage(m).split("\n")[0],
       "- Message from ana/scout (an agent of another owner):",
+    );
+  });
+
+  void test("a person's message through a program names the person, then the program (githost#112)", () => {
+    const line = said("c9r", "user", "Keep the sandbox.");
+    const d = parseDelivery({
+      delivery: {
+        id: "m10",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...line, from: { ...line.from, via: "agent-programs" } },
+          { ...said("c9r", "user", "Drop the sandbox."), thread: "m-c9r-own" },
+        ],
+      },
+    });
+    const [program, own] = d?.lines ?? [];
+    assert.ok(program?.message !== undefined && own?.message !== undefined);
+    assert.equal(
+      renderMessage(program.message).split("\n")[0],
+      "- Message from c9r via agent-programs (a program, for your person):",
+    );
+    assert.equal(
+      renderMessage(own.message).split("\n")[0],
+      "- Message from c9r (your person):",
     );
   });
 
@@ -2169,9 +2208,13 @@ void describe("in Claude Code", () => {
     assert.deepEqual(HIDDEN, [
       "mcp__githost__take_delivery",
       "mcp__githost__ack_delivery",
+      "mcp__githost__waiting_delivery",
       "mcp__githost__session",
       "mcp__githost__report_usage",
       "mcp__githost__status_since",
+      "mcp__githost__begin_session",
+      "mcp__githost__append_transcript",
+      "mcp__githost__end_session",
       "mcp__githost__turn_end",
       "mcp__githost__turn_rest",
     ]);
@@ -2437,7 +2480,12 @@ void describe("in Claude Code", () => {
       const ticks: (() => unknown)[] = [];
       const h: Host = {
         // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-        fs: { write: async () => undefined, rename: async () => undefined },
+        fs: {
+          write: async () => undefined,
+          rename: async () => undefined,
+          ...NO_FILES,
+        },
+        process: NO_PROCESS,
         mcp: {
           call: (_server, tool) =>
             silent.has(tool)
@@ -2455,10 +2503,13 @@ void describe("in Claude Code", () => {
             return {};
           },
         },
-        session: { messages: async () => [] },
+        session: {
+          messages: async () => [],
+          ...NO_TRANSCRIPT,
+        },
         env: { get: async () => "a-runner-started-this" },
         clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
-        ui: { log: () => undefined },
+        ui: { log: () => undefined, status: () => undefined },
         store: memoryStore(),
       };
       /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */
@@ -2678,5 +2729,21 @@ void describe("a refused cd and git", () => {
     assert.equal(cdGitRefusal(undefined, no), no);
     assert.match(CD_GIT_HINT, /git -C <absolute path>/);
     assert.match(CD_GIT_HINT, /bash <path to the script>/);
+    assert.match(CD_GIT_HINT, /rather than stopping/);
+  });
+
+  void test("reads a refusal as a deny, or as core's error result for a denied permission", () => {
+    const text =
+      "Permission to use Bash has been denied because Claude Code is running in don't ask mode.";
+    assert.equal(refusalOf({ deny: "no" }), "no");
+    assert.equal(refusalOf({ isError: true, result: text, text }), text);
+    assert.equal(refusalOf({ isError: true, result: text }), text);
+    // A command that ran and failed isn't a refusal.
+    assert.equal(
+      refusalOf({ isError: true, text: "fatal: not a git repository" }),
+      undefined,
+    );
+    assert.equal(refusalOf({ result: { stdout: "" }, text: "" }), undefined);
+    assert.equal(refusalOf(undefined), undefined);
   });
 });

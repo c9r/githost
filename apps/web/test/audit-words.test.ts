@@ -1,6 +1,11 @@
 // The org audit log as an owner reads it (src/lib/account/audit.ts): each entry a sentence, with
 // everyone and every team it names by name, and only what moved below it, in words.
-import { deepStrictEqual, doesNotMatch, strictEqual } from "node:assert/strict";
+import {
+  deepStrictEqual,
+  doesNotMatch,
+  ok,
+  strictEqual,
+} from "node:assert/strict";
 import { test } from "node:test";
 import type * as Audit from "@githost/lib/audit";
 import { acceptedActs, rowOf } from "../src/lib/account/audit.ts";
@@ -182,6 +187,22 @@ void test("an agent's grant is said in words, never as it's stored", () => {
     },
     { name: "Branches", before: "all", after: "atlas/*" },
   ]);
+  // What it may start agents on: its own words, the models by name.
+  const capped = rowOf(
+    "geo",
+    listed({
+      ...onAgent,
+      what: "grant",
+      before: { grant: GRANT },
+      after: {
+        grant: { ...GRANT, models: ["claude-sonnet-5-5"], effort: "high" },
+      },
+    }),
+  );
+  deepStrictEqual(capped.changes, [
+    { name: "Can start agents on", before: "any", after: "Sonnet 5.5" },
+    { name: "Starts agents at most at", before: "any", after: "high" },
+  ]);
   const lifted = rowOf(
     "geo",
     listed({
@@ -224,6 +245,14 @@ void test("an agent suspended, retired, restored or moved is a sentence with no 
   strictEqual(
     row({ what: "creator", before: { creator: 5 }, after: { creator: 101 } })
       .sentence,
-    "mona moved geo/atlas under mona",
+    "mona adopted geo/atlas",
+  );
+  // Moved under someone else, it's a move, not an adoption.
+  ok(
+    row({
+      what: "creator",
+      before: { creator: 101 },
+      after: { creator: 5 },
+    }).sentence.startsWith("mona moved geo/atlas under "),
   );
 });

@@ -1,6 +1,6 @@
 // The acts aspect's table (migrations/acts): an act recorded once, and read back with what set it off.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/acts/0001-acts.sql";
 import { isRole } from "../repo/actions.ts";
@@ -64,6 +64,7 @@ const credentialOf = (c: Acts.Credential): Acts.Credential => ({
         ),
   refs: c.refs.map((r) => [...r]),
   paths: c.paths.map(({ source, paths }) => ({ source, paths: [...paths] })),
+  ...Acts.viaIn(c),
 });
 
 type ActRow = {
@@ -155,7 +156,7 @@ function peopleOf(sql: SqlStorage, act: Acts.Def): Repo.AccountId[] {
   return [
     ...new Set(
       [act, ...selectCauses(sql, act)].flatMap((a) =>
-        a.accountId === null || a.accountId === JOB_ID
+        a.accountId === null || isBuiltinBot(a.accountId)
           ? []
           : [a.accountId, Reach.countedAs(a.accountId, a.roleFrom)],
       ),
@@ -163,9 +164,11 @@ function peopleOf(sql: SqlStorage, act: Acts.Def): Repo.AccountId[] {
   ];
 }
 
-/** Whom a CI job acted for when it did `act`, who can't approve it; [] when no job did. */
+/** Whom a CI job or a mod acted for when it did `act`, who can't approve it; [] when neither did. */
 const runPeopleOf = (sql: SqlStorage, act: Acts.Def): Repo.AccountId[] =>
-  act.accountId === JOB_ID ? peopleOf(sql, act) : [];
+  act.accountId !== null && isBuiltinBot(act.accountId)
+    ? peopleOf(sql, act)
+    : [];
 
 /** `act` and what set it off, to tell another repository. */
 function tell(sql: SqlStorage, act: Acts.Def): Acts.Told {

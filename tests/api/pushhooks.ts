@@ -866,7 +866,7 @@ export async function pushHooks(t: Helpers) {
   // the queue; past a cap it fails, naming the cap; every reaction is on the runs as `pushed`; the
   // job stays within its 4 subrequests.
   await check(
-    "pushed hooks react after a push: a notice named for the hook, a comment as whoever landed register.ts, caps as errors",
+    "pushed hooks react after a push: a notice named for the hook, a comment as the repository's mods bot, caps as errors",
     async () => {
       const P = `ph-pushed-${base}`;
       await t.mkRepo(P, { admins: [admin.name], writers: [writer.name] });
@@ -950,7 +950,7 @@ export async function pushHooks(t: Helpers) {
         JSON.stringify(runs),
       );
       eq(runs.length, 2, `each hook reacts once: ${JSON.stringify(runs)}`);
-      // The comment, once, as whoever landed register.ts (the admin), under a first line naming the
+      // The comment, once, as the repository's mods bot, under a first line naming the
       // hook and the push (docs/using/mods.md, "Who it acts as").
       type Comment = { body: string; user: { login: string } };
       // What a hook asked for is done just after its run records (docs/using/mods.md).
@@ -978,7 +978,7 @@ export async function pushHooks(t: Helpers) {
           ).runs,
         )}`,
       );
-      eq(comments[0]?.user.login, admin.name, "the comment's author");
+      eq(comments[0]?.user.login, "githost-mods[bot]", "the comment's author");
       // Marked as a mod's, linked at the version that ran, naming who landed it as who answers.
       const line = (comments[0]?.body ?? "").split("\n\n");
       eq(
@@ -1030,7 +1030,7 @@ export async function pushHooks(t: Helpers) {
         ),
         [
           `/api/v3/repos/acceptance/${P}/commits/${head}`,
-          `/acceptance/${P}/commits/${head}`,
+          `/acceptance/${P}/commit/${head}`,
         ],
         "the notice links the push's commit",
       );
@@ -1039,8 +1039,8 @@ export async function pushHooks(t: Helpers) {
     },
   );
 
-  // A `pushed` hook's comment on an issue file is a commit as whoever landed register.ts, with their
-  // authority; that commit sets off no `pushed` hook (by_hook), so a hook can't loop on itself.
+  // A `pushed` hook's comment on an issue file is a commit as the repository's mods bot, within
+  // its permissions; that commit sets off no `pushed` hook (by_hook), so a hook can't loop on itself.
   await check(
     "pushed hooks comment on an issue file, as a commit that sets off no reaction",
     async () => {
@@ -1129,15 +1129,15 @@ export async function pushHooks(t: Helpers) {
         `<sub>${writer.name} · ${admin.name} answers for it</sub>\n\nbuilt ${head.slice(0, 7)}`,
         "the comment file's text",
       );
-      eq(said.user?.login, admin.name, "the comment file's author");
-      // The hook's commit is on main, as whoever landed register.ts.
+      eq(said.user?.login, "githost-mods[bot]", "the comment file's author");
+      // The hook's commit is on main, as the repository's mods bot.
       await git(wf, "fetch", "-q", "origin");
       const [author, mine] = (
         await git(wf, "log", "-1", "--format=%an %H", "origin/main")
       )
         .trim()
         .split(" ");
-      eq(author, admin.name, "the comment commit's author");
+      eq(author, "githost-mods[bot]", "the comment commit's author");
       // No loop: give the hook's own push time to reach the queue, then count the reactions.
       await new Promise((r) => setTimeout(r, 3000));
       type Run = {

@@ -62,13 +62,11 @@ export const MAX_WALK = 500;
 
 /** A code read's answer as REST answers it: the value, or the failure or refusal as its HttpError. */
 function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
+  // `auth` is the code service's to a signed-out caller of a private or missing repository: 404, as on GitHub.
   if ("refused" in r)
-    throw new HttpError({
-      status:
-        r.refused === "auth" ? 401 : r.refused === "forbidden" ? 403 : 404,
-      type: r.refused === "not-found" ? "not-found" : r.refused,
-      message: r.refused === "not-found" ? "Not Found" : r.message,
-    });
+    throw r.refused === "forbidden"
+      ? new HttpError({ status: 403, type: "forbidden", message: r.message })
+      : new HttpError({ status: 404, type: "not-found", message: "Not Found" });
   if (!r.ok) {
     const v = r.value;
     const message = "error" in v ? v.error : v.message;
@@ -365,7 +363,9 @@ export async function listPullCommits(
   name: string,
   number: number,
   q: NumberedPage,
-): Promise<PullPage<ReturnType<typeof commitShape>>> {
+): Promise<
+  PullPage<ReturnType<typeof commitShape>> & { readonly total: number }
+> {
   const c = answered<CodeActions["compare"]["answer"]>(
     await codeClient.read(await deps.code(), {
       repo: { owner, name },
@@ -393,6 +393,8 @@ export async function listPullCommits(
   return {
     items: c.commits.map((m) => commitShape(links, m, people, named)),
     more: q.page * q.perPage < listed,
+    // How many commits the pull request has, though its pages list PULL_COMMITS_MAX at most.
+    total: c.totalCommits,
   };
 }
 

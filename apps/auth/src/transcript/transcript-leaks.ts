@@ -14,7 +14,8 @@
 //
 // Nothing is logged of a credential but its account and where it was: never its text or its hash.
 import { credentialHash } from "@githost/lib/claims-cache";
-import { findLeaks, LEAK_TAIL, redact } from "@githost/lib/leaked";
+import { HttpError } from "@githost/lib/http-error";
+import { findLeaks, LEAK_TAIL, redact, type Leak } from "@githost/lib/leaked";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Account from "../account/account.ts";
@@ -45,7 +46,7 @@ interface Scanned {
 
 /**
  * Scan `bytes`, appended at `start`, with the stored bytes before it: what to store (redacted), and
- * the tail to keep. Credentials outside the agent's chain are ended (at most MAX_REVOKE_NOW calls).
+ * the tail to keep. Credentials outside the agent's chain are ended (answerLeaks).
  */
 async function scanAppend(
   access: Account.ContextAccess,
@@ -64,21 +65,58 @@ async function scanAppend(
     (l) => l.end > before.length,
   );
   if (found.length === 0) return { stored: bytes, tail: tailOf(joined) };
+  await answerLeaks(
+    context,
+    access.rid,
+    {
+      session: ref.session,
+      offset: start - before.length,
+      stored: before.length,
+    },
+    found,
+    now,
+  );
   const redacted = redact(joined, found);
+  return {
+    stored: redacted.slice(before.length),
+    tail: tailOf(redacted),
+  };
+}
+
+/**
+ * What's done with the credentials an append's scan found (the policy above); the caller writes
+ * `*` over every one's secret.
+ * `found` are offsets into what was scanned, whose byte 0 is the transcript's `offset` and whose
+ * first `stored` bytes were stored before (a tail): a credential starting there is split. The agent's
+ * chain's, whole, are only logged; the agent's own split ones are ended here (no call); anyone else's
+ * at their account, one call each for at most MAX_REVOKE_NOW accounts, then a transcript/leaked
+ * message each. At most MAX_REVOKE_NOW calls, and 1 to deliver the agent's narrowed grant.
+ */
+async function answerLeaks(
+  context: Account.Context,
+  rid: string,
+  where: {
+    readonly session: string;
+    readonly offset: number;
+    readonly stored: number;
+  },
+  found: readonly Leak[],
+  now: number,
+): Promise<void> {
   const self = context.entity.accountId;
   const chain = chainOf(context);
   const own: string[] = [];
   const others = new Map<number, string[]>();
   for (const l of found) {
-    const split = l.start < before.length;
+    const split = l.start < where.stored;
     if (chain.has(l.accountId) && !split) {
       console.log(
         JSON.stringify({
           event: "credential-redacted",
           accountId: self,
           of: l.accountId,
-          session: ref.session,
-          offset: start - before.length + l.start,
+          session: where.session,
+          offset: where.offset + l.start,
         }),
       );
       continue;
@@ -93,15 +131,15 @@ async function scanAppend(
       context,
       {
         hashes: own.slice(i, i + LeakedOps.MAX_LEAKED_HASHES),
-        where: whereFor(chain, self, ref.session),
+        where: whereFor(chain, self, where.session),
       },
       now,
     );
     grantChanged ||= ended.grantChanged;
   }
-  // Once however many batches the append held, so the declared bound holds (rev-auth). Its home hears
+  // Once however many batches the scan held, so the declared bound holds (rev-auth). Its home hears
   // of the narrowed grant on the stream's own retries if not now.
-  if (grantChanged) await StreamOps.deliverNow(context, access.rid);
+  if (grantChanged) await StreamOps.deliverNow(context, rid);
   let called = 0;
   for (const [accountId, hashes] of others)
     for (let i = 0; i < hashes.length; i += LeakedOps.MAX_LEAKED_HASHES) {
@@ -109,20 +147,16 @@ async function scanAppend(
         type: "transcript/leaked",
         accountId,
         hashes: hashes.slice(i, i + LeakedOps.MAX_LEAKED_HASHES),
-        where: whereFor(chain, accountId, ref.session),
+        where: whereFor(chain, accountId, where.session),
       };
       if (called < MAX_REVOKE_NOW) {
         called += 1;
-        if (await endElsewhere(context, message, access.rid)) continue;
+        if (await endElsewhere(context, message, rid)) continue;
       }
       QueueSql.enqueue(context.sql, message, {
         priority: Queue.PRIORITY_BACKGROUND,
       });
     }
-  return {
-    stored: redacted.slice(before.length),
-    tail: tailOf(redacted),
-  };
 }
 
 /**
@@ -177,6 +211,17 @@ async function endElsewhere(
     );
     return true;
   } catch (error) {
+    // No such account here: a token of the right shape that names an account this instance never
+    // made (one printed from another instance, or a test's), so there's nothing to end. Done.
+    if (error instanceof HttpError && error.status === 404) {
+      console.log(
+        JSON.stringify({
+          event: "credential-leaked-no-account",
+          accountId: message.accountId,
+        }),
+      );
+      return true;
+    }
     console.error(
       JSON.stringify({
         event: "credential-leaked-failed",
@@ -198,4 +243,4 @@ async function receiveLeaked(
 }
 
 export type { TranscriptLeakedMessage as LeakedMessage, Scanned };
-export { MAX_REVOKE_NOW, receiveLeaked, scanAppend, whereFor };
+export { MAX_REVOKE_NOW, chainOf, receiveLeaked, scanAppend, tailOf, whereFor };

@@ -316,25 +316,25 @@ export default async function issue(t: GhCtx) {
       eq(await meta(n), [[], [], null], "removed");
     },
   );
+  const create = async (title: string, ...flags: string[]): Promise<string> => {
+    const r = await gina.gh([
+      "issue",
+      "create",
+      "-R",
+      full,
+      "-t",
+      title,
+      "-b",
+      "x",
+      ...flags,
+    ]);
+    const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
+    expect(m !== null, `no issue URL in: ${r.stdout}`);
+    return m[1] ?? "";
+  };
   await check(
     "gh issue create --blocked-by, edit --add-blocking and --remove-blocked-by: view shows both sides, and closing the blocker unblocks",
     async () => {
-      const create = async (title: string, ...flags: string[]) => {
-        const r = await gina.gh([
-          "issue",
-          "create",
-          "-R",
-          full,
-          "-t",
-          title,
-          "-b",
-          "x",
-          ...flags,
-        ]);
-        const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
-        expect(m !== null, `no issue URL in: ${r.stdout}`);
-        return m[1] ?? "";
-      };
       const summary = async (n: string): Promise<unknown> =>
         JSON.parse(
           (
@@ -387,6 +387,198 @@ export default async function issue(t: GhCtx) {
         JSON.parse(events.stdout),
         ["blocked_by_added", "blocking_added", "blocked_by_removed"],
         "its timeline",
+      );
+    },
+  );
+  await check(
+    "gh issue create --parent, edit --add-sub-issue, --remove-sub-issue, --parent and --remove-parent",
+    async () => {
+      const edit = (n: string, ...flags: string[]) =>
+        gina.gh(["issue", "edit", n, "-R", full, ...flags]);
+      const subs = async (n: string): Promise<unknown> =>
+        JSON.parse(
+          (
+            await gina.gh([
+              "api",
+              `repos/${full}/issues/${n}/sub_issues`,
+              "--jq",
+              "[.[].number]",
+            ])
+          ).stdout,
+        );
+      const plan = await create("Build the house");
+      const walls = Number(await create("Raise the walls", "--parent", plan));
+      eq(await subs(plan), [walls], "made under its parent");
+      const roof = Number(await create("Put the roof on"));
+      await edit(plan, "--add-sub-issue", String(roof));
+      eq(await subs(plan), [walls, roof], "added, last");
+      await edit(plan, "--remove-sub-issue", String(walls));
+      eq(await subs(plan), [roof], "removed from the parent");
+      const garden = await create("Plant the garden");
+      await edit(String(roof), "--parent", garden);
+      eq(
+        [await subs(plan), await subs(garden)],
+        [[], [roof]],
+        "moved to another parent",
+      );
+      await edit(String(roof), "--remove-parent");
+      eq(await subs(garden), [], "taken from its parent");
+      // REST names a sub-issue by its id: its number alone is refused, and attaches nothing.
+      const bare = await gina.gh(
+        [
+          "api",
+          "-X",
+          "POST",
+          `repos/${full}/issues/${plan}/sub_issues`,
+          "-F",
+          `sub_issue_id=${walls}`,
+        ],
+        { ok: false },
+      );
+      expect(
+        /not its number/.test(bare.stdout + bare.stderr),
+        `a bare number: ${bare.stdout}${bare.stderr}`,
+      );
+      const id = (
+        await gina.gh(["api", `repos/${full}/issues/${walls}`, "--jq", ".id"])
+      ).stdout.trim();
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/issues/${plan}/sub_issues`,
+        "-F",
+        `sub_issue_id=${id}`,
+      ]);
+      eq(await subs(plan), [walls], "attached by its id");
+    },
+  );
+  await check(
+    "a sub-issue in another repository of the same owner: gh issue edit --add-sub-issue with its URL, REST by its id, read only where the reader can open it",
+    async () => {
+      // The roadmap's repository, which olga reads, and another she doesn't.
+      const full = `acceptance/issue-${R}-a`;
+      await admin("POST", "/acceptance/repos", {
+        name: `issue-${R}-a`,
+        writers: [gina.agent.name],
+        readers: [olga.agent.name],
+      });
+      const otherFull = `acceptance/issue-${R}-b`;
+      await admin("POST", "/acceptance/repos", {
+        name: `issue-${R}-b`,
+        writers: [gina.agent.name],
+        readers: [],
+      });
+      const make = async (repo: string, title: string): Promise<number> => {
+        const out = await gina.gh([
+          "issue",
+          "create",
+          "-R",
+          repo,
+          "-t",
+          title,
+          "-b",
+          "",
+        ]);
+        return Number(/\/issues\/(\d+)/.exec(out.stdout)?.[1]);
+      };
+      const subsAs = async (who: typeof gina, n: number): Promise<unknown> =>
+        JSON.parse(
+          (
+            await who.gh([
+              "api",
+              `repos/${full}/issues/${n}/sub_issues`,
+              "--jq",
+              '[.[] | .repository_url + " #" + (.number | tostring)]',
+            ])
+          ).stdout,
+        );
+      const plan = await make(full, "Roadmap");
+      const here = await make(full, "Here");
+      const there = await make(otherFull, "There");
+      const thereToo = await make(otherFull, "There too");
+      await gina.gh([
+        "issue",
+        "edit",
+        String(plan),
+        "-R",
+        full,
+        "--add-sub-issue",
+        String(here),
+      ]);
+      await gina.gh([
+        "issue",
+        "edit",
+        String(plan),
+        "-R",
+        full,
+        "--add-sub-issue",
+        `http://github.localhost/${otherFull}/issues/${String(there)}`,
+      ]);
+      const id = (
+        await gina.gh([
+          "api",
+          `repos/${otherFull}/issues/${String(thereToo)}`,
+          "--jq",
+          ".id",
+        ])
+      ).stdout.trim();
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/issues/${String(plan)}/sub_issues`,
+        "-F",
+        `sub_issue_id=${id}`,
+      ]);
+      const api = (repo: string) => `http://api.github.localhost/repos/${repo}`;
+      eq(
+        await subsAs(gina, plan),
+        [
+          `${api(full)} #${here}`,
+          `${api(otherFull)} #${there}`,
+          `${api(otherFull)} #${thereToo}`,
+        ],
+        "one order, here and there",
+      );
+      const parent = await gina.gh([
+        "api",
+        `repos/${otherFull}/issues/${String(there)}/parent`,
+        "--jq",
+        '.repository_url + " #" + (.number | tostring)',
+      ]);
+      eq(
+        parent.stdout.trim(),
+        `${api(full)} #${plan}`,
+        "its parent, in the other repository",
+      );
+      // olga reads the roadmap's repository, not the other: she sees the one here, and nothing of the rest.
+      eq(
+        await subsAs(olga, plan),
+        [`${api(full)} #${here}`],
+        "left out for a reader who can't open it",
+      );
+      await gina.gh([
+        "issue",
+        "edit",
+        String(plan),
+        "-R",
+        full,
+        "--remove-sub-issue",
+        `http://github.localhost/${otherFull}/issues/${String(there)}`,
+      ]);
+      eq(
+        await subsAs(gina, plan),
+        [`${api(full)} #${here}`, `${api(otherFull)} #${thereToo}`],
+        "removed at the parent's end",
+      );
+      const gone = await gina.gh(
+        ["api", `repos/${otherFull}/issues/${String(there)}/parent`],
+        { ok: false },
+      );
+      expect(
+        /has no parent/.test(gone.stdout + gone.stderr),
+        `no parent after: ${gone.stdout}${gone.stderr}`,
       );
     },
   );

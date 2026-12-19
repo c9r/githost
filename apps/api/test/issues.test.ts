@@ -1,11 +1,14 @@
 // REST v3's issues area through api: the routing, the caller's seal on the Repo call, and what only
 // api adds (401 before any Domain, 201 and Location, ETag and 304, 404 for a number that isn't
 // one). What each call answers is @githost/rest's, tested there.
+import { issueId } from "@githost/github-shapes/ids";
 import { describe, expect, it } from "vitest";
 import { fakeWorld } from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
 const PIN = "/api/v3/repos/acceptance/pin";
+/** The `id` of acceptance/pin's issue `n`: that repository is 501 (fakes.ts). */
+const idOf = (n: number): number => issueId(501, n);
 
 describe("REST v3 issues", () => {
   it("opens an issue on the caller's seal: 201 with its Location", async () => {
@@ -283,9 +286,10 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     expect(list.status).toBe(200);
     const [sub] = listOf(list.body);
     expect(field(sub, "parent_issue_url")).toBe(ORIGIN + PIN + "/issues/1");
+    expect(field(sub, "id")).toBe(idOf(2));
     const add = await call(w, "POST", PIN + "/issues/1/sub_issues", {
       auth,
-      body: { sub_issue_id: 2 },
+      body: { sub_issue_id: idOf(2) },
     });
     expect(add.status).toBe(201);
     expect(field(add.body, "sub_issues_summary")).toEqual({
@@ -295,17 +299,17 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     });
     const move = await call(w, "PATCH", PIN + "/issues/1/sub_issues/priority", {
       auth,
-      body: { sub_issue_id: 2, after_id: 3 },
+      body: { sub_issue_id: idOf(2), after_id: idOf(3) },
     });
     expect(move.status).toBe(200);
     const both = await call(w, "PATCH", PIN + "/issues/1/sub_issues/priority", {
       auth,
-      body: { sub_issue_id: 2, after_id: 3, before_id: 4 },
+      body: { sub_issue_id: idOf(2), after_id: idOf(3), before_id: idOf(4) },
     });
     expect(both.status).toBe(422);
     const remove = await call(w, "DELETE", PIN + "/issues/1/sub_issue", {
       auth,
-      body: { sub_issue_id: 2 },
+      body: { sub_issue_id: idOf(2) },
     });
     expect(remove.status).toBe(200);
     const parent = await call(w, "GET", PIN + "/issues/2/parent", { auth });
@@ -315,6 +319,7 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       "POST /issues/1/sub_issues",
       "PATCH /issues/1/sub_issues/priority",
       "DELETE /issues/1/sub_issue",
+      "GET /issues/2",
       "GET /issues/2/parent",
     ]);
   });
@@ -330,7 +335,7 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     }
     const add = await call(w, "POST", deps + "/blocked_by", {
       auth,
-      body: { issue_id: 2 },
+      body: { issue_id: idOf(2) },
     });
     expect(add.status).toBe(201);
     expect(field(add.body, "issue_dependencies_summary")).toEqual({
@@ -344,13 +349,75 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       body: {},
     });
     expect(none.status).toBe(422);
-    const remove = await call(w, "DELETE", deps + "/blocked_by/2", { auth });
+    const remove = await call(
+      w,
+      "DELETE",
+      deps + "/blocked_by/" + String(idOf(2)),
+      { auth },
+    );
     expect(remove.status).toBe(200);
     expect(repoCalls(w)).toEqual([
       "GET /issues/1/dependencies/blocked_by?limit=30",
       "GET /issues/1/dependencies/blocking?limit=30",
       "POST /issues/1/dependencies/blocked_by",
       "DELETE /issues/1/dependencies/blocked_by/2",
+    ]);
+  });
+
+  it("refuses a bare number where an issue's id goes, and a blocker in another repository, alike for one hidden and one that isn't anywhere: no write", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const ROUTES = [
+      ["POST", "/sub_issues", (id: number) => ({ sub_issue_id: id })],
+      ["DELETE", "/sub_issue", (id: number) => ({ sub_issue_id: id })],
+      [
+        "PATCH",
+        "/sub_issues/priority",
+        (id: number) => ({ sub_issue_id: idOf(2), after_id: id }),
+      ],
+      ["POST", "/dependencies/blocked_by", (id: number) => ({ issue_id: id })],
+      ["DELETE", "/dependencies/blocked_by/", undefined],
+    ] as const;
+    const refused = async (id: number, which: readonly number[]) => {
+      const says: unknown[] = [];
+      for (const i of which) {
+        const [method, path, body] = ROUTES[i] ?? ROUTES[0];
+        const r = await call(
+          w,
+          method,
+          PIN + "/issues/1" + path + (body === undefined ? String(id) : ""),
+          { auth, body: body?.(id) },
+        );
+        expect(r.status, method + " " + path).toBe(422);
+        says.push(field(r.body, "message"));
+      }
+      return says;
+    };
+    for (const m of await refused(2, [0, 1, 2, 3, 4]))
+      expect(m).toContain("not its number");
+    // A sub-issue elsewhere is added only in a repository of this owner the caller can read; one
+    // that's there but hidden (777) and one that isn't anywhere get the same words.
+    const hidden = await refused(issueId(777, 2), [0, 3, 4]);
+    expect(await refused(issueId(999_999, 2), [0, 3, 4])).toEqual(hidden);
+    expect(hidden[0]).toContain("names no issue you can read");
+    for (const m of hidden.slice(1)) expect(m).toContain("another repository");
+    expect(repoCalls(w)).toEqual([]);
+  });
+
+  it("drops and moves a sub-issue in another repository at the parent's end, naming it by its repository's id", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "DELETE", PIN + "/issues/1/sub_issue", {
+      auth,
+      body: { sub_issue_id: issueId(777, 5) },
+    });
+    await call(w, "PATCH", PIN + "/issues/1/sub_issues/priority", {
+      auth,
+      body: { sub_issue_id: issueId(777, 5), before_id: idOf(2) },
+    });
+    expect(repoCalls(w)).toEqual([
+      "DELETE /issues/1/sub-issues-elsewhere",
+      "PATCH /issues/1/sub_issues/priority",
     ]);
   });
 

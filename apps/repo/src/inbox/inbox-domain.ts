@@ -36,6 +36,7 @@ import {
   getAuthClaims,
   importIssuerKeys,
   stoppedRefusal,
+  viaOf,
   type Principal as ClaimsPrincipal,
   type OpenedClaims,
 } from "@githost/lib/claims";
@@ -82,6 +83,7 @@ import * as AsksSql from "./asks/asks-sql.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
 import * as StreamOps from "./stream/stream-ops.ts";
 import * as StreamSql from "./stream/stream-sql.ts";
+import * as ThreadsNamed from "./threads/threads-named.ts";
 import * as ThreadsOps from "./threads/threads-ops.ts";
 import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
@@ -114,6 +116,17 @@ const MIGRATIONS: readonly Migration[] = [
   ...InboxTimelineSql.migrations,
   ...InboxMentionsSql.migrations,
 ];
+
+/** Who sends a message: the principal, and the program a person sent it through (githost#112). */
+const senderOf = (principal: ClaimsPrincipal): Inbox.Sender => ({
+  kind: principal.kind,
+  id: principal.id,
+  login: principal.login,
+  owner: principal.owner,
+  chain: principal.chain,
+  session: principal.session,
+  via: viaOf(principal),
+});
 
 /** The one request a stopped agent may make here beside a read, and only as held-ops.ts allows. */
 const heldRoute = (method: string, path: string): boolean =>
@@ -595,19 +608,23 @@ class InboxDomain extends DurableObject<Env> {
         return this.channel(context, request, scope);
       case "slots": {
         const now = context.ports.now();
+        if (key === "GET /deliveries/waiting")
+          return json({
+            delivery: SlotsOps.waiting(context, now, scope),
+            ...withheldBy(scope),
+          });
         if (key === "POST /deliveries/take") {
           const turn = url.searchParams.get("turn") === "1";
           // A take is a listen, ended at once: what it leaves unacked is judged after the gap, as a
           // channel's close is (nothing waiting, nothing written). One beside a turn starting isn't:
           // the plugin's own take listens.
-          const taken = SlotsOps.take(context, now, scope, turn);
           if (!turn)
             context.storage.transactionSync(() => {
               WakeOps.listen(context, now);
               if (this.ctx.getWebSockets().length === 0)
                 WakeOps.stopListening(context, now);
             });
-          return json(taken);
+          return json(await SlotsOps.take(context, now, scope, turn));
         }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
@@ -624,7 +641,7 @@ class InboxDomain extends DurableObject<Env> {
         if (key === "POST /let-in") {
           const at = context.ports.now();
           context.storage.transactionSync(() => WakeOps.letIn(context, at));
-          SlotsOps.offer(context, at);
+          await SlotsOps.offer(context, at);
           return noContent();
         }
         asleepOf(await readObject(request));
@@ -709,7 +726,7 @@ class InboxDomain extends DurableObject<Env> {
     await port.take(principal.id);
     const answer = await this.message(
       context,
-      principal,
+      senderOf(principal),
       { ...body, text },
       how,
       null,
@@ -851,11 +868,9 @@ class InboxDomain extends DurableObject<Env> {
           limit: threadsLimit(url),
           skip: skipParam(url),
         };
-        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
-          sql,
-          q,
-          threadsCursor(url),
-          access.scope,
+        const answer = await ThreadsNamed.namedPage(
+          context,
+          ThreadsSql.list(sql, q, threadsCursor(url), access.scope),
         );
         return json({ ...answer, ...withheldBy(access.scope) });
       }
@@ -867,9 +882,13 @@ class InboxDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "GET /threads/:threadId":
+        // One whose repository its reader can't read now is gone, as if it never was.
         return json(
-          ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
-            notFound(),
+          (await ThreadsNamed.namedThread(
+            context,
+            ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
+              notFound(),
+          )) ?? notFound(),
         );
       case "POST /threads/read": {
         const body = ThreadsOps.readBodyOf(await readObject(request));
@@ -919,7 +938,7 @@ class InboxDomain extends DurableObject<Env> {
         const body = ThreadsOps.messageOf(await readObject(request));
         const how = await ThreadsOps.requireMessageable(context);
         return json(
-          await this.message(context, principal, body, how, null),
+          await this.message(context, senderOf(principal), body, how, null),
           201,
         );
       }
@@ -1009,11 +1028,11 @@ class InboxDomain extends DurableObject<Env> {
    * ctx.acceptWebSocket, so the Inbox hibernates while nothing is ready. It's sent a hello with what's
    * ready, then a ready frame of it (leased), and later frames as settle makes more takeable.
    */
-  channel(
+  async channel(
     context: Ctx.Context,
     request: Request,
     scope: Inbox.Scope | null,
-  ): Response {
+  ): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError({
         status: 426,
@@ -1034,7 +1053,7 @@ class InboxDomain extends DurableObject<Env> {
       ...withheldBy(scope),
     };
     server.send(JSON.stringify(hello));
-    SlotsOps.offer(context, now);
+    await SlotsOps.offer(context, now);
     return new Response(null, { status: 101, webSocket: client });
   }
 

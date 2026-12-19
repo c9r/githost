@@ -404,6 +404,10 @@ type ReadyRow = {
   readonly fired: string;
   readonly now: string;
   readonly threadId: number;
+  /** When its newest event rang it: it settled then, or a little after. */
+  readonly updatedAt: number;
+  /** The recipient reads its repository as a site administrator. */
+  readonly admin: number;
   readonly reason: string;
   readonly reach: string | null;
   /** It waits for a turn something else starts. */
@@ -420,7 +424,7 @@ function readySlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<ReadyRow>(
-      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.reason, s.reach, " +
+      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.updated_at AS updatedAt, s.admin, th.reason, s.reach, " +
         WAITS_TURN +
         " AS waits" +
         READY +
@@ -470,6 +474,17 @@ function askOutside(sql: SqlStorage, scope: Inbox.Scope | null): boolean {
       )
       .toArray().length > 0
   );
+}
+
+/** Keep the line back until `until`, held by no delivery: an ack never names it. */
+function waitSlot(sql: SqlStorage, key: string, until: number): void {
+  sql
+    .exec(
+      "UPDATE slots SET lease = NULL, lease_until = ? WHERE key = ? RETURNING key",
+      until,
+      key,
+    )
+    .toArray();
 }
 
 function leaseSlot(
@@ -583,6 +598,10 @@ type WaitingRow = {
   readonly actor: string | null;
   readonly by: string;
   readonly reason: string;
+  readonly repoId: number | null;
+  readonly subject: string;
+  readonly seen: string;
+  readonly now: string;
   /**
    * When its newest event happened (`at`, which only an event moves; a look or a lease doesn't): a
    * later one is something the last wake didn't name.
@@ -603,7 +622,8 @@ function waitingSlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.by, th.reason, s.at AS newestAt" +
+      "SELECT th.actor, s.by, th.reason, s.repo_id AS repoId, s.subject, s.seen_facets AS seen, " +
+        "s.now_facets AS now, s.at AS newestAt" +
         UNACKED +
         " AND (s.reach IS NULL OR s.reach != 'send') AND NOT " +
         WAITS_TURN +
@@ -689,5 +709,6 @@ export {
   unheardSlots as unheard,
   updateSeen,
   upsertSlot as upsert,
+  waitSlot as wait,
   waitingSlots as waiting,
 };
