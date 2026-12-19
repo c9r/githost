@@ -11913,6 +11913,24 @@ jobs:
             .locator("[data-pj-flash] button", { hasText: "Undo" })
             .click();
           await flashSays("Put “Write the launch post” back in In Progress");
+          // The session ends: a drop isn't saved, and the page says so and offers to sign in.
+          await ctx.clearCookies({ name: "githost_session" });
+          await card("Write the launch post").locator(".pj-card-t").focus();
+          await page.keyboard.press("Space");
+          await page
+            .locator("[data-pj-item].is-lifted")
+            .waitFor({ timeout: 5_000 });
+          await page.keyboard.press("ArrowLeft");
+          await page.keyboard.press("Space");
+          await flashSays("Your session ended, so this wasn't saved");
+          expect(
+            (
+              await page
+                .locator("[data-pj-flash] a", { hasText: "Sign in again" })
+                .getAttribute("href")
+            )?.startsWith("/signin?next=") === true,
+            "no way to sign in again after a drop the ended session lost",
+          );
           await ctx.close();
         } finally {
           await chrome.close();
