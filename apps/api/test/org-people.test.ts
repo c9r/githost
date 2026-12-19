@@ -35,7 +35,7 @@ describe("an org's people and teams at main's paths", () => {
       [
         ORG + "/teams/core/members",
         "/api/orgs/:org/teams/:slug/members",
-        [{ login: "mona" }],
+        [{ login: "mona", role: "member" }],
       ],
     ] as const;
     for (const [path, route, body] of reads) {
@@ -111,11 +111,32 @@ describe("an org's people and teams at main's paths", () => {
     });
     expect([added.status, added.body]).toEqual([
       200,
-      { slug: "core", login: "mona" },
+      { slug: "core", login: "mona", role: "member" },
     ]);
     expect(w.subrequests() - before).toBeLessThanOrEqual(
       bound("PUT", "/api/orgs/:org/teams/:slug/members/:login"),
     );
+    // A backup's restore gives a maintainer back as one; another role is 400, before the Tenant's write.
+    const kept = await call(w, "PUT", ORG + "/teams/core/members/Mona", {
+      auth,
+      body: { role: "maintainer" },
+    });
+    expect([kept.status, kept.body]).toEqual([
+      200,
+      { slug: "core", login: "mona", role: "maintainer" },
+    ]);
+    expect(
+      w.sent.filter((s) => s.to === "tenant" && s.method === "PUT").at(-1)
+        ?.body,
+    ).toEqual({ role: "maintainer" });
+    expect(
+      (
+        await call(w, "PUT", ORG + "/teams/core/members/Mona", {
+          auth,
+          body: { role: "owner" },
+        })
+      ).status,
+    ).toBe(400);
     expect(
       (
         await call(w, "PUT", ORG + "/teams/core/members/acceptance-agents", {

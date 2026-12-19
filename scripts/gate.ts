@@ -473,12 +473,10 @@ if (args.includes("--plan")) {
       : undefined;
   const files =
     changed === undefined ? "" : `GATE_FILES='${changed.join(",")}' `;
-  console.log(
-    JSON.stringify(
-      plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`),
-    ),
-  );
-  process.exit(0);
+  // Written whole before exiting: process.exit() with stdout a pipe cut a long plan at 64 KB.
+  const out = `${JSON.stringify(plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`))}\n`;
+  process.stdout.write(out, () => process.exit(0));
+  await new Promise<never>(() => {});
 }
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's

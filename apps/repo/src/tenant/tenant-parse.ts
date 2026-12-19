@@ -30,6 +30,19 @@ async function readObject(request: Request): Promise<Json> {
   return isObject(body) ? body : contract("Body is not an object");
 }
 
+/** readObject's, where a request may send no body at all: an empty one reads as `{}`. */
+async function readOptionalObject(request: Request): Promise<Json> {
+  const text = await request.text();
+  if (text.trim() === "") return {};
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return contract("Body is not JSON");
+  }
+  return isObject(body) ? body : contract("Body is not an object");
+}
+
 /** A query parameter as an integer (its default when absent), or 400. */
 function intParam(url: URL, name: string, fallback: number): number {
   const v = url.searchParams.get(name);
@@ -76,5 +89,6 @@ export {
   isStrs,
   limitParam,
   readObject,
+  readOptionalObject,
   requiredIntParam,
 };
