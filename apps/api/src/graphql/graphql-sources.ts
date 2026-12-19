@@ -53,8 +53,8 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   ),
   S(
     "changeBlockedBy",
-    2,
-    "Repo POST or DELETE /issues/:n/dependencies/blocked_by, names",
+    4,
+    "Repo POST or DELETE /issues/:n/dependencies/blocked_by, names; for a blocker in another repository, its end's PUT …/dependencies-elsewhere, the blocked end's, and the first undone if the second refuses",
   ),
   S(
     "changeSubIssues",

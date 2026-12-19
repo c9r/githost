@@ -58,6 +58,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // a link its two ends don't agree on.
   issue_parents_elsewhere: { repo_id: "repo" },
   sub_issues_elsewhere: { repo_id: "repo" },
+  // One end of a dependency with another repository's issue (issues-deps-away.ts), likewise; it counts
+  // in its issue's Blocked until a close or reopen there, or a drop, would tell it otherwise.
+  issue_dependencies_elsewhere: { repo_id: "repo" },
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
