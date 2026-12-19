@@ -1421,6 +1421,37 @@ async function take(
 }
 
 /**
+ * `GET /deliveries/waiting`: what a take beside a turn would hand over now, read and not leased, so
+ * each of a person's open sessions can say what waits (githost#287). Only what needs no Tenant asked
+ * first: a fresh line, or one about no repository (a message). The rest says so at its take.
+ * Never written: no lease, no listen.
+ */
+function waiting(
+  context: Ctx.Context,
+  t: number,
+  scope: Inbox.Scope | null,
+): Inbox.Taken | null {
+  const sql = context.sql;
+  const ready = SlotsSql.ready(sql, t, DELIVERY_LINES, scope).filter(
+    (r) => askedOf(context, r, t).length === 0,
+  );
+  const { rows } = going(ready, true);
+  const threads: Inbox.Thread[] = [];
+  for (const r of rows) {
+    const held = ThreadsSql.getByKey(sql, r.key);
+    if (held !== undefined) threads.push(held);
+  }
+  if (threads.length === 0) return null;
+  const count = SlotsSql.countReady(sql, t, scope);
+  return {
+    deliveryId: deliveryIdOf(rows),
+    threads,
+    more: Math.max(0, count.all - threads.length),
+    leaseUntil: t,
+  };
+}
+
+/**
  * Offer what's ready on the principal's open channels: per socket, one "ready" frame of what's in
  * its token's scope (kept on the socket at accept), leased. Nothing when no channel is open. A send
  * isn't a subrequest (the DO's own accepted sockets), and the Tenants are asked once for them all.
@@ -1626,4 +1657,5 @@ export {
   keyOf,
   lineOf,
   take,
+  waiting,
 };
