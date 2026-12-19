@@ -86,6 +86,19 @@ function insertMessage(sql: SqlStorage, m: Timeline.Recorded): boolean {
   );
 }
 
+/** Whether a message of `accountId`'s, either way, is kept here from before `at`. */
+function spokeBefore(sql: SqlStorage, accountId: number, at: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM timeline_message WHERE account_id = ? AND at < ? LIMIT 1",
+        accountId,
+        at,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** The agent heard a message it received: the first time only. */
 function hear(sql: SqlStorage, h: Timeline.Heard): void {
   sql.exec(
@@ -111,13 +124,16 @@ function countUnheard(sql: SqlStorage, accountId: number): number {
   );
 }
 
+/** An agent's messages from a time up to, and not at, another. */
+type Span = readonly [accountId: number, from: number, to: number];
+
 /**
- * The messages of `accountIds` (the caller bounds them), or of one with `other` alone, or only the
+ * The messages of `spans` (the caller bounds them), or of those with `other` alone, or only the
  * steering notes they received, older than `before` by (at, seq), newest first.
  */
 function selectMessages(
   sql: SqlStorage,
-  accountIds: readonly number[],
+  spans: readonly Span[],
   other: number | null,
   steering: boolean,
   before: readonly [number, number],
@@ -127,11 +143,13 @@ function selectMessages(
     .exec<MessageRow>(
       "SELECT " +
         COLUMNS +
-        " FROM timeline_message WHERE account_id IN (SELECT value FROM json_each(?))" +
+        " FROM json_each(?) AS span CROSS JOIN timeline_message " +
+        "WHERE account_id = json_extract(span.value, '$[0]') " +
+        "AND at >= json_extract(span.value, '$[1]') AND at < json_extract(span.value, '$[2]')" +
         (other === null ? "" : " AND other_id = ?") +
         (steering ? " AND direction = 'received' AND steering = 1" : "") +
         " AND (at, seq) < (?, ?) ORDER BY at DESC, seq DESC LIMIT ?",
-      JSON.stringify(accountIds),
+      JSON.stringify(spans),
       ...(other === null ? [] : [other]),
       ...before,
       limit,
@@ -266,12 +284,13 @@ function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   );
 }
 
-export type { ActRow, MessageRow, SessionRow };
+export type { ActRow, MessageRow, SessionRow, Span };
 export {
   countUnheard,
   hear,
   insertMessage,
   insertSession,
+  spokeBefore,
   selectAgentNow,
   selectSessions,
   selectActsOf,

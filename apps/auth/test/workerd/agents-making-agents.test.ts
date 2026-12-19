@@ -1485,10 +1485,16 @@ describe("handing an agent on", () => {
       ).status,
     ).toBe(403);
     await within(lead.id, (c) =>
-      AgentsSql.rechain(c.sql, lead.id, ACCOUNTS.person, {
-        creatorId: ACCOUNTS.person,
-        chain: [ACCOUNTS.person, 9001, 9002, 9003, 9004, 9005, 9006],
-      }),
+      AgentsSql.rechain(
+        c.sql,
+        lead.id,
+        ACCOUNTS.person,
+        {
+          creatorId: ACCOUNTS.person,
+          chain: [ACCOUNTS.person, 9001, 9002, 9003, 9004, 9005, 9006],
+        },
+        Date.now(),
+      ),
     );
     const deep = await reassign(lead, worker, second.id);
     expect([deep.status, String(field(deep.body, "message"))]).toEqual([
@@ -1663,10 +1669,16 @@ describe("handing an agent on", () => {
     expect((await reassign(lead, worker, second.id)).status).toBe(202);
     // As if a step rechained it, and failed before the second heard it arrived.
     await within(worker.id, (c) =>
-      AgentsSql.rechain(c.sql, worker.id, lead.id, {
-        creatorId: second.id,
-        chain: [second.id, lead.id, ACCOUNTS.person],
-      }),
+      AgentsSql.rechain(
+        c.sql,
+        worker.id,
+        lead.id,
+        {
+          creatorId: second.id,
+          chain: [second.id, lead.id, ACCOUNTS.person],
+        },
+        Date.now(),
+      ),
     );
     await settle([lead, second, worker]);
     expect(

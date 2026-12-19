@@ -126,9 +126,11 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   answers for it, budgets and all.
 - **`reassign`** hands one of your reports (`agent`) to another (`to`): it answers to `to` from then
   on, which may fund, steer and stop it. A budget of its own goes with it; with none, it spends from
-  `to`'s from then on. Only your own direct reports, both of them. Deeper down, hand it on in steps.
+  `to`'s from then on, and `to` reads its messages and transcripts from then on, not the ones before.
+  Only your own direct reports, both of them. Deeper down, hand it on in steps.
 - **`adopt`** takes one of your owner's agents (`agent`) as your own report: it answers to you from
-  then on, its chain yours. It needs `agents: write`, and never takes one above you. Its grant stays,
+  then on, its chain yours, and you read its messages and transcripts from then on, not the ones
+  before. Whoever it answered to is told. It needs `agents: write`, and never takes one above you. Its grant stays,
   except that a grant a person chose for you holds it too; its budget stays as it is.
 - **`set_grant`** sets what a report may do from now on, wider or narrower: its whole grant, on the
   version `agent` read (left out, the one it has). You set it for one below you, or, with
