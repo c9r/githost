@@ -925,7 +925,8 @@ describe("the one rule", () => {
     expect(await roleNow()).toMatchObject({ role: "read" });
     await ok(t, "PUT", "/reach/base", as("person"), { base: "read" });
     await give(grant({ contents: "write" }, [REPOS.orgRepo]));
-    // The repository's people list it by its grant, with the role it acts with.
+    // The repository's people list it by its grant, with the role it acts with, and then the direct
+    // role the grant overrides, so its row can say what the grant limited.
     const listed = await ok(
       t,
       "GET",
@@ -940,10 +941,56 @@ describe("the one rule", () => {
     ).toEqual({
       accountId: A.orgAgent,
       role: "write",
-      sources: [{ kind: "grant", role: "write" }],
+      sources: [
+        { kind: "grant", role: "write" },
+        { kind: "direct", role: "admin" },
+      ],
       refs: null,
       paths: null,
       limitedBy: null,
+    });
+    // In a team whose role is above its grant's, the team is named apart: it doesn't reach agents.
+    await ok(t, "PUT", "/reach/members/" + String(A.orgAgent), as("person"), {
+      role: "member",
+    });
+    const ops = await ok(t, "POST", "/reach/teams", as("person"), {
+      slug: "ops",
+      name: "Ops",
+    });
+    await ok(
+      t,
+      "PUT",
+      "/reach/teams/" +
+        String(Reflect.get(Object(ops), "teamId")) +
+        "/members/" +
+        String(A.orgAgent),
+      as("person"),
+    );
+    await ok(
+      t,
+      "PUT",
+      "/reach/team-slugs/ops/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "maintain" },
+    );
+    const inTeam = await ok(
+      t,
+      "GET",
+      "/reach/people?repoId=" + String(REPOS.orgRepo),
+      as("person"),
+    );
+    const teamed: unknown = Reflect.get(Object(inTeam), "people");
+    expect(
+      Array.isArray(teamed)
+        ? teamed.find((p) => Reflect.get(Object(p), "accountId") === A.orgAgent)
+        : undefined,
+    ).toMatchObject({
+      role: "write",
+      sources: [
+        { kind: "grant", role: "write" },
+        { kind: "direct", role: "admin" },
+      ],
+      teamAbove: { team: "ops", role: "maintain" },
     });
     // Its grant is its role here, so it isn't among the direct grants, whatever else names it: a
     // page of such agents once read as "more to follow" over an empty list.
