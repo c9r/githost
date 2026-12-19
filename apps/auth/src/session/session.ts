@@ -1173,6 +1173,12 @@ function mayBrowse(
   );
 }
 
+/**
+ * How long a running session goes untaking its deliveries before whoever answers for it hears: a guess
+ * until "session/unheard: cleared" (session-sql.ts logUnheard) has measured how long these last.
+ */
+const UNHEARD_TOLD_MS = 10 * 60_000;
+
 /** The wait before a session/listed push's next try, after `attempt` failures before this one. */
 function listedRetryMs(attempt: number): number {
   return Math.min(
@@ -1288,6 +1294,7 @@ export {
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,
+  UNHEARD_TOLD_MS,
   readGoal,
   viewOfSession as viewOf,
   GOALS_TOP,
