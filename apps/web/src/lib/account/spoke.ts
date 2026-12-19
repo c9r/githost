@@ -84,7 +84,7 @@ export function spokeOf(a: Row): Spoke {
     working:
       trouble === null &&
       (a.run?.status === "in_progress" || a.run?.status === "queued"),
-    retired: false,
+    retired: a.retired_at !== null,
     trouble,
   };
 }

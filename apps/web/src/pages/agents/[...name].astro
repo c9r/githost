@@ -515,7 +515,7 @@ const haltRunner = live === undefined ? null : (() => {
       </section>
       {a.started.length > 0 && (
         <section aria-labelledby="started-h" class="pf-sec">
-          <div class="pf-head"><h2 id="started-h">Agents it started</h2><a class="pf-more" href={`/agents?${new URLSearchParams({ under: login })}`}>Its team</a></div>
+          <div class="pf-head"><h2 id="started-h">Agents it started</h2><a class="pf-more" href={`/agents/tree?${new URLSearchParams({ under: login })}`}>Its team</a></div>
           <ul class="sheet sheet-rows started-list">
             {a.started.slice(0, STARTED_SHOWN).map((c) => (
               <li class="item-row started-row">
@@ -528,7 +528,7 @@ const haltRunner = live === undefined ? null : (() => {
               </li>
             ))}
           </ul>
-          {made !== null && made.total > STARTED_SHOWN && a.started.length > STARTED_SHOWN && <p class="pf-quiet">Showing {STARTED_SHOWN} of the {made.total} agents it started, whoever spoke last first. <a href={`/agents?${new URLSearchParams({ under: login })}`}>See them all</a></p>}
+          {made !== null && made.total > STARTED_SHOWN && a.started.length > STARTED_SHOWN && <p class="pf-quiet">Showing {STARTED_SHOWN} of the {made.total} agents it started, whoever spoke last first. <a href={`/agents/tree?${new URLSearchParams({ under: login })}`}>See them all</a></p>}
         </section>
       )}
       {a && a.narrowed.length > 0 && (

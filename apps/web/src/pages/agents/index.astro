@@ -16,7 +16,8 @@ import Pagination from "../../components/Pagination.astro";
 import Layout from "../../layouts/Layout.astro";
 import { myOrgs } from "../../lib/account/orgs";
 import { readSpoke, readStopped, type Stopped, type Whose } from "../../lib/account/spoke";
-import { causeWords, mentionOf, spokeAt, type Spoke } from "../../lib/account/spoke-words";
+import { causeWords } from "../../lib/account/cause-words";
+import { mentionOf, spokeAt, type Spoke } from "../../lib/account/spoke-words";
 import { readStatusLinks } from "../../lib/status-links";
 import { accountPath, agentShown, dayOf, momentDay } from "../../lib/format";
 
@@ -26,9 +27,6 @@ const admin = me?.admin === true;
 if (admin && q.get("everyone") === "1") return Astro.rewrite(`/agents/everyone${Astro.url.search}`);
 // Signed out: whose agents these are depends on who you are, so sign in first and come back here.
 if (services.viewerId === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search }).toString()}`, 303);
-// Below one agent is the tree's.
-const under = q.get("under");
-if (under !== null && under !== "") return Astro.redirect(`/agents/tree?${new URLSearchParams({ under }).toString()}`, 303);
 
 const orgs = await myOrgs(services);
 const asked = q.get("org");

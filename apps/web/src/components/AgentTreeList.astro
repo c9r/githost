@@ -15,7 +15,7 @@
  * `full` (the /agents/tree page) shows the words whole, when they were said and the issue they
  * name. Where the page doesn't hold those an agent started, "started N" under it leads to them.
  *
- * @example <AgentTreeList nodes={nestTeam(team.agents)} owner="ada" landed={landedBy} top />
+ * @example <AgentTreeList nodes={nestTeam(team.agents)} owner="ada" top />
  */
 import Time from "./Time.astro";
 import type { TeamAgent, TeamNode } from "../lib/account/team";
@@ -65,8 +65,8 @@ const live = (a: TeamAgent) => a.condition.state === "running" || a.condition.st
 const hot = (a: TeamAgent) => a.condition.state === "exhausted" || (a.spent !== null && a.budget !== null && a.budget > 0 && a.spent >= a.budget * 0.9);
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login }).toString()}`;
-/** One agent's team on /agents: what's ready, going wrong and landed below it. */
-const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: login }).toString()}`;
+/** The part of the tree below one agent. */
+const teamHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login }).toString()}`;
 ---
 <ul class:list={["at", { "at-top": top, "at-full": full }]}>
   {nodes.map(({ agent: a, below }) => {

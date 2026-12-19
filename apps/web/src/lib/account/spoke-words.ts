@@ -1,6 +1,5 @@
 // What /agents says of an agent beside its own words: why it isn't working, and which other agent
 // has said something about that. Pure, over a page's rows (./spoke.ts reads them).
-import * as Ending from "@githost/auth/ending";
 
 /** An issue, pull request or issue file a status is indexed by. */
 export type SpokeIssue =
@@ -49,22 +48,6 @@ export type Trouble =
 
 /** When it last spoke, or was made where it never has: the order of the page. */
 export const spokeAt = (s: Spoke): number => s.said?.at ?? s.madeAt;
-
-/** A stop's cause in a person's words, lower case: "ran out of budget". */
-export function causeWords(cause: string): string {
-  if (cause === "creator-left") return "the person it worked for left";
-  const key = cause === "budget-spent" ? "budget" : cause;
-  const ending = Ending.endingOf({
-    state: "ended",
-    endedWhy: "",
-    wakeRefused: null,
-    waitsUntil: null,
-    exhausted: false,
-    by: null,
-    cause: Ending.isCause(key) ? key : "ended",
-  });
-  return ending?.why ?? "its session ended";
-}
 
 /** The one act beside a stop: fund it, start it, or nothing while githost does it by itself. */
 export const actOf = (cause: string, until: number | null) =>
