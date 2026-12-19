@@ -42,12 +42,12 @@ export function readWikiForm(form: FormData, fallbackName: string): WikiForm {
 /** Why a new page's name can't be used, or undefined when it can (GitHub's rule: no slash in a title). */
 export function nameProblem(title: string): string | undefined {
   const t = title.trim();
-  if (t === "") return "Give the page a name.";
+  if (t === "") return "Give the page a title.";
   if (t.includes("/"))
-    return "A page's name can't contain a slash. Folders are for files; the sidebar organizes pages.";
+    return "A page's title can't have a slash. Pages are organized in the sidebar.";
   if (t.startsWith("_"))
-    return "A name starting with _ is the wiki's own (_Sidebar, _Footer).";
-  if (nameOfTitle(t).length > 200) return "That name is too long.";
+    return "A title starting with _ is the wiki's own (_Sidebar, _Footer).";
+  if (nameOfTitle(t).length > 200) return "That title is too long.";
   return undefined;
 }
 

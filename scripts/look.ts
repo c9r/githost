@@ -134,7 +134,14 @@ function session(): string | undefined {
   if (who === "mara") return seed.session;
   const out = execFileSync(
     process.execPath,
-    [join(root, "scripts/demo-signin.ts"), base, "mara", "--agent", who],
+    [
+      join(root, "scripts/demo-signin.ts"),
+      base,
+      "--agent",
+      who,
+      "--seed",
+      join(work, "seed.json"),
+    ],
     { encoding: "utf8" },
   );
   return /githost_session=(\S+)/.exec(out)?.[1];
