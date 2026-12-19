@@ -634,6 +634,7 @@ async function putRestoredMember(
 
 export {
   ROUTE_CALLS,
+  adminTenant,
   getAuditLog,
   getMembers,
   isSiteAdmin,

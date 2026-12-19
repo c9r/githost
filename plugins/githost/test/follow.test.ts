@@ -97,7 +97,10 @@ void test("a conversation opened with /clear has its own run and transcript, the
       every: () => undefined,
       sleep: (ms: number) => new Promise((ok) => setTimeout(ok, ms).unref()),
     },
-    ui: { log: (text: string) => void logged.push(text) },
+    ui: {
+      log: (text: string) => void logged.push(text),
+      status: () => undefined,
+    },
     store: {
       get: async (k: string) => store.get(k),
       set: async (k: string, v: unknown) => void store.set(k, v),

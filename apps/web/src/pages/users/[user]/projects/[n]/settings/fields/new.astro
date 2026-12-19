@@ -1,0 +1,21 @@
+---
+// A new field for a Project (target URL `/users/<user>/projects/<n>/settings/fields/new`), GitHub's
+// (lib/projects/project-fields.ts). It posts here, then goes to the view it was asked from or the field.
+import NewField from "../../../../../../../components/projects/NewField.astro";
+import { formText } from "../../../../../../../lib/form";
+import { newFieldPage, newFieldWrite, type FieldRefused } from "../../../../../../../lib/projects/project-fields";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+let refused: FieldRefused | undefined;
+if (Astro.request.method === "POST") {
+  const to = await newFieldWrite(Astro.locals.services, route, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  if (typeof to === "string") return Astro.redirect(to, 303);
+  refused = to;
+  Astro.response.status = to.status;
+}
+const back = refused === undefined ? (Astro.url.searchParams.get("back") ?? "") : formText(refused.typed, "back");
+const page = await newFieldPage(Astro.locals.services, route, back);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<NewField page={page} url={Astro.url} refused={refused} />

@@ -1508,6 +1508,7 @@ const started = (
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
   ...more,
 });
@@ -4290,6 +4291,8 @@ const SCOUT = 2 ** 40 + 2;
 /** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
 const LOOKOUT = 2 ** 40 + 14;
 const COURIER = 2 ** 40 + 15;
+/** acceptance/triage: an org's agent whose grant allows Read, added to atlas directly with Write. */
+const TRIAGE = 2 ** 40 + 16;
 
 const LEDGER = 2 ** 40 + 5;
 const teamRow = (
@@ -4311,6 +4314,7 @@ const teamRow = (
   revokedAt: null,
   retiredAt: null,
   goalWithheld: false,
+  mayCall: false,
   run: { state: "none", since: null, session: null },
   goal: null,
   held: null,
@@ -4376,7 +4380,17 @@ const BELOW_LEDGER: readonly Listing.Listed[] = [
 const SPOKEN: readonly Listing.Listed[] = [
   teamRow(BUILDER, "builder-1", 0, {
     saidAt: now - H,
-
+    // It says its goal, ada's, is met: she answers on its row.
+    mayCall: true,
+    held: {
+      state: "says_done",
+      sentence:
+        "Atlas's index loads in under a second, and stays that fast as the index grows",
+      setBy: 101,
+      setAt: now - 30 * H,
+      claim: { at: now - H, evidence: [] },
+      lastCall: null,
+    },
     run: { state: "running", since: now - 3 * H, session: "s1" },
     status: {
       id: 41,
@@ -4387,6 +4401,21 @@ const SPOKEN: readonly Listing.Listed[] = [
   }),
   teamRow(LEDGER, "ledger-bot", 0, {
     saidAt: now - 3 * H,
+    // builder-1 set its goal, and ada said "Not yet" to its first claim.
+    held: {
+      state: "working",
+      sentence: "The March ledger balances",
+      setBy: BUILDER,
+      setAt: now - 20 * H,
+      claim: null,
+      lastCall: {
+        verdict: "not_yet",
+        by: 101,
+        at: now - 10 * H,
+        reason: "Two refunds are still missing.",
+        evidence: [],
+      },
+    },
 
     creatorId: BUILDER,
     incident: {
@@ -4729,6 +4758,17 @@ const TENANTS: Record<
                 accountId: LOOKOUT,
                 role: "write",
                 sources: [{ kind: "maker", maker: SCOUT, role: "write" }],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: TRIAGE,
+                role: "read",
+                sources: [
+                  { kind: "grant", role: "read" },
+                  { kind: "direct", role: "write" },
+                ],
+                teamAbove: { team: "core", role: "maintain" },
                 refs: null,
                 paths: null,
               },
