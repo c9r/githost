@@ -46,6 +46,7 @@ import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
@@ -145,6 +146,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReleasesSql.migrations,
   ...WatchesSql.migrations,
   ...OverlapSql.migrations,
+  ...OverlapsSql.migrations,
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
   ...ExportSql.migrations,
