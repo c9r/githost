@@ -213,7 +213,10 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
 - `POST /api/v3/user/tokens` `{"name", "permissions": {"contents": "write", "issues": "read",
   …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
   "expires_at"?: ISO | null}` →
-  `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
+  `201` the token, with `"token"` shown once. `name` is required, at most 100 characters, without a `/`, control characters or marks that change the text's direction: it says
+  what the token is for, and whoever can see what a person does with it sees that name after theirs
+  ("mona via agent-programs"; `performed_via_github_app` in the API, [Issues](issues.md#reading-and-writing-issues)). A token from gh's device
+  flow is the person's own hands, and what's done with it shows as theirs alone. Permissions: `contents`, `issues`,
   `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`,
   `workflows` (write only; [Workflows](#workflows)).
   `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
