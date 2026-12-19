@@ -18,17 +18,19 @@
 // A saga is one message, pointing at a job row in its aspect that records the parts done; its parts
 // are never messages of their own.
 //
-// Handlers are built not to fail repeatedly (the owner's rule): a throw is consent to be dropped. A
-// receiver that throws holds its message's lane (its aspect, the type before the slash) through its
-// attempts with backoff: nothing else in that lane runs meanwhile, the other lanes go on, and at its
-// last attempt it's dropped and logged loudly. Order holds within an aspect, never across aspects:
+// Handlers are built not to fail repeatedly (the owner's rule): a may-be-dropped one's throw is
+// consent to be dropped. A receiver that throws holds its message's lane (its aspect, the type before
+// the slash) through its attempts with backoff: nothing else in that lane runs meanwhile, the other
+// lanes go on, and at its last attempt a may-be-dropped message is dropped and logged loudly. Order holds within an aspect, never across aspects:
 // a handler that needs another aspect's work done first re-reads it, or is enqueued by it.
 // So every message type declares its kind:
 // - may be dropped: losing it costs nothing the next cause won't redo (a pointer behind a cursor, a
 //   report the next supersedes); its receiver may throw;
 // - must not be lost: its receiver never lets a throw out. It records each failure in its own rows
 //   and arranges its own continuation (a scheduled successor, or advancing past an item recorded as
-//   refused). A throw from it is a bug, still bounded and dropped.
+//   refused). A throw from it is a bug, bounded but never a loss: past its attempts it's kept, off its
+//   lane's hold, tried again every few hours and logged STUCK each time (queue-ops.ts STUCK_HOLD_MS),
+//   until the deploy that fixes it runs it.
 // A deterministic failure (a bad payload, a broken invariant, one bad item) is checked for or
 // recorded as refused, never thrown. Receivers re-read what they depend on rather than assuming an
 // earlier message ran.
