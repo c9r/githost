@@ -5521,7 +5521,7 @@ jobs:
       let r = await b.post(`${R}/new`, { ...typed, tag: "v 9", do: "draft" });
       expect(
         r.status === 200 &&
-          r.html.includes("can't be a tag") &&
+          unescaped(r.html).includes("can't be a tag") &&
           r.html.includes("First notes."),
         `a bad tag: ${r.status} ${r.location}`,
       );
@@ -5556,7 +5556,7 @@ jobs:
       });
       expect(
         r.status === 409 &&
-          r.html.includes("Someone changed this release") &&
+          unescaped(r.html).includes("Someone changed this release") &&
           unescaped(r.html).split("Hale's notes.").length === 3 &&
           unescaped(r.html).includes("Ada's notes."),
         `both edits: ${r.status} ${r.location}`,
