@@ -139,6 +139,8 @@ interface Fake {
   /** By "repo:account"; null for none, and "read" when it isn't said. */
   roles: Map<string, Role | null>;
   readableThrows: boolean;
+  /** A Tenant that doesn't answer. */
+  downTenant: number | null;
   readableCalls: number;
   /** A repository's Tenant, when it isn't mona's; null: the directory hasn't the repository. */
   homes: Map<number, number | null>;
@@ -178,6 +180,7 @@ const freshFake = (): Fake => ({
   readable: new Map(),
   roles: new Map(),
   readableThrows: false,
+  downTenant: null,
   readableCalls: 0,
   homes: new Map(),
   asked: [],
@@ -309,11 +312,12 @@ const ports: Ctx.Ports = {
       fake.recorded.push({ homeId, body });
       return { recorded: body.messages.length };
     },
-    async roles(_tenantId, body) {
+    async roles(tenantId, body) {
       fake.calls.push("roles");
       fake.readableCalls++;
       fake.asked.push(body);
-      if (fake.readableThrows) throw new Error("the Tenant is down");
+      if (fake.readableThrows || tenantId === fake.downTenant)
+        throw new Error("the Tenant is down");
       return {
         roles: body.repos
           .filter((repoId) => fake.readable.get(repoId) ?? true)
@@ -1794,6 +1798,109 @@ describe("a Repo's stream of notifications", () => {
 describe("threads: settling, counts and reads", () => {
   beforeEach(() => {
     fake = freshFake();
+  });
+
+  describe("a delivery asks who reads what waited", () => {
+    const inRepo = (
+      repoId: number,
+      visibility: "public" | "private",
+    ): Pick<Inbox.Delivery, "repo" | "subject"> => ({
+      repo: { repoId, tenantId: A.person, visibility },
+      subject: {
+        type: "Issue",
+        number: 1,
+        title: "Issue in " + String(repoId),
+        url: "/repos/" + String(repoId) + "/issues/1",
+      },
+    });
+    /** An agent told of an issue in each repository, settled within `ms` of it. */
+    const told = async (
+      repos: readonly (readonly [number, "public" | "private"])[],
+      ms?: number,
+    ): Promise<string> => {
+      const name = await fresh("agent");
+      for (const [id, visibility] of repos)
+        await deliver(
+          name,
+          delivery(1, {
+            event: "e" + String(id),
+            at: now(),
+            ...inRepo(id, visibility),
+          }),
+        );
+      await settle(name, ms);
+      fake.asked = [];
+      return name;
+    };
+    const titles = async (name: string): Promise<readonly string[]> => {
+      const got = (await ok(
+        name,
+        "POST",
+        "/deliveries/take",
+        as("agent"),
+      )) as Inbox.TakeAnswer;
+      return (got.delivery?.threads ?? []).map((t) => t.subject.title);
+    };
+    const lose = (repoId: number): void => {
+      fake.roles.set(String(repoId) + ":" + String(A.agent), null);
+    };
+
+    it("asks nothing for a line that just settled, and once for one that waited", async () => {
+      const just = await told([[7401, "private"]], 10_000);
+      expect(await titles(just)).toEqual(["Issue in 7401"]);
+      expect(fake.asked).toEqual([]);
+      const waited = await told([[7401, "private"]]);
+      expect(await titles(waited)).toEqual(["Issue in 7401"]);
+      expect(fake.asked).toHaveLength(1);
+    });
+
+    it("carries only what the agent reads now, one public when it settled too, and forgets the rest", async () => {
+      const name = await told([
+        [7411, "private"],
+        [7412, "private"],
+        [7413, "public"],
+      ]);
+      lose(7412);
+      lose(7413);
+      expect(await titles(name)).toEqual(["Issue in 7411"]);
+      fake.roles.clear();
+      const { threads } = await threadsOf(name, "agent", "?all=true");
+      expect(threads.map((t) => t.subject.title)).toEqual(["Issue in 7411"]);
+    });
+
+    it("keeps back one whose Tenant doesn't answer, sends the rest, and asks again", async () => {
+      const name = await told([
+        [7421, "private"],
+        [7422, "private"],
+      ]);
+      fake.homes.set(7422, A.person + 1);
+      fake.downTenant = A.person + 1;
+      expect(await titles(name)).toEqual(["Issue in 7421"]);
+      fake.downTenant = null;
+      expect(await titles(name)).toEqual([]);
+      fake.skew += 31_000;
+      expect(await titles(name)).toEqual(["Issue in 7422"]);
+    });
+
+    it("always carries an invitation", async () => {
+      const name = await fresh("agent");
+      lose(7431);
+      await deliver(
+        name,
+        delivery(1, {
+          event: "i1",
+          repo: { repoId: 7431, tenantId: A.person, visibility: "private" },
+          reason: "invitation",
+          subject: {
+            type: "RepositoryInvitation",
+            title: "Invitation to join mona/den",
+            url: "https://githost.test/api/v3/user/repository_invitations/1",
+          },
+        }),
+      );
+      await settle(name);
+      expect(await titles(name)).toEqual(["Invitation to join mona/den"]);
+    });
   });
 
   describe("in repositories the reader may no longer read", () => {

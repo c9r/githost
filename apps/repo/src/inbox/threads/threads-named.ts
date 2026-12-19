@@ -103,4 +103,4 @@ async function namedPage(
   };
 }
 
-export { namedPage, namedThread };
+export { hide, namedPage, namedThread, reposOf };

@@ -45,11 +45,14 @@ import {
   wroteOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
+import { READABLE_CALLS } from "../inbox-routes.ts";
 import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
 import * as PushSql from "../push/push-sql.ts";
+import { accessAmong, type Access } from "../readable-ops.ts";
+import * as ThreadsNamed from "../threads/threads-named.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
 import {
   doneWords,
@@ -68,7 +71,7 @@ import * as WakeOps from "../wake/wake-ops.ts";
 import * as SlotsSql from "./slots-sql.ts";
 import type { Held } from "./slots-sql.ts";
 
-/** slots/settle: fire what's due. Must not be lost; 1 subrequest (one readability check). */
+/** slots/settle: fire what's due, and offer what's ready. Must not be lost; a Tenant call, and the offer's. */
 interface SettleMessage {
   readonly type: "slots/settle";
   /** The delay class that enqueued it (inbox-marks.ts). */
@@ -86,7 +89,7 @@ const settlePolicy: Queue.TypePolicy = {
     "A slot that never settles is a notification never shown or taken, and a quiet principal may get " +
     "no later cause for days. Scheduled: it runs at the earliest slot's deadline. A failed readability " +
     "check is recorded on the slots' own rows, with a backoff, and never thrown.",
-  cost: 1,
+  cost: 1 + READABLE_CALLS,
 };
 
 /**
@@ -1166,7 +1169,7 @@ async function settle(
     // What waits may wake the agent: judged after every turn, fired or folded.
     if (due.length > 0) WakeOps.arm(context, t);
   });
-  offer(context, t);
+  await offer(context, t);
   storage.transactionSync(() => {
     const next = SlotsSql.nextDue(sql);
     const lease =
@@ -1219,6 +1222,117 @@ const startsTurn = (r: SlotsSql.ReadyRow): boolean =>
   r.waits === 0 && (r.reach === "now" || wakes(r.reason));
 
 /**
+ * How long a settled line goes as it is: settling asked about its repository, and a read may rest on
+ * an answer for up to a minute (ARCHITECTURE.md). A line that waited longer is asked about again.
+ */
+const FRESH_MS = 60_000;
+
+/** A waiting line the Tenants were asked about: what it held then, and the answers. */
+interface Cleared {
+  readonly fired: string;
+  readonly now: string;
+  readonly access: ReadonlyMap<number, Access>;
+}
+
+/** What of the ready lines goes now: one that waits for a turn goes only beside one that starts it. */
+const going = (
+  ready: readonly SlotsSql.ReadyRow[],
+  turn: boolean,
+): { readonly rows: readonly SlotsSql.ReadyRow[]; readonly all: boolean } => {
+  const all = turn || ready.some(startsTurn);
+  return { rows: all ? ready : ready.filter((r) => r.waits === 0), all };
+};
+
+/** The repositories to ask about before the line goes: none for a fresh one, or one about none. */
+function askedOf(
+  context: Ctx.Context,
+  r: SlotsSql.ReadyRow,
+  t: number,
+): readonly number[] {
+  if (t - r.updatedAt <= FRESH_MS) return [];
+  const thread = ThreadsSql.getByKey(context.sql, r.key);
+  if (thread === undefined) return [];
+  const repos = ThreadsNamed.reposOf(thread);
+  // A site administrator reads the line's own repository without a role there, as settling has it.
+  return r.admin === 0
+    ? repos
+    : repos.filter((id) => id !== thread.repo?.repoId);
+}
+
+/**
+ * Ask who reads the repositories of the lines about to go that settled a while ago, all in one round
+ * of at most READABLE_CALLS calls, before the lease (which is one transaction). One in a repository
+ * the agent has no role in is dropped, as settling drops it. One whose Tenant didn't answer waits
+ * RETRY_MS and is asked about again. What the round didn't reach waits for the next.
+ */
+async function clear(
+  context: Ctx.Context,
+  t: number,
+  scopes: readonly (Inbox.Scope | null)[],
+  turn: boolean,
+): Promise<ReadonlyMap<string, Cleared>> {
+  const { sql, storage } = context;
+  const asking = new Map<
+    string,
+    { readonly row: SlotsSql.ReadyRow; readonly repos: readonly number[] }
+  >();
+  for (const scope of scopes)
+    for (const row of going(SlotsSql.ready(sql, t, DELIVERY_LINES, scope), turn)
+      .rows) {
+      if (asking.has(row.key)) continue;
+      const repos = askedOf(context, row, t);
+      if (repos.length > 0) asking.set(row.key, { row, repos });
+    }
+  const cleared = new Map<string, Cleared>();
+  if (asking.size === 0) return cleared;
+  const lines = [...asking.values()];
+  const { access, taken } = await accessAmong(
+    context,
+    lines.map((l) => l.repos),
+  ).catch((error: unknown) => {
+    // The directory didn't say whose they are: none could be asked about.
+    console.warn("inbox delivery: the directory didn't answer", error);
+    const none = lines.flatMap((l) =>
+      l.repos.map((id) => [id, "unchecked"] as const),
+    );
+    return {
+      access: new Map<number, Access>(none),
+      taken: lines.length,
+    };
+  });
+  storage.transactionSync(() => {
+    let changed = taken < lines.length;
+    for (const { row, repos } of lines.slice(0, taken)) {
+      const thread = ThreadsSql.getByKey(sql, row.key);
+      const own = thread?.repo?.repoId;
+      const found =
+        own === undefined || !repos.includes(own) ? "read" : access.get(own);
+      if (found === "unreadable") {
+        SlotsSql.drop(sql, row.key);
+        AsksSql.forget(sql, row.key);
+        ThreadsSql.done(sql, row.threadId);
+        changed = true;
+      } else if (found === "unchecked")
+        SlotsSql.wait(sql, row.key, t + RETRY_MS);
+      else cleared.set(row.key, { fired: row.fired, now: row.now, access });
+    }
+    // An open channel hears the rest without asking: what's behind a line dropped or not reached is
+    // offered at once, and one kept back when its wait ends.
+    if (context.state.getWebSockets().length === 0) return;
+    const at = changed ? t : SlotsSql.nextLeaseEnd(sql, t);
+    if (at !== null)
+      armMark(
+        sql,
+        SlotsSql.SETTLE_MARK,
+        at,
+        SUCCESSOR,
+        settleMessage(SUCCESSOR),
+      );
+  });
+  return cleared;
+}
+
+/**
  * Lease what's ready within the scope (at most DELIVERY_LINES) as one delivery, in one transaction;
  * null when nothing is. A line that waits for a turn goes with one that starts it, or when one is
  * starting anyway (`turn`).
@@ -1228,12 +1342,19 @@ function lease(
   t: number,
   scope: Inbox.Scope | null,
   turn: boolean,
+  cleared: ReadonlyMap<string, Cleared>,
 ): Inbox.Taken | null {
   const sql = context.sql;
   return context.storage.transactionSync(() => {
-    const ready = SlotsSql.ready(sql, t, DELIVERY_LINES, scope);
-    const all = turn || ready.some(startsTurn);
-    const rows = all ? ready : ready.filter((r) => r.waits === 0);
+    // Only what's fresh, or was asked about and hasn't changed since; the rest is the next one's.
+    const ready = SlotsSql.ready(sql, t, DELIVERY_LINES, scope).filter((r) => {
+      const c = cleared.get(r.key);
+      return (
+        (c?.fired === r.fired && c.now === r.now) ||
+        askedOf(context, r, t).length === 0
+      );
+    });
+    const { rows, all } = going(ready, turn);
     if (rows.length === 0) return null;
     const chain = ChainSql.select(sql);
     const count = SlotsSql.countReady(sql, t, scope);
@@ -1242,8 +1363,11 @@ function lease(
     const leaseUntil = t + LEASE_MS;
     const threads: Inbox.Thread[] = [];
     for (const r of rows) {
-      const thread = ThreadsSql.getByKey(sql, r.key);
-      if (thread === undefined) continue;
+      const held = ThreadsSql.getByKey(sql, r.key);
+      if (held === undefined) continue;
+      const access = cleared.get(r.key)?.access;
+      const thread =
+        access === undefined ? held : ThreadsNamed.hide(held, access);
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
       // A message may have settled before the agent ever called, when nobody had said who its person
       // is. Its own credential has by now, and a message's sender needs no repository to place.
@@ -1270,25 +1394,36 @@ function lease(
 const MESSAGE_KEY = "0|Message|";
 
 /** `POST /deliveries/take`: what's ready now within the token's scope, leased; no wait. `turn`: one is starting. */
-function take(
+async function take(
   context: Ctx.Context,
   t: number,
   scope: Inbox.Scope | null,
   turn: boolean,
-): Inbox.TakeAnswer {
-  return { delivery: lease(context, t, scope, turn), ...withheldBy(scope) };
+): Promise<Inbox.TakeAnswer> {
+  const cleared = await clear(context, t, [scope], turn);
+  return {
+    delivery: lease(context, t, scope, turn, cleared),
+    ...withheldBy(scope),
+  };
 }
 
 /**
  * Offer what's ready on the principal's open channels: per socket, one "ready" frame of what's in
  * its token's scope (kept on the socket at accept), leased. Nothing when no channel is open. A send
- * isn't a subrequest (the DO's own accepted sockets).
+ * isn't a subrequest (the DO's own accepted sockets), and the Tenants are asked once for them all.
  */
-function offer(context: Ctx.Context, t: number): number {
+async function offer(context: Ctx.Context, t: number): Promise<number> {
   let offered = 0;
-  const heard = ChainSql.selectScope(context.sql);
+  const scopeNow = (ws: WebSocket): Inbox.Scope | null =>
+    narrower(socketScope(ws), ChainSql.selectScope(context.sql));
+  const cleared = await clear(
+    context,
+    t,
+    context.state.getWebSockets().map(scopeNow),
+    false,
+  );
   for (const ws of context.state.getWebSockets()) {
-    const delivery = lease(context, t, narrower(socketScope(ws), heard), false);
+    const delivery = lease(context, t, scopeNow(ws), false, cleared);
     if (delivery === null) continue;
     const frame: Inbox.ChannelFrame = { kind: "ready", delivery };
     offered += delivery.threads.length;

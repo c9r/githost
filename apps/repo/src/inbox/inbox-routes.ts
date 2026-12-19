@@ -196,7 +196,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/channel",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 1 + READABLE_CALLS,
     summary:
       "The agent's take channel: a Hibernatable WebSocket upgrade. 'ready' frames carry takeable deliveries; taking stays leased in slots.",
   },
@@ -214,7 +214,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/deliveries/take",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 1 + READABLE_CALLS,
     summary:
       "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). ?turn=1: a turn is starting, so what waits for one comes too. Within a narrowed token's repositories.",
   },
@@ -240,7 +240,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/let-in",
     accepts: [service(["auth"], "let-in")],
-    subrequests: 0,
+    subrequests: READABLE_CALLS,
     summary:
       "A budget covers the agent: lines from people and agents outside wake it as the rest do (from the wake consumer in auth).",
   },
@@ -396,4 +396,4 @@ const INBOX_ROUTES: readonly Route[] = [
   },
 ];
 
-export { INBOX_ROUTES, MAX_ROLE_CALLS, STATS_PURPOSE };
+export { INBOX_ROUTES, MAX_ROLE_CALLS, READABLE_CALLS, STATS_PURPOSE };

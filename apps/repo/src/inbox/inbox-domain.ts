@@ -598,7 +598,7 @@ class InboxDomain extends DurableObject<Env> {
           // turn starting isn't: the plugin's own take listens.
           if (!turn)
             context.storage.transactionSync(() => WakeOps.listen(context, now));
-          return json(SlotsOps.take(context, now, scope, turn));
+          return json(await SlotsOps.take(context, now, scope, turn));
         }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
@@ -615,7 +615,7 @@ class InboxDomain extends DurableObject<Env> {
         if (key === "POST /let-in") {
           const at = context.ports.now();
           context.storage.transactionSync(() => WakeOps.letIn(context, at));
-          SlotsOps.offer(context, at);
+          await SlotsOps.offer(context, at);
           return noContent();
         }
         asleepOf(await readObject(request));
@@ -995,11 +995,11 @@ class InboxDomain extends DurableObject<Env> {
    * ctx.acceptWebSocket, so the Inbox hibernates while nothing is ready. It's sent a hello with what's
    * ready, then a ready frame of it (leased), and later frames as settle makes more takeable.
    */
-  channel(
+  async channel(
     context: Ctx.Context,
     request: Request,
     scope: Inbox.Scope | null,
-  ): Response {
+  ): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError({
         status: 426,
@@ -1020,7 +1020,7 @@ class InboxDomain extends DurableObject<Env> {
       ...withheldBy(scope),
     };
     server.send(JSON.stringify(hello));
-    SlotsOps.offer(context, now);
+    await SlotsOps.offer(context, now);
     return new Response(null, { status: 101, webSocket: client });
   }
 
