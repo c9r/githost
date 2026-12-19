@@ -55,13 +55,17 @@ function act(state: DurableObjectState, write: () => void): void {
   AuditSql.act(state.storage, { actor: Audit.NOBODY, now: Date.now() }, write);
 }
 
-/** What `agent` reaches here, read whole (access-set's rule, no withdrawal live). */
+/**
+ * What `agent` has been given, read whole (access-set's rule, no withdrawal live): the repositories
+ * here it reaches, and its rows at other owners' Tenants.
+ */
 function whole(sql: SqlStorage, agent: number): number {
   return sql
     .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM repos r WHERE EXISTS (SELECT 1 FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?1) " +
+      "SELECT (SELECT COUNT(*) FROM repos r WHERE EXISTS (SELECT 1 FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?1) " +
         "OR (EXISTS (SELECT 1 FROM agent_all WHERE account_id = ?1) " +
-        "AND NOT EXISTS (SELECT 1 FROM shut_out s WHERE s.repo_id = r.repo_id AND s.account_id = ?1))",
+        "AND NOT EXISTS (SELECT 1 FROM shut_out s WHERE s.repo_id = r.repo_id AND s.account_id = ?1))) " +
+        "+ (SELECT COUNT(*) FROM received_grants WHERE account_id = ?1) AS n",
       agent,
     )
     .one().n;
@@ -74,7 +78,7 @@ function kept(sql: SqlStorage, agent: number): number {
   const repos = sql
     .exec<{ n: number }>("SELECT COUNT(*) AS n FROM repos")
     .one().n;
-  return g.whole ? Math.max(0, repos - g.shut) : g.own;
+  return (g.whole ? Math.max(0, repos - g.shut) : g.own) + g.received;
 }
 
 /** The kept parts as views 0016's backfill computes them from the rows, rolled back. */
@@ -97,7 +101,7 @@ function backfilled(state: DurableObjectState): unknown[] {
       state.storage.sql.exec(fill);
       rows = state.storage.sql
         .exec(
-          "SELECT account_id, own, shut, whole FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 ORDER BY account_id",
+          "SELECT account_id, own, shut, whole, received FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 OR received <> 0 ORDER BY account_id",
         )
         .toArray();
       throw back;
@@ -129,6 +133,16 @@ describe("an agent's kept repository count", () => {
       act(state, () => {
         for (const r of repos.slice(0, 8)) putRepo(sql, r);
       });
+      // Often the repository whose agents are moving, so it's listed or unlisted again midway.
+      let turnedBack = 0;
+      const againOrAny = (): number => {
+        const m = AgentReachSql.selectMoving(sql);
+        if (m !== undefined && next() < 0.6) {
+          turnedBack++;
+          return m.repoId;
+        }
+        return pick(repos);
+      };
       const acts: Record<string, () => void> = {
         give: () => {
           const [a, r] = [pick(who), pick(repos)];
@@ -179,11 +193,27 @@ describe("an agent's kept repository count", () => {
         },
         // Made, or restored from its window: listed again, its rows with it.
         list: () => {
-          putRepo(sql, pick(repos));
+          putRepo(sql, againOrAny());
         },
         // Deleted: off the list, its rows kept for a restore.
         unlist: () => {
-          sql.exec("DELETE FROM repos WHERE repo_id = ?", pick(repos));
+          sql.exec("DELETE FROM repos WHERE repo_id = ?", againOrAny());
+        },
+        // Another owner's Tenant gives it a row there, or takes one back.
+        receive: () => {
+          sql.exec(
+            "INSERT INTO received_grants (account_id, repo_id, tenant_id, role) VALUES (?, ?, 9, 'read') " +
+              "ON CONFLICT (account_id, repo_id) DO UPDATE SET role = excluded.role",
+            pick(who),
+            100 + Math.floor(next() * 6),
+          );
+        },
+        unreceive: () => {
+          sql.exec(
+            "DELETE FROM received_grants WHERE account_id = ? AND repo_id = ?",
+            pick(who),
+            100 + Math.floor(next() * 6),
+          );
         },
         // Its window over: its rows go, then the repository.
         remove: () => {
@@ -194,20 +224,47 @@ describe("an agent's kept repository count", () => {
         },
       };
       const names = Object.keys(acts);
-      let steps = 0;
-      for (let i = 0; i < 2_000; i++) {
-        const name = pick(names);
-        act(state, () => acts[name]?.());
-        steps++;
+      const moving = (): AgentReachSql.Moving | undefined =>
+        AgentReachSql.selectMoving(sql);
+      // One agent a page, so an act often lands while a repository's agents are still moving.
+      const step = (): boolean => {
+        const m = moving();
+        if (m === undefined) return false;
+        state.storage.transactionSync(() => AgentReachSql.moveAgents(sql, m, 1));
+        return true;
+      };
+      const compare = (at: string): void => {
         for (const a of AGENTS) {
           const want = whole(sql, a);
           const got = kept(sql, a);
           if (got !== want)
             throw new Error(
-              `step ${String(i)} (${name}): agent ${String(a)} kept ${String(got)}, whole ${String(want)}`,
+              `${at}: agent ${String(a)} kept ${String(got)}, whole ${String(want)}`,
             );
         }
+      };
+      let steps = 0;
+      let compared = 0;
+      let midway = 0;
+      for (let i = 0; i < 3_000; i++) {
+        const name = pick(names);
+        const before = moving();
+        if (before !== undefined) midway++;
+        act(state, () => acts[name]?.());
+        steps++;
+        if (next() < 0.5) step();
+        if (i % 25 === 24) while (step());
+        if (moving() === undefined) {
+          compare(`step ${String(i)} (${name})`);
+          compared++;
+        }
       }
+      while (step());
+      compare("drained");
+      // Both cases happened: acts while agents were moving, and a repository listed or unlisted
+      // again while its own were.
+      expect(midway).toBeGreaterThan(100);
+      expect(turnedBack).toBeGreaterThan(10);
       // A person's rows are never counted.
       expect(AgentReachSql.selectGiven(sql, [PERSON]).size).toBe(0);
       // Each agent moved is marked for the directory's copy.
@@ -219,12 +276,12 @@ describe("an agent's kept repository count", () => {
       // The migration's backfill, run on what the steps left, gives what the triggers kept.
       const live = sql
         .exec(
-          "SELECT account_id, own, shut, whole FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 ORDER BY account_id",
+          "SELECT account_id, own, shut, whole, received FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 OR received <> 0 ORDER BY account_id",
         )
         .toArray();
       expect(backfilled(state)).toEqual(live);
       console.log(
-        `AR oracle: ${String(steps)} steps, ${String(AGENTS.length)} agents, every step equal`,
+        `AR oracle: ${String(steps)} steps, ${String(AGENTS.length)} agents, ${String(compared)} compared with nothing moving and all equal, ${String(midway)} acts while agents moved (${String(turnedBack)} listing or unlisting again)`,
       );
     });
   });
@@ -285,6 +342,14 @@ describe("an agent's kept repository count", () => {
             agent,
           ],
           "unlist a repository": ["DELETE FROM repos WHERE repo_id = ?", 1],
+          "receive a row elsewhere": [
+            "INSERT INTO received_grants (account_id, repo_id, tenant_id, role) VALUES (?, 5000, 9, 'read')",
+            agent,
+          ],
+          "lose it": [
+            "DELETE FROM received_grants WHERE account_id = ? AND repo_id = 5000",
+            agent,
+          ],
         };
         // Its rows with the triggers, less its rows without them (dropped in a transaction that's undone).
         const rowsOf = (
@@ -345,18 +410,72 @@ describe("an agent's kept repository count", () => {
     for (const [what, byN] of Object.entries(costs)) {
       const [small, large] = [byN[10], byN[1_000]];
       if (small === undefined || large === undefined) throw new Error(table);
-      if (what === "unlist a repository") {
-        // A repository listed or not moves one row for each agent holding a row on it (one here),
-        // and reads them by its index: one level deeper at 1,000 repositories, never a scan.
-        expect(large.read - small.read, table).toBeLessThanOrEqual(1);
-        expect(large.read, table).toBeLessThanOrEqual(12);
-        expect(large.written, table).toBeLessThanOrEqual(2);
-        continue;
-      }
-      // An act on one agent's rows moves its one row, the same however many repositories there are.
+      // An act moves one row (an agent's counts, or a repository's pending row), the same however
+      // many repositories there are.
       expect(large, table).toEqual(small);
       expect(small.read, what + "\n" + table).toBeLessThanOrEqual(5);
       expect(small.written, what + "\n" + table).toBeLessThanOrEqual(2);
     }
+  });
+  it("moves a page of a repository's agents for a fixed cost each, whatever the page", async () => {
+    await inTenant("agent-reach-kept-page", (sql, state) => {
+      const agents = Array.from({ length: 120 }, (_, i) => AGENT + 100 + i);
+      act(state, () => {
+        putRepo(sql, 1);
+        // Two thirds hold a row on it, a third are only kept out of it: a page moves both counters.
+        for (const [i, a] of agents.entries())
+          sql.exec(
+            i < 80
+              ? "INSERT INTO access (repo_id, account_id, role) VALUES (1, ?, 'read')"
+              : "INSERT INTO shut_out (repo_id, account_id) VALUES (1, ?)",
+            a,
+          );
+      });
+      act(state, () => sql.exec("DELETE FROM repos WHERE repo_id = 1"));
+      // Every statement a page runs, counted.
+      const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+      const counted = new Proxy(sql, {
+        get(target, key) {
+          if (key === "exec")
+            return (query: string, ...args: unknown[]) => {
+              const c = target.exec(query, ...(args as never[]));
+              cursors.push(c);
+              return c;
+            };
+          const v: unknown = Reflect.get(target, key, target);
+          return typeof v === "function" ? (v as () => unknown).bind(target) : v;
+        },
+      });
+      const pages: { moved: number; read: number; written: number }[] = [];
+      for (;;) {
+        const m = AgentReachSql.selectMoving(sql);
+        if (m === undefined) break;
+        cursors.length = 0;
+        const moved = state.storage.transactionSync(() =>
+          AgentReachSql.moveAgents(counted, m, 50),
+        );
+        pages.push({
+          moved,
+          read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+          written: cursors.reduce((n, c) => n + c.rowsWritten, 0),
+        });
+      }
+      console.log(
+        "AR page: " +
+          pages
+            .map((p) => `${String(p.moved)} agents ${String(p.read)} R ${String(p.written)} W`)
+            .join("; "),
+      );
+      expect(pages.map((p) => p.moved)).toEqual([50, 50, 20]);
+      for (const p of pages) {
+        expect(p.read).toBeLessThanOrEqual(p.moved * 8 + 10);
+        expect(p.written).toBeLessThanOrEqual(p.moved * 2 + 4);
+      }
+      // Each moved to "not counted": no row and no exception counts on an unlisted repository.
+      for (const a of agents) {
+        const g = AgentReachSql.selectGiven(sql, [a]).get(a);
+        expect([g?.own, g?.shut]).toEqual([0, 0]);
+      }
+    });
   });
 });

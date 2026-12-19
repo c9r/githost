@@ -1,8 +1,10 @@
 // The home's agents' repository counts, copied to the directory (agent_reach, repo's table) for the site
-// administrators' list of agents: what each has been given here. Triggers keep each agent's count as
+// administrators' list of agents: what each has been given. Triggers keep each agent's count as
 // its parts and mark it when they move (views 0016); a request or a drain that leaves marks queues
 // one views/agent-reach, which reads a page of them, one row each, and writes the home's own agents'
-// in one batch (the directory 1). A failed write puts its marks back and tries again a minute on.
+// in one batch (the directory 1). A repository listed or unlisted moves its agents' counters a page
+// at a time first (views 0016's agent_reach_repos), so no one act moves more than a page. A
+// failed write puts its marks back and tries again a minute on.
 import { reads } from "@githost/directory/d1";
 import { setAgentReach } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
@@ -24,7 +26,12 @@ const REACH_PRIORITY = Queue.PRIORITY_IDLE;
 /** Queue views/agent-reach for `at` when there are marks and none is queued. */
 function queueAt(context: Tenant.Context, at: number): void {
   const { sql } = context;
-  if (AgentReachSql.selectQueued(sql) || !AgentReachSql.anyMarks(sql)) return;
+  if (AgentReachSql.selectQueued(sql)) return;
+  if (
+    !AgentReachSql.anyMarks(sql) &&
+    AgentReachSql.selectMoving(sql) === undefined
+  )
+    return;
   AgentReachSql.setQueued(sql, true);
   QueueSql.enqueue(
     sql,
@@ -47,6 +54,13 @@ function queueIfMarked(context: Tenant.Context, now: number): void {
 async function write(context: Tenant.Context, now: number): Promise<void> {
   const { sql } = context;
   AgentReachSql.setQueued(sql, false);
+  // A repository listed or unlisted: a page of the agents holding rows on it move first, so what's
+  // written below has them.
+  const moving = AgentReachSql.selectMoving(sql);
+  if (moving !== undefined)
+    context.storage.transactionSync(() =>
+      AgentReachSql.moveAgents(sql, moving, REACH_PAGE),
+    );
   const ids = AgentReachSql.selectMarks(sql, REACH_PAGE);
   AgentReachSql.clearMarks(sql, ids);
   const owner = context.entity.tenantId;
@@ -60,6 +74,7 @@ async function write(context: Tenant.Context, now: number): Promise<void> {
         repos: g?.own ?? 0,
         shut: g?.shut ?? 0,
         whole: g?.whole ?? false,
+        received: g?.received ?? 0,
       };
     });
   try {

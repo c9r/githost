@@ -602,9 +602,10 @@ export function agentsPageQuery(
   return {
     sql:
       // What it's been given: with "all of" its owner's repositories, the owner's count less those
-      // it's kept out of (repo's views 0016); else its collaborator rows. One more point read a row.
+      // it's kept out of (repo's views 0016), else its collaborator rows; and its rows at other
+      // owners'. One more point read a row.
       "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, " +
-      "CASE WHEN r.whole = 1 THEN MAX(0, COALESCE(c.n, 0) - r.shut) ELSE r.repos END AS repos " +
+      "CASE WHEN r.whole = 1 THEN MAX(0, COALESCE(c.n, 0) - r.shut) ELSE r.repos END + r.received AS repos " +
       "FROM accounts a JOIN agents g ON g.owner_id = a.id LEFT JOIN agent_reach r ON r.id = g.id AND r.owner_id = g.owner_id " +
       "LEFT JOIN repo_counts c ON c.owner_id = g.owner_id " +
       // A range on login_lc (its index walks the owners in order), then past the key's name.

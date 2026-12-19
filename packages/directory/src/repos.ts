@@ -578,6 +578,8 @@ export interface AgentReach {
   readonly repos: number;
   readonly shut: number;
   readonly whole: boolean;
+  /** Its rows at other owners' Tenants, as its home keeps them: added either way. */
+  readonly received: number;
 }
 
 /**
@@ -594,10 +596,11 @@ export async function setAgentReach(
   await write(w, [
     statement<never[]>({
       sql:
-        "INSERT INTO agent_reach (id, owner_id, repos, shut, whole) " +
+        "INSERT INTO agent_reach (id, owner_id, repos, shut, whole, received) " +
         "SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.repos'), json_extract(value, '$.shut'), " +
-        "json_extract(value, '$.whole') FROM json_each(?) WHERE true " +
-        "ON CONFLICT (id) DO UPDATE SET repos = excluded.repos, shut = excluded.shut, whole = excluded.whole " +
+        "json_extract(value, '$.whole'), json_extract(value, '$.received') FROM json_each(?) WHERE true " +
+        "ON CONFLICT (id) DO UPDATE SET repos = excluded.repos, shut = excluded.shut, whole = excluded.whole, " +
+        "received = excluded.received " +
         "WHERE agent_reach.owner_id = excluded.owner_id",
       params: [ownerId, JSON.stringify(counts)],
     }),
