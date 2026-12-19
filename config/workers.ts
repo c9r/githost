@@ -131,7 +131,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     version: true,
     binds: [
       edge("auth", ["AccountDomain"]),
-      edge("repo", REPO_DOMAINS),
+      // KeysDomain: a person's and an organization's secrets, on their Settings pages.
+      edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
       edge("git"),
     ],
   },

@@ -1388,6 +1388,11 @@ abstract class Conversation {
   async locked(): Promise<boolean> {
     return (await this.shared()).value.locked;
   }
+  /** GitHub's LockReason for why it's locked; null when it isn't, or was locked with none. */
+  async activeLockReason(): Promise<string | null> {
+    const { locked, lockReason } = (await this.shared()).value;
+    return locked && lockReason !== null ? LOCK_REASONS[lockReason] : null;
+  }
   async milestone() {
     return milestoneOf(this.scope, (await this.shared()).value.milestone);
   }
@@ -2821,12 +2826,37 @@ function conversationOf(
     : new IssueNode(ctx, scope, n, undefined);
 }
 
+/** GitHub's LockReason for each of the Repo's lock reasons. */
+const LOCK_REASONS: Readonly<Record<Issues.LockReason, string>> = {
+  "off-topic": "OFF_TOPIC",
+  "too heated": "TOO_HEATED",
+  resolved: "RESOLVED",
+  spam: "SPAM",
+};
+
+/** The Repo's lock reason a LockReason names; undefined for none. */
+function lockReasonOf(
+  v: string | null | undefined,
+): Issues.LockReason | undefined {
+  if (v === null || v === undefined) return undefined;
+  const found = (Object.keys(LOCK_REASONS) as Issues.LockReason[]).find(
+    (k) => LOCK_REASONS[k] === v,
+  );
+  if (found === undefined)
+    throw new GqlFail("UNPROCESSABLE", "lockReason must be a LockReason");
+  return found;
+}
+
 interface BlockedByInput {
   readonly issueId: string;
   readonly blockingIssueId: string;
 }
 
-/** addBlockedBy and removeBlockedBy: one write on the blocked issue; both are one repository's. */
+/**
+ * addBlockedBy and removeBlockedBy: a write on the blocked issue, and for a blocker in another
+ * repository (another owner's only where it's public), on the blocker's too. One the caller can't
+ * read, or another owner's private one, fails alike.
+ */
 async function changeBlockedBy(
   ctx: GraphqlContext,
   i: Input<BlockedByInput>["input"],
@@ -2834,13 +2864,8 @@ async function changeBlockedBy(
 ) {
   const s = conversationOf(ctx, i.issueId, ["Issue"]);
   const by = conversationOf(ctx, i.blockingIssueId, ["Issue"]);
-  if (by.scope.dir.id !== s.scope.dir.id)
-    throw new GqlFail(
-      "UNPROCESSABLE",
-      "githost keeps dependencies between issues of one repository only, so far",
-    );
   const j = await ctx.data
-    .changeBlockedBy(s.scope, s.number, by.number, how)
+    .changeBlockedBy(s.scope, s.number, by, how)
     .catch(
       mutationFail(
         how === "add" ? "add the dependency" : "remove the dependency",
@@ -3665,6 +3690,42 @@ const rootValue = {
       .deleteComment(scope, commentId)
       .catch(mutationFail("delete the comment"));
     return { clientMutationId: mutationId(i) };
+  },
+  /** GitHub's lockLockable: the issue or pull request locked, with a reason or none. */
+  async lockLockable(
+    {
+      input: i,
+    }: Input<{
+      readonly lockableId: string;
+      readonly lockReason: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.lockableId, ["Issue", "PullRequest"]);
+    const j = await ctx.data
+      .lock(s.scope, s.number, {
+        locked: true,
+        reason: lockReasonOf(i.lockReason),
+      })
+      .catch(mutationFail("lock the conversation"));
+    return {
+      clientMutationId: mutationId(i),
+      lockedRecord: afterWrite(ctx, s, j),
+    };
+  },
+  /** GitHub's unlockLockable. */
+  async unlockLockable(
+    { input: i }: Input<{ readonly lockableId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.lockableId, ["Issue", "PullRequest"]);
+    const j = await ctx.data
+      .lock(s.scope, s.number, { locked: false })
+      .catch(mutationFail("unlock the conversation"));
+    return {
+      clientMutationId: mutationId(i),
+      unlockedRecord: afterWrite(ctx, s, j),
+    };
   },
   async addLabelsToLabelable(
     {

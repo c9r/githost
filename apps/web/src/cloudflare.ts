@@ -43,6 +43,8 @@ export interface Env {
   readonly TenantDomain: DomainNamespace;
   readonly InboxDomain: DomainNamespace;
   readonly RunnerQueueDomain: DomainNamespace;
+  /** repo's keys objects: an account's secrets, on auth's claim for that account (lib/secrets/secrets.ts). */
+  readonly KeysDomain: DomainNamespace;
   /** repo's Projects (GitHub's Projects v2), one object per Project (`p<id>`). */
   readonly ProjectDomain: DomainNamespace;
   /** The directory D1 (repo's): names to ids, read only (`@githost/directory/read`). */

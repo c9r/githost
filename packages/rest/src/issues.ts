@@ -72,14 +72,14 @@ export const BOUNDS = {
   getParent: 4,
   addSubIssue: 5,
   removeSubIssue: 3,
-  listDependencies: 3,
-  addBlockedBy: 3,
+  listDependencies: 3 + 4,
+  addBlockedBy: 5,
   removeBlockedBy: 3,
   reprioritizeSubIssue: 3,
   importIssue: 3,
   lockIssue: 2,
-  listEvents: 3,
-  listTimeline: 3,
+  listEvents: 3 + 5,
+  listTimeline: 3 + 5,
   listLabels: 2,
   getLabel: 2,
   editLabel: 3,
@@ -830,27 +830,6 @@ function keyOfId(key: string, id: number): { repoId: number; number: number } {
   return named;
 }
 
-/**
- * The number, in `repo`, of the issue an `id` names. One elsewhere is refused unread, so the answer
- * says nothing of whether it exists.
- */
-function numberIn(repo: DirectoryRepo, key: string, id: number): number {
-  const named = keyOfId(key, id);
-  if (named.repoId !== repo.id)
-    throw invalid(
-      key +
-        " names an issue in another repository, which githost can't link to yet",
-    );
-  return named.number;
-}
-
-/** A body's issue id, required: its number in `repo`. */
-function issueIn(repo: DirectoryRepo, b: Body, key: string): number {
-  const id = count(b, key);
-  if (id === undefined) throw invalid(key + " is required");
-  return numberIn(repo, key, id);
-}
-
 /** A body's issue id, required: here (`repoId` null) or in another repository. */
 function subKeyIn(
   repo: DirectoryRepo,
@@ -1185,9 +1164,19 @@ export async function reprioritizeSubIssue(
 
 // ---- dependencies ----
 
+/** A blocker named in a write that the caller can't link: unreadable, or another owner's private one. */
+const notBlocker = (key: string) =>
+  invalid(
+    key +
+      " names no issue you can read in a public repository or one of this owner",
+  );
+
 /**
  * `GET /repos/:owner/:repo/issues/:number/dependencies/blocked_by` and `…/blocking`: the issues that
- * block it, or that it blocks, the latest linked first. 3 calls.
+ * block it, or that it blocks, the latest linked first; on the first page, those in other repositories
+ * after them, each read as the reader (MAX_OTHER_REPOS of them), so one they can't open isn't there.
+ * The issue's counts still hold it: "Blocked" is one fact for every reader. 3 calls, and one for each
+ * other repository.
  */
 export async function listDependencies(
   deps: Deps,
@@ -1208,16 +1197,68 @@ export async function listDependencies(
     side,
     { limit: span.limit, skip },
   );
-  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  const away = new Map<number, number[]>();
+  for (const k of page.elsewhere)
+    away.set(k.repoId, [...(away.get(k.repoId) ?? []), k.number]);
+  const opened = await Promise.all(
+    [...away].slice(0, MAX_OTHER_REPOS).map(async ([repoId, numbers]) => {
+      const list = await readable(
+        IssuesClient.list(collab(deps), repoId, {
+          numbers,
+          state: "all",
+          limit: numbers.length,
+        }),
+      );
+      return list?.items ?? [];
+    }),
+  );
+  const elsewhere = new Map(
+    opened
+      .flat()
+      .map((i): [string, Issues.Val] => [
+        String(i.repoId) + "#" + String(i.number),
+        i,
+      ]),
+  );
+  const issues = [
+    ...page.items,
+    ...page.elsewhere.flatMap((k) => {
+      const i = elsewhere.get(String(k.repoId) + "#" + String(k.number));
+      return i === undefined ? [] : [i];
+    }),
+  ];
+  const names = await namesOf(
+    deps,
+    [...new Set(issues.map((i) => i.repoId))].filter((id) => id !== repo.id),
+    issues.flatMap(issueIds),
+  );
+  const people = (id: number): Account =>
+    names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
+  const shapingOf = (repoId: number): Shaping | undefined => {
+    const r = repoId === repo.id ? repo : names.repos.get(repoId);
+    return r === undefined
+      ? undefined
+      : {
+          origin: deps.origin,
+          repo: { id: r.id, owner: r.owner, name: r.name },
+          people,
+        };
+  };
   return {
-    items: page.items.map((i) => issueShape(s, i)),
+    items: issues.flatMap((i) => {
+      const s = shapingOf(i.repoId);
+      return s === undefined ? [] : [issueShape(s, i)];
+    }),
     next: page.next === null ? null : cursorOf("id", skip + span.limit),
   };
 }
 
 /**
  * `POST /repos/:owner/:repo/issues/:number/dependencies/blocked_by {issue_id}`: the blocked issue
- * after. `issue_id` is the blocker's `id`, as for sub-issues. 3 calls.
+ * after. `issue_id` is the blocker's `id`, as for sub-issues. One in another repository of this owner,
+ * or in another owner's public one, is written at both ends (IssuesClient.addBlockedByElsewhere),
+ * each needing triage there; one the caller can't read, or another owner's private one, is the same
+ * 422. 5 calls.
  */
 export async function addBlockedBy(
   deps: Deps,
@@ -1226,17 +1267,48 @@ export async function addBlockedBy(
   number: number,
   b: Body,
 ) {
-  const repo = await repoByName(deps.directory, owner, name);
+  const id = count(b, "issue_id");
+  if (id === undefined) throw invalid("issue_id is required");
+  const named = keyOfId("issue_id", id);
+  const found = await reposByNamesAndIds(
+    deps.directory,
+    [{ owner, name }],
+    [named.repoId],
+  );
+  const repo = found.byName[0];
   if (repo === undefined) throw notFound();
-  const by = issueIn(repo, b, "issue_id");
+  if (named.repoId === repo.id)
+    return shapedIssue(
+      deps,
+      repo,
+      await IssuesClient.addBlockedBy(
+        collab(deps),
+        repo.id,
+        number,
+        named.number,
+      ),
+    );
+  const there = found.byId.get(named.repoId);
+  if (there === undefined) throw notBlocker("issue_id");
   return shapedIssue(
     deps,
     repo,
-    await IssuesClient.addBlockedBy(collab(deps), repo.id, number, by),
+    await or404(
+      IssuesClient.addBlockedByElsewhere(
+        collab(deps),
+        { repoId: repo.id, number },
+        named,
+        there.ownerId !== repo.ownerId,
+      ),
+      () => notBlocker("issue_id"),
+    ),
   );
 }
 
-/** `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. */
+/**
+ * `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. One in another
+ * repository is dropped at this end, which tells the blocker's.
+ */
 export async function removeBlockedBy(
   deps: Deps,
   owner: string,
@@ -1246,11 +1318,24 @@ export async function removeBlockedBy(
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
-  const by = numberIn(repo, "issue_id", id);
+  const by = keyOfId("issue_id", id);
   return shapedIssue(
     deps,
     repo,
-    await IssuesClient.removeBlockedBy(collab(deps), repo.id, number, by),
+    by.repoId === repo.id
+      ? await IssuesClient.removeBlockedBy(
+          collab(deps),
+          repo.id,
+          number,
+          by.number,
+        )
+      : await IssuesClient.dropDependencyElsewhere(
+          collab(deps),
+          repo.id,
+          number,
+          "blocked_by",
+          by,
+        ),
   );
 }
 
@@ -1323,9 +1408,69 @@ function sourceShape(s: Shaping, source: Issues.Source) {
   };
 }
 
+/** Another repository a page's links name, as the reader may see it. */
+type Elsewhere = ReadonlyMap<
+  number,
+  { readonly id: number; readonly owner: string; readonly name: string }
+>;
+
+/**
+ * The other repositories a page of events names (links across repositories), as far as the reader
+ * can open them: at most MAX_OTHER_REPOS, each read as the reader (1 each), and their names (1). One
+ * past those, or that the reader can't open, is absent, and its event names nothing there.
+ */
+async function linkedElsewhere(
+  deps: Deps,
+  repo: DirectoryRepo,
+  events: readonly Issues.EventVal[],
+): Promise<Elsewhere> {
+  const ids = [
+    ...new Set(
+      events.flatMap((e) =>
+        "repoId" in e.data &&
+        e.data.repoId !== undefined &&
+        e.data.repoId !== repo.id
+          ? [e.data.repoId]
+          : [],
+      ),
+    ),
+  ].slice(0, MAX_OTHER_REPOS);
+  if (ids.length === 0) return new Map();
+  const open = await Promise.all(
+    ids.map(async (id) =>
+      (await readable(deps.repo.get({ repoId: id }))) === undefined ? [] : [id],
+    ),
+  );
+  const names = await namesOf(deps, open.flat(), []);
+  return new Map(
+    [...names.repos].map(([id, r]) => [
+      id,
+      { id, owner: r.owner, name: r.name },
+    ]),
+  );
+}
+
 /** An issue event as GitHub's issue events and timeline give it. */
-function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
+function eventShape(
+  s: Shaping,
+  number: number,
+  e: Issues.EventVal,
+  elsewhere: Elsewhere = new Map(),
+) {
   const api = repoApiUrl(s.origin, s.repo);
+  /** The other issue of a link: here, elsewhere where the reader can open it, else null. */
+  const other = (n: number, repoId: number | undefined) => {
+    if (repoId === undefined || repoId === s.repo.id)
+      return { number: n, url: `${api}/issues/${n}` };
+    const r = elsewhere.get(repoId);
+    return r === undefined
+      ? null
+      : {
+          number: n,
+          url: `${repoApiUrl(s.origin, r)}/issues/${n}`,
+          repository: r.owner + "/" + r.name,
+        };
+  };
   const d = e.data;
   const handed = handedFromOf(d);
   const commit =
@@ -1377,11 +1522,12 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
         }
       : {}),
     // GitHub's REST documents no fields for these: ours, the other issue's number.
+    // One in another repository is named only where the reader can open it (access-set).
     ...(d.event === "blocked_by_added" || d.event === "blocked_by_removed"
-      ? { blocking_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      ? { blocking_issue: other(d.issue, d.repoId) }
       : {}),
     ...(d.event === "blocking_added" || d.event === "blocking_removed"
-      ? { blocked_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      ? { blocked_issue: other(d.issue, d.repoId) }
       : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed"
@@ -1423,7 +1569,11 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   };
 }
 
-/** `GET /repos/:owner/:repo/issues/:number/events`: a page of its events, oldest first. 3 calls. */
+/**
+ * `GET /repos/:owner/:repo/issues/:number/events`: a page of its events, oldest first. 3 calls, and
+ * for links across repositories one for each of at most 4 the reader may open and one for their names;
+ * one past 4, or that they can't open, is named as null.
+ */
 export async function listEvents(
   deps: Deps,
   owner: string,
@@ -1440,16 +1590,20 @@ export async function listEvents(
     limit,
     skip,
   });
-  const s = await shaping(deps, repo, page.items.flatMap(eventIds));
+  const [s, elsewhere] = await Promise.all([
+    shaping(deps, repo, page.items.flatMap(eventIds)),
+    linkedElsewhere(deps, repo, page.items),
+  ]);
   return {
-    items: page.items.map((e) => eventShape(s, number, e)),
+    items: page.items.map((e) => eventShape(s, number, e, elsewhere)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
 
 /**
  * `GET /repos/:owner/:repo/issues/:number/timeline`: a page of its comments (`commented`, the
- * author as `actor`) and events, in time order. 3 calls.
+ * author as `actor`) and events, in time order. 3 calls, and up to 5 for links across repositories
+ * (as listEvents).
  */
 export async function listTimeline(
   deps: Deps,
@@ -1466,16 +1620,23 @@ export async function listTimeline(
     cursor,
     limit,
   });
-  const s = await shaping(
-    deps,
-    repo,
-    page.items.flatMap((i) =>
-      i.kind === "comment" ? commentIds(i.comment) : eventIds(i.event),
+  const [s, elsewhere] = await Promise.all([
+    shaping(
+      deps,
+      repo,
+      page.items.flatMap((i) =>
+        i.kind === "comment" ? commentIds(i.comment) : eventIds(i.event),
+      ),
     ),
-  );
+    linkedElsewhere(
+      deps,
+      repo,
+      page.items.flatMap((i) => (i.kind === "event" ? [i.event] : [])),
+    ),
+  ]);
   return {
     items: page.items.map((i): Record<string, unknown> => {
-      if (i.kind === "event") return eventShape(s, number, i.event);
+      if (i.kind === "event") return eventShape(s, number, i.event, elsewhere);
       const c = commentShape(s, i.comment);
       return { ...c, event: "commented", actor: c.user };
     }),

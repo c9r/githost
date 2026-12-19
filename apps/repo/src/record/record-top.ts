@@ -6,7 +6,7 @@
 // LIMIT whatever the number of issues (architect's bound for Home: ≤ 20 rows a repository):
 //
 // - numbered issues: issues_board_top, on (ISSUE_STATE, ISSUE_RANK, number) for open issues
-//   (migration issues/0023). One seek a state that's open by the root's schema, so an open issue
+//   (migration issues/0025). One seek a state that's open by the root's schema, so an open issue
 //   moved to the closed column (Done, before anyone closes it) is never read.
 // - issue files: record_files_top, on (FILE_STATE, FILE_RANK, path) for issue files (migration
 //   record/0016). One seek a state that's open by the root's schema, and one for no state.
