@@ -3033,7 +3033,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:306",
     check:
       "transcript append: offset is required digits; ≤ MAX_PIECE (4 MiB) by both Content-Length and bytes read.",
-    system: "apps/auth/src/transcript/transcript-domain.ts:134",
+    system: "apps/auth/src/transcript/transcript-domain.ts:116",
     anchor: "const bytes = await readCapped(request, Transcript.MAX_PIECE);",
     status: "same",
     how: "[G-ci-86] ",
@@ -3057,10 +3057,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:313",
-    anchor: "if (await AccountOps.isSiteAdmin(access)) return;",
-    status: "same",
-    how: "The transcript read admits the agent itself, its person owner, its chain (still a member), or a site administrator, as main's did: mayRun, or the agent's own login. Anyone else gets 404. The administrator check is asked only when nothing nearer settles it, and the route's bound is 3 (chain, administrator, R2). Tested in transcript.test.ts.",
+    system: "apps/auth/src/transcript/transcript-ops.ts:316",
+    anchor: "if (await AccountOps.isChainMember(access, chain)) return;",
+    status: "different",
+    how: "Narrower than main's, since a transcript holds everything an agent saw and was told: the transcript read admits the agent itself, its person owner and its chain (still a member), with a full credential, and no one else: not a site administrator, nor a fine-grained token. Anyone else gets the 404 a missing session gets. The route's bound is 2 (chain, R2). Tested in transcript.test.ts, and on every surface in tests/system/transcript-private.test.ts.",
     owner: "plat-md",
   },
   {

@@ -8,6 +8,7 @@
     "./content-digest": "./src/content-digest.ts",
     "./since-last-release": "./src/since-last-release.ts",
     "./leaked": "./src/leaked.ts",
+    "./failed-turn": "./src/failed-turn.ts",
     "./sealed-box": "./src/sealed-box.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
     "./git-identity": "./src/git-identity.ts",

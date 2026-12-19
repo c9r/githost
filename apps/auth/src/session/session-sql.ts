@@ -22,6 +22,7 @@ import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
 import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
+import causes0001 from "../../migrations/session-causes/0001-failed-causes.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -62,6 +63,19 @@ const sessionMigrations: readonly Migration[] = [
     version: 1,
     name: "model-choice",
     sql: modelChoice0001,
+  },
+];
+
+/**
+ * Failed turns' stored words made causes: an aspect of its own, after session's, so it runs on
+ * every object whatever numbers that aspect's record already holds. Append only.
+ */
+const causesMigrations: readonly Migration[] = [
+  {
+    aspect: "session-causes",
+    version: 1,
+    name: "failed-causes",
+    sql: causes0001,
   },
 ];
 
@@ -1161,6 +1175,7 @@ export {
   setRemoteControl,
   upsertPrepare,
   selectRenewedBy,
+  causesMigrations,
   sessionMigrations as migrations,
   advanceMoveSeq,
   clearGuide,
