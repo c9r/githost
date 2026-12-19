@@ -147,6 +147,7 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
     "couldn't start",
     "restart",
   ],
+  ["ended on its machine", "closed", "closed on its machine", "none"],
   ["something new", "ended", "its session ended on its machine", "restart"],
 ];
 
@@ -278,7 +279,14 @@ void describe("ending: one cause over many agents", () => {
   void it("folds only what nobody asked for", () => {
     assert.deepEqual(
       CAUSES.filter((c) => !folds(c)),
-      ["stopped", "stop-unconfirmed", "retired", "revoked", "renewed"],
+      [
+        "stopped",
+        "stop-unconfirmed",
+        "retired",
+        "revoked",
+        "closed",
+        "renewed",
+      ],
     );
   });
 });
@@ -302,7 +310,6 @@ void describe("ending: a failure in a notice, in plain words", () => {
     toldOf({ moment: "failed", why: "start", until: null, detail, by: null });
   void it("says the person's causes with their act, and githost's own in its words", () => {
     assert.deepEqual(failed("claude: not logged in on this machine"), {
-      asked: false,
       words: "can't use your Claude login",
       act: "login",
     });
@@ -311,7 +318,6 @@ void describe("ending: a failure in a notice, in plain words", () => {
       "is out of Claude usage",
     );
     assert.deepEqual(failed("never started: no runner took it"), {
-      asked: false,
       words: null,
       act: "start",
     });

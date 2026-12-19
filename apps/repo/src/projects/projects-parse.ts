@@ -278,6 +278,26 @@ function parseTextItems(url: URL): number[] {
   return ids;
 }
 
+/** GET /items/contains: `repoId` and `numbers`, comma-separated, at most MAX_BATCH_ADD. */
+function parseContains(url: URL): {
+  readonly repoId: number;
+  readonly numbers: number[];
+} {
+  const repoId = Number(url.searchParams.get("repoId"));
+  const raw = url.searchParams.get("numbers") ?? "";
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (!Number.isSafeInteger(repoId) || repoId <= 0)
+    return contract("repoId is a repository's id");
+  if (
+    numbers.length > Projects.MAX_BATCH_ADD ||
+    !numbers.every((n) => Number.isSafeInteger(n) && n > 0)
+  )
+    return contract(
+      `numbers takes at most ${String(Projects.MAX_BATCH_ADD)} issue numbers`,
+    );
+  return { repoId, numbers: [...new Set(numbers)] };
+}
+
 /** The most words an archive's search holds, as many as a title of them could need. */
 const MAX_WORDS = 20;
 
@@ -307,6 +327,31 @@ function parseArchiveSet(b: Json): Projects.ArchiveSet {
   return {
     items: items.map((v: unknown) => id(v, "each item")),
     archived,
+  };
+}
+
+function parseItemsAdd(b: Json): Projects.ItemsAdd {
+  const ns = b["numbers"];
+  if (
+    !Array.isArray(ns) ||
+    ns.length === 0 ||
+    ns.length > Projects.MAX_BATCH_ADD
+  )
+    return contract(
+      "numbers must be a list of 1 to " + String(Projects.MAX_BATCH_ADD),
+    );
+  const vs = b["values"] ?? [];
+  if (!Array.isArray(vs) || vs.length > 50)
+    return contract("values must be a list of at most 50");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
+    numbers: ns.map((n: unknown) => id(n, "each number")),
+    values: vs.map((v: unknown) => {
+      if (!isObject(v)) return contract("each value must be an object");
+      return { fieldId: id(v["fieldId"], "fieldId"), value: value(v["value"]) };
+    }),
   };
 }
 
@@ -939,9 +984,11 @@ export {
   parseFactsTold,
   parseFolder,
   parseItemAdd,
+  parseItemsAdd,
   parseItemPatch,
   parseItemsQuery,
   parseTextItems,
+  parseContains,
   parsePatch,
   parsePosition,
 };

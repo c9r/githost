@@ -3,7 +3,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import type * as Repo from "../repo/repo.ts";
 import type { Schedule } from "./ci-cron.ts";
 import type { DefaultBranchEvent } from "./ci-triggers.ts";
@@ -108,7 +108,7 @@ function unread(sql: SqlStorage, ref: string): Unread | undefined {
     )
     .one();
   const by =
-    first.by === null || first.by === JOB_ID
+    first.by === null || isBuiltinBot(first.by)
       ? null
       : { accountId: first.by, ownerId: first.owner };
   return {

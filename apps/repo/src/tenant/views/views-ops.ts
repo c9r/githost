@@ -3,6 +3,7 @@
 // this Tenant's outbox. As a home: apply a sender's items once each, in order, and keep each
 // account's sources with what they signed last.
 import { isAgentId } from "@githost/directory/read";
+import * as ChainSince from "@githost/lib/chain-since";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -107,7 +108,7 @@ function leftByRetiring(
   const now = Date.now();
   // As its home's own leaving is (ingest's account/retired): in an act, which reach's triggers ask of
   // every write to members.
-  const left = AuditActs.following(context, now, "agent-retired", () =>
+  const left = AuditActs.following(context, now, "retired", () =>
     ReachSql.removeMember(context.sql, accountId),
   );
   if (left === undefined) return;
@@ -767,23 +768,31 @@ function requireAgentReader(
 }
 
 /**
- * Whether the caller may read what an agent was told and told others (MECHANISMS.md section 6): the
- * agent itself, its person owner, or its chain as it stands now. Narrower than requireAgentReader, as
+ * From when the caller may read what an agent was told and told others (MECHANISMS.md section 6): the
+ * agent itself and its person owner always, and its chain as it stands now, each from when they came to
+ * be above it (0: since it was made). Undefined for anyone else. Narrower than requireAgentReader, as
  * auth's transcript read is: an organization's owner outside the chain doesn't, nor does any
  * fine-grained token, whose permissions name repositories and never an agent's conversations.
  */
-function readsWords(access: Tenant.ContextAccess, accountId: number): boolean {
+function wordsSince(
+  access: Tenant.ContextAccess,
+  accountId: number,
+): number | undefined {
   const { sql, entity } = access.context;
   const p = TenantAuth.principalOf(access);
-  if (p.token !== null) return false;
+  if (p.token !== null) return undefined;
   const agent = DirectorySql.selectAccount(sql, accountId);
-  if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId) return false;
-  const chain = DirectorySql.selectChain(sql, accountId) ?? [];
-  return (
+  if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId)
+    return undefined;
+  if (
     p.id === accountId ||
-    (chain.includes(p.id) && keepsChain(access, p)) ||
     (entity.kind === "User" && TenantAuth.isOwner(access, p))
-  );
+  )
+    return 0;
+  const chain = DirectorySql.selectChain(sql, accountId) ?? [];
+  return chain.includes(p.id) && keepsChain(access, p)
+    ? ChainSince.sinceOf(DirectorySql.selectSince(sql, accountId), p.id)
+    : undefined;
 }
 
 /**
@@ -997,7 +1006,7 @@ export {
   receive,
   received,
   repoGone,
-  readsWords,
+  wordsSince,
   requireAgentReader,
   sources,
   retired,

@@ -13,6 +13,7 @@
 // agents to look now, their logins 1 (its Reach-Now trailers), then commitFiles ≤ 11 (commits-ops.ts
 // COMMIT_CALLS, but for the login, known by then). ≤ 15.
 import type { CodeActions, CodeRecordFile } from "@githost/engine/contract";
+import { MODS_ID, MODS_LOGIN } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
@@ -58,6 +59,7 @@ async function callerOf(
   context: Repo.Context,
   answer: Asked,
 ): Promise<{ readonly id: Repo.AccountId; readonly login: string }> {
+  if (answer.subject.kind === "mods") return { id: MODS_ID, login: MODS_LOGIN };
   const id = answer.subject.accountId;
   if (id === null)
     fail(403, "forbidden", "a write needs an account to make it");

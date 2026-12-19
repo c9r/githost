@@ -646,7 +646,7 @@ async function session(id: string): Promise<void> {
   line(
     script.answer !== undefined
       ? { type: "assistant", ...script.answer }
-      : { type: "assistant", message: "done for now" },
+      : answered(row.flags, line),
   );
   await plugin();
   if (script.stayAlive === true) {
@@ -679,6 +679,32 @@ async function session(id: string): Promise<void> {
       r.state = "done";
     }
   });
+}
+
+/** Claude Code's effort levels: one it doesn't know runs at medium, and only its stderr says so. */
+const LEVELS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** The turn's plain answer, after the request it answers, which says what was asked of the API. */
+function answered(flags: Flags, line: (o: object) => void): object {
+  const id = randomUUID();
+  const model = flags.model ?? "claude-opus-5-5";
+  const effort = flags.effort ?? "medium";
+  line({
+    type: "api-request",
+    id,
+    querySource: "repl_main_thread",
+    params: {
+      model,
+      output_config: { effort: LEVELS.includes(effort) ? effort : "medium" },
+    },
+  });
+  return {
+    type: "assistant",
+    isSidechain: false,
+    requestRef: id,
+    requestedModel: model,
+    message: { model, content: [{ type: "text", text: "done for now" }] },
+  };
 }
 
 function agents(argv: string[]): number {
@@ -910,7 +936,12 @@ function main(argv: string[]): number {
     return 0;
   }
   if (cmd === "--version") {
-    process.stdout.write("2.1.348 (Claude Code)\n");
+    // Another version, when a test says which: githostd refuses to start an agent on one too old.
+    const version = join(home, "fake", "version");
+    const said = existsSync(version)
+      ? readFileSync(version, "utf8").trim()
+      : "2.1.348";
+    process.stdout.write(`${said} (Claude Code)\n`);
     return 0;
   }
   if (cmd === "agents") return agents(argv);

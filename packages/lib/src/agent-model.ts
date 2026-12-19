@@ -16,6 +16,15 @@ interface RunsOn {
   readonly effort: string;
 }
 
+/**
+ * What a session's newest answer really ran on, as its runner read it: the model that answered, and the
+ * effort sent with the request, null when that model has no effort setting.
+ */
+interface RanOn {
+  readonly model: string;
+  readonly effort: string | null;
+}
+
 /** Where a session's model or effort came from: its own choice, its role's file, its maker, or githost. */
 type RunsOnFrom = "chosen" | "role" | "creator" | "default";
 
@@ -63,7 +72,17 @@ const MODEL_SAID =
 const EFFORT_SAID =
   'effort is an effort level as its harness names it, such as "medium" or "high"';
 
-export type { ModelChoice, RunsOn, RunsOnFrom };
+/** What ran, as a runner says it; undefined for anything that isn't (dropped, never refused). */
+function ranOnOf(v: unknown): RanOn | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const model: unknown = Reflect.get(v, "model");
+  const effort: unknown = Reflect.get(v, "effort") ?? null;
+  return isModelName(model) && (effort === null || isEffortName(effort))
+    ? { model, effort }
+    : undefined;
+}
+
+export type { ModelChoice, RanOn, RunsOn, RunsOnFrom };
 export {
   DEFAULT_RUNS_ON,
   EFFORTS,
@@ -73,4 +92,5 @@ export {
   isEffortName,
   isModelName,
   modelLabel,
+  ranOnOf,
 };

@@ -34,7 +34,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -947,7 +947,7 @@ function recordMerged(
   if (row.mergedAt !== null)
     conflict("pull request " + String(number) + " is already merged");
   PullsSql.update(access.context.sql, { number, merged });
-  OverlapOps.pullMerged(access, row, merged);
+  OverlapsOps.pullMerged(access.context, number, row.baseRef, merged);
   IssuesSql.update(access.context.sql, {
     number,
     mergedAt: merged.at,
@@ -1849,15 +1849,20 @@ function editReview(
   reviewId: number,
   body: string,
   now: number,
+  /** The text the edit began from (IssuesOps.mustBeAsRead). */
+  bodyWas?: string,
 ): Pulls.ReviewVal {
   const text = IssuesOps.checkBody(body);
   const { context } = access;
   return context.storage.transactionSync(() => {
     // The caller's own pending one: a draft, so nothing is kept or told.
-    if (
-      PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
-        ?.reviewId === reviewId
-    ) {
+    const pending = PullsSql.selectPendingReview(
+      context.sql,
+      number,
+      acting.actor.accountId,
+    );
+    if (pending?.reviewId === reviewId) {
+      IssuesOps.mustBeAsRead("review", pending.body, bodyWas, text);
       PullsSql.updatePendingBody(context.sql, reviewId, text, now);
       return pendingVal(access, acting, number, reviewId);
     }
@@ -1866,6 +1871,7 @@ function editReview(
       notFound("review " + String(reviewId) + " not found");
     if (r.authorId !== acting.actor.accountId)
       forbidden("only the review's author can edit it");
+    IssuesOps.mustBeAsRead("review", r.body, bodyWas, text);
     if (r.body !== text) {
       const version = keep(
         access,
@@ -2084,6 +2090,8 @@ function editLineComment(
   commentId: number,
   body: string,
   now: number,
+  /** The text the edit began from (IssuesOps.mustBeAsRead). */
+  bodyWas?: string,
 ): Pulls.ReviewCommentVal {
   const text = IssuesOps.checkBody(body);
   if (text.trim() === "") invalid("body cannot be blank");
@@ -2091,6 +2099,7 @@ function editLineComment(
   return context.storage.transactionSync(() => {
     const mine = draft(access, acting, commentId);
     if (mine !== undefined) {
+      IssuesOps.mustBeAsRead("comment", mine.body, bodyWas, text);
       changePendingComment(
         access,
         acting,
@@ -2107,6 +2116,7 @@ function editLineComment(
       !IssuesOps.atLeast(acting, "triage")
     )
       forbidden("only the comment's author or someone with triage access");
+    IssuesOps.mustBeAsRead("comment", row.body, bodyWas, text);
     if (row.body !== text) {
       const version = keep(
         access,
@@ -2859,10 +2869,22 @@ function readPullPage(
   const page = readIssuePage(access, acting, number, params);
   const own =
     acting === null ? undefined : pendingReview(access, acting, number);
+  const threads = newestThreads(access, number);
   return {
     pull,
     viewer: {
       ...page.viewer,
+      reacted: [
+        ...(page.viewer.reacted ?? []),
+        ...(acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              access.context.sql,
+              "review-comment",
+              threads.items.flatMap((t) => t.comments.map((c) => c.commentId)),
+              acting.actor.accountId,
+            )),
+      ],
       pull: pullAllowances(
         access.context.sql,
         acting,
@@ -2879,7 +2901,7 @@ function readPullPage(
       number,
       Pulls.PAGE_VERDICTS,
     ),
-    threads: newestThreads(access, number),
+    threads,
     unresolved: PullsSql.countUnresolvedThreads(access.context.sql, number),
     pending: own ?? null,
     labels: page.labels,

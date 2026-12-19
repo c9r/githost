@@ -16,7 +16,7 @@ import {
 const pass: Checked = {
   name: "GET /api/v3/user",
   ok: true,
-  detail: "200, a login",
+  detail: "200, signed in as githost/live-ops",
 };
 const fail: Checked = {
   name: "GET /api/v3/user",

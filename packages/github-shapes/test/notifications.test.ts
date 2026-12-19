@@ -246,6 +246,34 @@ void describe("threads", () => {
     });
     assert.deepEqual(t.retired_mention, { login: "bo" });
   });
+  void it("says a thread's repository couldn't be checked, and links only to the reader's notifications", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        hidden: "unchecked",
+        subject: {
+          type: thread.subject.type,
+          title: "",
+          url: "/notifications",
+        },
+        actor: null,
+        change: null,
+      },
+      { origin: ORIGIN, repository: null, fullName: null, people: lookup },
+    );
+    assert.equal(t.repository, null);
+    assert.equal(t.repository_hidden, "unchecked");
+    assert.equal(t.subject.title, "");
+    assert.equal(t.subject.url, null);
+    assert.equal(t.subject.html_url, ORIGIN + "/notifications");
+    const named = threadShape(thread, {
+      origin: ORIGIN,
+      repository: null,
+      fullName: null,
+      people: lookup,
+    });
+    assert.ok(!("repository_hidden" in named));
+  });
   void it("names an agent actor with its owner", () => {
     const agents = new Map(people);
     agents.set(2 ** 40 + 1, {

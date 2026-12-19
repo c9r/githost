@@ -13,7 +13,6 @@
 import { namedByIds, reads, repoByName } from "@githost/directory/read";
 import { fetchDomain } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
 import type { Bindings } from "../cloudflare.ts";
 import { json } from "./rest-http.ts";
@@ -23,7 +22,7 @@ import {
   strangerWatching,
   type RestCall,
 } from "./rest-ops.ts";
-import { collab, fail, iso, linkTo } from "./statuses-ops.ts";
+import { collab, fail, iso, linkTo, saidIssueOut } from "./statuses-ops.ts";
 
 /** How long one shared answer is kept, in seconds. */
 const SHARED_S = 5;
@@ -37,7 +36,8 @@ interface AgentNow {
   readonly at: string;
   readonly agent: { readonly id: number; readonly login: string };
   readonly text: string;
-  readonly issue: Said.Issue | null;
+  /** The issue it names first. `repo` is empty for this repository, until it's answered (named()). */
+  readonly issue: ReturnType<typeof saidIssueOut>;
 }
 
 /** A repository's whole list, its agents named (1 call for what they said, 1 for who they are). */
@@ -62,7 +62,8 @@ async function read(
             at: iso(s.at),
             agent: { id: agent.id, login: agent.login },
             text: s.text,
-            issue: s.issue,
+            // The copy kept is one for every way of writing this repository's name.
+            issue: saidIssueOut(s, { repoId, repo: "" }),
           },
         ];
   });
@@ -130,6 +131,10 @@ function opened(list: readonly AgentNow[] | null): readonly AgentNow[] {
   return list;
 }
 
+/** Each with this repository's name where its issue is here. */
+const named = (a: AgentNow, repo: string): AgentNow =>
+  a.issue?.repo === "" ? { ...a, issue: { ...a.issue, repo } } : a;
+
 /** A whole number from 1 in the query, or `otherwise`. */
 function count(url: URL, name: string, otherwise: number): number {
   const given = url.searchParams.get(name);
@@ -162,7 +167,7 @@ async function getAgentsNow(
   }
   const from = (page - 1) * limit;
   return json(
-    list.slice(from, from + limit),
+    list.slice(from, from + limit).map((a) => named(a, owner + "/" + name)),
     200,
     linkTo(call.url, "page", from + limit < list.length ? page + 1 : null),
   );
