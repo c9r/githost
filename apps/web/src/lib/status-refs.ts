@@ -170,3 +170,22 @@ export function statusLinks(said: SaidStatus, now: RefsNow): StatusLink[] {
     ];
   });
 }
+
+/** The runs of `parts` between characters `from` and `to` of the words, a linked run never cut: it goes with where it starts. */
+export function partsBetween(
+  parts: readonly StatusPart[],
+  from: number,
+  to: number,
+): StatusPart[] {
+  const out: StatusPart[] = [];
+  let at = 0;
+  for (const p of parts) {
+    const end = at + p.text.length;
+    if (p.href !== undefined) {
+      if (at >= from && at < to) out.push(p);
+    } else if (end > from && at < to)
+      out.push({ text: p.text.slice(Math.max(0, from - at), to - at) });
+    at = end;
+  }
+  return out;
+}
