@@ -30,7 +30,10 @@ const viewsPolicies: Queue.Policies<ViewsMessage> = {
     kind: "must-not-be-lost",
     why: "The marks wait in agent_reach_marks until written, and only this writes them: lost, an agent's count on the administrators' list stays stale until its next grant change. The receiver never throws: a failed write marks them again and queues its own successor a minute on.",
     cost: 1,
-    rows: { read: 30, written: 6 },
+    // Its rows go with how many agents a batch holds (up to REACH_PAGE, 50, each counted and its
+    // mark cleared): the rows round's batches held a few, as grants coalesced, and read 15 to 42.
+    // This is that and a fifth, not a full page's worst case.
+    rows: { read: 51, written: 6 },
   },
 };
 
