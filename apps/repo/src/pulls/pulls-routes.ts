@@ -6,9 +6,7 @@
 // Path parameters written `:name(\d+)` match digits only (route-guard.ts), so `/pulls/versions` and
 // `/pulls/comments/…` can't fall into `/pulls/:number`.
 //
-// TODO: PUT /pulls/:number/merge and PUT /pulls/:number/update-branch run the engine and then the
-// ref update on POST /commits' path (RepoService, with hooks): plat-actors adds them to this table
-// with their real bounds. GET /pulls/:number/files and GET /pulls/:number/commits are code reads,
+// PUT /pulls/:number/merge and /update-branch are the merge aspect's (merge-routes.ts). GET /pulls/:number/files and GET /pulls/:number/commits are code reads,
 // the engine's through plat-pack's code aspect; they join the table when that aspect serves them.
 //
 // Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. Asking for reviews

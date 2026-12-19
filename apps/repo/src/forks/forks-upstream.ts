@@ -27,34 +27,27 @@
 // reserve 1, the engine's merge or adopt 1, the hooks' ≤3 (the engine's push-hooks 1, the leaf's
 // /register 1 and /push 1; none when nothing could match). ≤11, and on secret scanning's refusal 2 more
 // (repo/leaked.ts: the owner's login and the queue's send): ≤13.
-import * as Acts from "../acts/acts.ts";
 import * as Leaked from "../repo/leaked.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
-import * as Queue from "@githost/lib/queue";
-import * as QueueSql from "@githost/lib/queue-sql";
 import { grantWith } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { identityOf, noreplyHost } from "../merge/merge-path.ts";
+import * as BranchLand from "../merge/branch-land.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
-import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import type { Verdict } from "../pushhooks/pushhooks.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import type * as Refs from "../refs/refs.ts";
-import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { callerOf, can, sameCaller } from "../repo/can.ts";
 import type * as Engine from "../repo/engine-port.ts";
-import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 import * as ForksOps from "./forks-ops.ts";
 import * as ForksSql from "./forks-sql.ts";
-import { overLimit } from "../repo/over-limit.ts";
 
 const HEADS = "refs/heads/";
 
@@ -74,12 +67,6 @@ const invalid = (field: string, message: string): never => {
 const conflict = (message: string): never => {
   throw new HttpError({ status: 409, type: "conflict", message });
 };
-
-/** The receive a merge's pack is written under: its id and key, held until settled or expired. */
-interface UpstreamReceive {
-  readonly id: string;
-  readonly key: string;
-}
 
 /**
  * GET /forks/upstream, in a fork: how many commits `branch` is ahead of and behind its parent's.
@@ -295,7 +282,7 @@ async function mergeUpstream(
   const linear =
     MergeOps.ruleFor(context.sql, ref)?.rule.linearHistory === true;
 
-  const receive = await hold(context);
+  const receive = await BranchLand.hold(context);
   const login = subject.login ?? "githost";
   const identity = identityOf(
     login,
@@ -403,159 +390,25 @@ async function mergeUpstream(
     session: null,
   };
   const outcome = context.storage.transactionSync(() =>
-    land(access, receive, r, ref, ours, write, linear, verdict),
+    BranchLand.land(access, receive, r, {
+      ref,
+      ours,
+      write,
+      linear: linear ? "rebase this branch onto its parent's instead" : null,
+      verdict,
+      forced: false,
+      conflicts:
+        "There are merge conflicts with the parent's branch: merge it by hand",
+    }),
   );
   if (typeof outcome === "string") return conflict(outcome);
-  return done(outcome.mergeType);
+  return done(
+    outcome.method === "up-to-date"
+      ? "none"
+      : outcome.method === "fast-forward"
+        ? "fast-forward"
+        : "merge",
+  );
 }
 
-/** Reserve with the payer's Tenant (1) and hold the merge's pack key as a receive. */
-async function hold(context: Repo.Context): Promise<UpstreamReceive> {
-  const repo = context.entity;
-  const held = await context.ports.tenant.reserve(repo.tenantId, {
-    repoId: repo.repoId,
-    bytes: 0,
-    use: "push",
-  });
-  if (!held.ok) throw overLimit(held);
-  const now = Date.now();
-  const id = crypto.randomUUID();
-  const key =
-    storageKey(repo.repoId) +
-    "/" +
-    String(now) +
-    "-" +
-    crypto.randomUUID() +
-    ".pack";
-  const exp = now + REQUEST_GRANT_MS;
-  context.storage.transactionSync(() => {
-    PacksSql.insertReceive(context.sql, {
-      id,
-      packKey: key,
-      reservation: held.reservationId,
-      exp,
-      sealHash: null,
-      startedAt: now,
-    });
-    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
-      context.sql,
-      { type: "packs/receive-expire", id },
-      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
-    );
-  });
-  return { id, key };
-}
-
-/**
- * Inside one transaction: the receive taken, the branch unmoved, the ref update (RefsOps.apply, the
- * one door), the merge commit's provenance, the pack and its settle. A refusal ends the receive
- * (its pack garbage, its reservation released) and answers why, so nothing is thrown inside.
- */
-function land(
-  access: Repo.ContextAccess,
-  held: UpstreamReceive,
-  r: Engine.Answer<EngineMerge>,
-  ref: string,
-  /** The branch's tip as it was read; undefined: there was none. */
-  ours: Repo.Oid | undefined,
-  write: Refs.Write,
-  linear: boolean,
-  verdict: Verdict | null,
-): { readonly mergeType: Forks.MergedUpstream["mergeType"] } | string {
-  const { context } = access;
-  const { sql } = context;
-  const now = Date.now();
-  const receive = PacksSql.takeReceive(sql, held.id);
-  if (receive === undefined) return "this merge took too long; try it again";
-  const end = (why: string, reason: string): string => {
-    PacksActor.expireReceive(context, receive, reason, now);
-    return why;
-  };
-  if (!r.ok) {
-    if (r.status === 422 || r.status === 409)
-      return end(r.message, "merge refused");
-    throw new HttpError({
-      status: 503,
-      type: "unavailable",
-      message: r.message,
-    });
-  }
-  const out = r.value;
-  if (out.conflicts.length > 0)
-    return end(
-      "There are merge conflicts with the parent's branch: merge it by hand",
-      "conflicts",
-    );
-  if (RefsSql.select(sql, ref)?.oid !== ours)
-    return end("the branch moved meanwhile: try again", "branch moved");
-  // A push of a merge commit here is refused (required_linear_history holds for everyone).
-  if (linear && out.method === "merge")
-    return end(
-      "protected: merge commits are not allowed (required_linear_history); rebase this branch onto its parent's instead",
-      "linear history",
-    );
-  const old = ours ?? ZERO_OID;
-  if (out.method !== "up-to-date") {
-    const [moved] = RefsOps.apply(
-      access,
-      [{ name: ref, old, new: out.oid, forced: false }],
-      write,
-      now,
-      true,
-    );
-    if (moved?.ok !== true)
-      return end(moved?.reason ?? "the branch moved meanwhile", "ref refused");
-    // The hooks' runs, and a registration the sync brings; a registration changed since judging
-    // throws 409, rolling this transaction back.
-    PushHooksWrite.commitWrite(
-      access,
-      verdict,
-      { act: write.act, ref, old, new: out.oid, pull: null },
-      now,
-    );
-    if (out.method === "merge")
-      ProvenanceSql.recordCommits(
-        sql,
-        [out.oid],
-        write,
-        RefsSql.lastLogSeq(sql),
-        now,
-        "push",
-        ref,
-      );
-    RefsOps.recordPushed(access, { ref, old, new: out.oid }, write, now);
-  }
-  const pack = out.pack;
-  if (pack === undefined || pack.objects === 0) {
-    PacksSql.insertGarbage(sql, receive.packKey, "no pack written", now);
-    PacksActor.enqueueSettle(context, receive, 0);
-  } else {
-    PacksSql.insert(
-      sql,
-      {
-        key: receive.packKey,
-        objects: pack.objects,
-        bytes: pack.bytes,
-        agent: String(Acts.actorOf(write.act)?.accountId ?? "fork"),
-        cut: null,
-        merged: null,
-      },
-      // Its objects may repeat the packs it was merged from.
-      PacksSql.UNCOUNTED,
-      now,
-    );
-    JobsOps.noteInsert(sql, now);
-    PacksActor.enqueueSettle(context, receive, pack.bytes);
-  }
-  return {
-    mergeType:
-      out.method === "up-to-date"
-        ? "none"
-        : out.method === "fast-forward"
-          ? "fast-forward"
-          : "merge",
-  };
-}
-
-export type { UpstreamReceive as Receive };
-export { hold, mergeUpstream, standing };
+export { mergeUpstream, standing };

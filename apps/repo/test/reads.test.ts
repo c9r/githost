@@ -1375,6 +1375,36 @@ describe("the merged reads", () => {
     expect((await asked(strangerClaim, ids)).found.map((f) => f.asked)).toEqual(
       ["mona/kiosk"],
     );
+    // Signed out, and a CI job on its own token: what's public, never the private ledger, which the
+    // job's own repository is no exception to (its own object answers for it).
+    const front = async (sub: { anonymous: true } | { on: string }) =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose: "reads", ...sub },
+      });
+    for (const token of [
+      await front({ anonymous: true }),
+      await front({
+        on: await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          aud: ["api", "repo"],
+          sub: {
+            kind: "job",
+            repoId: REPOS.orgRepo,
+            run: 1,
+            job: 1,
+            attempt: 1,
+            perms: { contents: "read" },
+          },
+        }),
+      }),
+    ])
+      for (const body of [{ names }, ids])
+        expect((await asked(token, body)).found.map((f) => f.asked)).toEqual([
+          "mona/kiosk",
+        ]);
     const tooManyBoth = await service(
       "POST",
       "/reads/readable",

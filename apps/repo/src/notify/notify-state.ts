@@ -9,7 +9,7 @@ import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import { facetsOf, wroteKey, type Facets } from "../inbox/inbox-json.ts";
-import type * as IssuesSql from "../issues/issues-sql.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import { excerptOf, passagesOf } from "../events/excerpt.ts";
@@ -186,7 +186,7 @@ function subjectChange(
               from: p.from,
               number: typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
               title: typeof p.sourceTitle === "string" ? p.sourceTitle : "",
-              words: typeof p.sentence === "string" ? p.sentence : "",
+              words: event.sentence ?? sentenceNow(sql, p, row.number),
               ...(p.from === "public" && typeof p.sourceRepoId === "number"
                 ? { repoId: p.sourceRepoId }
                 : {}),
@@ -276,6 +276,25 @@ function stoppedBy(v: unknown): string {
   const by: unknown =
     typeof v === "object" && v !== null ? Reflect.get(v, "by") : undefined;
   return typeof by === "string" ? by : "";
+}
+
+/**
+ * For a cross-reference told after its event was recorded (a later page of subscribers), whose log
+ * keeps no words: what its source here says now. A source elsewhere is named by its title alone.
+ */
+function sentenceNow(
+  sql: SqlStorage,
+  p: Events.Val["payload"],
+  target: number,
+): string {
+  return p.from === "here" && typeof p.sourceNumber === "number"
+    ? IssuesSql.sentenceFrom(
+        sql,
+        target,
+        p.sourceNumber,
+        typeof p.sourceComment === "number" ? p.sourceComment : null,
+      )
+    : "";
 }
 
 /** A change as an event's payload carries it. */

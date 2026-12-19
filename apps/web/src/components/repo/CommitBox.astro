@@ -1,0 +1,76 @@
+---
+/**
+ * The commit box under a change made on the repository's pages (edit, new file, upload), as GitHub
+ * asks it: a message (its default said as the placeholder), an optional description, and where the
+ * commit goes, directly on the branch or on a new branch for a pull request. A protected branch
+ * offers only the new branch. The button says what happens: "Commit changes", or "Propose changes"
+ * when the commit starts a branch for a pull request. It lives inside the page's form.
+ *
+ * @example <CommitBox branch="main" direct fields={fields} fallback="Update README.md" cancel={blobPath(name, "main", "README.md")} />
+ */
+import type { CommitFields } from "../../lib/repo/file-writes";
+interface Props {
+  /** The branch the change was made on. */
+  branch: string;
+  /** Whether committing directly to it is offered (not protected). */
+  direct: boolean;
+  fields: CommitFields;
+  /** GitHub's default message for the change ("Update README.md"), used when none is typed. */
+  fallback: string;
+  cancel: string;
+}
+const { branch, direct, fields, fallback, cancel } = Astro.props;
+const toBranch = !direct || fields.target === "branch";
+---
+<section class="commit-box" aria-labelledby="commit-h" id="commit">
+  <h2 id="commit-h" class="commit-h">Commit changes</h2>
+  <div class="field">
+    <label for="summary">Commit message</label>
+    <input id="summary" name="summary" type="text" maxlength="256" value={fields.summary} placeholder={fallback} autocomplete="off" />
+  </div>
+  <div class="field">
+    <label for="description">Extended description <span class="hint">(optional)</span></label>
+    <textarea id="description" name="description" rows="3" placeholder="Add an optional extended description…">{fields.description}</textarea>
+  </div>
+  <fieldset class="commit-where">
+    <legend class="sr-only">Where the commit goes</legend>
+    {direct ? (
+      <label class="choice"><input type="radio" name="target" value="direct" checked={!toBranch} data-commit-target /><span>Commit directly to the <span class="ref"><span class="ref-t">{branch}</span></span> branch</span></label>
+    ) : (
+      <p class="hint commit-protected"><span class="ref"><span class="ref-t">{branch}</span></span> is protected, so this change goes on a new branch, and you open a pull request from it.</p>
+    )}
+    <label class="choice"><input type="radio" name="target" value="branch" checked={toBranch} data-commit-target /><span>Create a <strong>new branch</strong> for this commit and start a pull request</span></label>
+    <div class="field commit-branch" data-commit-branch>
+      <label for="new_branch" class="sr-only">New branch name</label>
+      <input id="new_branch" name="new_branch" type="text" class="mono" value={fields.newBranch} autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="new-branch-hint" />
+      <span class="hint" id="new-branch-hint">Started from <span class="ref"><span class="ref-t">{branch}</span></span>.</span>
+    </div>
+  </fieldset>
+  <div class="btn-group commit-acts">
+    <button class="btn btn-primary" type="submit" data-commit-go>{toBranch ? "Propose changes" : "Commit changes"}</button>
+    <a class="btn" href={cancel}>Cancel changes</a>
+  </div>
+</section>
+<script>
+  // The button says what the choice does, and the branch name is asked only when it's used.
+  for (const box of document.querySelectorAll<HTMLElement>(".commit-box")) {
+    const go = box.querySelector<HTMLButtonElement>("[data-commit-go]");
+    const name = box.querySelector<HTMLElement>("[data-commit-branch]");
+    const radios = [...box.querySelectorAll<HTMLInputElement>("[data-commit-target]")];
+    const apply = (): void => {
+      const branch = radios.find((r) => r.checked)?.value === "branch";
+      if (go !== null) go.textContent = branch ? "Propose changes" : "Commit changes";
+      if (name !== null) name.hidden = !branch;
+    };
+    for (const r of radios) r.addEventListener("change", apply);
+    apply();
+  }
+</script>
+<style>
+  .commit-box { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .commit-h { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .commit-where { display: flex; flex-direction: column; gap: var(--space-2); }
+  .commit-branch { padding-inline-start: calc(1rem + var(--space-2)); max-width: 28rem; }
+  .commit-protected { margin: 0; font-size: var(--text-sm); }
+  .commit-acts { flex-wrap: wrap; }
+</style>

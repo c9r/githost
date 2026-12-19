@@ -179,6 +179,39 @@ function addSubIssue(
   });
 }
 
+/**
+ * POST /issues/:n/promote: IssuesOps.promoteItem, and the new issue made the issue's last sub-issue, in
+ * one transaction. Where it can't be (the parent has all it may, or is as deep as sub-issues go, or an
+ * author without triage promotes their own issue's item), the item is promoted all the same, and the
+ * answer says why: the new issue is what was asked for, and the line and its timeline still name both.
+ */
+function promoteItem(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  promote: Parameters<typeof IssuesOps.promoteItem>[2],
+  now: number,
+): Issues.Promoted {
+  return access.context.storage.transactionSync(() => {
+    const made = IssuesOps.promoteItem(access, acting, promote, now);
+    const answer = { number: made, path: null, commit: null };
+    try {
+      addSubIssue(
+        access,
+        acting,
+        promote.number,
+        { subIssue: made, replaceParent: false },
+        now,
+      );
+      return { ...answer, parentRefused: null };
+    } catch (error) {
+      // addSubIssue refuses before it writes anything.
+      if (error instanceof HttpError && [403, 422].includes(error.status))
+        return { ...answer, parentRefused: error.message };
+      throw error;
+    }
+  });
+}
+
 /** DELETE /issues/:n/sub_issue: `sub` no longer `number`'s sub-issue. The parent after. */
 function removeSubIssue(
   access: Repo.ContextAccess,
@@ -237,4 +270,4 @@ function moveSubIssue(
   });
 }
 
-export { addSubIssue, removeSubIssue, moveSubIssue };
+export { addSubIssue, promoteItem, removeSubIssue, moveSubIssue };
