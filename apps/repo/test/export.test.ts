@@ -233,8 +233,7 @@ describe("export: the owner's tables", () => {
       objects.getByName(name),
       (o, state: DurableObjectState) => {
         const schema: unknown = Reflect.get(o, "schema");
-        if (!(schema instanceof Schema))
-          throw new Error(name + " has no schema to build");
+        if (!(schema instanceof Schema)) throw new Error("no schema to build");
         schema.build();
         return state.storage.sql
           .exec<{ name: string }>(

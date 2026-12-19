@@ -289,6 +289,7 @@ function make(
     slice: o.sliceValue ?? null,
     sliceBy: o.sliceBy === undefined ? null : { field: o.sliceBy },
     fieldSums: o.fieldSums ?? null,
+    visibleFields: o.visibleFields ?? null,
   });
   return {
     base,

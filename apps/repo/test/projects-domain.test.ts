@@ -1728,6 +1728,25 @@ describe("its items follow their issues", () => {
     expect(refused.status).toBe(422);
   });
 
+  it("refuses a README written over one that has changed since, and keeps the one there", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Two writers");
+    const write = (body: object) =>
+      call<Projects.ProjectVal>(projectOf(p.id), owner, "PATCH", "/", body);
+    await ok(write({ readme: "one", readmeWas: "" }));
+    expect((await write({ readme: "two", readmeWas: "" })).status).toBe(409);
+    const seen = await ok(
+      call<Projects.ProjectView>(projectOf(p.id), owner, "GET", "/"),
+    );
+    expect(seen.project.readme).toBe("one");
+    // Read as it is now, the same text already there, or not asked: each goes through.
+    expect((await ok(write({ readme: "two", readmeWas: "one" }))).readme).toBe(
+      "two",
+    );
+    await ok(write({ readme: "two", readmeWas: "one" }));
+    expect((await ok(write({ readme: "three" }))).readme).toBe("three");
+  });
+
   it("copies a Project: its fields, views, workflows and drafts, numbered by the new owner, as the caller", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Source");
@@ -2593,6 +2612,20 @@ describe("a view's grid", () => {
       null,
       false,
     ]);
+    // An unsaved field's values come with the rows, and only those asked for; the view keeps its own.
+    const carried = (g: Projects.Grid) => [
+      ...new Set(
+        g.groups.flatMap((x) =>
+          x.cells.flatMap((c) =>
+            c.rows.flatMap((r) => r.values.map((v) => v.fieldId)),
+          ),
+        ),
+      ),
+    ];
+    expect(carried(plain)).toEqual([]);
+    const shown = await grid(`?visibleFields=${String(points.fieldId)}`);
+    expect(carried(shown)).toEqual([points.fieldId]);
+    expect(shown.view.visibleFields).toEqual(plain.view.visibleFields);
     await ok(
       call(P, owner, "PATCH", "/views/" + n, {
         sliceBy: sprint.fieldId,

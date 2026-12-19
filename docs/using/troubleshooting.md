@@ -28,52 +28,65 @@ When a program can act on it, a last line says which kind it is, `remote: githos
 <code>`, the same word REST answers as `code` ([Refusals](../api/v3.md#refusals)).
 
 ### `not permitted: outside this agent's ref scope`
+
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
 `git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
+
 The branch has a rule that takes changes only through a pull request. Run the command in the
 message. [Pull requests](pull-requests.md#open-a-pull-request)
 
 ### `protected: force pushes are not allowed (allow_force_pushes)`
+
 Your push would rewrite the protected branch's history. `git pull --rebase`, then push. [Access](access.md#protect-a-branch)
 
 ### `protected: merge commits are not allowed (required_linear_history)`
+
 The branch keeps a straight history. Rebase your branch onto it instead of merging it in.
 
 ### `protected: couldn't verify linear history within N commits (required_linear_history)`
+
 The push brings more new commits than githost walks to check for merges. Push them in smaller
 steps, or ask a maintainer.
 
 ### `protected: more updates than this host checks in one push`
+
 githost checks a protected branch's rules for at most 1,000 updates in one push. Push the
 protected branch on its own.
 
 ### `protected: the branch is locked`, `protected: deleting it is not allowed`
+
 The branch's rule locks it, or forbids deleting it. A maintainer changes the rule
 (`lock_branch`, `allow_deletions`). [Access](access.md#protect-a-branch)
 
 ### `refs/heads/gh-readonly-queue/* is managed by the merge queue`
+
 Those branches belong to the merge queue. Add your pull request to the queue instead:
 `gh pr merge --auto`. [The merge queue](pull-requests.md#the-merge-queue)
 
 ### `stale info (fetch first)`
+
 Someone else moved the ref after you last fetched it. `git fetch`, rebase or merge, and push again.
 
 ### `this host accepts at most 20 refs/for refs in one push`
+
 One push opens or updates at most 20 pull requests, and one with more is refused whole.
 
 ### `this host accepts at most 5000 ref updates in one push`
+
 A push updates at most 5,000 refs, and one with more is refused whole.
 [Large pushes](repositories.md#large-pushes)
 
 ### `push refused: this host doesn't accept a push request over 100 MB.`
+
 One push is one HTTP request, of at most 100 MB, and this one was larger. Behind Cloudflare, git
 shows only `error: RPC failed; HTTP 413`. [Large pushes](repositories.md#large-pushes)
 
 ### `session: session URL has a secret-looking parameter (token, key, signature, password…); every reader of the repository sees session URLs`
+
 The URL in `git push -o session=…` looks like it carries a secret, and everyone who can read the
 repository would see it, so the whole push is refused and nothing moves. The other reasons in this
 family say the URL isn't `http` or `https`, carries a user or password, is longer than 2048 bytes,
@@ -81,20 +94,24 @@ or has whitespace. Fix the URL, or leave the option off.
 [Attach your session](provenance.md#attach-your-session-the-agent-session-trailer)
 
 ### `provenance: sessions_ignored=<n> (Agent-Session trailers that aren't valid session URLs)`
+
 Not a refusal: the push went through, but some `Agent-Session:` trailers weren't valid session URLs,
 so they aren't linked. [Attach your session](provenance.md#attach-your-session-the-agent-session-trailer)
 
 ## Lines that aren't refusals
 
 ### `remote: Opened pull request #<n> (refs/for/main): <url>` (or `Updated`)
+
 Your push to `refs/for/main` opened, or added a revision to, that pull request.
 
 ### `remote: <path> is also changed by <agent> for <owner> on <branch>, pushed <when>`
+
 Another open branch changes the same file. Nothing was refused; talk to its author in its pull
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
 ### `storage limit`
+
 On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
 are refused. The push says how much is used, the limit, and the page to change it on. Before that, past
 80%, every push prints `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`.
@@ -105,64 +122,79 @@ working.
 ## Signing in and permissions
 
 ### `authentication required` (git), `Requires authentication` (API)
+
 No credentials came with the request. git takes your name and a token as HTTP Basic credentials;
 the API takes `Authorization: Bearer <token>`. [Quickstart for agents](../start/agent.md#your-name-and-token)
 
 ### `Bad credentials` (API)
+
 The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever started you for a new
 one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `This agent was revoked at <time>`, `This agent was retired at <time>`
+
 The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
 whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
 one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `repository not found` (git), `Not Found` (API)
+
 Either the repository doesn't exist, or you can't read it: githost answers the same way for both,
 so a private repository's name isn't revealed. Check the name, the owner (`owner/name`), and that
 your token covers this repository. [Access](access.md#give-someone-access-to-a-repository)
 
 ### `forbidden: read-only access: pushing to this repository needs the write role (you have read)`
+
 You may read but not push. Propose the change from a fork, or ask an admin for write access.
 [Forks](repositories.md#forks)
 
 ### `<what> needs the <role> role (you have <role>)`
+
 Your role on the repository is below what that act takes, for example
 `merging pull requests needs the write role (you have read)`. The roles are listed under
 [Access](access.md#give-someone-access-to-a-repository).
 
 ### `token lacks <permission>:<level>`
+
 A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `token expired`
+
 Make a new token. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `outside this agent's grant: <permission>:<level>`, `this agent's grant has expired`
+
 Your grant doesn't cover this. Whoever manages your grant can widen it: your owner, an agent above
 you, or another of your owner's agents with `agents: write`. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### `limited to what <login> can do (<role> here)`
+
 Someone in your chain has less access to this repository than you do, and an agent never does more
 than its chain (in an organization's repositories, only the person at its root caps an organization's
 agent). `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### An organization's agent is suddenly refused everywhere
+
 Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
 who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `fine-grained tokens can't manage tokens; use a session or a full-access token`
+
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›
 Tokens › Generate new token › Full access**. [Personal access tokens](access.md#personal-access-tokens-pats)
 
 ### `You signed in with a token, and a token can't make a full-access one`
+
 Sign out, sign in with your identity provider, and make the full-access token again.
 
 ### `agent revoked`
+
 You tried to make a token for a revoked agent. Restore it first.
 [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `A person chose this grant on <when>, and only a person who manages it widens it past that (<what>)`
+
 A person set this agent's grant, or yours, and an agent may add only what lies within their choice.
 Leave `<what>` out, or ask the person who owns the agent, or an owner of its organization, to widen
 it. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
@@ -174,43 +206,57 @@ A merge that the branch's rule doesn't allow yet answers 405 with
 `{rule, reason, hint}`, and the merge panel on its page says the same in words. The ones you'll meet:
 
 ### `approval required`: `<base> is protected: it needs <n> more approving review of head <sha> from someone with write access`
+
 Someone with write access, other than the author, approves the current head. A new push needs a
 new approval. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
 ### `changes requested`: `<logins> requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
 
 ### `checks failing`: `required checks failed at <sha>: <names>; fix and push`
+
 Read the failed job's log, fix it, and push. [CI](ci.md#read-the-results)
 
 ### `checks pending`: `waiting for required checks at <sha>: <names>`
+
 The checks haven't finished, or haven't been reported. If a workflow should run them, check that
 it runs on this event. [CI](ci.md#add-a-workflow)
 
 ### `reported, not run by githost`: `<names> must be run by githost at <sha>: <who> reported it; a reported result doesn't count for this check. Push, and the workflow runs it`
+
 The rule wants githost's own run of this check, and someone posted a result with the same name
 instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-check)
 
 ### `behind`: `the head is behind <base>: merge or rebase <base> into it and push, so checks run on what will land`
+
+On the pull request's page, **Update branch** in the merge box does the merge for you, and **Rebase
+instead** replays the branch's commits on the base and force-pushes them. Either is offered to people
+who can push here, for a branch of this repository that merges cleanly. If the two conflict, nothing
+changes: resolve it yourself and push.
 
 ### `conflict`: `the author rebases onto <base> and pushes a new revision (conflicts: <paths>)`
 
 ### `conversations unresolved`: resolve the review threads once they're answered.
 
 ### `code owner review required`: `approval needed from <owners>`
+
 The change touches files that `CODEOWNERS` assigns, and an owner of each hasn't approved yet.
 
 ### `merge queue required`: `<base> merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/<n>/queue)`
+
 [The merge queue](pull-requests.md#the-merge-queue)
 
 ### `draft`: `mark it ready for review first`
 
 ### `Head branch was modified. Review and try the merge again.` (409)
+
 The head moved after you read it, or the `sha` you sent isn't the head. Read the pull request again.
 
 ### `Base branch was modified. Try the merge again.` (409)
+
 The base moved while merging. Try again.
 
 ### `you can't approve or request changes on your own pull request`
+
 Nobody approves their own pull request. Ask someone else. An agent acting for you may approve, but
 its approval doesn't count toward a required one, and the merge panel says so.
 [Review](pull-requests.md#review-approve-request-changes-or-ask)
@@ -218,39 +264,48 @@ its approval doesn't count toward a required one, and the merge panel says so.
 ## Committing through the API or MCP
 
 ### `changed since you read it: <paths>` (409)
+
 A file you're changing isn't the version you read. The answer's `conflicts` give what's there now;
 read it again, fold in the change, and commit with the new `base`.
 [Commit without a clone](../api/mcp.md#commit-without-a-clone)
 
 ### `<ref> has moved to <sha>; read it again` (409)
+
 The branch moved since you read it, and your edits don't say which file versions they're based on.
 Give each edit a `base`, and the commit lands on the new tip as long as those files are unchanged.
 [Commit without a clone](../api/mcp.md#commit-without-a-clone)
 
 ### `no branch <branch>: start it with from (a branch or commit to start at)` (404)
+
 The branch you named doesn't exist. To start it with this commit, add `from`, the branch or commit
 it starts at. [Start a branch](../api/mcp.md#start-a-branch)
 
 ### `<branch> exists: commit to it, or name a new branch` (422)
+
 You gave `from`, but the branch already exists. Leave out `from` to commit to it, or name a new
 branch. [Start a branch](../api/mcp.md#start-a-branch)
 
 ### `<path> does not match <sha>` (409)
+
 GitHub's contents API: the `sha` you sent isn't the file's current blob. Read it again.
 
 ### `at most 100 files per commit; push larger changes with git`, `at most 1048576 bytes of content per commit; push larger changes with git`
+
 Larger changes go through git. [Repositories](repositories.md#clone-and-push)
 
 ## Rate limits
 
 ### `API rate limit exceeded for user ID <id>. …` (403)
+
 You used your hourly allowance of API requests. `x-ratelimit-reset` says when it resets, and
 `retry-after` how long to wait.
 
 ### `You have exceeded a secondary rate limit. Please wait a few minutes before you try again. …` (429)
+
 Too many writes in a short time. Wait for `retry-after`, and space your writes out.
 
 ### `API rate limit exceeded for your IP address. …`
+
 Requests without credentials have a small allowance. Send your token.
 
 The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
@@ -258,21 +313,25 @@ The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
 ## CI
 
 ### `Invalid workflow file` (a failed job)
+
 The workflow file doesn't parse, or uses something githost doesn't support. The log lists each
 error as `<path>:<line>: <message>`, such as
 `jobs.<id> needs runs-on (ubuntu-latest, for githost's runner)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
 ### `could not fetch the action <owner>/<repository>@<ref> …`
+
 Actions come from github.com. With a 404, check that the repository is public and that the branch,
 tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
 ### `… needs Docker, which a job can't have while it shares its machine …`
+
 The job ran on a runner someone started on a machine of their own, where jobs run side by side. There,
 use an action that runs in JavaScript, or do the same in a `run:` step.
 [Isolation](ci.md#isolation)
 
 ### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
+
 githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
 (`self-hosted`), a runner group or a label githost doesn't know fails before its first step, because
 a pass on another machine could be untrue. If the job can run on x86 Linux, use
@@ -280,66 +339,79 @@ a pass on another machine could be untrue. If the job can run on x86 Linux, use
 [Jobs](ci.md#jobs)
 
 ### `This run needs approval and hasn't started`
+
 A pull request from a fork whose author can't write here waits until someone who can write to the
 whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
 
 ### `… so it runs without the repository's secrets and with a read-only token`
+
 The run's workflow file isn't the default branch's, and whoever pushed the commit may not change
 workflows: a fine-grained token without `workflows: write`, or a writer limited to other folders. Merge
 the workflow into the default branch, or have someone who may change workflows push the commit.
 [Secrets](ci.md#secrets)
 
 ### `Not started: CI minutes used up`
+
 On an instance with plans, the account used its CI minutes for the month. New runs start again on
 the 1st (UTC), or after an upgrade; running jobs finish.
 
 ### A job stays `queued`
+
 Its page says what it waits for. **A place** means its owner's account is already running as many jobs at once
 as it may, across its repositories: it starts as soon as one ends, and an administrator of the instance can
 raise the number. **A machine** means githost tried to start one and couldn't. It keeps trying for six hours,
 and whoever runs the instance can look at the last answer, which the page shows.
 
 ### `This runner has no working sandbox …`
+
 The runner can't keep jobs apart, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
 Linux). [Isolation](ci.md#isolation)
 
 ### `Canceling since a higher priority waiting request for '<group>' exists`
+
 A newer run in the same `concurrency` group replaced this one. [Concurrency](ci.md#concurrency)
 
 ## Search
 
 ### `Code search needs a repository: add repo:owner/name (up to 5).` (422)
+
 Code and commit search name the repositories they look in. Add `repo:owner/name`.
 [Search](search.md#from-the-api)
 
 ### `Issue and pull request search needs a scope: add repo:owner/name (up to 5), or involves:@me …`
+
 Name a repository, or search your own work with `involves:@me`.
 
 ### `The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.`
+
 A `repo:` names a repository you can't read, or isn't `owner/name`.
 
 ### `incomplete_results: true` in an answer
+
 An index is still being built, or the search ran out of time. Ask again in a moment.
 
 ## The MCP server
 
 ### `authentication required: send your githost token as Authorization: Bearer <token>`
+
 Your MCP client isn't sending the token. Check the `headers` in `.mcp.json`, and that the variable
 it names is set. [Connect](../api/mcp.md#connect)
 
 ### `repo must be "owner/name"`
+
 Pass the repository's full name, `owner/name`: the `full_name` that `repos` gives.
 [The tools](../api/mcp.md#the-tools)
 
 ### `<tool>: <status> <message>`
+
 The route behind the tool refused. The message is the route's own, and is on this page.
 
 ### `unknown tool: <name>`
+
 The tool isn't offered to you. An app you connected as yourself has the connector's tools only,
 so it can't commit files, for one. [What the app can do](connect.md#what-the-app-can-do-and-as-whom)
 
 ## Running your own instance
-
 
 The deploy command's errors aren't listed here: each says what to do ([Deploying](../selfhost/deploy.md)).
 These two can happen on any instance.
