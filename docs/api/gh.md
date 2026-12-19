@@ -144,6 +144,8 @@ and the resulting state over REST:
   reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.
+- `gh project`: `create`, `list`, `view`, `delete`, `field-list`, `field-create`, `item-add`, `item-create`,
+  `item-edit` and `item-list`, for a person's or an organization's [Projects](../using/projects.md).
 
 `gh pr update-branch` isn't served.
 
@@ -160,12 +162,12 @@ depends on something githost doesn't have.
 
 **Known not to work:**
 
-- `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
-  `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
+- `gh codespace`, `gh gist`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
+  `gh org`: githost has no Codespaces, gists, Copilot, attestations or SSH access.
 - `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
   `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
   `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
-- `--project`, on any command.
+- `--project` on issue and pull request commands. Use `gh project item-add`.
 - `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
   `gh repo edit`, `gh repo delete`, `gh repo list`, `gh repo sync`.
 - PR and issue templates (`Repository_fields`).
