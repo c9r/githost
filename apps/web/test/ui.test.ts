@@ -1975,6 +1975,11 @@ void describe("server rendering", () => {
     assert.match(page, /<p class="hero-sub"[^>]*>\S/);
     // Joining is closed (no provider), so the front offers sign-in only.
     assert.doesNotMatch(page, /Get started/);
+    // One title: a picture of another page brings that page's h1, which takes a lower level here.
+    const titles = (page.match(/<h1\b[^>]*>/g) ?? []).filter(
+      (h) => !h.includes("aria-level="),
+    );
+    assert.equal(titles.length, 1, titles.join(" "));
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {

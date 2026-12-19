@@ -310,7 +310,7 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { reads: true, works: false },
+    answer: { reads: true, works: false, writes: false },
     match: ["reads", "works"],
   } satisfies Fixture<null, Reach.MentionedAnswer>,
   acceptanceGrantsWritersAndReaders: {

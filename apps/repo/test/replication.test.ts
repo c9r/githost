@@ -894,6 +894,33 @@ describe("replication: delivery", () => {
     expect(out.drained).toBe(true);
   });
 
+  it("holds what the log still owes when a restore is about to replace it, and sends it once", async () => {
+    const out = await withRepo(async (access, sent) => {
+      const { context } = access;
+      RecordEvent.event(context, created, T0, byOf(context.sql));
+      const owed = inFlight(access);
+      ReplicationOps.holdUnsent(context, T0 + 1);
+      context.sql.exec("DELETE FROM repo_events");
+      const held = inFlight(access);
+      await flush(access);
+      const before = sent.length;
+      const retry = retryOf(access, DEST);
+      await ReplicationOps.retryQueued(context, DEST);
+      return {
+        owed,
+        held,
+        before,
+        retry,
+        sent: sent.map((s) => s.body.events),
+      };
+    });
+    expect(out.owed).toHaveLength(2);
+    expect(out.held).toEqual(out.owed);
+    expect(out.before).toBe(0);
+    expect(out.retry).toBeDefined();
+    expect(out.sent).toEqual([out.owed]);
+  });
+
   it("takes a 404 that lasts a day of retries as gone", async () => {
     const out = await withRepo(async (access, _sent, script) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
@@ -1010,6 +1037,64 @@ describe("replication: an object from before the log was the outbox", () => {
     expect(Math.min(...out.seqs.slice(2))).toBeGreaterThan(7 * 1024);
     expect(out.seqs).toEqual(out.seqs.toSorted((a, b) => a - b));
     expect(out.drained).toBe(true);
+  });
+});
+
+describe("replication: an upgraded object's first write", () => {
+  /** An object as the old outbox left it: one event, and a Tenant stream that counted to `last`. */
+  const upgraded =
+    (last: number) =>
+    (storage: DurableObjectState["storage"]): void => {
+      applyAspectMigrations(storage, [
+        ...QueueSql.migrations,
+        ...EventsSql.migrations.slice(0, 2),
+        ...ReplicationSql.migrations.slice(0, 2),
+      ]);
+      storage.sql.exec(
+        "INSERT INTO repo_events (seq, type, actor_id, subject_kind, subject_id, payload, at) " +
+          "VALUES (7, 'repo.created', NULL, 'repo', ?, '{}', ?)",
+        String(repo.repoId),
+        T0,
+      );
+      storage.sql.exec(
+        "INSERT INTO replication_cursor (dest, kind, target_id, epoch, last_seq, acked, due_at) VALUES (?, 'tenant', ?, 0, ?, ?, ?)",
+        "tenant:" + String(repo.tenantId) + "@0",
+        repo.tenantId,
+        last,
+        last,
+        T0,
+      );
+    };
+
+  it("tells the old payer when it's a transfer", async () => {
+    const old = await withRepo((access) => {
+      const { context } = access;
+      context.sql.exec("UPDATE repo SET tenant_id = 77, generation = 1");
+      RecordEvent.event(
+        context,
+        {
+          type: "repo.transferred",
+          actor: null,
+          subject: { kind: "repo", id: String(repo.repoId) },
+          payload: {},
+        },
+        T0,
+        byOf(context.sql),
+      );
+      return pending(access);
+    }, upgraded(3));
+    expect(old).toEqual(["repo/removed"]);
+  });
+
+  it("numbers it past the old outbox's count, however far that ran ahead of the log", async () => {
+    const last = 50 * 1024 + 5;
+    const seqs = await withRepo(async (access, sent) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      await flush(access);
+      return sent.flatMap((s) => s.body.events.map((e) => e.seq));
+    }, upgraded(last));
+    expect(seqs.length).toBeGreaterThan(0);
+    expect(Math.min(...seqs)).toBeGreaterThan(last);
   });
 });
 

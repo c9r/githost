@@ -34,7 +34,7 @@ import * as Projects from "./projects.ts";
 import * as ProjectsAudit from "./projects-audit.ts";
 import * as ProjectsOps from "./projects-ops.ts";
 import * as ProjectsParse from "./projects-parse.ts";
-import { PROJECTS_ROUTES } from "./projects-routes.ts";
+import { PROJECTS_ROUTES, underMcp } from "./projects-routes.ts";
 
 /** The owner's Tenant constructing the Project (projects-routes.ts CONSTRUCT). */
 const CONSTRUCT_SEAL = { iss: ["repo"], purpose: "projects" } as const;
@@ -54,11 +54,14 @@ const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
 
-/** The principal the claims name, as a Project shows a person; undefined for a stranger. */
+/**
+ * The principal the claims name, as a Project shows a person; undefined for a stranger. Bare, or
+ * under mcp's service claim on its seal (S(mcp, projects), projects-routes.ts underMcp).
+ */
 function callerOf(
   opened: OpenedClaims | undefined,
 ): Projects.ProjectPerson | undefined {
-  const c = opened?.claims;
+  const c = underMcp(opened)?.claims ?? opened?.claims;
   if (c === undefined) return undefined;
   if (c.kind === "user" || c.kind === "connector")
     return { id: c.id, login: c.login, type: "User" };
@@ -66,8 +69,15 @@ function callerOf(
   return undefined;
 }
 
-/** The seal the request came with, passed on as the caller's own to the Tenant and Repos it asks. */
-const sealOf = (request: Request): string | undefined =>
+/**
+ * The caller's own seal, passed on to the Tenant and Repos it asks: the request's, or the one a
+ * mcp's service claim acts on, so those Domains judge the caller as they would bare.
+ */
+const sealOf = (
+  request: Request,
+  opened: OpenedClaims | undefined,
+): string | undefined =>
+  underMcp(opened)?.seal ??
   /^Bearer (.+)$/i
     .exec(request.headers.get("Authorization") ?? "")?.[1]
     ?.trim();
@@ -325,7 +335,7 @@ class ProjectDomain extends DurableObject<Env> {
       sql,
       storage: this.ctx.storage,
       actor: Audit.actorOf(opened),
-      ports: portsOf(this.env, sealOf(request)),
+      ports: portsOf(this.env, sealOf(request, opened)),
       caller: callerOf(opened),
       now,
     };

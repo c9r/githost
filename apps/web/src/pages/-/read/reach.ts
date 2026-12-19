@@ -1,7 +1,8 @@
 // What a comment box shows about an agent the draft mentions, same origin:
 // `GET /-/read/reach?agent=<owner/name>&repo=<owner/name>` answers {login, state, goal, owner,
 // funder, manage} (@githost/rest/reach, as api's GET /api/v3/users/:agent/reach), judged for the
-// viewer on the repository the comment is in. The comment form's script
+// viewer on the repository the comment is in, or {login, state: "uncertain", owner} for someone
+// outside. The comment form's script
 // (components/collab/Reach.astro) asks once for each agent mentioned.
 //
 // `agent` may be a bare name: the repository owner's agent, as a comment's mention reads it.

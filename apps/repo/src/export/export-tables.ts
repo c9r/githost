@@ -27,8 +27,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
-  // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
-  // outbox. Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
+  // Events: the repository's own log, read by GET /events. Its last 90 days: older ones are in R2
+  // segments (event_segments), which an export doesn't carry. What a row has yet to send is left out
+  // (EMPTIED). Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
   // don't see them and nothing is delivered again.
   // ? Its seqs are kept, but the target's create already appended its own repo.created at seq 1, so
   //   "restore with the primary key" clashes here. The commit must drop the target's own rows (as main
@@ -200,6 +201,14 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // ? Exported (as main did) rather than rebuilt by listing the restored objects: its counts and cuts
   //   (bottom, heads, duplicates) aren't in R2. Its keys are rewritten to the target's prefix.
   packs: {},
+};
+
+/** Columns of exported tables an export writes as null, each with why. */
+const EMPTIED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  repo_events: {
+    sends:
+      "what the fan-out has yet to send: other people's notifications, words included, and work in flight",
+  },
 };
 
 /** Tables an export leaves out, each with why (as main's NOT_EXPORTED). */
@@ -503,4 +512,4 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   },
 };
 
-export { EXPORTED, JSON_IDS, NOT_EXPORTED };
+export { EMPTIED, EXPORTED, JSON_IDS, NOT_EXPORTED };

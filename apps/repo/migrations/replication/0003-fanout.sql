@@ -12,6 +12,19 @@ CREATE TABLE stream_fanout (
 -- the fan-out starts past it. 1024 is replication-ops.ts SLOTS.
 INSERT INTO stream_fanout (id, done)
   SELECT 1, MAX(seq) * 1024 + 1023 FROM repo_events HAVING MAX(seq) IS NOT NULL;
+-- A receiver skips a seq it has gone past, and the old outbox counted each destination's items by
+-- itself, some with no event of their own: the log's next seq starts past every one of them.
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'repo_events', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events');
+UPDATE sqlite_sequence
+  SET seq = MAX(seq, (SELECT COALESCE(MAX(last_seq), 0) / 1024 FROM replication_cursor))
+  WHERE name = 'repo_events';
+-- The newest row is where a transfer finds the payer before it (events-sql.ts lastPayer), and rows
+-- from before events/3 don't say theirs: the old outbox's newest Tenant stream does.
+UPDATE repo_events SET (tenant_id, epoch) =
+    (SELECT target_id, epoch FROM replication_cursor WHERE kind = 'tenant' ORDER BY epoch DESC LIMIT 1)
+  WHERE seq = (SELECT MAX(seq) FROM repo_events)
+    AND EXISTS (SELECT 1 FROM replication_cursor WHERE kind = 'tenant');
 -- A destination object behind: `<kind>:<id>` (the Tenant's tenantId, an Inbox's accountId), the
 -- epoch its items are for, and the failures in a row. Gone when it has taken everything held.
 CREATE TABLE stream_behind (
@@ -32,8 +45,10 @@ CREATE TABLE stream_held (
 -- What the old outbox still owed when this applied is carried over as held: each destination with
 -- items past its ack is behind, and its retry is queued next (replication/4, replication-sql.ts).
 -- Old seqs are each destination's own count, below any new item's (log seq x SLOTS), so the
--- receiver takes them first. Two epochs of one destination (a transfer mid-delivery) can't both be
--- held under one key: the older epoch's items, already for a Tenant no longer the payer, give way.
+-- receiver takes them first. An Inbox is the same destination on both sides of a transfer, so one
+-- behind at the transfer and still at this can owe two epochs, each counted from 1: the newer keeps
+-- a seq both use, and the Inbox refuses an older epoch's items after a newer's (410), as it did the
+-- old outbox's. What it misses is what it was told from before that transfer.
 INSERT OR IGNORE INTO stream_held (dest, seq, epoch, item)
   SELECT c.kind || ':' || c.target_id, o.seq, c.epoch, o.event
   FROM replication_out o JOIN replication_cursor c ON c.dest = o.dest
