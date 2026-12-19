@@ -472,7 +472,7 @@ export const PUSHED_PULLS = 20;
 
 /**
  * Other work a `push` hook with `work: true` sees (`e.work`): a live branch here, or an open pull
- * request's head, changing paths this push changed, as the overlap index holds it.
+ * request's head, changing paths this push changed, as the overlaps rows hold it.
  */
 export interface PushedWork {
   /** The full ref: `refs/heads/<branch>` or `refs/pull/<n>/head`. */

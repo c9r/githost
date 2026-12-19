@@ -379,7 +379,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "The read-only connectivity check, after the caller and auth's site-admin (1): ?id= must match ^[A-Za-z0-9-]{1,64}$ (400); the directory's repository (1); repo's POST /packs/check (no id: starts one) or GET /packs/check/:id with S(api, check) for the caller (1). 202 {id, running} while it runs; 200 {objects, roots, missing_total, complete, missing, set_apart_total, set_apart} or {id, error} once it ends; 200 {id: null, empty} for a repository storing nothing; 404 for no such repository or check; 409 while another pack job runs.",
+      "The read-only connectivity check, after the caller and auth's site-admin (1): ?id= must match ^[A-Za-z0-9-]{1,64}$ (400); the directory's repository (1); repo's POST /packs/check (no id: starts one) or GET /packs/check/:id with S(api, check) for the caller (1). 202 {id, running} while it runs; 200 {objects, roots, missing_total, complete, missing, set_apart_total, set_apart, names}, names counting the walked trees' entries a push is now refused for, by kind (dot_git, linked_gitmodules, too_long, other), never a name, or {id, error} once it ends; 200 {id: null, empty} for a repository storing nothing; 404 for no such repository or check; 409 while another pack job runs.",
   },
   {
     aspect: "admin",
@@ -641,6 +641,69 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "The repositories the caller reads, from repo's merged reads, Link-paged; [] for anonymous: rest accountRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/codespaces",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's codespaces, as the caller's agents' machines they may open (program#394): ?repository_id= (the directory, 1), the person's GET /codespaces (1), the agents' names and their goals' repositories as the caller reads them (3). {total_count, codespaces}, Link-paged by cursor; none for an agent. rest listOwnCodespaces.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "The caller's agents' machines whose latest goal is in this repository: the person's GET /codespaces?repo= (1), names and the repositories the caller reads (3). rest listOwnCodespaces (its bound counts a repository_id's lookup this path doesn't make).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces/machines",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's machine types (the agent sizes) for a repository the caller reads: the directory and the Repo (2). rest repoMachines.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/codespaces/:codespace_name",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "One codespace, an agent's machine, named <owner>-<name>-<id base36> (?internal=true: with connection.tunnelProperties, its tokens minted at the Account, no call more): the agent's GET /codespace (1, its machine rule; an asleep agent's container asked), its names and repository, if the caller reads it (3); 404 when the name's words aren't the agent's. rest getOwnCodespace.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/codespaces/:codespace_name/start",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's start: the name checked (the directory, 1), the agent's POST /codespace/start (1: its machine woken by an `open` job, the agent left asleep), names and repository, if the caller reads it (3). 409 no-machine with no live session. rest actOnCodespace.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/codespaces/:codespace_name/stop",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's stop: the name checked (1), the agent's POST /codespace/stop (1: an asleep agent's machine woken for a visit sent down; 409 agent-working while its agent works), names and repository, if the caller reads it (3). rest actOnCodespace.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/codespaces/:codespace_name/machines",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The machine types a codespace may run on, for one who may open it (getOwnCodespace's 4). {total_count, machines}.",
   },
   {
     aspect: "rest",
@@ -1663,9 +1726,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/notifications",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready within it (≤ 50 s), as one delivery leased two minutes: rest takeDelivery (the Inbox's take or its channel, the directory batch: 2). 401 for anonymous.",
+      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready within it (≤ 50 s), as one delivery leased two minutes: rest takeDelivery (the Inbox's take or its channel, for a person which senders are their own agents, the directory batch: 3). 401 for anonymous.",
   },
   {
     aspect: "rest",
@@ -5014,6 +5077,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/statuses/newest",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 7,
+    summary:
+      "The newest thing an agent said that the caller may read, or null, for anyone, a stranger too, `private, no-store`: the login (1), its home Tenant's GET /statuses/newest on api's claim on the caller (1), which answers a reader of its statuses itself, and for anyone else names the repositories its newest 10 statuses named (at most 4), each with the newest status that named it, then asked as the caller for that status, by its own rules (≤4, at once), and that repository's name (≤1). The newest by its own time wins; one removed is null.",
+  },
+  {
+    aspect: "principals",
     method: "DELETE",
     path: "/api/v3/users/:agent/statuses/:id",
     accepts: [raw],
@@ -6204,6 +6276,66 @@ const RUNNER_ROUTES: readonly Route[] = [
   },
 ];
 
+/**
+ * gh's Dev Tunnels management calls for a codespace (program#394; rest/tunnels-ops.ts), at the origin's
+ * root, where its serviceUri points. Their credential is the codespace's `ports` tunnel token
+ * (`Authorization: Tunnel`), which the agent's Account opens on api's S(api, tunnel), acting for nobody:
+ * no caller step, and no seal. Each: the Account (1), and for the tunnel itself the agent's name (1).
+ */
+const TUNNEL_PORTS_SUMMARY =
+  "githost keeps no ports (gh forwards inside its relay's SSH session): the agent's Account checks the token (1), then ";
+const TUNNEL_ROUTES: readonly Route[] = [
+  {
+    aspect: "tunnels",
+    method: "GET",
+    path: "/tunnels/:tunnel_id",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A codespace's tunnel, named as the codespace: the agent's Account checks the token (1), the agent's name (1). {tunnelId, clusterId, domain, endpoints: [{connectionMode: TunnelRelay, clientRelayUri}], ports: []}; 404 for any token but its ports token, or a person who may no longer open it.",
+  },
+  {
+    aspect: "tunnels",
+    method: "GET",
+    path: "/tunnels/:tunnel_id/ports",
+    accepts: [raw],
+    subrequests: 1,
+    summary: TUNNEL_PORTS_SUMMARY + "{value: []}.",
+  },
+  {
+    aspect: "tunnels",
+    method: "POST",
+    path: "/tunnels/:tunnel_id/ports",
+    accepts: [raw],
+    subrequests: 1,
+    summary: TUNNEL_PORTS_SUMMARY + "the port as sent, echoed.",
+  },
+  {
+    aspect: "tunnels",
+    method: "GET",
+    path: "/tunnels/:tunnel_id/ports/:port",
+    accepts: [raw],
+    subrequests: 1,
+    summary: TUNNEL_PORTS_SUMMARY + "404: none is kept.",
+  },
+  {
+    aspect: "tunnels",
+    method: "PUT",
+    path: "/tunnels/:tunnel_id/ports/:port",
+    accepts: [raw],
+    subrequests: 1,
+    summary: TUNNEL_PORTS_SUMMARY + "the port as sent, echoed.",
+  },
+  {
+    aspect: "tunnels",
+    method: "DELETE",
+    path: "/tunnels/:tunnel_id/ports/:port",
+    accepts: [raw],
+    subrequests: 1,
+    summary: TUNNEL_PORTS_SUMMARY + "{}.",
+  },
+];
+
 const API_ROUTES: readonly Route[] = [
   ...ACCEPTANCE_ROUTES,
   ...ADMIN_ROUTES,
@@ -6211,6 +6343,7 @@ const API_ROUTES: readonly Route[] = [
   ...GRAPHQL_ROUTES,
   ...PRINCIPAL_ROUTES,
   ...RUNNER_ROUTES,
+  ...TUNNEL_ROUTES,
 ];
 
 /** api's `limits.subrequests`: its worst route. */
@@ -6229,5 +6362,6 @@ export {
   PRINCIPAL_ROUTES,
   REST_ROUTES,
   RUNNER_ROUTES,
+  TUNNEL_ROUTES,
   apiMaxSubrequests,
 };

@@ -862,7 +862,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed|status|incident&below=<id or name>&ready=1&creator=<id or name>&cause=&about=&after=&limit≤100: one index range of at most limit + 1 rows, and below's or creator's own (status: the live agents, the one that spoke last first; with creator, those it made, and their total). Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
+      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed|status|incident|machine&below=<id or name>&ready=1&creator=<id or name>&cause=&about=&repo=<id>&after=&limit≤100: one index range of at most limit + 1 rows, and below's or creator's own (status: the live agents, the one that spoke last first; with creator, those it made, and their total; machine: those with a machine by id, or one repository's, MECHANISMS.md §8). Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
   },
   {
     aspect: "listing",
@@ -1080,6 +1080,18 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Agents, whoever spoke last first and then those that never have, each with the newest thing it said or null (?creatorId=&after=&limit=, at most 100): the agents an account made, or every agent here, for whoever reads those statuses. ?repoId= adds when each last acted there; the front has judged its viewer reads that repository.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/newest",
+    // A front only, acting on its caller's seal or for a stranger: the repositories it answers are
+    // ids the caller may not read, which only the front, asking each as the caller, may hold.
+    accepts: [service(FRONTS, "newest-status")],
+    subrequests: 1,
+    summary:
+      "The newest thing an agent said that the caller may read (?accountId=): judged here from the caller's seal, {reads: true, status} (its newest, or null where it said nothing or removed it) for whoever reads its statuses; for anyone else, {reads: false, named: [{repoId, statusId}]}, the repositories its newest 10 statuses named, at most 4, newest first, each with the newest status that named it, ids only, for the front to ask each as the caller for that status.",
+    rows: { read: 40, written: 0 },
   },
   {
     aspect: "status",

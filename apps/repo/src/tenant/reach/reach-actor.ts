@@ -3,7 +3,7 @@
 // the credentials they made for the organization's agents end (rev-authority A2b); and an invitation's
 // notice to the Inbox of whoever answers it (reach-invited-ops.ts).
 import type { MemberLeftMessage } from "@githost/lib/inbound";
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
 import { TOLD_AT_ONCE } from "./reach-askers.ts";
 import * as OwnersOps from "./owners-ops.ts";
@@ -97,6 +97,8 @@ async function receiveReachMessage(
       await context.env.MemberLeftQueue.send(sent);
       return;
     }
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

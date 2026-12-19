@@ -1849,6 +1849,10 @@ class TenantDomain extends DurableObject<Env> {
             Date.now(),
           ),
         );
+      case "GET /statuses/newest":
+        return json(
+          StatusOps.newest(access, requiredIntParam(url, "accountId")),
+        );
       default:
         return notFound();
     }

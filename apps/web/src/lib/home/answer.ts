@@ -2,10 +2,12 @@
 // the agents the viewer answers for and what they spent (@githost/rest/home). No reads, so tests run
 // it as it is.
 //
-// It says only what those reads know. They don't know whether a branch's checks pass, so it never
-// says all is well; a read that failed is said, and never read as nothing wrong.
+// It says only what those reads know. A default branch failing in a repository the work is in
+// (./failing.ts) comes first. Those it didn't read may fail too, so it never says all is well; a read
+// that failed is said, and never read as nothing wrong.
 
 import type { Spend, Stops } from "@githost/rest/home";
+import { failingTitle, type Failing } from "./failing.ts";
 
 export type Incident = Stops["incidents"][number];
 
@@ -66,7 +68,10 @@ export function troubleOf(i: Incident, viewer: string | null): Trouble {
             ? `The money comes from ${shortOf(bot)}. ${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`
             : i.about.login !== null && i.about.login === viewer
               ? `The money comes from you. ${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`
-              : `${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`,
+              : i.about.login !== null
+                ? // Another person or an organization: named, so two budgets that ran out read apart.
+                  `The money comes from ${i.about.login}. ${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`
+                : `${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`,
         act: bot !== null ? { kind: "fund", agent: bot } : many,
       };
     case "limit":
@@ -151,6 +156,43 @@ export function troublesOf(stops: Stops, viewer: string | null): Trouble[] {
   ];
 }
 
+/**
+ * The troubles as the opening line counts them: one a cause, however many entries it has (two budgets
+ * from two funders are "2 agents are out of budget"), in the entries' order.
+ */
+function kindsOf(troubles: readonly Trouble[]): Trouble[] {
+  const by = new Map<string, Trouble[]>();
+  for (const t of troubles)
+    by.set(t.incident.cause, [...(by.get(t.incident.cause) ?? []), t]);
+  return [...by.values()].map((ts) => {
+    const [first] = ts;
+    if (first === undefined || ts.length === 1) return first as Trouble;
+    const n = ts.reduce((sum, t) => sum + t.incident.agents_count, 0);
+    // Said of no one in particular: its title counts them, as one entry of many agents does.
+    return troubleOf(
+      {
+        ...first.incident,
+        agents_count: n,
+        about: { ...first.incident.about, type: "User", login: null },
+      },
+      null,
+    );
+  });
+}
+
+/**
+ * The failing default branches as one clause: "main is failing in harbor/host and harbor/program",
+ * "main is failing in 4 repositories"; branches of other names each say theirs.
+ */
+function branchesWords(failing: readonly Failing[]): string {
+  const [first] = failing;
+  if (first === undefined) return "";
+  // One is named; more are counted, and their cards name them (the line stays short on a phone).
+  if (failing.length === 1) return failingTitle(first);
+  const same = failing.every((f) => f.branch === first.branch);
+  return `${String(failing.length)} ${same ? `${first.branch} branches` : "default branches"} are failing`;
+}
+
 /** A day's spend this many times the usual is worth saying first. */
 const HIGH = 2;
 /** Under this many dollars a day, no multiple of it is worth a word. */
@@ -216,10 +258,13 @@ export function answerOf(i: {
   readonly stops: Stops | Failed;
   readonly spend: Spend | Failed;
   readonly troubles: readonly Trouble[];
+  /** The repositories the work is in whose default branch is failing, the longest first. */
+  readonly failing?: readonly Failing[] | undefined;
   /** Whether the viewer answers for any agent. */
   readonly anyAgents: boolean;
 }): Answer {
   const { stops, spend, troubles, anyAgents } = i;
+  const failing = i.failing ?? [];
   const usual = spend === null ? null : usualOf(spend);
   const costly = usual?.high === true ? timesWords(usual.times) : null;
   if (stops === null)
@@ -235,23 +280,22 @@ export function answerOf(i: {
     unread.length === 0
       ? ""
       : `${listWords(unread)} agents couldn’t be read just now.`;
-  if (troubles.length > 0) {
-    const named = troubles.slice(0, NAMED).map((t) => t.title);
-    // Two stops that name one agent after another ("fixer stopped: …") read as sentences, not clauses.
-    const past = stops.incidents_count - named.length;
+  if (troubles.length > 0 || failing.length > 0) {
+    // A failing branch first: it holds up everyone's work in that repository, as GitHub's red ✗ does.
+    // One clause for them all, so what stopped agents still has its place in the line.
+    const branches = failing.length === 0 ? [] : [branchesWords(failing)];
+    const stopped = kindsOf(troubles)
+      .slice(0, NAMED)
+      .map((t) => t.title);
+    const named = [...branches, ...stopped];
+    // What it doesn't name has its card under it, or is counted there with a link to Agents: a
+    // sentence here that names nothing would send the reader looking for it (design-chief).
     const lead = named.some((t) => t.includes(":"))
       ? `${named.join(". ")}.`
-      : `${named.map((t, k) => (k === 0 ? t : low(t))).join(", and ")}.`;
+      : `${clauses(named.map((t, k) => (k === 0 ? t : low(elide(t, named.slice(0, k))))))}.`;
     return {
       lead: costly === null ? lead : `${lead} Spend is ${costly}.`,
-      rest: [
-        past > 0
-          ? `${past === 1 ? "One other thing has" : `${String(past)} other things have`} stopped agents too.`
-          : "",
-        gap,
-      ]
-        .filter((x) => x !== "")
-        .join(" "),
+      rest: [gap].filter((x) => x !== "").join(" "),
       bad: true,
     };
   }
@@ -275,6 +319,19 @@ export function answerOf(i: {
   };
 }
 
+/**
+ * A clause after one that has said "agents" counts without the word again, so the line stays short on a
+ * phone: "…, 2 agents can't use their Claude login, and 2 are out of budget".
+ */
+const elide = (t: string, before: readonly string[]): string =>
+  before.some((b) => /\bagents?\b/.test(b))
+    ? t.replace(/^(\d+) agents /, "$1 ").replace(/^An agent /, "one ")
+    : t;
+/** Clauses as one sentence: "a, and b"; "a, b, and c". */
+const clauses = (xs: readonly string[]): string =>
+  xs.length < 3
+    ? xs.join(", and ")
+    : `${xs.slice(0, -1).join(", ")}, and ${xs.at(-1) ?? ""}`;
 /** "harbor's", "harbor's and acme's", "harbor's, acme's and geo's". */
 const listWords = (xs: readonly string[]): string =>
   xs.length < 2
