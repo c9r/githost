@@ -148,6 +148,17 @@ export function repoIssueWrites(
           IssuesClient.removeSubIssue(a, repo.repoId, from, number),
         );
     },
+    async changeDependency(side, other, on) {
+      // One link has one write, on the blocked issue, whichever end's page asks.
+      const [blocked, by] =
+        side === "blocked_by" ? [number, other] : [other, number];
+      await onRepo(s, "repo issue dependency", (a) =>
+        IssuesClient.changeBlockedBy(a, repo.repoId, blocked, {
+          add: on ? [by] : [],
+          remove: on ? [] : [by],
+        }),
+      );
+    },
     async changeComment(entry, markdown, was) {
       const id = idOf(entry, "comment");
       if (markdown === null) {

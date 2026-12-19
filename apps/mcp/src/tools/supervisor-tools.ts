@@ -1402,7 +1402,7 @@ const reassign: Tool = {
   name: "reassign",
   title: "Hand a report to another",
   description:
-    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. `to` reads its messages and transcripts from then on, not the ones before. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
   inputSchema: object(
     {
       agent: {
@@ -1452,7 +1452,7 @@ const adopt: Tool = {
   name: "adopt",
   title: "Take an agent as your report",
   description:
-    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, and you may fund, steer, stop and set it. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
+    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, you may fund, steer, stop and set it, and you read its messages from then on, and the transcripts of conversations it starts afresh from then on, not the ones before (`renew_agent` starts one). Whoever it answered to is told. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
   inputSchema: object(
     {
       agent: {
@@ -1486,7 +1486,8 @@ const adopt: Tool = {
         creator: ctx.principal.login,
         chain_length: adopted.chain.length,
       },
-      report.login + " answers to you now.",
+      report.login +
+        " answers to you now. You read its messages from now on, and the transcripts of conversations it starts afresh from now on, not the ones before: `renew_agent` starts one. Whoever it answered to is told.",
     );
   },
 };

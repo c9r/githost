@@ -83,7 +83,7 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
     <div class:list={{ "pj-sliced": frame.slice !== null }}>
-    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} />}
+    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} saved={view.sliceBy} />}
     <div class="pj-view">
     {empty && !(p.can.write && !filtered) ? (
       filtered ? (

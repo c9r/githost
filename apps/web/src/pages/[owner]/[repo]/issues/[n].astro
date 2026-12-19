@@ -13,6 +13,7 @@ import Flash from "../../../../components/Flash.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Comment from "../../../../components/collab/Comment.astro";
+import Blocked from "../../../../components/collab/Blocked.astro";
 import Composer from "../../../../components/collab/Composer.astro";
 import EventRow from "../../../../components/collab/EventRow.astro";
 import IssueState from "../../../../components/collab/IssueState.astro";
@@ -30,7 +31,7 @@ import { abilities, kindOf, ms, names, ownersOf, type IssueEvent, heardBy } from
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
 import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
-import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
+import { bodies, dependenciesOf, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -131,6 +132,7 @@ if ("file" in data) {
   return Astro.rewrite(issueFilePath(name, data.file) + Astro.url.search);
 }
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
+const dependencies = dependenciesOf(data.page.issue, data.page.dependencies, found.repoId);
 const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
 // The menus as the Sidebar reads them: one page each, with repo's totals.
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
@@ -204,7 +206,7 @@ const open = issue.state === "open";
           </p>
           {/* On a phone or a tablet the sidebar comes after the whole conversation: whose it is in one
               line here, with the rest (labels, what it cost, who's here) a tap away. */}
-          <p class="issue-facts small"><span>{issue.assignees.length > 0 ? <>Assigned to {names(issue.assignees.map(said))}</> : "No one assigned"}</span><span aria-hidden="true">·</span><a href="#side-assignees">Details</a></p>
+          <p class="issue-facts small"><span>{issue.assignees.length > 0 ? <>Assigned to {names(issue.assignees.map(said))}</> : "No one assigned"}</span>{open && issue.blocked && <><span aria-hidden="true">·</span><a href="#side-parent"><Blocked /></a></>}<span aria-hidden="true">·</span><a href="#side-assignees">Details</a></p>
           {open && (isMine ? (
             <NextBand tone="author" icon="person" mine>
               <strong>Assigned to you.</strong>{moving[0] ? <> Linked pull request: <a href={pullPath(name, moving[0].src.number)}>#{moving[0].src.number}</a> by {moving[0].by}.</> : assigned.length > 1 ? <> With {names(issue.assignees.filter((u) => u.login !== meName).map(said))}.</> : null}
@@ -254,7 +256,7 @@ const open = issue.state === "open";
           <div class="gutter-item"><span class="gutter-mark" aria-hidden="true"></span><Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} /></div>
         ))}
       </div>
-      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
+      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family dependencies={dependencies} types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         {/* GitHub's order: the facts first (Assignees … Milestone, the Sidebar's own), then
             Development, what it cost, Notifications, and who's here last. */}
         <SideLinked slot="end" repo={name} pulls={pulls} owners={owners} />

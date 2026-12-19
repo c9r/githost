@@ -302,6 +302,31 @@ function parseArchiveSet(b: Json): Projects.ArchiveSet {
   };
 }
 
+function parseItemsAdd(b: Json): Projects.ItemsAdd {
+  const ns = b["numbers"];
+  if (
+    !Array.isArray(ns) ||
+    ns.length === 0 ||
+    ns.length > Projects.MAX_BATCH_ADD
+  )
+    return contract(
+      "numbers must be a list of 1 to " + String(Projects.MAX_BATCH_ADD),
+    );
+  const vs = b["values"] ?? [];
+  if (!Array.isArray(vs) || vs.length > 50)
+    return contract("values must be a list of at most 50");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
+    numbers: ns.map((n: unknown) => id(n, "each number")),
+    values: vs.map((v: unknown) => {
+      if (!isObject(v)) return contract("each value must be an object");
+      return { fieldId: id(v["fieldId"], "fieldId"), value: value(v["value"]) };
+    }),
+  };
+}
+
 function parseItemAdd(b: Json): Projects.ItemAdd {
   return {
     repoId: id(b["repoId"], "repoId"),
@@ -931,6 +956,7 @@ export {
   parseFactsTold,
   parseFolder,
   parseItemAdd,
+  parseItemsAdd,
   parseItemPatch,
   parseItemsQuery,
   parseTextItems,

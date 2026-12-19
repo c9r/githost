@@ -358,6 +358,24 @@ describe("reading", () => {
     }
   });
 
+  it("counts a conversation copied from an earlier one as from when its first line was written", async () => {
+    await world();
+    const from = () =>
+      inAgent((c) =>
+        SessionSql.selectFrom(c.sql, { accountId: AGENT, id: "s1" }),
+      );
+    const started = await from();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    await append(
+      0,
+      '{"type":"summary","summary":"what came before"}\n' +
+        JSON.stringify({ type: "user", timestamp: old }) +
+        "\n",
+    );
+    expect(started).toBeGreaterThan(Date.parse(old));
+    expect(await from()).toBe(Date.parse(old));
+  });
+
   it("returns at most `limit` bytes, and never more than PAGE_BYTES, cut before a character", async () => {
     await world();
     // One part of 2 MiB: "é" is two bytes, so a cut at an odd byte falls inside one.
