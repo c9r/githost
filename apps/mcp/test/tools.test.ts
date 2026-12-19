@@ -338,6 +338,7 @@ const ISSUE: Issues.Val = {
   closedBy: null,
   mergedAt: null,
   parent: null,
+  parentElsewhere: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
     blockedBy: 0,
@@ -5716,6 +5717,26 @@ describe("send", () => {
     expect(at(on.body, "result", "structuredContent", "sent")).toEqual([
       { to: "mona", id: "m-9", retired: "mona/scout" },
     ]);
+    // Someone else's agent may not read it right away: the answer says so, for that recipient.
+    const outside = fakeWorld({
+      inbox: () => ({
+        status: 201,
+        body: {
+          messageId: "m-7",
+          uncertain: true,
+        } satisfies Inbox.MessageAnswer,
+      }),
+    });
+    const late = await callTool(outside, outside.accounts.agent.token, "send", {
+      to: "mona/scout",
+      text: "hi",
+    });
+    expect(at(late.body, "result", "structuredContent", "sent")).toEqual([
+      { to: "mona/scout", id: "m-7", uncertain: true },
+    ]);
+    expect(JSON.stringify(at(late.body, "result", "content"))).toContain(
+      "mona/scout may not read this right away",
+    );
     const many = await callTool(w, w.accounts.agent.token, "send", {
       to: ["a", "b", "c", "d", "e", "f"],
       text: "hi",

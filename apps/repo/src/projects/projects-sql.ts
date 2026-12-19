@@ -16,6 +16,7 @@ import migration0010 from "../../migrations/projects/0010-archived.sql";
 import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import migration0012 from "../../migrations/projects/0012-iteration-start.sql";
 import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
+import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
@@ -52,6 +53,12 @@ const projectsMigrations: readonly Migration[] = [
     version: 13,
     name: "iteration-title",
     sql: migration0013,
+  },
+  {
+    aspect: "projects",
+    version: 14,
+    name: "archived-repos",
+    sql: migration0014,
   },
 ];
 
@@ -244,7 +251,11 @@ function iterationWindow(
 
 /** The longest an iteration runs (projects-ops.ts iterationOf): one active on a day started within this many days of it. */
 const MAX_ITERATION_DAYS = 98;
-/** The most iterations started within MAX_ITERATION_DAYS of a day that are read for its active ones. */
+/**
+ * The most iterations started within MAX_ITERATION_DAYS of a day that are read for its active ones:
+ * iterations that don't overlap, each a day at least, number at most 98 there. Only overlapping
+ * ones, which nothing refuses, could reach past it.
+ */
 const READ_RECENT = 100;
 
 /** `day` less `days` days, `YYYY-MM-DD`. */
@@ -982,17 +993,24 @@ function selectContained(
 }
 
 /**
- * The repositories of the archived items (drafts have none), the latest archived from first, at most
- * as many as one standing call takes: which of them a caller reads is asked before a search.
+ * The repositories of the archived items (drafts have none), at most as many as one standing call
+ * takes: which of them a caller reads is asked before a search. A skip down items_archived_repo, one
+ * entry a repository, in repository order: grouping every archived item would read them all, and
+ * sort them besides.
  */
 function selectArchivedRepos(sql: SqlStorage): number[] {
   return sql
     .exec<{ repo_id: number }>(
-      "SELECT repo_id FROM items INDEXED BY items_archived WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
-      Projects.MAX_STANDING_REPOS,
+      "WITH RECURSIVE r(repo_id) AS (" +
+        "SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL " +
+        "UNION ALL SELECT (SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL AND repo_id > r.repo_id) " +
+        "FROM r WHERE r.repo_id IS NOT NULL LIMIT ?" +
+        ") SELECT repo_id FROM r WHERE repo_id IS NOT NULL",
+      Projects.MAX_STANDING_REPOS + 1,
     )
     .toArray()
-    .map((r) => r.repo_id);
+    .map((r) => r.repo_id)
+    .slice(0, Projects.MAX_STANDING_REPOS);
 }
 
 /**

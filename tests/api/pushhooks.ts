@@ -1030,7 +1030,7 @@ export async function pushHooks(t: Helpers) {
         ),
         [
           `/api/v3/repos/acceptance/${P}/commits/${head}`,
-          `/acceptance/${P}/commits/${head}`,
+          `/acceptance/${P}/commit/${head}`,
         ],
         "the notice links the push's commit",
       );
