@@ -7874,9 +7874,7 @@ jobs:
         "a file's labels and assignees show",
       );
       expect(
-        /#\d+<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
-          r.html,
-        ),
+        /<span[^>]*>#\d+ · Doing\b/.test(r.html.replace(/\s+/g, " ")),
         `an open issue file says its board column after its number: ${/Underline the current tab[\s\S]{0,400}/.exec(r.html)?.[0] ?? "no row"}`,
       );
       const v = await audit(page, r.html);
@@ -13391,8 +13389,8 @@ jobs:
         (await b.get(issue)).html.includes("nowhere else."),
         "sent again: the comment isn't there",
       );
-      // An issue that isn't there.
-      shows(await b.post(`${issues}/999999`, form, true), 404, "not found");
+      // An issue that isn't there: the comment is refused, and kept.
+      shows(await b.post(`${issues}/999999`, form, true), 422, "not found");
       // A script's own post is answered as ever.
       const script = await browser().post(issue, form);
       expect(

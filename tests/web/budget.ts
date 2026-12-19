@@ -488,7 +488,7 @@ export function budgetRecorder(pagesDir: string) {
       for (const f of Object.keys(CEILINGS))
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404.astro, 429.astro, 500.astro and -/refused.astro render inside another page's invocation
+      // 404, 429, 500, -/refused and -/kept.astro render inside another page's invocation
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
@@ -496,7 +496,8 @@ export function budgetRecorder(pagesDir: string) {
           f !== "404.astro" &&
           f !== "429.astro" &&
           f !== "500.astro" &&
-          f !== "-/refused.astro"
+          f !== "-/refused.astro" &&
+          f !== "-/kept.astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,

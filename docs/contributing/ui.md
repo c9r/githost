@@ -744,6 +744,10 @@ to its page list. Beyond what axe catches:
   answer the POST itself with the page: status 422, the reason in a `Flash`, and the fields filled
   from the form, not from storage. A redirect carries only the reason, and the person's words are
   gone. A short field, such as a filter, may go back in the address; prose never does.
+  Where a page still redirects, the middleware (`lib/kept-words.ts`) catches the refusal of any form
+  a browser sends and shows the words on a page of their own, finding them by field name: a new text
+  area's name goes in `PROSE`, or in `NOT_PROSE` if it doesn't hold someone's writing. That's the
+  net, not the design: a page whose main job is one form redraws itself.
 - **Two people may be editing it:** send what the form was based on in a hidden field, and have the
   write answer 409 if that has changed. Show both versions, with the new one as the form's base, so
   saving again replaces theirs on purpose. `lib/projects/project-settings.ts` (`RefusedSave`) does
