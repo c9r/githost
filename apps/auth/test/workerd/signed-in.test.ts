@@ -232,3 +232,78 @@ describe("in a session they signed in to, and on nothing a token is or opened", 
     ]);
   });
 });
+
+describe("what a person does to an agent or their computers, never in a browser a token opened", () => {
+  beforeEach(async () => {
+    await makeWorld(SERVICE_FIXTURES.signInLink);
+    for (const who of ["person", "agent"] as const)
+      expect([201, 409]).toContain((await construct(who)).status);
+  });
+
+  /** A call to `id`'s Account on a seal, as a front passes it on. */
+  async function at(
+    id: number,
+    seal: string,
+    method: "POST" | "PUT",
+    path: string,
+  ): Promise<Answer> {
+    return await answerOf(
+      await env.AccountDomain.getByName(
+        Account.objectName({ accountId: id }),
+      ).fetch("https://auth" + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+    );
+  }
+
+  const ACTS: readonly [number, "POST" | "PUT", string][] = [
+    [ACCOUNTS.agent, "PUT", "/grant"],
+    [ACCOUNTS.agent, "POST", "/budget/fund"],
+    [ACCOUNTS.agent, "PUT", "/budget"],
+    [ACCOUNTS.agent, "PUT", "/goal"],
+    [ACCOUNTS.agent, "PUT", "/session/goal"],
+    [ACCOUNTS.agent, "PUT", "/session/role"],
+    [ACCOUNTS.person, "POST", "/agents"],
+    [ACCOUNTS.person, "POST", "/runners"],
+    [ACCOUNTS.person, "PUT", "/runners/r1/allowed/" + String(ACCOUNTS.agent)],
+  ];
+
+  it("refuses each to a session a token opened, and lets a full token and the person signed in go on to its own checks", async () => {
+    const full = await rawToken("person", "personal", "person");
+    const opened = await atAccount("person", full, "/sessions", null);
+    expect(opened.status).toBe(201);
+    const tokenSeal = await sealFor("person", full);
+    const openedSeal = await sealFor(
+      "person",
+      String(field(opened.body, "session")),
+    );
+    const own = await atAccount(
+      "person",
+      await serviceSeal("auth", "sign-in", { for: ACCOUNTS.person }),
+      "/sessions/oidc",
+      null,
+    );
+    expect(own.status).toBe(201);
+    const signedInSeal = await sealFor(
+      "person",
+      String(field(own.body, "session")),
+    );
+    const type = (a: Answer) => field(a.body, "type");
+    for (const [id, method, path] of ACTS) {
+      const what = method + " " + path;
+      expectRefused(await at(id, openedSeal, method, path), what);
+      expect(type(await at(id, signedInSeal, method, path)), what).not.toBe(
+        "sign-in-required",
+      );
+      // Letting someone else use a computer takes the person themselves; the rest, for now, a token too.
+      const byToken = await at(id, tokenSeal, method, path);
+      if (path.includes("/allowed/")) expectRefused(byToken, what);
+      else expect(type(byToken), what).not.toBe("sign-in-required");
+    }
+  });
+});
