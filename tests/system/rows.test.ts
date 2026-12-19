@@ -13,6 +13,13 @@
 //   where a reviewer reads it. ROWS_CEILINGS=1 prints what each use reached would declare, from
 //   the run. What the round doesn't reach isn't held, and most routes declare nothing yet: the
 //   suite prints how many do.
+// - **Whole, where an action declares `rows`** (rows-world.ts's Action; MECHANISMS.md rule 1, "a use
+//   that reaches several objects is also held as a whole"). Each object's ceiling allows for all
+//   its callers, so their sum is looser than the action. Each such action runs alone on the grown
+//   repository, once to warm and then WHOLE_RUNS times with the serve quiet before and after, and
+//   everything its cheapest run cost, on every object and in the alarms it left, is held to its
+//   `rows`. Where it costs more than the design's figure today, `rows` is today's cost and a
+//   margin, and its `design` is listed every run.
 // - **Not with history.** A use's rows on the grown repository may exceed its rows on the fresh one
 //   by at most GROWTH (a twentieth, and a few rows for what a larger log legitimately touches). A
 //   use whose rows grow with pushes, issues or events fails here, whatever its ceiling: that's the
@@ -30,6 +37,9 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { alarmsQuiet } from "./subrequests.ts";
 import {
+  type ActionCost,
+  actionsAboveDesign,
+  actionsOver,
   declaredRoutes,
   findGrowth,
   formatFinding,
@@ -43,6 +53,7 @@ import {
   type Use,
   readRows,
   traceNow,
+  wholeRows,
 } from "./rows.ts";
 import { startWorld, type World } from "./rows-world.ts";
 
@@ -51,6 +62,23 @@ const TABLE = join(import.meta.dirname, "rows.json");
 const HISTORY = 24;
 /** How long the receiver's long-poll waits for nothing, in the round (the plugin's waits 25 s). */
 const LONG_POLL_S = 2;
+
+/**
+ * How often an action held whole is measured; the cheapest run is held. Background upkeep that
+ * isn't the action's (a repository's pack job, on its own timer) lands in some runs' windows, about
+ * one in three, and no action can make every run cheaper than its own cost.
+ */
+const WHOLE_RUNS = 3;
+
+/** The run that read and wrote least, together. */
+function cheapest(runs: readonly { read: number; written: number }[]): {
+  read: number;
+  written: number;
+} {
+  return runs.reduce((a, b) =>
+    b.read + b.written < a.read + a.written ? b : a,
+  );
+}
 
 /** What rows.json holds: the growth main already has, with its reasons. */
 interface Recorded {
@@ -139,6 +167,38 @@ void describe("rows read and written per use", () => {
     ok(
       over.length === 0,
       `rows over their declared ceilings (routes.ts OBJECT_ROWS, a route's or a message policy's \`rows\`; ROWS_CEILINGS=1 prints what the run would declare):\n${over.join("\n")}`,
+    );
+  });
+
+  void it("no action costs more, whole, than it may", async () => {
+    const w = world;
+    ok(w !== undefined && fresh.length > 0, "nothing was measured");
+    const costs: ActionCost[] = [];
+    for (const { name, act, rows, design } of w.actions(LONG_POLL_S)) {
+      if (rows === undefined) continue;
+      // Warm first, as rows-actions.ts does: the design's figure is a use's, not a machine's start.
+      await act();
+      const runs: { read: number; written: number }[] = [];
+      for (let i = 0; i < WHOLE_RUNS; i++) {
+        await alarmsQuiet(w.base);
+        const since = await traceNow(w.base);
+        await act();
+        await alarmsQuiet(w.base);
+        runs.push(wholeRows(await readRows(w.base, since)));
+      }
+      costs.push({ name, ...cheapest(runs), rows, design });
+    }
+    console.log(
+      `actions held whole (${String(costs.length)}):\n${costs.map((c) => `${c.name}: ${String(c.read)} R ${String(c.written)} W, may ${String(c.rows.read)} R ${String(c.rows.written)} W`).join("\n")}`,
+    );
+    const above = actionsAboveDesign(costs);
+    console.log(
+      `actions over the design's figure, held to today's cost (MECHANISMS.md):\n${above.length === 0 ? "none" : above.join("\n")}`,
+    );
+    const over = actionsOver(costs);
+    ok(
+      over.length === 0,
+      `actions over their whole ceiling (rows-world.ts, an action's \`rows\`), every object they reach together:\n${over.join("\n")}`,
     );
   });
 
