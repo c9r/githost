@@ -173,7 +173,9 @@ jobs:
       - name: Gate
         env:
           PART: ${{ matrix.part }}
-        run: node scripts/gate.ts --only "$PART"
+        # Stopped by its own clock before the job's, which ends it with nothing said: a gate that's
+        # stopped puts the last lines of each suite still running in the log.
+        run: timeout --signal=TERM --kill-after=30s 50m node scripts/gate.ts --only "$PART"
       # main's build, for the next gate to start from, saved by the part that builds and serves the whole
       # system (web): after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
