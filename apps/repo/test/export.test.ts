@@ -2007,7 +2007,9 @@ describe("restore", () => {
       await restore(dst.name, "POST", "", {
         manifest: {
           ...m,
-          migrations: m.migrations.filter((k) => k !== "record-credit/1"),
+          migrations: m.migrations.filter(
+            (k) => !k.startsWith("record-credit/"),
+          ),
         },
       }),
       201,

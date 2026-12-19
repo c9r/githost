@@ -16,10 +16,14 @@ import { mcpTool } from "./mcp-tool.ts";
 interface Author {
   login: string | null;
   name: string;
+  /** The name the commit's author line gives, where that isn't who pushed it. */
+  claimed_author?: string;
 }
 interface Last {
   sha: string;
   author: Author;
+  /** Who pushed a branch's commit or activity's, where that isn't its author. */
+  pushed_by?: Author;
 }
 interface ProjectBranch {
   name: string;
@@ -194,6 +198,7 @@ interface Record_ {
     branch: string;
     project: string;
     author: Author;
+    pushed_by?: Author;
     date: string;
   }[];
 }
@@ -539,11 +544,12 @@ export async function run(t: Helpers) {
         "status markdown",
       );
       eq(r.status.last.sha, c1, "status last");
-      // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
+      // Credited to whoever githost saw push it (here the sync identity), the commit's author line
+      // only a claim (docs/api/projects.md "Who").
       eq(
         r.status.last.author,
-        { login: botLogin, name: "Bot" },
-        "status author (docs/api/projects.md: an author is {login, name}; the old record's email, kind and owner are gone)",
+        { login: sync.name, name: sync.name, claimed_author: "Bot" },
+        "status author: the pusher, with the commit's author as a claim",
       );
       // Active first: alpha's own work on project/alpha is the newest.
       eq(
@@ -557,17 +563,17 @@ export async function run(t: Helpers) {
       const alpha = must(r.projects[0], "project alpha");
       const beta = must(r.projects[1], "project beta");
       eq(
-        [alpha.last.sha, alpha.authors.map((a) => a.login)],
-        [a1, [botLogin]],
+        [alpha.last.sha, alpha.authors.map((a) => [a.login, a.claimed_author])],
+        [a1, [[sync.name, "Bot"]]],
         "alpha's last is its branch's work",
       );
       eq(beta.status_line, "Beta measures.", "beta status line");
       eq(beta.last.sha, c2, "beta last");
       eq(
-        beta.authors.map((a) => [a.login, a.name]),
+        beta.authors.map((a) => [a.login, a.claimed_author]),
         [
-          [null, "Pat Doe"],
-          [botLogin, "Bot"],
+          [sync.name, "Pat Doe"],
+          [sync.name, "Bot"],
         ],
         "beta authors",
       );
@@ -633,9 +639,12 @@ export async function run(t: Helpers) {
         ["projects/alpha", "", "projects/beta", "", ""],
         "each row's project: the deepest holding all its work, the root's \"\"",
       );
+      // Activity names each commit's author as git does, and the sync identity beside as its pusher.
       for (const a of r.activity)
         expect(
-          a.author.login !== sync.name && typeof a.date === "string",
+          a.author.login !== sync.name &&
+            a.pushed_by?.login === sync.name &&
+            typeof a.date === "string",
           `activity row ${JSON.stringify(a)}`,
         );
     },
@@ -822,7 +831,11 @@ export async function run(t: Helpers) {
       `INFO record current ${Date.now() - t0} ms after the push returned`,
     );
     eq(r.status.markdown, "# The program\n\nAlpha landed.\n", "new status");
-    eq(r.status.last.author.name, "Pat Doe", "its author");
+    eq(
+      [r.status.last.author.login, r.status.last.author.claimed_author],
+      [sync.name, "Pat Doe"],
+      "its pusher, and the author its commit names",
+    );
     eq(
       r.branches.map((b) => b.name).sort(),
       ["main", "project/alpha"],

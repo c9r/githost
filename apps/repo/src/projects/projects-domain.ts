@@ -280,8 +280,8 @@ class ProjectDomain extends DurableObject<Env> {
   }
 
   /**
-   * Copies of the audit log, a page an alarm (projects-audit.ts), auto-archive when it's due, then
-   * the end of an export or a restore left open, each of which sets the alarm again for its own time.
+   * Copies of the audit log, a page an alarm (projects-audit.ts), auto-archive when it's due, a page of
+   * open_values' filling, then the end of an export or a restore left open, each of which sets the alarm again for its own time.
    * At most 3 subrequests (routes.ts ALARM_BUDGETS).
    */
   override async alarm(): Promise<void> {
@@ -300,15 +300,18 @@ class ProjectDomain extends DurableObject<Env> {
         // What it archived stays; the directory's counts catch up with the Project's next change.
         console.error("project auto-archive:", error);
       }
+      ProjectsSql.fillOpenValues(storage.sql);
       await ProjectsExport.expire(storage);
     }
     await ProjectsRestore.expire(env, storage, built);
     if (this.schema.built()) await this.schedule();
   }
 
-  /** The alarm, no later than auto-archive is next due. */
+  /** The alarm, no later than auto-archive is next due, and at once while open_values has pages left. */
   private async schedule(): Promise<void> {
-    const due = ProjectsOps.archiveNext(this.sql);
+    const due = ProjectsSql.openValuesPending(this.sql)
+      ? Date.now()
+      : ProjectsOps.archiveNext(this.sql);
     if (due === null) return;
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > due) await this.ctx.storage.setAlarm(due);

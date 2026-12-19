@@ -3745,6 +3745,23 @@ void describe("server rendering", () => {
     assert.doesNotMatch(said, /opened this/);
   });
 
+  void test("a project's status whose commit names someone else says who pushed it, never that they wrote it", async () => {
+    const r = await fetch(`${base}/acceptance/atlas/projects/csv/overview`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const said = (await r.text())
+      .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    assert.match(
+      said,
+      /Pushed by .{0,20}ada\b.{0,40}its commit naming Lin Q\./,
+    );
+    assert.doesNotMatch(said, /Written by/);
+    // Its change, as a log reads it: the commit's author, and who pushed it.
+    assert.match(said, /Lin Q\..{0,80}pushed by ada\b/);
+  });
+
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
     const at = `${base}/acceptance/atlas/issues/csv/quoting.md`;
     const page = await (
