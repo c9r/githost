@@ -624,9 +624,10 @@ void describe("server rendering", () => {
       on,
       /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
+    // One sent through a program of theirs says so, quietly after them (githost#112).
     assert.match(
       on,
-      /Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
+      /You<\/strong> <span class="on-via"[^>]*>via agent-programs<\/span>, <time[^>]*>[^<]*<\/time>: Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
     );
     assert.match(
       on,
@@ -5095,7 +5096,7 @@ void describe("server rendering", () => {
       /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
     assert.match(
       triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
-      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach agents/,
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach an organization's agents/,
     );
     assert.ok(
       page.indexOf('id="people-read"') <
@@ -5366,6 +5367,8 @@ void describe("server rendering", () => {
       part("builder-1"),
       /<input type="hidden" name="agent" value="1099511627777"/,
     );
+    // The goal as she saw it, so an answer never settles one set since.
+    assert.match(part("builder-1"), /name="version" value="3"/);
     assert.doesNotMatch(
       part("builder-1"),
       /hasn&#39;t answered yet|hasn't answered yet/,
