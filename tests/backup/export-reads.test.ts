@@ -86,6 +86,17 @@ function answer(
     case "/api/v3/admin/accounts/mona/plan":
     case "/api/v3/admin/accounts/acme/plan":
       return json({ assignment: { plan: "free" } });
+    // scout holds all of mona's repositories, given by itself (its own tree's first agent).
+    case "/api/admin/accounts/mona/agents-all":
+      return json({
+        agents: [
+          { login: "mona/scout", role: "read", giverRoot: "mona/scout" },
+        ],
+        unnamed: [],
+        next: null,
+      });
+    case "/api/admin/accounts/acme/agents-all":
+      return json({ agents: [], unnamed: [], next: null });
     case "/api/orgs/acme/members":
     case "/api/orgs/acme/teams/core/members":
       return firstPage(url, [{ login: "mona" }]);
