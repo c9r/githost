@@ -189,7 +189,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "main's people and agents for a restore (scripts/backup.ts), {name, kind?, admin?, owner?, fullName?, bio?, token?, restore?}: a site administrator (auth's site-admin, 1). A person: auth's POST /service/accounts on the caller's seal (1), their Account's PUT /site-admin when admin (≤1); token is null and message points to POST /api/admin/signin/links, since only the person makes their full token. An agent `owner/name`: the owner on the directory's primary (1), then the owner's Account POST /agents/restore with S(api, admin) (1), its creator by login and its grant to come empty. 201 {name, kind, admin, id, type, owner, token, restore?, message?}; 400 kind or name, 409 taken, 422 no such owner.",
+      "main's people and agents for a restore (scripts/backup.ts), {name, kind?, admin?, owner?, fullName?, bio?, token?, restore?, placeholder?}: a site administrator (auth's site-admin, 1). A person: auth's POST /service/accounts on the caller's seal (1), their Account's PUT /site-admin when admin (≤1); token is null and message points to POST /api/admin/signin/links, since only the person makes their full token. An agent `owner/name`: the owner on the directory's primary (1), then the owner's Account POST /agents/restore with S(api, admin) (1), its creator by login and its grant to come empty; or, with placeholder, its POST /agents/placeholders (1), already retired, for a backup's history to name. 201 {name, kind, admin, id, type, owner, token, restore?, message?}; 400 kind or name, 409 taken, 422 no such owner.",
   },
   {
     aspect: "admin",
@@ -1496,6 +1496,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/ready",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2 + 7,
+    summary:
+      "githost's own: what's asked of the caller (a review, a key, an assignment, a mention), the newest three of each kind in each repository, newest first, only in repositories they read now: rest readyForYou (Inbox ready 1, the directory batch 1, each owner's Tenant roles 1, at most 7). Marks nothing read. Fails rather than answer short when a Tenant doesn't answer.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/notifications/count",
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
@@ -2703,7 +2712,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 5,
     summary:
-      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤5). 422 for a new base (not yet).",
+      "{title?, body?, state?, base?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤5). 422 for a base that isn't a branch of this repository.",
   },
   {
     aspect: "rest",

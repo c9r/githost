@@ -611,6 +611,19 @@ export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
   };
 }
 
+/**
+ * The Tenant of each repository asked that the directory records: one query. One it has no row for
+ * is in its owner's.
+ */
+export function reposTenantsQuery(
+  ids: readonly number[],
+): Query<{ id: number; tenant: number }[]> {
+  return {
+    sql: "SELECT id, tenant FROM repo_tenants WHERE id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
 /** The tenant of each account and repository asked: one batch. */
 export async function tenantsOf(
   r: Reads,
@@ -621,11 +634,7 @@ export async function tenantsOf(
     sql: "SELECT id, tenant FROM account_tenants WHERE id IN (SELECT value FROM json_each(?))",
     params: [JSON.stringify(capped(accounts))],
   };
-  const ofRepos: Query<{ id: number; tenant: number }[]> = {
-    sql: "SELECT id, tenant FROM repo_tenants WHERE id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(repos))],
-  };
-  const [a, p] = await batch(r, [ofAccounts, ofRepos]);
+  const [a, p] = await batch(r, [ofAccounts, reposTenantsQuery(repos)]);
   return {
     accounts: new Map(a.map((x) => [x.id, x.tenant])),
     repos: new Map(p.map((x) => [x.id, x.tenant])),

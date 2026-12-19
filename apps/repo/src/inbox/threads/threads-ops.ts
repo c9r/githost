@@ -56,6 +56,15 @@ function deliverIn(
   const sql = context.sql;
   // A retired agent keeps nothing: what was addressed to it has gone on (heir-ops.ts).
   if (context.entity.retiredAt !== null) return;
+  // Only that the words of an ask changed: nothing to tell.
+  if (
+    delivery.reason === null &&
+    !delivery.look &&
+    delivery.asked?.edited === true
+  ) {
+    SlotsOps.reword(context, delivery);
+    return;
+  }
   // One push can match several of one principal's watches: each is its own delivery of the event.
   const d =
     delivery.watch === null

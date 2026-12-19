@@ -218,6 +218,8 @@ export function codeReads(d: CodeReadDeps) {
         ref?: string | undefined;
         limit?: number | undefined;
         after?: string | undefined;
+        /** Leave merge commits out of the list (they're still walked through). */
+        noMerges?: boolean | undefined;
       } = {},
     ) => {
       try {
@@ -225,7 +227,12 @@ export function codeReads(d: CodeReadDeps) {
           d,
           r,
           "log",
-          given({ ref: q.ref, limit: q.limit ?? 50, after: q.after }),
+          given({
+            ref: q.ref,
+            limit: q.limit ?? 50,
+            after: q.after,
+            noMerges: q.noMerges === true ? true : undefined,
+          }),
         );
       } catch (e) {
         if (
@@ -496,13 +503,13 @@ export function codeReads(d: CodeReadDeps) {
     /** A page of branches: each with protection, its tip author's account and its open pull request. */
     branches: async (
       r: string,
-      q: { page?: number; per_page?: number } = {},
+      q: { page?: number; per_page?: number; q?: string | undefined } = {},
     ) => {
       const out = await json(
         d,
         r,
         "branches",
-        given({ page: q.page ?? 1, perPage: q.per_page ?? 30 }),
+        given({ page: q.page ?? 1, perPage: q.per_page ?? 30, q: q.q }),
       );
       const [pulls, person] = await Promise.all([
         out.total > 1 && out.branches.length > 0

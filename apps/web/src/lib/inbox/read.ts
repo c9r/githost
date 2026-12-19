@@ -5,13 +5,15 @@
 //
 // Bounds, in subrequests: threads 2 (the Inbox's threads, the directory batch of their names), or 4
 // for one repository's (the directory's name lookup and the Repo object's view first); thread 2;
-// read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
-// name lookup, the Inbox's message).
+// ready 9 (the Inbox, the directory, up to seven owners' Tenants); read, done and mark 1; mute 2;
+// read all 1, or 3 for one repository's; reply 2 (the directory's name lookup, the Inbox's message).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
+import * as TenantClient from "@githost/repo/tenant";
 import * as Notifications from "@githost/rest/notifications";
+import * as Ready from "@githost/rest/ready";
 import {
   commitPath,
   issuePath,
@@ -22,6 +24,7 @@ import {
 } from "../format";
 import { FEED_MARK } from "../page";
 import { filePathOf } from "./subject";
+import { plain } from "../record";
 
 export { filePathOf };
 import type { Services } from "../services/request";
@@ -88,6 +91,44 @@ export function pageOf(
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;
   return repoPath(r);
+}
+
+/**
+ * The one act a thread asks, as the page it opens (program#393, journey 5): a review requested
+ * opens the pull request's changes, where it's reviewed; a mention opens the comment that names
+ * the reader; a message, its own page, where it's answered; anything else, its subject's page.
+ */
+export function actOf(t: Thread): string {
+  if (t.repository === null)
+    return t.subject.type === "Message"
+      ? `/notifications/${encodeURIComponent(t.id)}`
+      : localOf(t.subject.html_url);
+  const page = pageOf({ ...t, repository: t.repository });
+  if (t.reason === "review_requested" && t.subject.type === "PullRequest")
+    return numberOf(t) === null ? page : `${page}/files`;
+  if (t.reason === "mention" || t.reason === "team_mention") {
+    const named = t.said?.find((w) => w.mentions_you);
+    if (named !== undefined) return localOf(named.url);
+  }
+  return page;
+}
+
+/** Markdown as words for one line: plain()'s pass, then what a cut line leaves unpaired. */
+export const asWords = (md: string): string =>
+  plain(md).replace(/\*\*|__|`/g, "");
+
+/**
+ * A message's words without its sender's name at the start ("keys-lead: the carry-across…" from
+ * keys-lead), since the name is beside them; they go on with a capital.
+ */
+export function unsigned(text: string, login: string | undefined): string {
+  const name = login?.split("/").at(-1) ?? "";
+  if (name === "" || !text.toLowerCase().startsWith(name.toLowerCase()))
+    return text;
+  const sep = /^\s*[,:]\s*/.exec(text.slice(name.length));
+  if (sep === null) return text;
+  const words = text.slice(name.length + sep[0].length);
+  return words === "" ? text : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The most threads one read lists (GitHub's default page of notifications). */
@@ -165,6 +206,30 @@ export async function threads(
     s.budget.spend("inbox threads");
     s.budget.spend("directory names");
     return Notifications.repoNotifications(deps, owner, name, query);
+  });
+}
+
+/**
+ * What's asked of the viewer, where they read it now, for Home (GET /api/v3/user/ready's answer).
+ * It throws when the Inbox or an owner's Tenant doesn't answer: the page says it couldn't be read.
+ */
+export function ready(s: Services): Promise<Ready.ReadyShape> {
+  return s.withSeal(async (on) => {
+    const [deps, env, token] = await Promise.all([
+      s.rest(on),
+      s.env(),
+      s.claimOn("repo", "reach", on),
+    ]);
+    s.budget.spend("inbox ready");
+    s.budget.spend("directory names");
+    return Ready.readyForYou(deps, (tenantId, body) => {
+      s.budget.spend("tenant roles");
+      return TenantClient.roles(
+        { TenantDomain: env.TenantDomain, token },
+        { tenantId },
+        body,
+      );
+    });
   });
 }
 

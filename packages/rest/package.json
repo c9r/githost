@@ -12,6 +12,7 @@
     "./orgs": "./src/orgs.ts",
     "./repos": "./src/repos.ts",
     "./notifications": "./src/notifications.ts",
+    "./ready": "./src/ready.ts",
     "./watches": "./src/watches.ts",
     "./overlaps": "./src/overlaps.ts",
     "./bodies": "./src/bodies.ts",

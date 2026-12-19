@@ -206,6 +206,24 @@ const INBOX_ROUTES: readonly Route[] = [
       "Move a read marker (the home feed, a project's record) unless it's later already, answering where it stood; at 0 only reads.",
   },
   {
+    aspect: "visits",
+    method: "POST",
+    path: "/visit",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 1,
+    summary:
+      "The person opened a page: the unread count, with when this visit started and the one before it. At most one row written, at most once in 10 minutes. For an agent or a token, the count alone.",
+  },
+  {
+    aspect: "slots",
+    method: "GET",
+    path: "/ready",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 1,
+    summary:
+      "What's asked of the person and still stands, the newest 3 of each kind in each repository, at most 20: ids and the asker's words, so a front checks the reader's role on each repository before it shows one.",
+  },
+  {
     aspect: "slots",
     method: "POST",
     path: "/deliveries/take",

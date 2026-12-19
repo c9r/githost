@@ -8,9 +8,12 @@ import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
 import migration0006 from "../../../migrations/slots/0006-askers-gone.sql";
+import migration0007 from "../../../migrations/slots/0007-asks.sql";
+import migration0008 from "../../../migrations/slots/0008-standing-asks.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
+import type { SlotAsk } from "./asks.ts";
 import { isInt, isObject, isStr } from "../../tenant/tenant-parse.ts";
 import { parseText } from "../inbox-json.ts";
 import type { MarkSpec } from "../inbox-marks.ts";
@@ -22,6 +25,8 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
   { aspect: "slots", version: 6, name: "askers-gone", sql: migration0006 },
+  { aspect: "slots", version: 7, name: "asks", sql: migration0007 },
+  { aspect: "slots", version: 8, name: "standing-asks", sql: migration0008 },
 ];
 
 /** slots/settle's mark. */
@@ -63,12 +68,16 @@ type SlotRow = {
   /** The ring it last fired at was acknowledged (1), so whoever took it has heard it. */
   readonly heard: number;
   readonly reach: string | null;
+  /** What's asked of the person here now (asks.ts), null when nothing is. */
+  readonly ask: string | null;
+  readonly askCard: string | null;
+  readonly askDone: number;
 };
 
 const COLUMNS =
   "key, repo, subject, reason, seen_facets AS seen, now_facets AS now, actor, by, watch, " +
   "retired_mention_id AS retiredMentionId, admin, first_at AS firstAt, due, attempts, at, " +
-  "(fired IS NOT NULL AND delivered IS NOT NULL AND delivered = fired) AS heard, reach";
+  "(fired IS NOT NULL AND delivered IS NOT NULL AND delivered = fired) AS heard, reach, ask, ask_card AS askCard, ask_done AS askDone";
 
 function selectSlot(sql: SqlStorage, key: string): SlotRow | undefined {
   return sql
@@ -94,6 +103,7 @@ interface SlotWrite {
   readonly reach: Inbox.ReachChoice | null;
   readonly firstAt: number;
   readonly due: number;
+  readonly ask: SlotAsk;
   readonly at: number;
   readonly updatedAt: number;
 }
@@ -102,11 +112,13 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
   sql
     .exec(
       "INSERT INTO slots (key, repo_id, repo, subject, reason, seen_facets, now_facets, actor, by, watch, " +
-        "retired_mention_id, admin, reach, first_at, due, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "retired_mention_id, admin, reach, first_at, due, ask, ask_at, ask_card, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (key) DO UPDATE SET repo_id = excluded.repo_id, repo = excluded.repo, subject = excluded.subject, " +
         "reason = excluded.reason, seen_facets = excluded.seen_facets, now_facets = excluded.now_facets, actor = excluded.actor, " +
         "by = excluded.by, watch = excluded.watch, retired_mention_id = excluded.retired_mention_id, admin = excluded.admin, " +
-        "reach = excluded.reach, first_at = excluded.first_at, due = excluded.due, held = 0, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
+        "reach = excluded.reach, first_at = excluded.first_at, due = excluded.due, held = 0, ask = excluded.ask, " +
+        // An ask keeps its place however much is said after it.
+        "ask_at = CASE WHEN slots.ask IS excluded.ask THEN slots.ask_at ELSE excluded.ask_at END, ask_card = excluded.ask_card, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
         "RETURNING key",
       w.key,
       w.repoId,
@@ -123,6 +135,9 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
       w.reach,
       w.firstAt,
       w.due,
+      w.ask.kind,
+      w.ask.kind === null ? null : w.at,
+      w.ask.card === null ? null : JSON.stringify(w.ask.card),
       w.at,
       w.updatedAt,
     )
@@ -148,10 +163,11 @@ function lookSlot(
   now: Held,
   t: number,
   open: boolean,
+  ask: SlotAsk,
 ): void {
   sql
     .exec(
-      "UPDATE slots SET seen_facets = ?, now_facets = ?, updated_at = ?" +
+      "UPDATE slots SET seen_facets = ?, now_facets = ?, updated_at = ?, ask = ?, ask_card = ?" +
         (open
           ? ""
           : ", due = NULL, first_at = NULL, held = 0, by = '[]', watch = NULL, attempts = 0, reach = NULL") +
@@ -159,21 +175,107 @@ function lookSlot(
       JSON.stringify(seen),
       JSON.stringify(now),
       t,
+      ask.kind,
+      ask.card === null ? null : JSON.stringify(ask.card),
       key,
     )
     .toArray();
 }
 
-/** Reading the subjects: `seen` moves to `now`, and nothing is pending. */
+/** Reading the subjects: `seen` moves to `now`, and nothing is pending. A mention has been read; any other ask stands. */
 function readSlots(sql: SqlStorage, keys: readonly string[]): void {
   for (const key of keys)
     sql
       .exec(
-        "UPDATE slots SET seen_facets = now_facets, due = NULL, first_at = NULL, held = 0, by = '[]', watch = NULL, attempts = 0, reach = NULL " +
+        "UPDATE slots SET seen_facets = now_facets, due = NULL, first_at = NULL, held = 0, by = '[]', watch = NULL, attempts = 0, reach = NULL, " +
+          "ask = NULLIF(ask, 'mention'), ask_card = CASE WHEN ask = 'mention' THEN NULL ELSE ask_card END " +
           "WHERE key = ? RETURNING key",
         key,
       )
       .toArray();
+}
+
+/** Done with a subject: what's asked there is put away, and only something asked after `version` is asked again. */
+function putAwayAsk(sql: SqlStorage, key: string, version: number): void {
+  sql
+    .exec(
+      "UPDATE slots SET ask = NULL, ask_card = NULL, ask_done = ? WHERE key = ? RETURNING key",
+      version,
+      key,
+    )
+    .toArray();
+}
+
+/** An ask's words changed; the ask and everything else stay as they are. */
+function setAskCard(sql: SqlStorage, key: string, ask: SlotAsk): void {
+  sql
+    .exec(
+      "UPDATE slots SET ask_card = ? WHERE key = ? RETURNING key",
+      JSON.stringify(ask.card),
+      key,
+    )
+    .toArray();
+}
+
+type AskGroup = { readonly ask: string; readonly repoId: number };
+
+/**
+ * The kinds and repositories that have an ask, at most `limit`, each found by a seek past the one
+ * before: a hundred asks of one kind in one repository cost what one does. Two plain seeks, the
+ * next repository of this kind and else the next kind, because SQLite reads `(ask, repo_id) > (?, ?)`
+ * as a range from the kind's start, through every row of the group before it.
+ */
+function askGroups(sql: SqlStorage, limit: number): AskGroup[] {
+  const out: AskGroup[] = [];
+  for (let at: AskGroup | undefined; out.length < limit;) {
+    const after = at;
+    at =
+      after === undefined
+        ? undefined
+        : sql
+            .exec<AskGroup>(
+              "SELECT ask, repo_id AS repoId FROM slots INDEXED BY slots_ask WHERE ask = ? AND repo_id > ? ORDER BY repo_id LIMIT 1",
+              after.ask,
+              after.repoId,
+            )
+            .toArray()[0];
+    at ??= sql
+      .exec<AskGroup>(
+        "SELECT ask, repo_id AS repoId FROM slots INDEXED BY slots_ask WHERE ask > ? ORDER BY ask, repo_id LIMIT 1",
+        after?.ask ?? "",
+      )
+      .toArray()[0];
+    if (at === undefined) break;
+    out.push(at);
+  }
+  return out;
+}
+
+type AskRow = {
+  readonly subject: string;
+  readonly card: string | null;
+  readonly at: number;
+};
+
+/** A group's newest asks within the scope, at most `limit`; one whose person can't read it yet is left out. */
+function newestAsks(
+  sql: SqlStorage,
+  g: AskGroup,
+  limit: number,
+  scope: Inbox.Scope | null,
+): AskRow[] {
+  const scoped = scopeTerm(scope);
+  return sql
+    .exec<AskRow>(
+      "SELECT subject, ask_card AS card, ask_at AS at FROM slots INDEXED BY slots_ask WHERE ask = ? AND repo_id = ? AND held = 0 AND " +
+        scoped.sql +
+        " ORDER BY ask_at DESC LIMIT ?",
+      g.ask,
+      g.repoId,
+      ...scoped.args,
+      limit,
+    )
+    .toArray();
 }
 
 type DueRow = {
@@ -580,6 +682,10 @@ export {
   dueSlots as due,
   heardSlot as heard,
   holdSlot as hold,
+  askGroups,
+  newestAsks,
+  putAwayAsk,
+  setAskCard,
   heardSoFar,
   heldOf,
   leaseSlot as lease,

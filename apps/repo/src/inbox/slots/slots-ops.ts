@@ -65,6 +65,7 @@ import * as TimelineOps from "../timeline/timeline-ops.ts";
 import * as WakeOps from "../wake/wake-ops.ts";
 import * as SlotsSql from "./slots-sql.ts";
 import type { Held } from "./slots-sql.ts";
+import * as Asks from "./asks.ts";
 
 /** slots/settle: fire what's due. Must not be lost; 1 subrequest (one readability check). */
 interface SettleMessage {
@@ -179,6 +180,9 @@ function forgetWords(seen: Held, now: Held): void {
  * the reasons table's order, a request above what's said to you.
  */
 const rank = (r: string): number => priorityOf(r);
+
+/** Nothing asked: what an agent's slot always says, since an agent takes its lines as deliveries. */
+const NO_ASK: Asks.SlotAsk = { kind: null, card: null };
 
 /** The paths a watch's line names at most. */
 const NAMED_PATHS = 5;
@@ -334,6 +338,23 @@ function deliverSlot(
     const old = row === undefined ? undefined : stored(row.watch, watchMatchOf);
     watch = old === undefined ? d.watch : widen(old, d.watch);
   }
+  // A mention taken back with its comment was never made.
+  const before: Asks.SlotAsk = {
+    kind: Asks.kindIn(row?.ask),
+    card: Asks.cardIn(row?.askCard ?? null),
+  };
+  const mention = now.mention;
+  if (mention !== undefined && Asks.takenBack(before, d.asked ?? null))
+    seen.mention = [mention[0], mention[1], "r"];
+  const ask = isAgentId(context.entity.accountId)
+    ? NO_ASK
+    : Asks.next(
+        before,
+        d.repo === null
+          ? null
+          : Asks.kindOf(d.subject.type, seen, now, row?.askDone ?? 0),
+        d,
+      );
   forgetWords(seen, now);
   SlotsSql.upsert(sql, {
     key,
@@ -351,6 +372,7 @@ function deliverSlot(
     reach: foldReach(waiting ? (reachOf(row.reach) ?? null) : undefined, next),
     firstAt,
     due,
+    ask,
     at: d.at,
     updatedAt: t,
   });
@@ -390,7 +412,16 @@ function lookSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
       now[k] = [value, st.v, n0?.[2] ?? row.reason];
   }
   const open = differing(seen, now).length > 0;
-  SlotsSql.look(sql, key, seen, now, t, open);
+  const ask = isAgentId(context.entity.accountId)
+    ? NO_ASK
+    : Asks.next(
+        { kind: Asks.kindIn(row.ask), card: Asks.cardIn(row.askCard) },
+        d.repo === null
+          ? null
+          : Asks.kindOf(d.subject.type, seen, now, row.askDone),
+        d,
+      );
+  SlotsSql.look(sql, key, seen, now, t, open, ask);
   if (!open) ThreadsSql.readKeys(sql, [key], t);
 }
 
@@ -1270,6 +1301,86 @@ function readSubjects(context: Ctx.Context, keys: readonly string[]): void {
   SlotsSql.read(context.sql, keys);
 }
 
+/**
+ * The words of an ask changed where they were written: the copy follows, and a mention goes with its
+ * comment. Nothing is told, and nothing is written when no ask here quotes them.
+ */
+function reword(context: Ctx.Context, d: Inbox.Delivery): void {
+  const asked = d.asked ?? null;
+  if (asked === null) return;
+  const key = subjectKey(d.repo, d.subject, null);
+  const row = SlotsSql.select(context.sql, key);
+  const before: Asks.SlotAsk = {
+    kind: Asks.kindIn(row?.ask),
+    card: Asks.cardIn(row?.askCard ?? null),
+  };
+  if (before.card === null || before.card.from !== asked.from) return;
+  if (Asks.takenBack(before, asked)) putAway(context, key);
+  else SlotsSql.setAskCard(context.sql, key, Asks.next(before, before.kind, d));
+}
+
+/** Done with a subject: read, and what it asked is put away until something is asked anew. */
+function putAway(context: Ctx.Context, key: string): void {
+  const row = SlotsSql.select(context.sql, key);
+  if (row === undefined) return;
+  readSubjects(context, [key]);
+  const versions = Object.values(SlotsSql.heldOf(row.now)).map((n) => n[1]);
+  SlotsSql.putAwayAsk(context.sql, key, Math.max(0, ...versions));
+}
+
+/** The most a person is offered, and the most kinds and repositories looked through for the newest. */
+const READY_SHOWN = 20;
+/** Entries of one kind from one repository: the newest, so a hundred alike never crowd out the rest. */
+const READY_ALIKE = 3;
+const READY_GROUPS = 60;
+
+/** `GET /ready`: what's asked of the person, the newest few of each kind in each repository, newest first. */
+function ready(
+  context: Ctx.Context,
+  scope: Inbox.Scope | null,
+): Inbox.ReadyAnswer {
+  const { sql } = context;
+  const found = SlotsSql.askGroups(sql, READY_GROUPS).flatMap((g) => {
+    const kind = Asks.kindIn(g.ask);
+    const rows = SlotsSql.newestAsks(sql, g, READY_ALIKE + 1, scope);
+    if (kind === null) return [];
+    const alike = rows.length > READY_ALIKE;
+    return rows.slice(0, READY_ALIKE).flatMap((newest) => {
+      const subject = subjectOf(parseText(newest.subject));
+      if (subject === undefined) return [];
+      const card = Asks.cardIn(newest.card);
+      const entry: Inbox.ReadyEntry = {
+        kind,
+        repoId: g.repoId,
+        subject: {
+          type: subject.type,
+          title: subject.title,
+          url: subject.url,
+          ...(subject.number === undefined ? {} : { number: subject.number }),
+          ...(subject.path === undefined ? {} : { path: subject.path }),
+          ...(subject.id === undefined ? {} : { id: subject.id }),
+        },
+        askedBy: card?.by ?? null,
+        words:
+          card === null || card.words === ""
+            ? null
+            : { text: card.words, more: card.more },
+        for:
+          card === null || card.issue === null ? null : { issue: card.issue },
+        alike,
+      };
+      return [{ at: newest.at, entry }];
+    });
+  });
+  return {
+    asOf: context.ports.now(),
+    entries: found
+      .toSorted((a, b) => b.at - a.at)
+      .slice(0, READY_SHOWN)
+      .map((f) => f.entry),
+  };
+}
+
 export type { Settled, SettleMessage };
 /**
  * `GET /messages/:messageId`: a message's state for whoever may read it: its sender, this Inbox's
@@ -1325,7 +1436,10 @@ export {
   messageState,
   offer,
   pending,
+  putAway,
   readSubjects,
+  ready,
+  reword,
   settle,
   settlePolicy,
   socketScope,

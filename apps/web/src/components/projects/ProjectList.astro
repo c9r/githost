@@ -1,0 +1,116 @@
+---
+/**
+ * A list of Projects as GitHub's lists have them: an organization's, a person's, and a
+ * repository's Projects tab (lib/projects/project-lists.ts reads them). One search box holds the
+ * list's state (`is:open`, `sort:`, title words); Open and Closed with their counts and the Sort
+ * menu head the sheet; each row opens its Project; 30 to a page.
+ *
+ * Slots: `actions`, what the viewer may do, on the search's line (New project, Link a project);
+ * `none`, the empty state when there are no Projects at all, which then stands alone.
+ *
+ * @example
+ * <ProjectList path="/orgs/geo/projects" search={l.search} page={l.page} at={l.at} noun="geo's">
+ *   <Fragment slot="actions"><NewProject … /></Fragment>
+ *   <Blankslate slot="none" …>…</Blankslate>
+ * </ProjectList>
+ */
+import type { DirectoryProject, ListPage } from "@githost/directory/project-reads";
+import Blankslate from "../Blankslate.astro";
+import Button from "../Button.astro";
+import Icon from "../Icon.astro";
+import Label from "../Label.astro";
+import ListState from "../ListState.astro";
+import Menu from "../Menu.astro";
+import Pagination from "../Pagination.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import ListRow from "../collab/ListRow.astro";
+import ListSheet from "../collab/ListSheet.astro";
+import { cursorLinks, withCursor, type CursorAt } from "../../lib/cursor-trail";
+import { listHref, projectHref, searchText, SORTS, sortWords, type ListSearch } from "../../lib/projects/project-lists";
+
+interface Props {
+  /** The list's own address. */
+  path: string;
+  search: ListSearch;
+  page: ListPage;
+  at: CursorAt;
+  /** Whose Projects these are, for the caption and the empty states: "geo's", "linked here". */
+  whose: string;
+  /** Show each row's owner (a repository's tab, whose Projects may be another owner's). */
+  owners?: boolean;
+  /** A row's extra line in its meta (a repository's folder board), or undefined. */
+  extra?: ((p: DirectoryProject) => { label: string; text: string; href: string } | undefined) | undefined;
+}
+const { path, search: q, page, at, whose, owners = false, extra } = Astro.props;
+const here = listHref(path, q.text);
+const paging = cursorLinks(at, page.next === undefined ? null : String(page.next), (c, t) => withCursor(here, c, t));
+const searching = q.words !== "" || q.visibility !== undefined;
+// None at all: the `none` slot alone, without a search or a toggle that filters nothing.
+const none = !searching && page.open + page.closed === 0;
+const sortLabel = SORTS.find((s) => s.value === q.sort)?.label ?? "Recently updated";
+const caption = `${q.closed ? "Closed" : "Open"} projects${q.words !== "" ? ` matching “${q.words}”` : ""}, ${sortWords(q)}`;
+const sortId = `${path.replace(/[^a-z0-9]+/gi, "-")}-sort`;
+---
+<div class="stack-lg">
+  {(!none || Astro.slots.has("actions")) && <div class="pl-bar">
+    {!none && <form class="pl-search" role="search" method="get" action={path}>
+      <label for="pl-query" class="sr-only">Search projects</label>
+      <span class="pl-field"><Icon name="search" /><input id="pl-query" class="input" type="search" name="query" value={q.text} placeholder="Search all projects" autocomplete="off" spellcheck="false" maxlength="200" /></span>
+      <Button type="submit">Search</Button>
+    </form>}
+    {Astro.slots.has("actions") && <div class="pl-acts"><slot name="actions" /></div>}
+  </div>}
+  <slot name="notes" />
+  {none ? <slot name="none" /> : (
+    <>
+      <ListSheet caption={caption} empty={page.projects.length === 0}>
+        <ListState slot="tabs" label="Project state" items={[
+          { label: "Open", href: listHref(path, searchText(q, { closed: false })), icon: "table", count: page.open, current: !q.closed },
+          { label: "Closed", href: listHref(path, searchText(q, { closed: true })), icon: "check", count: page.closed, current: q.closed },
+        ]} />
+        <Menu slot="filters" label={`Sort: ${sortLabel}`} caret align="end" summaryClass="btn btn-sm btn-invisible" class="pl-sort">
+          <Fragment slot="summary"><Icon name={q.sort.endsWith("asc") ? "sort-asc" : "sort-desc"} />{sortLabel}</Fragment>
+          <p class="menu-head" id={sortId}>Sort by</p>
+          <ul class="menu-list" aria-labelledby={sortId}>
+            {SORTS.map((s) => (
+              <li><a href={listHref(path, searchText(q, { sort: s.value }))} aria-current={s.value === q.sort ? "true" : undefined}><Icon name="check" class="pl-check" />{s.label}</a></li>
+            ))}
+          </ul>
+        </Menu>
+        <Blankslate slot="empty" level={2} icon="table" title={q.words !== "" ? "No projects match this search" : q.closed ? "No closed projects" : "No open projects"}>
+          {searching ? <>Try other words, or <a href={listHref(path, q.closed ? "is:closed" : "is:open")}>clear the search</a>.</> : q.closed ? `None of ${whose} projects is closed.` : `Every one of ${whose} projects is closed.`}
+        </Blankslate>
+        {page.projects.map((p) => {
+          const more = extra?.(p);
+          return (
+            <ListRow kind="run" look={{ v: p.closed ? "done" : "success", icon: "table", word: p.closed ? "Closed" : "Open" }} state={p.closed ? "closed" : "open"} href={projectHref(p)} title={p.title} class="pl-row">
+              {!p.public && <Label slot="labels" size="sm">Private</Label>}
+              {p.shortDescription !== undefined && p.shortDescription !== "" && <Fragment slot="desc">{p.shortDescription}</Fragment>}
+              <Fragment slot="meta">
+                {owners && <><span><Who name={p.ownerLogin} kind={p.ownerType} size={16} /></span><span class="sep" aria-hidden="true">·</span></>}
+                <span>#{p.number}</span>
+                <span class="sep" aria-hidden="true">·</span>
+                {q.sort.startsWith("created") ? <span>created <Time at={p.createdAt} /></span> : <span>updated <Time at={p.updatedAt} /></span>}
+                {more !== undefined && <><span class="sep" aria-hidden="true">·</span><span class="pl-extra"><Icon name="file-directory-fill" />{more.label} <a href={more.href}>{more.text}</a></span></>}
+              </Fragment>
+            </ListRow>
+          );
+        })}
+      </ListSheet>
+      <Pagination label="Project pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
+    </>
+  )}
+</div>
+<style>
+  .pl-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+  .pl-search { display: flex; gap: var(--space-2); align-items: center; flex: 1 1 20rem; min-width: 0; }
+  .pl-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-inline-start: auto; }
+  .pl-field { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+  .pl-field > :global(svg) { position: absolute; left: var(--space-2); color: var(--fg-muted); pointer-events: none; }
+  .pl-field > .input { width: 100%; padding-left: calc(var(--space-2) * 2 + 16px); }
+  .pl-extra { display: inline-flex; align-items: baseline; gap: var(--space-1); }
+  .pl-extra > :global(svg) { align-self: center; flex-shrink: 0; color: var(--fg-muted); }
+  /* The chosen order carries the check; the others keep its room, so the words line up. */
+  :global(.pl-sort .menu-list a:not([aria-current]) .pl-check) { visibility: hidden; }
+</style>

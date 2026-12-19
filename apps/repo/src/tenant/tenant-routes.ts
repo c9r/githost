@@ -134,7 +134,8 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/audit",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    // The agent's read, and the directory once for the names the page lacks (audit-read.ts).
+    subrequests: 2,
     summary:
       "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
   },
@@ -313,13 +314,13 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [
       service(["repo"], "authorize"),
-      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
+      // A front's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
       // repository they read, anyone's on one they write.
-      service(["api"], "reach"),
+      service(["api", "web"], "reach"),
     ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, a front's reach read (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",

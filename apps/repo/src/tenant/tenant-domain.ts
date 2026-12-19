@@ -454,11 +454,12 @@ function standingReposOf(body: Json): readonly number[] {
 
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
-  const { title, ownerLogin } = body;
+  const { title, ownerLogin, template } = body;
   if (typeof title !== "string") return contract("title must be a string");
   if (typeof ownerLogin !== "string")
     return contract("ownerLogin must be a string");
-  return { title, ownerLogin };
+  // A copy's template, passed on as it came: the new Project reads and checks it.
+  return { title, ownerLogin, template: template ?? null };
 }
 
 /** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
@@ -700,7 +701,8 @@ class TenantDomain extends DurableObject<Env> {
           ? json(IngestOps.replay(context, await readObject(request)))
           : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
-        if (request.method === "GET") return json(AuditRead.list(access, url));
+        if (request.method === "GET")
+          return json(await AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
@@ -1144,8 +1146,9 @@ class TenantDomain extends DurableObject<Env> {
         ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
+        // Only repo's own authorize sees every pair; any other caller, its viewer's.
         const viewer =
-          access.opened?.iss === "api" ? TenantAuth.principalOf(access) : null;
+          access.opened?.iss === "repo" ? null : TenantAuth.principalOf(access);
         const chains = new Map(chainsOf(body.chains));
         if (viewer !== null) chains.set(viewer.id, viewer.chain);
         const answer = ReachOps.roles(context, body.repos, body.accounts, {
@@ -1155,7 +1158,6 @@ class TenantDomain extends DurableObject<Env> {
           limits: body.limits === true,
           chains,
         });
-        // A front's reach read sees only what its viewer may (repo's authorize sees all).
         return json(
           viewer === null ? answer : ReachOps.rolesSeen(access, answer, viewer),
         );

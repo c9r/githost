@@ -1774,6 +1774,22 @@ function insertMentions(
     .map((r) => r.accountId);
 }
 
+/** Who an item's texts mention, at most `limit`. */
+function selectMentioned(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): Repo.AccountId[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT account_id AS accountId FROM issue_mentions WHERE number = ? ORDER BY account_id LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 // ---- comments ----
 
 /** An item's live comments' bodies, oldest first, at most `limit`: what its search text is made of. */
@@ -3246,6 +3262,7 @@ export {
   markMilestoneDeleted,
   purgeMilestones,
   selectAssignees,
+  selectMentioned,
   insertAssignee,
   selectSubscribedBy,
   selectSubscribers,

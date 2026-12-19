@@ -167,6 +167,26 @@ function facetsOf(v: unknown): Facets | undefined {
   return out;
 }
 
+/** A stored or delivered card; undefined when it doesn't read as one. */
+function askedOf(v: unknown): Inbox.Asked | undefined {
+  return isObject(v) &&
+    isStr(v.from) &&
+    (v.by === null || isInt(v.by)) &&
+    isStr(v.words) &&
+    typeof v.more === "boolean" &&
+    (v.issue === null || isInt(v.issue)) &&
+    typeof v.edited === "boolean"
+    ? {
+        from: v.from,
+        by: v.by,
+        words: v.words,
+        more: v.more,
+        issue: v.issue,
+        edited: v.edited,
+      }
+    : undefined;
+}
+
 function slotStateOf(v: unknown): Inbox.SlotState | undefined {
   if (!isObject(v) || !isInt(v.v)) return undefined;
   const now = facetsOf(v.now);
@@ -221,6 +241,9 @@ function changeOf(v: unknown): Inbox.Change | undefined {
             number: v.number,
             title: v.title,
             words: v.words,
+            ...(v.from === "public" && isInt(v.repoId)
+              ? { repoId: v.repoId }
+              : {}),
           }
         : undefined;
     case "mentioned":
@@ -370,6 +393,8 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
   if (!state.ok) return "state must be a SlotState or null";
   const reach = nullable(body.reach, reachOf);
   if (!reach.ok) return 'reach must be "now", "send" or null';
+  const asked = nullable(body.asked ?? null, askedOf);
+  if (!asked.ok) return "asked must be an Asked or null";
   if (typeof body.look !== "boolean" || typeof body.admin !== "boolean")
     return "look and admin must be booleans";
   return {
@@ -385,6 +410,7 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
     look: body.look,
     admin: body.admin,
     reach: reach.value,
+    asked: asked.value,
     at: body.at,
   };
 }
@@ -466,6 +492,7 @@ function wroteOf(key: string, value: string): Inbox.Wrote | undefined {
 
 export type { Facets };
 export {
+  askedOf,
   SUBJECT_TYPES,
   actorOf,
   changeOf,

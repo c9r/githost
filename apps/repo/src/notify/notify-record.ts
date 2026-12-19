@@ -10,12 +10,14 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
+import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
+import * as NotifyAsked from "./notify-asked.ts";
 import * as NotifyRecipients from "./notify-recipients.ts";
 import * as NotifyState from "./notify-state.ts";
 
@@ -355,7 +357,10 @@ function record(
   outbox: Notify.Outbox,
 ): void {
   const told = toldOf(event);
-  if (!NotifyRecipients.notifies(event.type, told.length)) return;
+  if (!NotifyRecipients.notifies(event.type, told.length)) {
+    recordReword(context, event, outbox);
+    return;
+  }
   const rest = event.teamMentions?.rest ?? null;
   if (rest !== null)
     enqueueTeamPage(context.sql, {
@@ -483,6 +488,94 @@ const isClosing = (type: Events.Type): boolean =>
   type === "pulls.closed" ||
   type === "pulls.merged";
 
+/** A delivery about an issue or a pull request, with nothing in it yet for anyone. */
+function itemDelivery(
+  entity: Repo.Context["entity"],
+  event: Events.Val,
+  row: IssuesSql.IssueRow,
+  number: number,
+): Inbox.Delivery {
+  const isPull = row.isPull !== 0;
+  return {
+    event: "r" + String(entity.repoId) + "." + String(event.seq),
+    repo: {
+      repoId: entity.repoId,
+      tenantId: entity.tenantId,
+      visibility: entity.visibility,
+    },
+    subject: {
+      type: isPull ? "PullRequest" : "Issue",
+      number,
+      title: row.title,
+      url:
+        "/repos/" +
+        String(entity.repoId) +
+        (isPull ? "/pulls/" : "/issues/") +
+        String(number),
+    },
+    reason: null,
+    involved: {
+      kind: isPull ? "pull" : "issue",
+      key: String(number),
+      title: row.title,
+      authorId: row.authorId,
+      updatedAt: row.updatedAt,
+    },
+    actor:
+      event.actor === null
+        ? null
+        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    retiredMentionId: null,
+    watch: null,
+    state: null,
+    look: false,
+    admin: false,
+    at: event.at,
+  };
+}
+
+/**
+ * Words that were asking someone changed: each of `accounts`, who may have been asked by them, hears
+ * only that, so the copy their Inbox keeps follows the original.
+ */
+function reword(
+  accounts: Iterable<number>,
+  at: number,
+  base: Inbox.Delivery,
+  edited: Inbox.Asked,
+  outbox: Notify.Outbox,
+): void {
+  for (const accountId of accounts)
+    outbox.put(Notify.inboxDest(accountId), {
+      type: "inbox/delivery",
+      at,
+      delivery: { ...base, involved: null, asked: edited },
+    });
+}
+
+/** An event that tells no one of itself (a comment edited), where its words had asked someone. */
+function recordReword(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+): void {
+  if (Words.wrote(event) !== "changed") return;
+  const { sql, entity } = context;
+  const number = itemNumber(event);
+  const row = number === null ? undefined : IssuesSql.selectRow(sql, number);
+  if (number === null || row === undefined) return;
+  const edited = NotifyAsked.edited(sql, event, row);
+  if (edited !== null)
+    // Whoever changed them too, if they were asked: nothing else reaches them of it.
+    reword(
+      NotifyAsked.askedOn(sql, row),
+      event.at,
+      itemDelivery(entity, event, row, number),
+      edited,
+      outbox,
+    );
+}
+
 /** An issue's or a pull request's event to whom `pass` tells. */
 function deliver(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -559,49 +652,11 @@ function deliver(
   const last = page.at(-1);
   if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
     enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
-  const isPull = row.isPull !== 0;
-  const base: Inbox.Delivery = {
-    // Told by its team as well as by the event itself (an assignee, say), both reach an Inbox.
-    event:
-      "r" +
-      String(entity.repoId) +
-      "." +
-      String(event.seq) +
-      (asksTeam ? ":team" : ""),
-    repo: {
-      repoId: entity.repoId,
-      tenantId: entity.tenantId,
-      visibility: entity.visibility,
-    },
-    subject: {
-      type: isPull ? "PullRequest" : "Issue",
-      number,
-      title: row.title,
-      url:
-        "/repos/" +
-        String(entity.repoId) +
-        (isPull ? "/pulls/" : "/issues/") +
-        String(number),
-    },
-    reason: null,
-    involved: {
-      kind: isPull ? "pull" : "issue",
-      key: String(number),
-      title: row.title,
-      authorId: row.authorId,
-      updatedAt: row.updatedAt,
-    },
-    actor:
-      event.actor === null
-        ? null
-        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
-    retiredMentionId: null,
-    watch: null,
-    state: null,
-    look: false,
-    admin: false,
-    at: event.at,
-  };
+  const item = itemDelivery(entity, event, row, number);
+  // Told by its team as well as by the event itself (an assignee, say), both reach an Inbox.
+  const base: Inbox.Delivery = asksTeam
+    ? { ...item, event: item.event + ":team" }
+    : item;
   const change = NotifyState.subjectChange(sql, event, row);
   const stateOf = (
     accountId: number,
@@ -616,6 +671,10 @@ function deliver(
         : NotifyState.UNCHANGED,
       reason,
     );
+  const edited = NotifyAsked.edited(sql, event, row);
+  // Changed words go only to whoever the item may have asked: nobody else's Inbox keeps a copy.
+  const mayAsk =
+    edited === null ? new Set<number>() : NotifyAsked.askedOn(sql, row);
   for (const [accountId, reason] of recipients) {
     if (only !== null && reason !== only) continue;
     if (already?.has(accountId) === true) continue;
@@ -627,9 +686,23 @@ function deliver(
         reason,
         state: stateOf(accountId, reason),
         reach: choiceFor(event, accountId),
+        asked:
+          NotifyAsked.asked(sql, event, row, reason, isNamed(accountId)) ??
+          (mayAsk.has(accountId) ? edited : null),
       },
     });
   }
+  if (edited !== null && pass.kind === "all")
+    reword(
+      // Those told above, and the actor below, have them already.
+      [...mayAsk].filter(
+        (id) => !recipients.has(id) && id !== event.actor?.accountId,
+      ),
+      event.at,
+      base,
+      edited,
+      outbox,
+    );
   // The actor's own change is a look: their thread on the item is read up to it. Not a reference
   // from another repository: its writer acted there, and may not read here (issues-xref.ts).
   if (
@@ -646,7 +719,14 @@ function deliver(
       delivery: {
         ...base,
         look: true,
-        state: stateOf(event.actor.accountId, null),
+        asked: mayAsk.has(event.actor.accountId) ? edited : null,
+        state: NotifyState.stateFor(
+          event,
+          base.event,
+          change,
+          NotifyState.actorChange(event.type),
+          null,
+        ),
       },
     });
 }

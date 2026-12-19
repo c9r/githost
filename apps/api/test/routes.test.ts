@@ -31,6 +31,7 @@ import * as Users from "@githost/rest/users";
 import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
+import * as ReadyRest from "@githost/rest/ready";
 import * as Push from "@githost/rest/push";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
@@ -603,7 +604,7 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** A route of the notifications area: the caller's own Inbox. */
 const notificationsRoute = (path: string): boolean =>
-  /^\/api\/v3\/(notifications|user\/notices$|repos\/:owner\/:repo\/notifications$)/.test(
+  /^\/api\/v3\/(notifications|user\/(?:notices|ready)$|repos\/:owner\/:repo\/notifications$)/.test(
     path,
   );
 
@@ -618,6 +619,7 @@ const NOTIFICATION_CALLS: readonly (readonly [
 ])[] = [
   ["GET", N_, N_ + "?all=true", undefined],
   ["GET", "/api/v3/user/notices", "/api/v3/user/notices?all=true", undefined],
+  ["GET", "/api/v3/user/ready", "/api/v3/user/ready", undefined],
   ["GET", N_, N_ + "?wait=5", undefined],
   ["PUT", N_, N_, { last_read_at: "2026-12-15T00:00:00Z" }],
   ["GET", N_ + "/count", N_ + "/count", undefined],
@@ -4310,6 +4312,7 @@ describe("each route's subrequest bound", () => {
       ["GET " + R_ + "/notifications"]: 3 + B.repoNotifications,
       ["PUT " + R_ + "/notifications"]: 3 + B.markRepoRead,
       ["GET /api/v3/user/notices"]: 3 + B.listNotices,
+      ["GET /api/v3/user/ready"]: 3 + ReadyRest.BOUNDS.readyForYou,
     });
   });
 

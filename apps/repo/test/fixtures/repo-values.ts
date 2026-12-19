@@ -257,6 +257,7 @@ const run: Ci.RunVal = {
   conclusion: "failure",
   suiteId: 1,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,

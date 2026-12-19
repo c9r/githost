@@ -1,7 +1,7 @@
 import { defineMiddleware } from "astro:middleware";
 import { verifiable } from "@githost/auth/credential";
 import { HttpError } from "@githost/lib/http-error";
-import { count as countUnread } from "@githost/repo/inbox";
+import { count as countUnread, visit } from "@githost/repo/inbox";
 import { BUDGET, Budget, serverTiming, timingLine } from "./lib/budget";
 import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
@@ -15,11 +15,13 @@ import {
 } from "./lib/services/identity";
 import { services } from "./lib/services/request";
 import { timedEnv } from "./lib/services/timed";
+import { opensPage } from "./lib/opens-page";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
+import { isChangeover } from "./lib/changeover";
 import { imageProxy } from "./lib/image-proxy/serve";
 import { ZONE_COOKIE, onlyZoneCookie, runInZone, zoneOf } from "./lib/zone";
 import {
@@ -227,6 +229,7 @@ const handle = async (
   ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
   ctx.locals.unread = null;
+  ctx.locals.visit = null;
   const path = ctx.url.pathname;
   // Rendered by the cache-enabled `Pages` entrypoint (src/entry/worker.ts), which only the default
   // entry reaches, after charging: the default entry strips this header from whatever arrives.
@@ -274,6 +277,10 @@ const handle = async (
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
   let viewerId: number | null = null;
+  // Whether this browser sent a session auth no longer takes: someone who was signed in and now
+  // isn't, through nothing they did. Every page they ask for then goes to sign in, saying so, and
+  // back here after (not the front page, or a private repository's "not found").
+  let ended = false;
   // The request's services (locals.services), for whoever it turned out to be: set before any
   // page renders, the 429 page included.
   const setServices = (): void => {
@@ -351,6 +358,15 @@ const handle = async (
         `threw ${e instanceof HttpError ? String(e.status) : "error"}`,
         false,
       );
+      // The error page renders the header, which reads services: they exist, with no viewer.
+      setServices();
+      // Mid-deploy, still: githost is updating, said calmly (pages/500.astro), never as an error.
+      if (isChangeover(e)) {
+        ctx.locals.changeover = true;
+        // A route named /500 answers 500 whatever it sets; this one is a 503 with its wait.
+        const page = await status("/500");
+        return new Response(page.body, { status: 503, headers: page.headers });
+      }
       throw e;
     }
     logSession(
@@ -374,7 +390,10 @@ const handle = async (
         },
       });
     if (id.kind === "anonymous") {
-      if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
+      if (id.dropCookie && !download) {
+        deleteSessionCookie(ctx.cookies, https);
+        ended = true;
+      }
     } else {
       seal = id.seal;
       viewerId = id.viewer.accountId;
@@ -384,19 +403,25 @@ const handle = async (
         admin: id.viewer.admin,
         signedIn: id.viewer.signedIn,
       };
-      // Their unread count for the header's dot. A missing or failing count only means no dot.
+      // Their unread count for the header's dot, and, when they're opening a page, their visit
+      // (when it started, and the one before), in one call. Failing, there's no dot, and the visit
+      // is unknown, which a page says rather than guess.
       budget.spend("inbox unread");
       const token = id.seal;
-      ctx.locals.unread = await budget
-        .time("InboxDomain unread", () =>
-          countUnread(
-            { InboxDomain: env.InboxDomain, token },
-            { accountId: id.viewer.accountId },
-          ),
-        )
+      const inbox = { InboxDomain: env.InboxDomain, token };
+      const ref = { accountId: id.viewer.accountId };
+      await budget
+        .time("InboxDomain unread", async () => {
+          if (!opensPage(ctx.request)) return await countUnread(inbox, ref);
+          const here = await visit(inbox, ref);
+          ctx.locals.visit = here.visit;
+          return here;
+        })
         .then(
-          (c) => c.unread,
-          () => null,
+          (c) => {
+            ctx.locals.unread = c.unread;
+          },
+          () => undefined,
         );
     }
   }
@@ -413,6 +438,12 @@ const handle = async (
     res.headers.set("x-githost-pending", ctx.routePattern);
     return res;
   }
+  // A page asked for with a session that just ended: sign in again, whatever the page.
+  const endedPage =
+    ended &&
+    !isPublic &&
+    !readerHeader &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
   // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
   // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
@@ -420,6 +451,7 @@ const handle = async (
   const read =
     ctx.locals.me === null &&
     !isPublic &&
+    !endedPage &&
     (repositoryRead(ctx.request.method, path) ||
       profileRead(ctx.request.method, path));
   const charged =
@@ -527,10 +559,7 @@ const handle = async (
   if (
     ctx.locals.me === null &&
     !isPublic &&
-    !front &&
-    !read &&
-    !readerHeader &&
-    !scopedSearch
+    (endedPage || (!front && !read && !readerHeader && !scopedSearch))
   ) {
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).
@@ -546,10 +575,10 @@ const handle = async (
       return res;
     }
     const back = path + ctx.url.search;
-    const res = ctx.redirect(
-      `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
-      303,
-    );
+    const to = new URLSearchParams();
+    if (back !== "/") to.set("next", back);
+    if (ended) to.set("again", "1");
+    const res = ctx.redirect(`/signin${to.size > 0 ? `?${to}` : ""}`, 303);
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }

@@ -99,6 +99,59 @@ interface WatchMatch {
   readonly total: number;
 }
 
+/** What something can ask of a person: a review, a key, their work, or their attention. */
+type AskKind = "review" | "key" | "assigned" | "mention";
+
+/** What an asking said, as it's kept while it stands (slots/asks.ts). */
+interface Asked {
+  /** The text it's in: `body` for the subject's description, else a comment's facet (`comment:12`); "" unknown. */
+  readonly from: string;
+  /** Who asked; null when that isn't known. */
+  readonly by: number | null;
+  /** Its opening words, "" for none, and whether it went on. */
+  readonly words: string;
+  readonly more: boolean;
+  /** The issue of this repository it's for: the one its pull request closes. */
+  readonly issue: number | null;
+  /** The text was edited, rather than something asked: only a card that quotes it changes. */
+  readonly edited: boolean;
+}
+
+/**
+ * One thing asked of the person, among the newest few of its kind in its repository. Ids only: whoever shows it
+ * asks the repository's owner for names and the reader's role first, and shows nothing without one.
+ */
+interface ReadyEntry {
+  readonly kind: AskKind;
+  readonly repoId: number;
+  readonly subject: Pick<
+    Subject,
+    "type" | "number" | "path" | "id" | "title" | "url"
+  >;
+  readonly askedBy: number | null;
+  readonly words: { readonly text: string; readonly more: boolean } | null;
+  readonly for: { readonly issue: number } | null;
+  /** There are more of this kind in this repository than the answer holds. */
+  readonly alike: boolean;
+}
+
+/** `GET /ready`. It says neither how many there are nor how old they are: it's an offer, not a list to clear. */
+interface ReadyAnswer extends Withheld {
+  readonly asOf: number;
+  readonly entries: readonly ReadyEntry[];
+}
+
+/** When this visit started, and the one before it; null with none. */
+interface Visit {
+  readonly started: number;
+  readonly previous: number | null;
+}
+
+/** `POST /visit`: the unread count, and the visit (null for anyone but the person signed in). */
+interface VisitAnswer extends CountAnswer {
+  readonly visit: Visit | null;
+}
+
 type Facets = Readonly<Record<string, string>>;
 
 /** A subject's state after an event, and before it where the emitter knows (slots). */
@@ -131,6 +184,8 @@ type Referenced =
       readonly number: number;
       readonly title: string;
       readonly words: string;
+      /** The other repository's id, for a public one: its name is said with the number. */
+      readonly repoId?: number | undefined;
     }
   | { readonly from: "private" };
 
@@ -250,6 +305,8 @@ interface Delivery {
   readonly admin: boolean;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
   readonly reach?: ReachChoice | null | undefined;
+  /** What it asks of the recipient, or an edit of what asked; absent or null: neither. */
+  readonly asked?: Asked | null | undefined;
   readonly at: number;
 }
 
@@ -708,6 +765,12 @@ interface RetiredBody {
 }
 
 export type {
+  AskKind,
+  Asked,
+  ReadyAnswer,
+  ReadyEntry,
+  Visit,
+  VisitAnswer,
   Wrote,
   WroteWhat,
   Referenced,

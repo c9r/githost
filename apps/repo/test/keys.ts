@@ -67,6 +67,19 @@ const MCP_PUBLIC = {
   x: "v0QpzZAZrNKMlKihhF1t9FHht43Qx2SKJE1nC4Vyj-g",
   kid: "mcp-test",
 };
+const WEB_PRIVATE = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "CreHQh8QrKRkV9LOFNHxcjy9KJ3a_JOEJm_WWt-DQrA",
+  d: "xNmxHuEKYJ8wi52vYMYbKXpxxwEVMcmNaKrRBzhOEqI",
+  kid: "web-test",
+};
+const WEB_PUBLIC = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "CreHQh8QrKRkV9LOFNHxcjy9KJ3a_JOEJm_WWt-DQrA",
+  kid: "web-test",
+};
 const ENGINE_PRIVATE = {
   kty: "OKP",
   crv: "Ed25519",
@@ -109,6 +122,7 @@ const TEST_KEYS = {
   apiPrivate: ring(API_PRIVATE),
   gitPrivate: ring(GIT_PRIVATE),
   mcpPrivate: ring(MCP_PRIVATE),
+  webPrivate: ring(WEB_PRIVATE),
   enginePrivate: ring(ENGINE_PRIVATE),
   boxPrivate: JSON.stringify([
     {
@@ -126,6 +140,7 @@ const TEST_KEYS = {
     api: { [API_PUBLIC.kid]: API_PUBLIC },
     git: { [GIT_PUBLIC.kid]: GIT_PUBLIC },
     mcp: { [MCP_PUBLIC.kid]: MCP_PUBLIC },
+    web: { [WEB_PUBLIC.kid]: WEB_PUBLIC },
     engine: { [ENGINE_PUBLIC.kid]: ENGINE_PUBLIC },
   }),
 };

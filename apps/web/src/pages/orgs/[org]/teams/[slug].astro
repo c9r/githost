@@ -1,0 +1,188 @@
+---
+// One team (target URL `/orgs/<org>/teams/<slug>`, GitHub's team page): its members, to the org's
+// members. An owner manages it here: add or remove a member, give it a repository, delete it.
+// Every change is the org's Tenant's, on the viewer's seal (lib/account/org-settings.ts); its
+// refusals become Flashes. Subrequests: the org, the team by its slug, a page of its members named
+// in one directory call.
+import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Confirm from "../../../../components/Confirm.astro";
+import Count from "../../../../components/Count.astro";
+import Flash from "../../../../components/Flash.astro";
+import IdentityMark from "../../../../components/IdentityMark.astro";
+import Label from "../../../../components/Label.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import { PERMISSIONS, type Permission } from "../../../../lib/access";
+import { accountPath, repoPath, repoSettingsPath, teamPath } from "../../../../lib/format";
+import { orgTabs } from "../../../../lib/nav";
+import { flash } from "../../../../lib/page";
+import { readOrg } from "../../../../lib/account/orgs";
+import { addTeamMember, deleteTeam, grantTeamRepo, removeTeamMember, teamBySlug, teamPeople, teamRepoPage } from "../../../../lib/account/org-settings";
+import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../../lib/paging";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!);
+// Teams are for members: an outsider gets the page an org without them would.
+if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
+const owner = o.viewerRole === "owner";
+const team = await teamBySlug(services, o, Astro.params.slug!);
+if (team === null) return Astro.rewrite("/404");
+const here = teamPath(o.login, team.slug);
+const at = keyAt(Astro.url);
+const back = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...keyQuery(at), ...q })}`;
+
+if (Astro.request.method === "POST") {
+  if (!owner) return Astro.rewrite("/404");
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const login = String(form.get("login") ?? "").trim();
+  const go = (done: string, to = here) => Astro.redirect(`${to}?${new URLSearchParams({ done })}`, 303);
+  try {
+    switch (action) {
+      case "team-member":
+        if (login === "") return Astro.redirect(back({ failed: "Name the member to add." }), 303);
+        await addTeamMember(services, o, team.slug, login);
+        return go(`${login} joined ${team.name}.`);
+      case "remove-team-member":
+        await removeTeamMember(services, o, team.slug, login);
+        return go(`${login} left ${team.name}.`);
+      case "team-repo": {
+        const repo = String(form.get("repo") ?? "").trim().replace(new RegExp(`^${o.login}/`, "i"), "");
+        const asked = String(form.get("permission") ?? "push");
+        const permission: Permission = PERMISSIONS.find((p) => p.key === asked)?.key ?? "push";
+        if (repo === "") return Astro.redirect(back({ failed: "Name the repository." }), 303);
+        await grantTeamRepo(services, o, team.slug, repo, permission);
+        return go(`${team.name} now has ${PERMISSIONS.find((p) => p.key === permission)?.label ?? permission} on ${o.login}/${repo}.`);
+      }
+      case "delete-team":
+        await deleteTeam(services, o, team.slug);
+        return go(`Team ${team.name} deleted. Its members keep their other access.`, teamPath(o.login));
+    }
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return Astro.redirect(back({ failed: `That didn't work: ${e.message}.` }), 303);
+  }
+}
+
+const [list, repos] = await Promise.all([teamPeople(services, o, team.id, at.after === null ? 0 : Number(at.after)), teamRepoPage(services, o, team.slug)]);
+const members = list.items;
+const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.next));
+// A team's members aren't counted by the Tenant: exact on the last page, a lower bound before it.
+const count = list.next === null && at.after === null ? exactly(members.length) : atLeast(members.length + 1);
+const q = Astro.url.searchParams;
+const removing = owner && q.get("confirm") === "remove-team-member" ? members.find((m) => m.login === q.get("login")) : undefined;
+const deleting = owner && q.get("confirm") === "delete-team";
+const note = flash(Astro.url);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams" }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`${team.name} · Teams · ${o.login}`} tabs={tabs}>
+  <div class="stack">
+  <nav aria-label="Teams" class="small ot-back"><a href={teamPath(o.login)}>← Teams</a></nav>
+  {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
+  <div class="sec-head">
+    <h2 id="members-h">{team.name} {members.length > 0 && <Count n={count} quiet one="member" />}</h2>
+    {owner && <div class="sec-acts"><Button size="sm" href="#add" icon="person-add">Add a member</Button></div>}
+  </div>
+  {members.length === 0 ? (
+    <Blankslate icon="people" title="No members yet" level={3}>{owner ? `Add ${o.login}’s members to ${team.name} below, then give it repositories.` : `${team.name} has no members yet.`}</Blankslate>
+  ) : (
+    <ul class="sheet ot-sheet" aria-labelledby="members-h">
+      {members.map((m) => (
+        <li>
+          <div class="ot-row">
+            <IdentityMark name={m.login} kind={m.type} size={24} />
+            <span class="ot-who"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}</span>
+            {owner && removing !== m && <Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${team.name}`}>Remove…</Button>}
+          </div>
+          {removing === m && (
+            <Confirm id="remove-team-member" title={`Remove ${m.login} from ${team.name}?`} action={here} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>
+              They lose what the team gave them at once.
+              <input slot="fields" type="hidden" name="login" value={m.login} />
+            </Confirm>
+          )}
+        </li>
+      ))}
+    </ul>
+  )}
+  <Pagination label={`Pages of ${team.name}'s members`} previous={links.previous} following={links.next} />
+
+  <section class="stack-sm" aria-labelledby="team-repos-h">
+    <div class="sec-head"><h2 id="team-repos-h">Repositories {repos.items.length > 0 && <Count n={repos.more ? atLeast(repos.items.length + 1) : exactly(repos.items.length)} quiet one="repository" many="repositories" />}</h2></div>
+    {repos.items.length === 0 ? (
+      <p class="set-sheet set-empty">{team.name} hasn’t been given a repository yet{owner ? ": add one below." : "."}</p>
+    ) : (
+      <ul class="sheet ot-sheet" aria-labelledby="team-repos-h">
+        {repos.items.map((r) => (
+          <li>
+            <div class="ot-row">
+              <span class="ot-who"><a href={repoPath(`${o.login}/${r.name}`)}>{o.login}/{r.name}</a>{r.visibility !== "public" && <Label size="sm">{r.visibility === "private" ? "Private" : "Internal"}</Label>}</span>
+              <span class="small">{r.role}</span>
+              {owner && <a class="small" href={repoSettingsPath(`${o.login}/${r.name}`, "access")} aria-label={`Change ${team.name}’s access to ${r.name}`}>Change</a>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    )}
+    {repos.more && <p class="small">The first {repos.items.length} are listed; each repository’s Settings › Collaborators and teams says the rest.</p>}
+  </section>
+
+  {owner && (
+    <>
+      <section id="add" class="stack-sm" aria-labelledby="add-h">
+        <div class="sec-head"><h2 id="add-h">Add a member</h2></div>
+        <form method="post" action={here} class="set-sheet set-add">
+          <div class="field">
+            <label for="team-member">Login of a member of {o.login}</label>
+            <input id="team-member" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" />
+          </div>
+          <Button type="submit" variant="primary" name="action" value="team-member">Add to team</Button>
+        </form>
+      </section>
+      <section class="stack-sm" aria-labelledby="repos-h">
+        <div class="sec-head"><h2 id="repos-h">Add a repository</h2></div>
+        <form method="post" action={here} class="set-sheet set-add">
+          <div class="field">
+            <label for="team-repo">A repository of {o.login}</label>
+            <input id="team-repo" name="repo" type="text" class="mono" autocomplete="off" spellcheck="false" aria-describedby="team-repo-hint" />
+            <span class="hint" id="team-repo-hint">A repository’s Settings › Collaborators and teams lists its teams, and removes one.</span>
+          </div>
+          <div class="field">
+            <label for="team-permission">Role</label>
+            <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
+          </div>
+          <Button type="submit" name="action" value="team-repo">Add repository</Button>
+        </form>
+      </section>
+      <section class="stack-sm" aria-labelledby="danger-h">
+        <div class="sec-head"><h2 id="danger-h">Danger zone</h2></div>
+        <div class="set-sheet danger">
+          <div class="set-row">
+            <div class="set-row-main">
+              <p class="set-row-h">Delete this team</p>
+              <p class="set-row-d">Its members lose what it gave them on every repository.</p>
+            </div>
+            {!deleting && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "delete-team" })}#delete-team`}>Delete team…</Button></div>}
+          </div>
+          {deleting && (
+            <Confirm id="delete-team" title={`Delete the ${team.name} team?`} action={here} value="delete-team" confirm="Yes, delete the team" cancel={back({})}>
+              Its members lose what the team gave them, on every repository, at once. Their other access stays.
+            </Confirm>
+          )}
+        </div>
+      </section>
+    </>
+  )}
+  </div>
+</ProfileLayout>
+<style>
+  .ot-back { margin: 0; padding-inline: var(--head-inset); }
+  .ot-back a { color: var(--fg-muted); text-decoration: none; }
+  .ot-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .ot-row { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--card-pad); min-height: 2.75rem; }
+  .ot-sheet > li + li { border-top: 1px solid var(--border-muted); }
+  .ot-who { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .ot-who a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .ot-who a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+</style>

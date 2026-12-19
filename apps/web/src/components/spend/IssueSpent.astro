@@ -1,0 +1,50 @@
+---
+/**
+ * "Spent on this" in an issue's sidebar (program #389): what each agent spent on this issue, largest
+ * first (as the sidebar's Assignees show a name, in one list however many), counting only agents whose budget the viewer may read, as the projects page's Spent does
+ * (lib/spend/issue-spend.ts, rev-auth's rule). Withheld shares are never counted. When any were left
+ * out, the list ends with "and more not shown" (rev-auth, on #389). It's a server island, so the
+ * issue page keeps its own budget, and it's only placed for someone signed in.
+ *
+ * Subrequests, at most 7: the shell's two, this issue's rows from the Repo (1), one ask per owner (2),
+ * and the agents' names (2).
+ */
+import Who from "../Who.astro";
+import { people } from "../../lib/repo/collab";
+import { spentHere } from "../../lib/spend/issue-spend";
+import { dollars } from "../../lib/spend/spent";
+
+interface Props {
+  repoId: number;
+  /** The issue: a numbered issue by its number, an issue file by its path. */
+  issue: { number: number } | { path: string };
+}
+const { repoId, issue } = Astro.props;
+// Money differs by viewer: never shared from a cache.
+Astro.response.headers.set("cache-control", "private, no-store");
+
+const s = Astro.locals.services;
+const spent = await spentHere(s, repoId, issue);
+const shares = (spent.issues[0]?.shares ?? []).toSorted((a, b) => b.microUsd - a.microUsd);
+const who = shares.length === 0 ? null : await people(s, shares.map((x) => x.agentId));
+---
+{(who !== null || spent.withheld) && (
+  <section class="side-sec" aria-labelledby="side-spent">
+    <h2 id="side-spent" class="side-h is-row"><span>Spent on this</span>{who !== null && <span class="is-amount">{dollars(spent.total)}</span>}</h2>
+    {who !== null && (
+      <ul class="side-list">
+        {shares.map((x) => { const u = who(x.agentId); return (
+          <li class="is-row"><Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} />{shares.length > 1 && <span class="is-amount">{dollars(x.microUsd)}</span>}</li>
+        ); })}
+      </ul>
+    )}
+    {spent.withheld && <p class="muted small">{who === null ? "Spent by agents whose budgets you can't see." : "and more not shown"}</p>}
+  </section>
+)}
+<style>
+  /* Amounts at the right edge, in tabular figures, so they read down as a column. */
+  .is-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); min-width: 0; }
+  .is-amount { flex: none; font-variant-numeric: tabular-nums; font-weight: normal; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* The heading's room for an Edit button (side.css) would push the total off the amounts' edge. */
+  .side-h.is-row { padding-right: 0; }
+</style>

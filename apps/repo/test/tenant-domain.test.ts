@@ -72,6 +72,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   repo: TEST_KEYS.repoPrivate,
   api: TEST_KEYS.apiPrivate,
   mcp: TEST_KEYS.mcpPrivate,
+  web: TEST_KEYS.webPrivate,
 };
 
 /** The grant versions auth seals in the world: person's agent was narrowed to 3. */
@@ -930,6 +931,21 @@ describe("the one rule", () => {
       paths: null,
       limitedBy: null,
     });
+    // Its grant is its role here, so it isn't among the direct grants, whatever else names it: a
+    // page of such agents once read as "more to follow" over an empty list.
+    const direct = await ok(
+      t,
+      "GET",
+      "/reach/people?affiliation=direct&repoId=" + String(REPOS.orgRepo),
+      as("person"),
+    );
+    const directPeople: unknown = Reflect.get(Object(direct), "people");
+    expect(
+      Array.isArray(directPeople) &&
+        directPeople.some(
+          (p) => Reflect.get(Object(p), "accountId") === A.orgAgent,
+        ),
+    ).toBe(false);
   });
 });
 
@@ -4036,15 +4052,15 @@ describe("an agent reading an org's people (#64)", () => {
   });
 });
 
-describe("roles for api's reach read", () => {
+describe.each(["api", "web"] as const)("roles for %s's reach read", (iss) => {
   beforeEach(buildWorld);
 
-  /** S(api, reach) on `viewer`'s own seal, as api's reach read signs it. */
+  /** S(api or web, reach) on `viewer`'s own seal, as a front's reach read signs it. */
   async function seen(viewer: Principal): Promise<unknown> {
-    const key = KEYS["api"];
-    if (key === undefined) throw new Error("no test key for api");
+    const key = KEYS[iss];
+    if (key === undefined) throw new Error("no test key for " + iss);
     const seal = await testSeal({
-      iss: "api",
+      iss,
       key,
       sub: {
         kind: "service",
@@ -4095,6 +4111,10 @@ describe("roles for api's reach read", () => {
         roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
       },
     );
+  });
+
+  it("says nothing of a repository its viewer doesn't read, nor who does", async () => {
+    expect(await seen(principal("stranger"))).toEqual({ roles: [] });
   });
 });
 
@@ -5544,6 +5564,59 @@ describe("the audit log, read (GET /audit)", () => {
       as("person"),
     )) as Audit.Page;
     expect(roles.entries).toEqual([]);
+  });
+
+  it("names the agents and teams its entries name, where nothing sent their names: an agent by its login, a team by its slug, as now", async () => {
+    const scribe = 2 ** 40 + 5_000;
+    await env.directory.batch([
+      env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, 'mona', 'mona', 'User', 0)",
+        )
+        .bind(A.person),
+      env.directory
+        .prepare(
+          "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES (?, ?, 'scribe', 'scribe', NULL)",
+        )
+        .bind(scribe, A.person),
+    ]);
+    await ok(t(), "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "r903",
+      copies: [
+        {
+          seq: 1,
+          entry: JSON.stringify({
+            ...(JSON.parse(made(903, 3_000)) as object),
+            from: null,
+            who: { kind: "account", id: scribe },
+            before: { role: "read", refs: null, paths: null },
+            after: null,
+          }),
+          names: [],
+        },
+      ],
+    });
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    // Making a team keeps its name and no entry; what it's given is the entry that names it.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "write" },
+    );
+    const page = (await ok(t(), "GET", "/audit", as("person"))) as Audit.Page;
+    const agentOne = page.entries.find((e) => e.origin === "r903");
+    expect(agentOne?.names).toEqual(
+      expect.arrayContaining([{ id: scribe, name: "mona/scribe" }]),
+    );
+    const teamOne = page.entries.find(
+      (e) => e.entry.on.kind === "team" || e.entry.who?.kind === "team",
+    );
+    expect(teamOne?.teams.map((n) => n.name)).toEqual(["docs"]);
   });
 
   it("keeps an Account's own copies from auth at its home, and refuses any other origin, another home, and an account origin from repo", async () => {

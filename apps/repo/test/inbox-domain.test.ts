@@ -6,18 +6,21 @@
 // Each test builds its world through the Domain's own routes. The ports are fakes on the instance
 // (as RepoDomain's tests set theirs): the clock, which a test moves past a settle window; the push
 // service; the wake queue; and the Tenant reads. The actor queue runs by calling the alarm.
+import STANDING_ASKS from "../migrations/slots/0008-standing-asks.sql";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
   WebSocket,
+  SqlStorageValue,
 } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
+import * as SlotsSql from "../src/inbox/slots/slots-sql.ts";
 import * as ThreadsSql from "../src/inbox/threads/threads-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
@@ -2292,6 +2295,355 @@ describe("threads: settling, counts and reads", () => {
 });
 
 // ---- mutes ----
+
+describe("what's ready for a person (GET /ready)", () => {
+  beforeEach(buildWorld);
+  const person = inboxName("person");
+  const ready = async (): Promise<Inbox.ReadyAnswer> =>
+    (await ok(person, "GET", "/ready", as("person"))) as Inbox.ReadyAnswer;
+  const kinds = async (): Promise<string[]> =>
+    (await ready()).entries.map(
+      (e) => e.kind + " " + String(e.subject.number ?? e.subject.id),
+    );
+  const pull = (n: number): Inbox.Subject => ({
+    type: "PullRequest",
+    number: n,
+    title: "Pull " + String(n),
+    url: "/repos/" + String(REPOS.personRepo) + "/pulls/" + String(n),
+  });
+  const body = (words: string, edited = false): Inbox.Asked => ({
+    from: "body",
+    by: edited ? null : A.agent,
+    words,
+    more: false,
+    issue: 12,
+    edited,
+  });
+  let v = 100;
+  /** The pull request's review asked of the person, or taken back. */
+  const review = (n: number, on: boolean): Promise<unknown> =>
+    deliver(
+      person,
+      delivery(n, {
+        event: "review:" + String(++v),
+        subject: pull(n),
+        reason: "review_requested",
+        state: {
+          v,
+          now: { review: on ? "1" : "0" },
+          was: { review: on ? "0" : "1" },
+        },
+        asked: on ? body("Went with one price for every country.") : null,
+        at: 1_700_000_000_000 + v,
+      }),
+    );
+  const state = (n: number, to: string, look = false): Promise<unknown> =>
+    deliver(
+      person,
+      delivery(n, {
+        event: "state:" + String(++v),
+        subject: pull(n),
+        reason: look ? null : "state_change",
+        look,
+        state: { v, now: { state: to }, was: { state: "" } },
+        at: 1_700_000_000_000 + v,
+      }),
+    );
+  const mention = (n: number, comment: number): Promise<unknown> =>
+    deliver(
+      person,
+      delivery(n, {
+        event: "mention:" + String(++v),
+        state: { v, now: { mention: "m" + String(v) }, was: { mention: "" } },
+        asked: {
+          from: "comment:" + String(comment),
+          by: A.stranger,
+          words: "Which of these do you like?",
+          more: true,
+          issue: null,
+          edited: false,
+        },
+        at: 1_700_000_000_000 + v,
+      }),
+    );
+  /** The comment's words changed; "" once it's deleted. */
+  const reworded = (
+    n: number,
+    comment: number,
+    words: string,
+  ): Promise<unknown> =>
+    deliver(
+      person,
+      delivery(n, {
+        event: "reworded:" + String(++v),
+        reason: null,
+        asked: {
+          from: "comment:" + String(comment),
+          by: null,
+          words,
+          more: false,
+          issue: null,
+          edited: true,
+        },
+      }),
+    );
+
+  it("offers a review with the asker's words and the issue it's for, until it's given", async () => {
+    await mention(4, 0); // The world's own mention isn't this one's.
+    await review(7, true);
+    expect((await ready()).entries[0]).toEqual({
+      kind: "review",
+      repoId: REPOS.personRepo,
+      subject: {
+        type: "PullRequest",
+        number: 7,
+        title: "Pull 7",
+        url: "/repos/501/pulls/7",
+      },
+      askedBy: A.agent,
+      words: { text: "Went with one price for every country.", more: false },
+      for: { issue: 12 },
+      alike: false,
+    });
+    // Reading it doesn't answer it.
+    await settle(person);
+    await ok(person, "POST", "/threads/read", as("person"), {
+      lastReadAt: 1_800_000_000_000,
+      repoId: null,
+    });
+    expect(await kinds()).toContain("review 7");
+    // Their own review does: the Repo's look says the request is answered.
+    await deliver(
+      person,
+      delivery(7, {
+        event: "reviewed",
+        subject: pull(7),
+        reason: null,
+        look: true,
+        state: {
+          v: ++v,
+          now: { approved: "9", review: "0" },
+          was: { approved: "", review: "1" },
+        },
+      }),
+    );
+    expect(await kinds()).not.toContain("review 7");
+  });
+
+  it("takes an ask away when it's withdrawn or closed, and brings it back when reopened", async () => {
+    await review(7, true);
+    await review(8, true);
+    await review(7, false);
+    expect(await kinds()).toContain("review 8");
+    expect(await kinds()).not.toContain("review 7");
+    await state(8, "merged");
+    expect(await kinds()).not.toContain("review 8");
+    await state(8, "open");
+    expect(await kinds()).toContain("review 8");
+    // Closed by the person themself, a look.
+    await state(8, "closed", true);
+    expect(await kinds()).not.toContain("review 8");
+  });
+
+  it("ends a mention once it's read, and Done puts any ask away until it's asked again", async () => {
+    await mention(5, 31);
+    await review(7, true);
+    expect(await kinds()).toContain("mention 5");
+    await ok(person, "POST", "/subjects/read", as("person"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 5, path: null },
+      ],
+    });
+    expect(await kinds()).not.toContain("mention 5");
+    await settle(person);
+    const { threads } = await threadsOf(person, "person");
+    const id = threads.find((t) => t.subject.number === 7)?.threadId;
+    await ok(person, "POST", `/threads/${String(id)}/done`, as("person"));
+    expect(await kinds()).not.toContain("review 7");
+    // Something else said there doesn't ask again.
+    await state(7, "open");
+    expect(await kinds()).not.toContain("review 7");
+    await review(7, false);
+    await review(7, true);
+    expect(await kinds()).toContain("review 7");
+  });
+
+  it("keeps the words as they stand where they were written", async () => {
+    await mention(5, 31);
+    const words = async (): Promise<unknown> =>
+      (await ready()).entries.find((e) => e.subject.number === 5)?.words;
+    await reworded(5, 30, "another comment's");
+    expect(await words()).toEqual({
+      text: "Which of these do you like?",
+      more: true,
+    });
+    const rings = (await statsOf(person, "person")).delivered;
+    await reworded(5, 31, "Which do you like?");
+    expect(await words()).toEqual({ text: "Which do you like?", more: false });
+    await reworded(5, 31, "");
+    expect(await kinds()).not.toContain("mention 5");
+    const row = await runInDurableObject(stubOf(person), (_, s) =>
+      s.storage.sql
+        .exec("SELECT ask, ask_card FROM slots WHERE key LIKE '%|Issue|5'")
+        .one(),
+    );
+    expect(row).toEqual({ ask: null, ask_card: null });
+    expect((await statsOf(person, "person")).delivered).toBe(rings);
+    // A description edited: the review stands, with its new words and the same asker.
+    await review(7, true);
+    await deliver(
+      person,
+      delivery(7, {
+        event: "edited",
+        subject: pull(7),
+        reason: null,
+        asked: body("Two prices now.", true),
+      }),
+    );
+    expect(
+      (await ready()).entries.find((e) => e.kind === "review"),
+    ).toMatchObject({
+      askedBy: A.agent,
+      words: { text: "Two prices now.", more: false },
+    });
+  });
+
+  it("answers the newest three of a kind in a repository, and reads no more for a hundred", async () => {
+    for (let n = 100; n < 104; n++) await review(n, true);
+    const reviews = (await ready()).entries.filter((e) => e.kind === "review");
+    expect(reviews.map((e) => e.subject.number)).toEqual([103, 102, 101]);
+    expect(reviews.every((e) => e.alike)).toBe(true);
+    const cost = (): Promise<number> =>
+      runInDurableObject(stubOf(person), (d: InboxDomain, s) => {
+        const sql = s.storage.sql;
+        let read = 0;
+        const counted = new Proxy(sql, {
+          get: (t, k) =>
+            k === "exec"
+              ? (q: string, ...args: SqlStorageValue[]): unknown => {
+                  const c = t.exec(q, ...args);
+                  return {
+                    toArray: () => {
+                      const rows = c.toArray();
+                      read += c.rowsRead;
+                      return rows;
+                    },
+                  };
+                }
+              : (Reflect.get(t, k) as unknown),
+        });
+        for (const g of SlotsSql.askGroups(counted, 60))
+          SlotsSql.newestAsks(counted, g, 4, null);
+        return read;
+      });
+    const few = await cost();
+    for (let n = 104; n < 160; n++) await review(n, true);
+    expect(await cost()).toBe(few);
+    expect(few).toBeLessThanOrEqual(20);
+  });
+
+  it("starts with what was already asked, as the migration reads it off the slots", async () => {
+    await review(201, true);
+    await review(202, true);
+    await state(202, "merged");
+    await mention(203, 31);
+    await mention(204, 32);
+    await state(204, "closed");
+    const before = (await ready()).entries;
+    expect(await kinds()).toEqual(
+      expect.arrayContaining(["review 201", "mention 203"]),
+    );
+    await runInDurableObject(stubOf(person), (_: InboxDomain, s) => {
+      s.storage.sql.exec(
+        "UPDATE slots SET ask = NULL, ask_at = NULL, ask_card = NULL",
+      );
+      s.storage.sql.exec(STANDING_ASKS);
+    });
+    const told = (es: readonly Inbox.ReadyEntry[]): string[] =>
+      es.map((e) => e.kind + " " + e.subject.url).toSorted();
+    const after = (await ready()).entries;
+    expect(told(after)).toEqual(told(before));
+    // Who asked, and how they put it, weren't kept.
+    expect(after.every((e) => e.askedBy === null && e.words === null)).toBe(
+      true,
+    );
+  });
+
+  it("keeps a key asked for until it's answered, and nothing for an agent", async () => {
+    const key = (open: boolean): Promise<unknown> =>
+      deliver(
+        person,
+        delivery(0, {
+          event: "key:" + String(open),
+          subject: { type: "KeyAsk", id: "3", title: "a key", url: "/k" },
+          reason: open ? "key_ask" : null,
+          look: !open,
+          state: {
+            v: ++v,
+            now: { ask: open ? "1" : "0" },
+            was: { ask: open ? "0" : "1" },
+          },
+        }),
+      );
+    await key(true);
+    await settle(person);
+    await ok(person, "POST", "/threads/read", as("person"), {
+      lastReadAt: 1_800_000_000_000,
+      repoId: null,
+    });
+    expect(await kinds()).toContain("key 3");
+    await key(false);
+    expect(await kinds()).not.toContain("key 3");
+    const agent = inboxName("agent");
+    await deliver(agent, delivery(5, { event: "agent-mention" }));
+    expect(await ok(agent, "GET", "/ready", as("agent"))).toMatchObject({
+      entries: [],
+    });
+  });
+});
+
+describe("a person's visits (POST /visit)", () => {
+  beforeEach(buildWorld);
+  const person = inboxName("person");
+  const MIN = 60_000;
+  const visit = async (minutes: number): Promise<Inbox.VisitAnswer> => {
+    fake.skew += minutes * MIN;
+    return (await ok(
+      person,
+      "POST",
+      "/visit",
+      as("person"),
+    )) as Inbox.VisitAnswer;
+  };
+
+  it("holds still while they look around, and moves on after they've been away", async () => {
+    const first = await visit(0);
+    expect(first.unread).toBe(await unread(person, "person"));
+    expect(first.visit?.previous).toBeNull();
+    expect((await visit(9)).visit).toEqual(first.visit);
+    // Two hours of pages, none far from the last.
+    for (let i = 0; i < 6; i++)
+      expect((await visit(20)).visit).toEqual(first.visit);
+    const second = await visit(41);
+    expect(second.visit?.previous).toBe(first.visit?.started);
+    expect((await visit(5)).visit).toEqual(second.visit);
+  });
+
+  it("starts from where they said they'd caught up, the first time", async () => {
+    await ok(person, "POST", "/marks/caught-up", as("person"), { at: 1_234 });
+    expect((await visit(0)).visit?.previous).toBe(1_234);
+  });
+
+  it("is only the person signed in: a token reads the count and moves nothing", async () => {
+    const seal = await tokenSeal("all");
+    const res = await stubOf(person).fetch("https://inbox.local/visit", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + seal },
+    });
+    expect(await res.json()).toMatchObject({ visit: null });
+    expect((await visit(0)).visit?.previous).toBeNull();
+  });
+});
 
 describe("involved: what a delivery's item makes searchable", () => {
   beforeEach(buildWorld);
@@ -4626,7 +4978,11 @@ describe("what an agent's line says changed", () => {
       edit(access, n, 1);
       edit(access, n, 2);
     });
-    expect(named.map((d) => d.reason)).toEqual(["mention"]);
+    // Named now, it's asked; after that it hears only that the words changed, which tells it nothing.
+    expect(named.map((d) => [d.reason, d.asked?.edited])).toEqual([
+      ["mention", false],
+      [null, true],
+    ]);
   });
 
   it("tells a pull request's author of new commits and of each verdict, and that it merged", async () => {

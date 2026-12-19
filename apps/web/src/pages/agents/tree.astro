@@ -25,6 +25,8 @@ const { services } = Astro.locals;
 // Under /agents/, which an agent's public profile shares, so the middleware lets a stranger through:
 // signed out, it's sign-in, then here.
 if (Astro.locals.me === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: `${Astro.url.pathname}${Astro.url.search}` })}`, 303);
+// Signed out: whose team this is depends on who you are, so sign in first and come back here.
+if (services.viewerId === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search }).toString()}`, 303);
 const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
 const self = await viewerOwner(services, Astro.locals.me?.name);
