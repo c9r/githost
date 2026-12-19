@@ -99,6 +99,19 @@ export async function projectActions({
   );
   await tool(me, "project_set_item", { ...at, item: shelved, archived: true });
   const items = `/api/v3/users/${me.name}/projectsV2/${String(number)}/items`;
+  // Issues to add three at a time, fresh each time: a batch prices adding, not finding them there.
+  const pool: number[] = [];
+  for (let i = 0; i < 30; i++)
+    pool.push(
+      Number(
+        field(
+          await rest("POST", `/api/v3/repos/${me.name}/${repo}/issues`, me.token, {
+            title: `To plan ${String(i + 1)}`,
+          }),
+          "number",
+        ),
+      ),
+    );
 
   return [
     {
@@ -141,6 +154,15 @@ export async function projectActions({
     {
       name: "projects: REST items, q=is:archived",
       act: () => rest("GET", items + "?q=is:archived", me.token),
+    },
+    {
+      name: "projects: MCP project_add_item, three of a repository's issues at once",
+      act: () =>
+        tool(me, "project_add_item", {
+          ...at,
+          repo: `${me.name}/${repo}`,
+          issues: pool.splice(0, 3),
+        }),
     },
     {
       name: "projects: MCP project_add_field, a date",

@@ -27,6 +27,7 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "A Project adding up to MAX_BATCH_ADD issues and pull requests here at once (Projects.BatchJoin {projectId, items: [{number, itemId, status}]}): each is read as the person may read it (issues:read or pulls:read), and its membership recorded with its Status, in one transaction; to a folder's Project, the person's paths must cover its folder (the path rule; 403 for the whole batch). Projects.BatchJoinAnswer: those joined, and the numbers that aren't there, are issue files, or the person can't read, together.",
+    rows: { read: 400, written: 20 },
   },
   {
     aspect: "project-items",
