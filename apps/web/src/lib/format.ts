@@ -324,6 +324,12 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/settings${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
+/** An organization's agents to manage, its owners' (Settings › Agents). */
+export const orgAgentsSettingsPath = (
+  org: string,
+  q?: Record<string, string>,
+) =>
+  `/orgs/${seg(org)}/settings/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|repositories|watching|notifications|sign-in|tokens|connections|agents|runners|plan]`. */
 export const settingsPath = (

@@ -230,6 +230,9 @@ describe("REST v3 model", () => {
       model: null,
       effort: "high",
     });
+    const read = await call(w, "GET", path, { auth });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toEqual({ model: null, effort: "high" });
     const count = w.sent.length;
     const bad = await call(w, "PUT", path, {
       auth,

@@ -692,7 +692,6 @@
   "TenantDomain PUT /views/sources/:sourceId",
   "TenantDomain message directory/archived",
   "TenantDomain message listing/fill",
-  "TenantDomain message listing/spend",
   "TenantDomain message places/free",
   "TenantDomain message reach/forget",
   "TenantDomain message reach/invited",
