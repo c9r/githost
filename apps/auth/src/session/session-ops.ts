@@ -836,7 +836,7 @@ function refusalOf(error: unknown): unknown {
         type: "no-plugin",
         message:
           "This agent has a budget, and its runner couldn't count what it spends or stop it there. " +
-          "Set `plugin_dir` in the runner's config.json to githost's plugin, and restart githostd",
+          "Update githostd on that computer, take `plugin_dir` out of its config.json if it's there, and restart it",
       });
     case "jobs-full":
     case "sessions-full":

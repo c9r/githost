@@ -2794,7 +2794,7 @@ impl Runner {
         self.budget_plugin().map_err(|why| {
             format!(
                 "{login} has a budget, and nothing here would count what it spends or stop it: {why}. \
-                 Set `plugin_dir` to githost's plugin (plugins/githost in githost's repository) and \
+                 Take `plugin_dir` out of config.json, so githostd uses the one it carries, and \
                  restart githostd"
             )
         })
