@@ -12,7 +12,13 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
-import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
+import type {
+  IssueUpdate,
+  IssueWrites,
+  ReactTarget,
+  TitledIssue,
+} from "../collab-forms";
+import * as ReadsClient from "@githost/repo/reads";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
 import { namedIn } from "../mentions";
@@ -151,6 +157,32 @@ export function repoIssueWrites(
           remove: on ? [] : [by],
         }),
       );
+    },
+    async issuesTitled(words, limit) {
+      // The # picker's read (lib/projects/pick.ts): titles holding the words, the last as typed so
+      // far. One more than asked, so this issue, if it's among them, still leaves `limit` others.
+      const answer = await s.withSeal(async (on) => {
+        const { reads } = await s.rest(on);
+        s.budget.spend("repo reads reviews");
+        return ReadsClient.reviews(reads, {
+          filter: "all",
+          state: "all",
+          kind: "issue",
+          repoId: repo.repoId,
+          q: words,
+          narrow: { prefix: true },
+          cursor: null,
+          limit: limit + 1,
+        });
+      });
+      return answer.reviews
+        .filter((e) => e.number !== number)
+        .slice(0, limit)
+        .map((e): TitledIssue => ({
+          number: e.number,
+          title: e.title,
+          state: e.state === "open" ? "open" : "closed",
+        }));
     },
     async changeComment(entry, markdown) {
       const id = idOf(entry, "comment");

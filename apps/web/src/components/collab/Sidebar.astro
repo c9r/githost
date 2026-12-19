@@ -21,6 +21,7 @@ import Who from "../Who.astro";
 import MenuFilter from "../MenuFilter.astro";
 import IssueLabel from "./IssueLabel.astro";
 import SideDependencies from "./SideDependencies.astro";
+import Icon from "../Icon.astro";
 import type { Tally } from "../../lib/paging";
 import type { RefusedDependency } from "../../lib/collab-forms";
 interface Props {
@@ -145,9 +146,14 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
             <form method="post" class="stack-sm">
               <input type="hidden" name="action" value="dependency" />
               <input type="hidden" name="side" value={side} />
-              <label for={id(`dep-${side}`)} class="small">{label} issue number</label>
-              <input id={id(`dep-${side}`)} name="issue" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" required value={refusedDep?.side === side ? refusedDep.typed : undefined} {...(refusedDep?.side === side ? { "aria-invalid": "true", "aria-errormessage": id(`dep-${side}-err`), "data-focus-on-load": "" } : {})} />
+              <label for={id(`dep-${side}`)} class="small">{label} <span class="muted">(its number, or words from its title)</span></label>
+              <input id={id(`dep-${side}`)} name="issue" type="text" autocomplete="off" required value={refusedDep?.side === side ? refusedDep.typed : undefined} {...(refusedDep?.side === side ? { "aria-invalid": "true", "aria-errormessage": id(`dep-${side}-err`), "data-focus-on-load": "" } : {})} />
               {refusedDep?.side === side && <p class="side-err small" id={id(`dep-${side}-err`)}>{refusedDep.reason}</p>}
+              {refusedDep?.side === side && refusedDep.choices.length > 0 && (
+                <ul class="dep-choices" aria-label="Issues to choose from">
+                  {refusedDep.choices.map((c) => <li><button type="submit" name="pick" value={String(c.number)} class="dep-choice"><Icon name={c.state === "open" ? "issue-opened" : "issue-closed"} class={c.state} /><span>{c.title} <span class="muted">#{c.number}</span></span></button></li>)}
+                </ul>
+              )}
               <button type="submit" class="btn btn-sm">{label}</button>
             </form>
           ))}
@@ -198,4 +204,12 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
 <style>
   /* Why a relationship wasn't made, under the field it was typed in. */
   .side-err { margin: 0; color: var(--fg-danger); }
+  /* Several titles hold the words: each a button that marks that one. */
+  .dep-choices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .dep-choice { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2); align-items: start; width: 100%; min-height: 2rem; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-default); font: inherit; font-size: var(--text-meta); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+  .dep-choice:hover { background: var(--bg-hover); }
+  .dep-choice:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
+  .dep-choice :global(svg) { margin-top: 0.2rem; }
+  .dep-choice :global(svg.open) { color: var(--fg-success); }
+  .dep-choice :global(svg.closed) { color: var(--fg-done); }
 </style>
