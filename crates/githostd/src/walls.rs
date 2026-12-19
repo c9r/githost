@@ -521,7 +521,8 @@ mod tests {
         assert!(can(Path::new("/tmp/claude/githostd")));
         assert!(can(Path::new("/private/tmp/claude-501/x/githostd")));
         assert!(!can(Path::new("/opt/homebrew/bin/githostd")));
-        assert!(!can(Path::new("/home/linuxbrew/.linuxbrew/bin/githostd"))); // paths-ok: Homebrew's own prefix on Linux
+        // Homebrew's own folder on Linux, the same on every machine.
+        assert!(!can(Path::new("/home/linuxbrew/.linuxbrew/bin/githostd"))); // paths-ok
         std::fs::remove_dir_all(&top).unwrap();
     }
 
