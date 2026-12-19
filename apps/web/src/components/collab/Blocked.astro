@@ -10,6 +10,7 @@ import Icon from "../Icon.astro";
 ---
 <span class="blocked"><Icon name="blocked" size={14} />Blocked</span>
 <style>
-  .blocked { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; color: var(--fg-default); font-weight: var(--fw-medium); }
-  .blocked > :global(svg) { flex: none; color: var(--fg-danger); }
+  .blocked { display: inline-flex; align-items: baseline; gap: var(--space-1); white-space: nowrap; color: var(--fg-default); font-weight: var(--fw-medium); }
+  /* The word sets the baseline, so "Blocked" sits on the line with the text around it; the icon centers on it. */
+  .blocked > :global(svg) { flex: none; align-self: center; color: var(--fg-danger); }
 </style>
