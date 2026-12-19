@@ -42,7 +42,7 @@ const PACK: usize = 16 << 20;
 /// this many packs, compressed and not, are in memory at once: about 0.3 GB.
 const FETCHES: usize = 8;
 /// What a clone being restored is put in, beside where it goes, until it's whole.
-const RESTORING: &str = ".githost-restoring";
+pub(crate) const RESTORING: &str = ".githost-restoring";
 /// What's added to a saved clone's name when something else was made at its path before it was back:
 /// both are kept, side by side.
 const ASIDE: &str = ".from-memory";
@@ -459,6 +459,22 @@ fn clone_roots(entries: &BTreeMap<String, Entry>) -> Vec<String> {
     roots
 }
 
+/// A saved file's bytes, without writing it anywhere.
+fn read_parts(store: &dyn Store, parts: &[Part]) -> Res<Vec<u8>> {
+    let mut out = Vec::new();
+    for p in parts {
+        let pack = read_unpacked(store, &p.pack)?
+            .ok_or_else(|| format!("the saved memory lacks {}", p.pack))?
+            .0;
+        let (at, len) = (p.at as usize, p.len as usize);
+        out.extend_from_slice(
+            pack.get(at..at + len)
+                .ok_or_else(|| format!("the saved memory's {} is short", p.pack))?,
+        );
+    }
+    Ok(out)
+}
+
 /// Put `entries` back, each at its path: folders first (writable until they're filled), then files
 /// and links, their packs read FETCHES at once, then times and modes, deepest first. Each file's
 /// `ctime` is set to the new one, so the next save sees it unchanged.
@@ -583,6 +599,14 @@ impl Coming {
         &self.root
     }
 
+    /// Whether the clone saved at `rel` is still to come.
+    pub fn has(&self, rel: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(rel)
+    }
+
     /// Their folders.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.pending
@@ -595,10 +619,20 @@ impl Coming {
 }
 
 /// A clone put back whole by [`Behind`], in a folder beside where it goes: [`Memory::place`] moves it
-/// there.
+/// there. One that isn't placed goes with this, so a disk it filled is free again.
 pub struct Staged {
     folder: PathBuf,
     entries: Vec<(String, Entry)>,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Some(up) = self.folder.parent()
+            && fs::symlink_metadata(&self.folder).is_ok()
+        {
+            let _ = crate::disk::remove(up, &self.folder);
+        }
+    }
 }
 
 /// The clones a restore left, to put back each into a folder beside where it goes, for
@@ -649,16 +683,19 @@ impl Behind {
             .ok_or_else(|| format!("{} has no name", dest.display()))?;
         let staging = dest.with_file_name(format!(".{name}{RESTORING}"));
         let _ = fs::remove_dir_all(&staging);
+        // Dropped with whatever it has if this fails.
+        let mut staged = Staged {
+            folder: staging.clone(),
+            entries: Vec::new(),
+        };
         let mut at: Vec<(PathBuf, &mut Entry)> = Vec::new();
         for (r, e) in entries.iter_mut() {
             let tail = r.strip_prefix(rel).unwrap_or("").trim_start_matches('/');
             at.push((if tail.is_empty() { staging.clone() } else { staging.join(tail) }, e));
         }
         put_back(self.store.as_ref(), &mut at)?;
-        Ok(Staged {
-            folder: staging,
-            entries,
-        })
+        staged.entries = entries;
+        Ok(staged)
     }
 }
 
@@ -742,20 +779,20 @@ impl Memory {
 
     /// Put the saved memory back, all of it. False: there is none, so the agent is new here.
     pub fn restore(&mut self) -> Res<bool> {
-        let found = self.restore_but_clones()?;
-        if let Some(b) = self.behind() {
-            for rel in b.clones() {
-                if let Some((staged, _)) = b.stage(&rel) {
-                    self.place(&rel, staged?)?;
-                }
-            }
-        }
-        Ok(found)
+        self.restore_but_clones(Path::new(""), |_| Vec::new())
     }
 
-    /// Put back everything but the clones in it: what a turn needs. The clones are [`Memory::behind`]'s.
+    /// Put back everything a turn needs: all but the clones inside an agent's own folder, which are
+    /// [`Memory::behind`]'s. `folders` says which folders are agents', from githostd's record as it was
+    /// saved at `record` (relative to the root). Only those clones wait, since only of those is the
+    /// agent told: a clone elsewhere (`~/.nvm`) may be what its tools are, and an agent whose own folder
+    /// is a repository would otherwise start with none of its files. Without a record, none waits.
     /// False: there's no memory, so the agent is new here.
-    pub fn restore_but_clones(&mut self) -> Res<bool> {
+    pub fn restore_but_clones(
+        &mut self,
+        record: &Path,
+        folders: impl Fn(&[u8]) -> Vec<PathBuf>,
+    ) -> Res<bool> {
         let clock = std::time::Instant::now();
         let Some((raw, tag)) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
             self.tag = Expect::Absent;
@@ -770,7 +807,17 @@ impl Memory {
                 m.version
             ));
         }
-        let clones = clone_roots(&m.entries);
+        let agents: Vec<String> = match record.to_str().and_then(|r| m.entries.get(r)) {
+            Some(Entry::File { parts, .. }) => {
+                folders(&read_parts(self.store.as_ref(), parts)?)
+                    .iter()
+                    .filter_map(|f| self.rel(f))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let mut clones = clone_roots(&m.entries);
+        clones.retain(|c| agents.iter().any(|a| c != a && under_rel(c, a)));
         let later = |rel: &str| clones.iter().any(|c| under_rel(rel, c));
         let mut now: Vec<(PathBuf, &mut Entry)> = Vec::new();
         let mut stats = Restored {
@@ -827,7 +874,7 @@ impl Memory {
 
     /// Move clone `rel` (as it was saved) into place, whole: from now on saves walk it as any folder.
     /// Where it went: its own path, or beside it when something was made there meanwhile.
-    pub fn place(&mut self, rel: &str, staged: Staged) -> Res<PathBuf> {
+    pub fn place(&mut self, rel: &str, mut staged: Staged) -> Res<PathBuf> {
         self.step_aside();
         let to = self
             .pending
@@ -838,7 +885,7 @@ impl Memory {
             .ok_or_else(|| format!("{rel} isn't coming back"))?;
         let dest = under(&self.root, &to)?;
         fs::rename(&staged.folder, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-        for (r, e) in staged.entries {
+        for (r, e) in std::mem::take(&mut staged.entries) {
             let tail = r.strip_prefix(rel).unwrap_or("");
             self.last.entries.insert(format!("{to}{tail}"), e);
         }
@@ -847,6 +894,39 @@ impl Memory {
             .unwrap_or_else(|e| e.into_inner())
             .remove(rel);
         Ok(dest)
+    }
+
+    /// `p` relative to the root, if it's inside.
+    fn rel(&self, p: &Path) -> Option<String> {
+        p.strip_prefix(&self.root)
+            .ok()
+            .or_else(|| p.strip_prefix(self.root.canonicalize().ok()?).ok())
+            .and_then(|r| r.to_str())
+            .map(str::to_string)
+    }
+
+    /// Let go of the clones at `path` or inside it that aren't back yet: they don't come back, and the
+    /// next save keeps nothing of them. Their bytes.
+    pub fn forget(&mut self, path: &Path) -> u64 {
+        // Something made where one was coming back is what `path` names now, and the clone isn't.
+        self.step_aside();
+        let Some(path) = self.rel(path) else { return 0 };
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let gone: Vec<String> = pending
+            .values()
+            .filter(|to| under_rel(to, &path))
+            .cloned()
+            .collect();
+        pending.retain(|_, to| !gone.contains(to));
+        let mut bytes = 0;
+        self.last.entries.retain(|rel, e| {
+            let goes = gone.iter().any(|g| under_rel(rel, g));
+            if let (true, Entry::File { size, .. }) = (goes, e) {
+                bytes += *size;
+            }
+            !goes
+        });
+        bytes
     }
 
     /// Where something was made at the path of a clone that isn't back yet, the clone goes beside it
@@ -1324,6 +1404,60 @@ mod tests {
         fs::write(a.join("githostd/agents/o/n/repo/README"), b"hello").unwrap();
     }
 
+    /// A restore that leaves the clones in agent o/n's folder for after.
+    fn but_clones(m: &mut Memory, root: &Path) -> bool {
+        m.restore_but_clones(Path::new("githostd/state.json"), |_| {
+            vec![root.join("githostd/agents/o/n")]
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn only_clones_inside_an_agents_own_folder_wait() {
+        // Its tools' clone, and an agent whose own folder is a repository, with a clone in it.
+        for own in [false, true] {
+            let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+            home_with_a_clone(&a);
+            fs::create_dir_all(a.join(".nvm/.git")).unwrap();
+            fs::write(a.join(".nvm/nvm.sh"), b"tools").unwrap();
+            if own {
+                fs::create_dir_all(a.join("githostd/agents/o/n/.git")).unwrap();
+                fs::write(a.join("githostd/agents/o/n/notes"), b"mine").unwrap();
+            }
+            mem(&a, &store).save().unwrap();
+            let mut m = mem(&b, &store);
+            assert!(but_clones(&mut m, &b));
+            assert_eq!(fs::read(b.join(".nvm/nvm.sh")).unwrap(), b"tools");
+            let there = b.join("githostd/agents/o/n/repo/README").exists();
+            if own {
+                assert_eq!(fs::read(b.join("githostd/agents/o/n/notes")).unwrap(), b"mine");
+                assert!(there && m.behind().is_none());
+            } else {
+                assert!(!there && m.behind().is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_clone_let_go_before_its_back_never_comes_and_isnt_saved() {
+        let (a, b, c, store) = (dir("a"), dir("b"), dir("c"), Fake::default());
+        home_with_a_clone(&a);
+        mem(&a, &store).save().unwrap();
+        let mut m = mem(&b, &store);
+        assert!(but_clones(&mut m, &b));
+        let repo = "githostd/agents/o/n/repo";
+        let (staged, _) = m.behind().unwrap().stage(repo).unwrap();
+        assert_eq!(m.forget(&b.join("githostd/agents/o/n/other")), 0);
+        assert_eq!(m.forget(&b.join(repo)), 40_005);
+        // It was half way: not placed, and nothing of it left on the disk.
+        assert!(m.place(repo, staged.unwrap()).is_err());
+        assert_eq!(fs::read_dir(b.join("githostd/agents/o/n")).unwrap().count(), 0);
+        m.save().unwrap();
+        assert!(mem(&c, &store).restore().unwrap());
+        assert!(!c.join(repo).exists());
+        assert!(c.join(".claude/projects/p/conv.jsonl").exists());
+    }
+
     #[test]
     fn a_wake_puts_back_what_a_turn_needs_first_and_each_clone_whole_after() {
         let (a, b, c, store) = (dir("a"), dir("b"), dir("c"), Fake::default());
@@ -1331,7 +1465,7 @@ mod tests {
         mem(&a, &store).save().unwrap();
 
         let mut m = mem(&b, &store);
-        assert!(m.restore_but_clones().unwrap());
+        assert!(but_clones(&mut m, &b));
         assert_eq!(fs::read(b.join(".claude/projects/p/conv.jsonl")).unwrap(), b"{\"turn\":1}");
         assert!(b.join("githostd/state.json").exists());
         // The clone isn't there at all until it's whole; its parent, the agent's folder, is.
@@ -1374,7 +1508,7 @@ mod tests {
             home_with_a_clone(&a);
             mem(&a, &store).save().unwrap();
             let mut m = mem(&b, &store);
-            m.restore_but_clones().unwrap();
+            assert!(but_clones(&mut m, &b));
             let behind = m.behind().unwrap();
             fs::create_dir_all(b.join(repo)).unwrap();
             fs::write(b.join(repo).join("mine"), b"the agent's").unwrap();
