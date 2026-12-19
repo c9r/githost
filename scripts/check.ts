@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 // Check what a change touches, and no more: what a landing and a pull request run. A couple of minutes.
 //
-//   node scripts/check.ts [--list] [--no-tests]      against $GATE_BASE, else origin/main
+//   node scripts/check.ts [--list] [--no-tests | --types]      against $GATE_BASE, else origin/main
 //
 // The source scans, the format and lint of its files, the types of the packages it touches and of those that import what it changed,
 // and the tests that bear on it (scripts/bearing.ts). A change to styles, words or docs runs no tests. Three kinds
 // of change bring a guard of their own, since a miss reaches stored data or stops everyone's build:
-// - apps/repo's code or migrations: every Domain's alarm budget, and that an export accounts for every table;
+// - apps/repo's code or migrations: every Domain's alarm budget, that an export accounts for
+//   every table, and that no aspect leaves the migrations;
 // - any migration: packages/rest's suite, which runs its queries on the directory's real schema;
 // - crates/: clippy over the workspace, and the touched crates' own tests.
 // What the config decides (config/check.ts) runs only when config changed.
 //
 // What it can't see: a test that reaches a changed route over HTTP and doesn't import it, and the suites that
 // serve githost. Every suite runs on main (`gate.ts --all`), which finds those; a red there is fixed on main.
-// --list says what would run. --no-tests leaves the tests to whoever asks (they chose their own).
+// --list says what would run. --no-tests leaves the tests to whoever asks (they chose their own), but not the
+// guards. --types checks the types and nothing else: what a merge of main into a checked change can break.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +24,9 @@ import { changedFiles } from "./changed.ts";
 
 const root = join(import.meta.dirname, "..");
 const args = process.argv.slice(2);
-const unknown = args.filter((a) => a !== "--list" && a !== "--no-tests");
+const unknown = args.filter(
+  (a) => !["--list", "--no-tests", "--types"].includes(a),
+);
 if (unknown.length > 0) {
   console.error(`check: no such option: ${unknown.join(" ")}`);
   process.exit(2);
@@ -115,7 +119,7 @@ const repo = changed.some((f) =>
   /^apps\/repo\/(?:src|migrations)\/.*\.(?:ts|sql)$/.test(f),
 );
 if (repo)
-  for (const t of ["alarms", "export"])
+  for (const t of ["alarms", "export", "retired-aspects"])
     chosen.add(`apps/repo/test/${t}.test.ts`);
 
 /** Whether a package's test file runs in the Workers runtime (vitest), or under node --test. */
@@ -211,6 +215,9 @@ if (
     );
 }
 
+const wanted = args.includes("--types")
+  ? steps.filter((s) => /^(?:astro-)?types/.test(s.name))
+  : steps;
 console.log(
   `check: ${String(changed.length)} changed file(s), ${String(chosen.size)} test file(s) bear on them`,
 );
@@ -219,7 +226,7 @@ for (const { file, reached } of tests.shared)
     `check: ${file} is shared by ${String(reached)} test files: its types are checked, and main's full run has the rest`,
   );
 if (args.includes("--list")) {
-  for (const s of steps) console.log(`${s.name}: ${s.cmd.join(" ")}`);
+  for (const s of wanted) console.log(`${s.name}: ${s.cmd.join(" ")}`);
   process.exit(0);
 }
 
@@ -236,7 +243,7 @@ for (const [signal, code] of [
     process.exit(code);
   });
 const began = performance.now();
-for (const { name, cmd } of steps) {
+for (const { name, cmd } of wanted) {
   const t = performance.now();
   console.log(`\n== ${name}`);
   const ok = await new Promise<boolean>((done) => {

@@ -55,6 +55,8 @@ const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "issues.sub_issue_removed",
   "issues.parent_issue_added",
   "issues.parent_issue_removed",
+  "issues.blocked_by_added",
+  "issues.blocked_by_removed",
   "issues.restored",
   "pulls.edited",
   "pulls.renamed",
@@ -73,8 +75,11 @@ const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "pulls.converted_to_draft",
 ]);
 
-/** A sub-issue closing or reopening changes its parent's summary (subIssues.completed) too. */
-const CHANGES_PARENT: ReadonlySet<Events.Type> = new Set<Events.Type>([
+/**
+ * An issue closing or reopening changes its parent's summary (subIssues.completed) and whether each
+ * issue it blocks is blocked (at most Issues.MAX_DEPENDENCIES) too.
+ */
+const CHANGES_OTHERS: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "issues.closed",
   "issues.reopened",
 ]);
@@ -103,9 +108,11 @@ function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
   const number = Number(subject.id);
   if (!Number.isSafeInteger(number)) return;
   queueFacts(sql, number, now);
-  if (CHANGES_PARENT.has(event.type)) {
+  if (CHANGES_OTHERS.has(event.type)) {
     const parent = IssuesSql.selectRow(sql, number)?.parent ?? null;
     if (parent !== null) queueFacts(sql, parent, now);
+    for (const blocked of IssuesSql.selectBlockedNumbers(sql, number))
+      queueFacts(sql, blocked, now);
   }
 }
 

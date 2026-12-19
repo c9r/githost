@@ -7,6 +7,7 @@
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
 // throws denies its agent (fails closed) or, where it can't, stalls the stream as before (AUTHORITY).
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
+import { failedCause, failedWhy } from "@githost/lib/failed-turn";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -60,6 +61,12 @@ const isObject = (v: unknown): v is Json =>
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** A session moment's detail: a failed turn's as its cause (failed-turn.ts), whatever was sent. */
+function detailOf(v: unknown, why: Ingest.SessionWhy | null): string | null {
+  if (!isStr(v) || v.trim() === "") return null;
+  return why === "turn" ? failedCause(v) : failedWhy(v);
+}
 
 /** A feed event's subject, or null where it's absent or malformed: the event stands without it. */
 function parseSubject(v: unknown): Subject | null {
@@ -309,7 +316,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             moment,
             why,
             until: moment === "waiting" && isInt(v.until) ? v.until : null,
-            detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
+            detail: detailOf(v.detail, why),
             // Absent from a moment its Account wrote before it said who.
             by: moment === "ended" && isInt(v.by) ? v.by : null,
           }

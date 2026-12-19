@@ -8,6 +8,7 @@ import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Said from "./said.ts";
+import * as SaidNowOps from "./said-now-ops.ts";
 import * as SaidOps from "./said-ops.ts";
 import { SAID_ROUTES } from "./said-routes.ts";
 import * as SaidSql from "./said-sql.ts";
@@ -91,6 +92,8 @@ async function routeSaid(
       );
     }
     case "GET": {
+      if (route.path === "/agents/now")
+        return json(await SaidNowOps.now(access, now));
       if (route.path === "/statuses/issues") {
         const { numbers, paths } = parseIssues(url);
         await allows(access, "issues:read");
