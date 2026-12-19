@@ -2,7 +2,9 @@
 // answered by it when the wiki asks.
 import { HttpError } from "@githost/lib/http-error";
 import * as Parse from "../issues/issues-parse.ts";
+import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
 import type * as Repo from "../repo/repo.ts";
+import { MAX_SHARED } from "./wiki.ts";
 import type * as Wiki from "./wiki.ts";
 
 const invalid = (message: string): never => {
@@ -66,4 +68,35 @@ function parsePurge(body: unknown): number {
   return isId(parentId) ? parentId : invalid("a purge is {parentId}");
 }
 
-export { parsePurge, parseSync };
+const isTime = (v: unknown): v is number | null =>
+  v === null || (typeof v === "number" && Number.isSafeInteger(v));
+
+/** `POST /wiki/shared`'s body (Wiki.Shared), at most MAX_SHARED pages, each at most SEARCH_TEXT; or 422. */
+function parseShared(body: unknown): Wiki.Shared {
+  const { wikiId, pages } = Parse.record(body);
+  if (!isId(wikiId) || !Array.isArray(pages) || pages.length > MAX_SHARED)
+    return invalid("shared pages are {wikiId, pages}, at most " + MAX_SHARED);
+  return {
+    wikiId,
+    pages: pages.map((v: unknown): Wiki.SharedPage => {
+      const { path, page } = Parse.record(v);
+      if (typeof path !== "string" || path === "")
+        return invalid("a shared page has its path");
+      if (page === null) return { path, page: null };
+      const { title, text, updatedAt, updatedBy } = Parse.record(page);
+      if (
+        typeof title !== "string" ||
+        typeof text !== "string" ||
+        !isTime(updatedAt) ||
+        !(updatedBy === null || isId(updatedBy))
+      )
+        return invalid("a shared page is {title, text, updatedAt, updatedBy}");
+      return {
+        path,
+        page: { title, text: text.slice(0, SEARCH_TEXT), updatedAt, updatedBy },
+      };
+    }),
+  };
+}
+
+export { parsePurge, parseShared, parseSync };
