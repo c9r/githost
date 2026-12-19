@@ -79,7 +79,7 @@ export class AccountDomain {
               ? this.env.VERIFIED_BY_TOKEN
               : this.env.VERIFIED,
       );
-    // builder-1's goal, set by ada, with its brief; every other Account has none here.
+    // builder-1's goal, set by ada, with its brief, and x-sync's without; every other Account has none here.
     if (request.method === "GET" && path === "/goal")
       return this.name === `a${2 ** 40 + 1}`
         ? json(
@@ -99,7 +99,26 @@ export class AccountDomain {
               mayCall: true,
             }),
           )
-        : new Response("not in the mock", { status: 404 });
+        : this.name === `a${String(2 ** 40 + 9)}`
+          ? // x-sync's, read as by someone outside its chain: the brief withheld.
+            json(
+              JSON.stringify({
+                goal: {
+                  sentence: "Sync keeps up with every push",
+                  body: null,
+                  issue: null,
+                  state: "working",
+                  stateAt: 1,
+                  setBy: 101,
+                  setAt: Date.UTC(2026, 11, 1),
+                  version: 1,
+                  claim: null,
+                },
+                lastCall: null,
+                mayCall: false,
+              }),
+            )
+          : new Response("not in the mock", { status: 404 });
     // GET /page: each part as its own route answers it here, a refusal (403, 404) kept as that part's.
     if (request.method === "GET" && path === "/page") {
       const q = new URL(request.url).searchParams;
