@@ -9,7 +9,6 @@
 import Layout from "../../layouts/Layout.astro";
 import Blankslate from "../Blankslate.astro";
 import Button from "../Button.astro";
-import Icon from "../Icon.astro";
 import PageHeader from "../PageHeader.astro";
 import TitleText from "../TitleText.astro";
 import { orgPath, profilePath } from "../../lib/format";
@@ -33,7 +32,6 @@ const WORD = { open: "", closed: "Closed", merged: "Merged" } as const;
 <Layout title={`Add items · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: "Projects", href: projectPath.slice(0, projectPath.lastIndexOf("/")) }, { label: project.title, href: p.viewPath }, { label: "Add items" }]}>
   <div class="pjr stack">
     <PageHeader title="Add items from a repository" description={`Choose a repository, find its issues and pull requests, and add the ones you check to ${project.title}.`} />
-    <p class="small"><a href={p.viewPath}><Icon name="arrow-left" /> Back to the view</a></p>
     <form class="pjr-find" method="get" action={`${p.viewPath}/add`}>
       {p.presets.map((v) => <input type="hidden" name="v" value={v} />)}
       <label class="pjr-l">Repository
@@ -101,6 +99,8 @@ const WORD = { open: "", closed: "Closed", merged: "Merged" } as const;
   .pjr-rows input { align-self: center; margin: 0; }
   .pjr-n { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
   .pjr-t { flex: 1; min-width: 0; }
-  .pjr-go { position: sticky; bottom: 0; padding-block: var(--space-3); background: var(--bg-canvas); }
+  /* The button stays in reach while a long list scrolls, with nothing behind it but the list. */
+  .pjr-go { position: sticky; bottom: var(--space-3); margin-top: var(--space-3); pointer-events: none; }
+  .pjr-go > :global(*) { pointer-events: auto; }
   @media (pointer: coarse) { .pjr-rows label, .pjr-recent a { min-height: 44px; align-items: center; } }
 </style>
