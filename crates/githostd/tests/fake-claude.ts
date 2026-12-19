@@ -35,6 +35,8 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 type Flags = {
+  model?: string;
+  effort?: string;
   settings?: string;
   mcpConfig?: string;
   pluginDir?: string;
@@ -97,6 +99,11 @@ type Script = {
   sh?: string[];
   /** Call each MCP server with the helper's headers, as a connection would (an initialize). */
   probeMcp?: boolean;
+  /**
+   * githost tools its first run calls as itself, with the helper's headers, in order. What each
+   * answered is the transcript's (`githost_call`), and `.githost-calls.jsonl`'s in its folder.
+   */
+  calls?: { name: string; args: Record<string, unknown> }[];
   /** A long tool call before the turn ends: working and busy, the transcript quiet, this long. */
   busyMs?: number;
   /**
@@ -350,6 +357,12 @@ function parse(argv: string[]): Parsed {
     } else if (a === "--plugin-dir") {
       out.flags.pluginDir = v();
       out.configFlags = true;
+    } else if (a === "--model") {
+      out.flags.model = v();
+      out.configFlags = true;
+    } else if (a === "--effort") {
+      out.flags.effort = v();
+      out.configFlags = true;
     } else if (a === "--permission-mode") {
       out.flags.permissionMode = v();
       out.configFlags = true;
@@ -372,6 +385,7 @@ async function callTool(
   headers: Record<string, string>,
   name: string,
   args: Record<string, unknown>,
+  refused?: (why: string) => void,
 ): Promise<Record<string, unknown> | undefined> {
   try {
     const r = await fetch(url, {
@@ -403,9 +417,13 @@ async function callTool(
         isError?: boolean;
       };
     };
-    if (msg.result?.isError === true) return undefined;
-    return msg.result?.structuredContent;
-  } catch {
+    if (msg.result === undefined || msg.result.isError === true) {
+      refused?.(`${String(r.status)} ${body.slice(0, 600)}`);
+      return undefined;
+    }
+    return msg.result.structuredContent;
+  } catch (e) {
+    refused?.(String(e));
     return undefined;
   }
 }
@@ -581,6 +599,22 @@ async function session(id: string): Promise<void> {
       stderr: r.stderr.slice(-400),
     });
   }
+  for (const c of row.runs === 1 ? (script.calls ?? []) : []) {
+    const g = connected.at(0);
+    let refused: string | null = g === undefined ? "not connected" : null;
+    const answer =
+      g === undefined
+        ? undefined
+        : await callTool(g.url, g.headers, c.name, c.args, (why) => {
+            refused = why;
+          });
+    const said = { name: c.name, answer: answer ?? null, refused };
+    line({ type: "githost_call", ...said });
+    appendFileSync(
+      join(row.cwd, ".githost-calls.jsonl"),
+      JSON.stringify(said) + "\n",
+    );
+  }
   const leave = script.leave ?? [];
   const cmd = leave.at(0);
   const cmdArgs = leave.slice(1);
@@ -698,6 +732,14 @@ function stop(id: string): number {
   return 0;
 }
 
+/** What each launch ran on, in order, for a test to read. */
+function ranOn(row: Row): void {
+  appendFileSync(
+    join(dir, "ran-on"),
+    `${row.flags.model ?? "-"} ${row.flags.effort ?? "-"}\n`,
+  );
+}
+
 function resume(a: Parsed, target: string): number {
   // What each resume was asked for, in order, for a test to read.
   appendFileSync(join(dir, "resumes"), `${target}\n`);
@@ -755,6 +797,7 @@ function resume(a: Parsed, target: string): number {
     r.status = "busy";
     return { ...r };
   });
+  ranOn(row);
   const pid = launch(row);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === row.id);
@@ -797,6 +840,7 @@ function start(a: Parsed): number {
   if (a.flags.remoteControl !== undefined)
     row.link = `session_${randomUUID().slice(0, 12)}`;
   withRoster((rows) => rows.push(row));
+  ranOn(row);
   const pid = launch(row);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === row.id);

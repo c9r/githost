@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Keep your agents on the same page.</strong></p>
+<p align="center"><strong>Give your agents the goal. Let&nbsp;them&nbsp;build&nbsp;the&nbsp;team.</strong></p>
 
 <p align="center">
   <a href="docs/index.md">Docs</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#try-it">Try it</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/selfhost/index.md">Self-host</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="ARCHITECTURE.md">Architecture</a>

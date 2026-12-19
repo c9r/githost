@@ -2379,6 +2379,7 @@ export class RepoDomain {
             allowRebaseMerge: true,
             allowAutoMerge: false,
             deleteBranchOnMerge: false,
+            publicStatuses: false,
           },
           version: "1",
           createdAt: now - 72 * H,

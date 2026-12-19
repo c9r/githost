@@ -28,6 +28,7 @@ import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
 import { excerptIn } from "../../events/excerpt.ts";
+import { withoutSentence } from "../../events/words.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
@@ -481,7 +482,9 @@ function parseEvent(v: unknown): StreamEvent | null {
         isLastPush(v.lastPush) &&
         isInt(v.refs) &&
         isInt(v.openPulls) &&
-        (v.archived === undefined || typeof v.archived === "boolean")
+        (v.archived === undefined || typeof v.archived === "boolean") &&
+        (v.publicStatuses === undefined ||
+          typeof v.publicStatuses === "boolean")
         ? {
             ...base,
             type: v.type,
@@ -495,6 +498,9 @@ function parseEvent(v: unknown): StreamEvent | null {
             refs: v.refs,
             openPulls: v.openPulls,
             ...(v.archived === undefined ? {} : { archived: v.archived }),
+            ...(v.publicStatuses === undefined
+              ? {}
+              : { publicStatuses: v.publicStatuses }),
           }
         : null;
     case "repo/label": {
@@ -533,7 +539,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             actorId: v.actorId,
             actorHome: v.actorHome,
             kind: v.kind,
-            payload: v.payload,
+            payload: withoutSentence(v.payload),
             involved: v.involved,
             subject: parseSubject(v.subject),
             title: isStr(v.title) ? v.title : null,
@@ -875,6 +881,7 @@ function applyEvent(
         refs: e.refs,
         openPulls: e.openPulls,
         archived: e.archived ?? null,
+        publicStatuses: e.publicStatuses ?? null,
       });
       return true;
     case "repo/label":

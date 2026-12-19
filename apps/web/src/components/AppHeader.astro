@@ -177,7 +177,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           <ul class="menu-list">
             {mine.map((l) => <li><a href={l.href}><Icon name={l.icon} />{l.label}</a></li>)}
           </ul>
-          <form method="post" action="/signin/out" class="menu-foot">
+          <form method="post" action="/signin/out" class="menu-foot" data-signout={me.name}>
             <input type="hidden" name="next" value="/signin" />
             <button type="submit" class="menu-item"><Icon name="sign-out" />Sign out</button>
           </form>
@@ -188,6 +188,27 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
   </div>
 </header>
 <script>
+  // What an editor kept in this tab is its writer's alone: gone when they sign out, or when someone
+  // else is signed in (lib/edit-draft.ts).
+  import * as Draft from "../lib/edit-draft";
+  try {
+    const out = document.querySelector<HTMLElement>("[data-signout]");
+    const login = out?.dataset["signout"];
+    if (login !== undefined) {
+      const url = new URL(location.href);
+      const committed = url.searchParams.has("committed");
+      Draft.sweep(sessionStorage, login, committed);
+      if (committed) {
+        url.searchParams.delete("committed");
+        history.replaceState(history.state, "", url);
+      }
+    }
+    out?.addEventListener("submit", () => Draft.signedOut(sessionStorage));
+    // Only where there's something to clear: an open channel can keep a page out of the back cache.
+    if (Draft.holds(sessionStorage)) Draft.onSignedOut(() => Draft.clear(sessionStorage));
+  } catch {
+    // Storage refused: nothing was kept.
+  }
   // The scope chip is a checkbox (it works without this); here, the placeholder follows it, and
   // Backspace in an empty field removes the scope, as in GitHub's field.
   for (const cb of document.querySelectorAll<HTMLInputElement>(".search-scope input")) {

@@ -116,6 +116,22 @@ export function profileRead(method: string, path: string): boolean {
   return agent !== null && agent[2] !== "sessions";
 }
 
+/**
+ * Whether a signed-out request may go on to Projects: a GET or HEAD of an organization's or a person's
+ * list of them, or of a Project and its views, as on GitHub. The page shows public ones only, and
+ * answers for a private one exactly as for one that doesn't exist
+ * (lib/projects/project-page.ts located). A Project's settings,
+ * workflows, archive and copy stay behind sign-in.
+ */
+export function projectRead(method: string, path: string): boolean {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+)?)?\/?$/.test(
+      path,
+    )
+  );
+}
+
 /** Whether a request is a GET or HEAD of a sign-in page, which a stranger's address pays for. */
 export function signInRead(method: string, path: string): boolean {
   return (
@@ -457,16 +473,18 @@ const handle = async (
     !isPublic &&
     !readerHeader &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
+  // Signed out, a repository's page, a profile or a Project: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
   // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
   // per-address limit.
+  const projects = projectRead(ctx.request.method, path);
   const read =
     ctx.locals.me === null &&
     !isPublic &&
     !endedPage &&
     (repositoryRead(ctx.request.method, path) ||
-      profileRead(ctx.request.method, path));
+      profileRead(ctx.request.method, path) ||
+      projects);
   const charged =
     read || (ctx.locals.me === null && signInRead(ctx.request.method, path));
   // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
@@ -474,8 +492,10 @@ const handle = async (
   // it. That means no Authorization and no Cookie header but the zone's, not just no session: a render can
   // read any cookie it's sent (the read-your-writes bookmark does today), and the next cookie
   // someone adds that changes a page must not carry one visitor's page to another through here.
+  // Projects are never kept: one just made private stops showing with the next request.
   const cacheable =
     read &&
+    !projects &&
     ctx.request.method === "GET" &&
     session === null &&
     !ctx.request.headers.has("authorization") &&

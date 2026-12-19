@@ -142,6 +142,7 @@ const watch = setInterval(() => {
         failed: [],
         gone: [],
         damaged: [],
+        storeDamaged: [],
         uploaded: null,
         readback: null,
         stopped: `the disk is nearly full after exporting ${gib(start.free - now.free)}`,
@@ -159,7 +160,7 @@ const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
 log(
-  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, ${b.gone.length} deleted during the run, in ${Math.round((Date.now() - t0) / 1000)} s`,
+  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, ${b.gone.length} deleted during the run, ${b.storeDamaged.length} with packs damaged in githost's own store, in ${Math.round((Date.now() - t0) / 1000)} s`,
 );
 // Which, and why, are the report's: an error names its repository.
 log(`disk: ${gib(start.free - disk(dir).free)} exported`);
@@ -175,6 +176,10 @@ const exported = {
   done: b.done,
   failed: b.failed.map(failureOf),
   gone: b.gone,
+  storeDamaged: b.storeDamaged.map((d) => ({
+    what: d.repo,
+    error: `fails git's own checksum: ${d.packs.join(", ")}`,
+  })),
 };
 let u: Uploaded;
 try {
