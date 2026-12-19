@@ -213,6 +213,7 @@ async function up(name: string, remoteControl: boolean): Promise<string> {
   });
   const came = await until(UP_SECS, () => containers(false).length > 0);
   if (came === null) throw new Error(`${name}: no container started`);
+  const id = containers(false)[0] ?? "";
   // The fake's own list says when the turn is done and the process is idle.
   let seen = "";
   const idle = await until(UP_SECS, () => {
