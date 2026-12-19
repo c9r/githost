@@ -413,6 +413,27 @@ describe("ci workflows, runs and jobs", () => {
     );
     expect(paged.body.items.map((j) => j.checkId)).toEqual([2]);
     expect((paged.body as Ci.JobsPage).total).toBe(2);
+    expect(jobs.body.states).toEqual({
+      failed: 0,
+      canceled: 0,
+      running: 0,
+      waiting: 2,
+    });
+    // A failure on a page that isn't shown is still told of.
+    await seed(stub, (sql) =>
+      sql.exec(
+        "UPDATE ci_checks SET status = 'completed', conclusion = 'failure' WHERE check_id = 2",
+      ),
+    );
+    const other = await get<Ci.JobsPage>(stub, "/ci/runs/1/jobs?limit=1");
+    expect(other.body.items.map((j) => j.checkId)).toEqual([1]);
+    expect(other.body.states).toMatchObject({ failed: 1, waiting: 1 });
+    expect(other.body.failing).toEqual([{ checkId: 2, name: "test" }]);
+    await seed(stub, (sql) =>
+      sql.exec(
+        "UPDATE ci_checks SET status = 'queued', conclusion = NULL WHERE check_id = 2",
+      ),
+    );
     expect((await get(stub, "/ci/runs/1/attempts/2/jobs")).status).toBe(404);
     expect((await get(stub, "/ci/runs/9/jobs")).status).toBe(404);
     expect((await get<Ci.CheckVal>(stub, "/ci/jobs/2")).body).toMatchObject({

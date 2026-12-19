@@ -5,12 +5,13 @@
 // and compare, and compare the accounts. Returns problems as readable lines.
 import { STRAY, STRAY_ROWS } from "./stray.ts";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   backupAll,
   client,
   exportAccounts,
   exportRepo,
+  localPath,
   regrant,
   restoreAll,
   restoreRepo,
@@ -191,6 +192,25 @@ export async function exportRestoreCheck({
     problems.push(
       `${STRAY}: ${String(contents.tables[STRAY]?.rows)} rows came, not ${String(STRAY_ROWS)}`,
     );
+  // Git's own checksum holds for every pack githost sent, and a repeat export links them all.
+  const packs = contents.objects.filter((o) => o.path.startsWith("packs/"));
+  if (packs.length === 0 || contents.damaged !== undefined)
+    problems.push(
+      `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
+    );
+  const repeat = join(work, "export-upa-again");
+  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
+  const links = second.objects.filter(
+    (o) =>
+      o.path.startsWith("packs/") &&
+      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  ).length;
+  if (links !== packs.length)
+    problems.push(
+      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+    );
+  for (const b of await verifyExport(repeat))
+    problems.push(`the repeat export isn't whole: ${b}`);
   const bad = await verifyExport(dir);
   if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 

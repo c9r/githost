@@ -75,6 +75,8 @@ interface EntryVal {
  */
 interface GroupChecks {
   readonly state: "success" | "failure" | "pending";
+  /** A job for one of them waits for a runner (the payer's places are full): its timeout hasn't begun. */
+  readonly waiting: boolean;
   readonly contexts: readonly Merge.RequiredCheck[];
 }
 

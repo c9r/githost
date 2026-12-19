@@ -1,6 +1,12 @@
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -272,5 +278,101 @@ void describe("takesHandOver", () => {
   void it("is true only where the commit's own script reads the hand-over", () => {
     assert.equal(takesHandOver(git, fix), true);
     assert.equal(takesHandOver(git, base), false);
+  });
+});
+
+// Stopping a handed-over deploy: a parent that runs runHandedOver, a child that watches its parent and
+// starts a grandchild (as the deploy starts `cf`), each writing its pid, then the parent signalled.
+void describe("stopping a --ref deploy", () => {
+  const refTs = join(import.meta.dirname, "ref.ts");
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const until = async (ok: () => boolean, ms = 10_000): Promise<boolean> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (ok()) return true;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return ok();
+  };
+  const start = async (
+    name: string,
+  ): Promise<{ parent: ChildProcess; pids: () => number[] }> => {
+    const d = join(dir, name);
+    mkdirSync(d);
+    const pidFile = join(d, "pids");
+    writeFileSync(
+      join(d, "child.ts"),
+      `import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { watchParent } from ${JSON.stringify(refTs)};
+watchParent(100);
+const g = spawn("sleep", ["60"], { stdio: "ignore" });
+appendFileSync(${JSON.stringify(pidFile)}, \`\${process.pid}\\n\${g.pid}\\n\`);
+setInterval(() => {}, 1000);
+`,
+    );
+    writeFileSync(
+      join(d, "parent.ts"),
+      `import { runHandedOver } from ${JSON.stringify(refTs)};
+process.exit(await runHandedOver(process.execPath, [${JSON.stringify(join(d, "child.ts"))}], process.env));
+`,
+    );
+    const parent = spawn(process.execPath, [join(d, "parent.ts")], {
+      stdio: "ignore",
+    });
+    const pids = (): number[] => {
+      try {
+        return readFileSync(pidFile, "utf8")
+          .split("\n")
+          .filter((l) => l !== "")
+          .map(Number);
+      } catch {
+        return [];
+      }
+    };
+    // Whatever a failing case leaves running goes at the end, so it fails rather than hangs.
+    after(() => {
+      for (const p of [parent.pid ?? 0, ...pids()])
+        try {
+          if (p > 0) process.kill(p, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+    });
+    assert.ok(
+      await until(() => pids().length === 2),
+      "the child never started",
+    );
+    return { parent, pids };
+  };
+
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    void it(`${signal} to the run that handed over ends the deploy and its cf`, async () => {
+      const { parent, pids } = await start(signal);
+      const exited = new Promise<number | null>((r) =>
+        parent.on("exit", (code) => r(code)),
+      );
+      parent.kill(signal);
+      assert.ok(
+        await until(() => pids().every((p) => !alive(p))),
+        `still running: ${pids().filter(alive).join(", ")}`,
+      );
+      assert.notEqual(await exited, 0);
+    });
+
+  void it("SIGKILL to the run that handed over still ends the deploy and its cf", async () => {
+    const { parent, pids } = await start("SIGKILL");
+    parent.kill("SIGKILL");
+    assert.ok(
+      await until(() => pids().every((p) => !alive(p))),
+      `still running: ${pids().filter(alive).join(", ")}`,
+    );
   });
 });
