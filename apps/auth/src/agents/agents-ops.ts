@@ -1846,7 +1846,8 @@ function parsePlaceholderBody(
  * Who may make a placeholder here (rev-auth): an owner of the organization (its Tenant says, 1) on a
  * full credential or their token that manages its agents, never a session's; or one of its agents
  * under the deputy rules: its person still an owner (1), and its own grant with agents: write that
- * hasn't ended (its Account, 1). Who it is, for the audit log.
+ * hasn't ended (its Account, 1). Or a site administrator restoring a backup (S(api, admin), whom api
+ * asked auth about), for a retired agent its history names. Who it is, for the audit log.
  */
 async function requirePlaceholderMaker(
   access: Account.ContextAccess,
@@ -1857,6 +1858,15 @@ async function requirePlaceholderMaker(
   const principal = AccountOps.principalOf(access);
   if (org.type !== "Organization")
     throw invalid("Placeholders are an organization's");
+  const { caller } = access;
+  if (
+    caller.kind === "claims" &&
+    caller.opened.iss === "api" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.purpose === "admin" &&
+    caller.opened.claims.acting.kind === "for"
+  )
+    return caller.opened.claims.acting.id;
   const refused = new HttpError({
     status: 403,
     type: "forbidden",

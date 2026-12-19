@@ -87,7 +87,7 @@ const wrongAct = (w: Wrong): { text: string; href: string } => {
       ? { text: "Fund…", href: agentAt({ fund: "1" }) }
       : { text: `Fund ${usdDown(again)}`, href: agentAt({ fund: "1", amount: again.toFixed(2) }) };
   }
-  if (w.agent.standing.session !== null) return { text: "Transcript", href: sessionPath(w.agent.login, w.agent.standing.session) };
+  if (w.agent.condition.session !== null) return { text: "Transcript", href: sessionPath(w.agent.login, w.agent.condition.session) };
   return { text: "Start…", href: agentAt({ start: "1" }) };
 };
 /**

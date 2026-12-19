@@ -1,7 +1,7 @@
 // What agents spent on a repository's issues, worked out from the Repo's rows and the owners'
 // answers (program #389): which owners to ask, and which rows may be counted. Pure, so the rule
 // rev-auth checks (a row counts only when its own owner named its agent) is tested without a Worker.
-// The reads are ./spend.ts.
+// The reads are ./issue-spend.ts.
 
 import type * as Spend from "@githost/repo/spend";
 

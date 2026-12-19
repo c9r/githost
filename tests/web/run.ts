@@ -6102,7 +6102,7 @@ jobs:
 
       // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
       // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
-      // once it's been read (Standing's wait did this before).
+      // once it's been read.
       const agents = await until(
         () => b.get("/agents"),
         (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
@@ -10453,7 +10453,7 @@ jobs:
   );
 
   // What agents spent on a repository's issues (program #389), at its worst case: the Project's island
-  // (components/standing/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
+  // (components/spend/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
   // auth once per owner of the agents that spent, and name the agents, so two owners' agents spend on
   // one issue: ada's own, and one of an organization she owns, so she reads both budgets. Each starts
   // a session on its owner's runner with the issue as its goal and reports usage on that session's
@@ -11590,7 +11590,13 @@ jobs:
         verify: "Tools 2027",
         expect: "Tools 2027",
       });
-      expect(to.startsWith("/orgs/pt-tools"), `after delete: ${to}`);
+      expect(to.startsWith("/orgs/pt-tools/projects?"), `after delete: ${to}`);
+      const listed = await b.get(to);
+      expect(
+        listed.status === 200 && shows(listed.html, "Tools 2027 is deleted."),
+        `${to}: ${listed.status}, or it doesn't say what was deleted`,
+      );
+      inBudget("/orgs/pt-tools/projects", listed);
       expect(
         (await b.get(here)).status === 404,
         "the deleted Project's settings still answer",
@@ -11618,7 +11624,9 @@ jobs:
         `${home}/settings: ${hs.status}`,
       );
       inBudget(`${home}/settings`, hs);
-      const mineRest = `/api/v3/users/ada/projectsV2/${mine.createProjectV2.projectV2.number}`;
+      // GitHub's address for a person's drafts names them by id.
+      const ada = await api<{ id: number }>("GET", "/api/v3/user");
+      const mineRest = `/api/v3/user/${ada.id}/projectsV2/${mine.createProjectV2.projectV2.number}`;
       const note = (
         await api<{ id: number }>("POST", `${mineRest}/drafts`, {
           body: { title: "Read the spec" },

@@ -13,7 +13,7 @@
 import * as IssuesClient from "@githost/repo/issues-client";
 import { HttpError } from "@githost/lib/http-error";
 import { onRepo } from "./repo/collab";
-import { firstWords, type ListedComment } from "./standing/after";
+import { firstWords, type ListedComment } from "./comment-words";
 import type { Services } from "./services/request";
 
 /** The comments read: one page, the most a page holds, of these last days. */
