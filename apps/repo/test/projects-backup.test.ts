@@ -221,7 +221,7 @@ async function makeFull(title: string): Promise<Made> {
     public: true,
   });
   await ok(P, owner, "POST", "/fields", { name: "Notes", dataType: "TEXT" });
-  await ok(P, owner, "POST", "/fields", {
+  const size = await ok<Projects.FramedField>(P, owner, "POST", "/fields", {
     name: "Size",
     dataType: "SINGLE_SELECT",
     options: [{ name: "Small", color: "BLUE", description: "" }],
@@ -267,7 +267,27 @@ async function makeFull(title: string): Promise<Made> {
       ],
     });
     await ok(P, owner, "PUT", `/links/${String(r.id)}`);
+    // An auto-add from each: the one whose repository doesn't come back mustn't come back either.
+    await ok(P, owner, "POST", "/workflows/auto-add", {
+      repoId: r.id,
+      owner: "b5801",
+      repo: r.name,
+      filter: "is:issue launch",
+      enabled: true,
+    });
   }
+  await ok(P, owner, "PUT", "/workflows/auto-archive", {
+    enabled: true,
+    filter: "is:closed",
+  });
+  await ok(P, owner, "POST", "/charts", {
+    name: "By size",
+    layout: "bar",
+    xField: size.field.fieldId,
+    groupField: null,
+    sumField: null,
+    filter: "",
+  });
   await ok(P, owner, "POST", "/drafts", { title: "Later", body: "a draft's" });
   return { project, here, gone, issue };
 }
@@ -320,7 +340,7 @@ describe("a Project's backup", () => {
 
     // Every row as it was, but for what a restore changes.
     for (const t of Object.keys(CLASSES.exported))
-      if (!["project", "items"].includes(t))
+      if (!["project", "items", "auto_adds"].includes(t))
         expect([t, again.tables[t]?.rows]).toEqual([t, copy.tables[t]?.rows]);
     for (const c of copy.tables["project"]?.columns ?? [])
       expect([c, column(again, "project", c)]).toEqual([
@@ -339,6 +359,11 @@ describe("a Project's backup", () => {
             ? [here.id, ELSEWHERE + gone.id, null]
             : column(copy, "items", c),
         ]);
+    // The auto-add from the repository that's back takes from it here; the other's is gone, so
+    // it can't take from whichever repository has that id on this instance.
+    expect(column(again, "auto_adds", "repo_id")).toEqual([here.id]);
+    expect(column(again, "auto_adds", "by_id")).toEqual([OWNER]);
+    expect(column(again, "auto_adds", "repo")).toEqual([here.name]);
     expect(again.tables["sqlite_sequence"]?.rows).toEqual(
       expect.arrayContaining([
         ...(copy.tables["sqlite_sequence"]?.rows ?? []).filter((r) =>
@@ -373,6 +398,40 @@ describe("a Project's backup", () => {
       itemId: Number(column(copy, "items", "item_id")[0]),
       status: expect.objectContaining({ name: "In Progress" }) as unknown,
     });
+
+    // Its auto-add takes from it again: a new issue its filter takes becomes an item.
+    const launch = await ok<{ number: number }>(
+      repoOf(here.id),
+      owner,
+      "POST",
+      "/issues",
+      { title: "Plan the launch", body: "" },
+    );
+    await runDurableObjectAlarm(
+      env.RepoDomain.getByName("r" + String(here.id)),
+    );
+    const items = await ok<Projects.FramedItems>(
+      projectOf(back.id),
+      owner,
+      "GET",
+      "/items?first=50",
+    );
+    expect(
+      items.page.rows.filter(
+        (i) =>
+          "facts" in i.content && i.content.facts.title === "Plan the launch",
+      ),
+    ).toHaveLength(1);
+    expect(
+      (
+        await ok<ListedPage>(
+          repoOf(here.id),
+          owner,
+          "GET",
+          `/project-items/${String(launch.number)}`,
+        )
+      ).rows.map((r) => r.projectId),
+    ).toEqual([back.id]);
   });
 
   it("shows an item of a repository that isn't here to nobody, its owner too, and lets it be deleted", async () => {

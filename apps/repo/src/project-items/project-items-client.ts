@@ -108,6 +108,8 @@ async function restored(
       readonly status: ProjectItemsSql.ItemStatus;
     }[];
     readonly folder: string | null;
+    /** Whether one of its auto-adds that's on takes from this repository. */
+    readonly autoAdd: boolean;
   },
 ): Promise<void> {
   const res = await fetchDomain(

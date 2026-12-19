@@ -625,6 +625,10 @@ async function repository(
         project.folder !== null && project.folder.startsWith(at)
           ? project.folder.slice(at.length)
           : null,
+      // Mapped to this repository by the restore's rows (rowHere); one left out isn't here.
+      autoAdd: ProjectsSql.selectAutoAdds(sql).some(
+        (a) => a.repoId === repoId && a.enabled,
+      ),
     },
   );
   if (row.linked === 1)

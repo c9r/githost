@@ -40,7 +40,7 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     accepts: [RESTORED],
     subrequests: 0,
     summary:
-      "A restored Project's items here {items: [{number, itemId, status}], folder}, at most a Project's: the memberships recorded, and the folder it's the board of. A number with no issue or pull request here is passed over. 204.",
+      "A restored Project's items here {items: [{number, itemId, status}], folder, autoAdd}, at most a Project's: the memberships recorded, the folder it's the board of, and whether an auto-add of its that's on takes from here. A number with no issue or pull request here is passed over. 204.",
   },
   {
     aspect: "project-items",

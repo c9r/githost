@@ -172,7 +172,7 @@ function itemStatusOf(body: object): {
   return { itemId, status: { optionId, name } };
 }
 
-/** A restored Project's items here, and its folder. */
+/** A restored Project's items here, its folder, and whether it auto-adds from here. */
 async function restoredOf(request: Request): Promise<{
   readonly items: readonly {
     readonly number: number;
@@ -180,11 +180,14 @@ async function restoredOf(request: Request): Promise<{
     readonly status: ProjectItemsSql.ItemStatus;
   }[];
   readonly folder: string | null;
+  readonly autoAdd: boolean;
 }> {
   const body = await bodyOf(request);
   const items: unknown = "items" in body ? body.items : undefined;
   const folder = "folder" in body ? body.folder : undefined;
+  const autoAdd = "autoAdd" in body ? body.autoAdd : undefined;
   if (!Array.isArray(items)) return contract("items is a list");
+  if (typeof autoAdd !== "boolean") return contract("autoAdd is true or false");
   return {
     items: items.map((i: unknown) => {
       if (typeof i !== "object" || i === null || !("number" in i))
@@ -199,6 +202,7 @@ async function restoredOf(request: Request): Promise<{
       return { number, ...itemStatusOf(i) };
     }),
     folder: folder === null ? null : folderPath({ path: folder }),
+    autoAdd,
   };
 }
 
@@ -352,6 +356,9 @@ async function routeProjectItems(
           told.folder,
           now,
         );
+        // As an auto-add that's on registers (projects-ops.ts): new issues here are offered to it.
+        if (told.autoAdd)
+          ProjectItemsSql.setAutoAdd(sql, idParam(params, "projectId"), true);
       });
       return new Response(null, { status: 204 });
     }
