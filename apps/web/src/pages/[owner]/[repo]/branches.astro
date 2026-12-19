@@ -201,7 +201,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
               <td class="small" data-label="Last commit">
                 <span class="last">
                   <Oid oid={b.oid} href={commitPath(name, b.oid)} />
-                  <span class="by" title={b.account?.login ?? b.author.name}><Who name={b.account?.login ?? b.author.name} kind={b.account?.type} link={false} size={16} /></span>
+                  <span class="by" title={b.account?.login ?? b.author.name}><Who name={b.account?.login ?? b.author.name} kind={b.account?.type ?? "unknown"} link={false} size={16} /></span>
                   <span class="muted when"><Time at={b.committedAt} /></span>
                 </span>
               </td>
