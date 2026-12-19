@@ -4171,6 +4171,56 @@ const BELOW_LEDGER: readonly Listing.Listed[] = [
   teamRow(2 ** 40 + 8, "csv-writer", 2, { creatorId: LEDGER }),
 ];
 
+/**
+ * ada's agents, the one that spoke last first: builder-1 on atlas#3, naming ledger-bot; ledger-bot, out
+ * of budget; quiet, which ada stopped; new-hand, which has said nothing.
+ */
+const SPOKEN: readonly Listing.Listed[] = [
+  teamRow(BUILDER, "builder-1", 0, {
+    saidAt: now - H,
+
+    run: { state: "running", since: now - 3 * H, session: "s1" },
+    status: {
+      id: 41,
+      text: "Large files stream now. I asked for more budget for ledger-bot. Next is acceptance/atlas#3.",
+      issue: { repo: "acceptance/atlas", repoId: 7, number: 3 },
+      at: now - H,
+    },
+  }),
+  teamRow(LEDGER, "ledger-bot", 0, {
+    saidAt: now - 3 * H,
+
+    creatorId: BUILDER,
+    incident: {
+      cause: "budget",
+      about: `account:${String(LEDGER)}`,
+      since: now - 2 * H,
+      until: null,
+    },
+    status: {
+      id: 40,
+      text: "Halfway through the March ledger.",
+      issue: null,
+      at: now - 3 * H,
+    },
+  }),
+  teamRow(2 ** 40 + 6, "quiet", 0, {
+    saidAt: now - 30 * H,
+
+    stop: { at: now - 20 * H, by: "ada", why: "the ledger moved to books" },
+    status: {
+      id: 12,
+      text: "Nothing to report.",
+      issue: null,
+      at: now - 30 * H,
+    },
+  }),
+  teamRow(2 ** 40 + 7, "new-hand", 0, {
+    saidAt: now - 90 * H,
+    creatorId: BUILDER,
+  }),
+];
+
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
@@ -4661,13 +4711,31 @@ const TENANTS: Record<
     // Her agents as they started one another (/agents/tree), or those below one.
     if (method === "GET" && url.pathname === "/agents/listing")
       return json({
+        // Or by when each last spoke (/agents), with what stopped one of them.
         agents:
-          url.searchParams.get("below") === String(LEDGER)
-            ? BELOW_LEDGER
-            : TEAM,
+          url.searchParams.get("sort") === "status"
+            ? SPOKEN
+            : url.searchParams.get("below") === String(LEDGER)
+              ? BELOW_LEDGER
+              : TEAM,
         next: null,
         total: null,
       } satisfies Listing.Page);
+    if (method === "GET" && url.pathname === "/agents/incidents")
+      return json({
+        incidents: [
+          {
+            cause: "budget",
+            about: `account:${String(LEDGER)}`,
+            since: now - 2 * H,
+            until: null,
+            agents: 1,
+            login: "ada/ledger-bot",
+          },
+        ],
+        total: { incidents: 1, agents: 1 },
+        filling: false,
+      } satisfies Listing.Incidents);
     // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
     // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")
