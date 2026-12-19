@@ -23,6 +23,7 @@ import * as SessionClient from "@githost/auth/session-client";
 import {
   accountByLogin,
   agentsByLogins,
+  isAgentId,
   type DirectoryAgent,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -1473,11 +1474,23 @@ export async function agentAct(
   const none: Acted = { resumed: false, session: null };
   switch (act.kind) {
     case "fund": {
+      // As MCP's and the API's fund: an agent hands on part of the budget it spends from, anyone else
+      // funds directly.
+      const by = s.viewerId;
+      if (by === null)
+        throw new HttpError({
+          status: 401,
+          type: "unauthorized",
+          message: "Sign in to fund an agent",
+        });
       const r = await onAccount(s, "auth fund budget", (a) =>
-        BudgetClient.fundBudget(a, ref, {
+        BudgetClient.fundBy(
+          a,
+          { kind: isAgentId(by) ? "agent" : "user", id: by },
+          ref,
           // auth keeps micro-dollars.
-          amount: Math.round(act.dollars * 1_000_000),
-        }),
+          Math.round(act.dollars * 1_000_000),
+        ),
       );
       return { resumed: r.resumed, session: null };
     }

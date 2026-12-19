@@ -44,7 +44,7 @@ import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
-import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
+import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, plural, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { laterReplies, threads, withMore } from "../../../../../lib/threads";
 
@@ -252,8 +252,10 @@ const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUEST
 // aren't timeline entries: each goes into the run whose time it falls in (the first run reaches
 // back to the start, the last to now); one in what's between shows once that slice is loaded.
 const withThreads = new Set(byReview.keys());
-// The page read carries the first threads only: past them, the conversation says so.
+// The page read carries the newest threads only: past them, the conversation says so, and how many
+// of those left out are unresolved, for whoever is deciding on the merge.
 const threadsCut = page.threads.next !== null;
+const unresolvedCut = page.unresolved - page.threads.items.filter((t) => t.resolved === null).length;
 const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_AFTER, f, TIMELINE_CHUNK)), (run, i, count) => {
   const times = run.map((e) => ms(isReviewed(e) ? e.submitted_at : e.created_at));
   const lo = i === 0 ? -Infinity : Math.min(...times);
@@ -341,7 +343,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
             )(x.it, x.chunk))}
           </ol>
         </section>
-        {threadsCut && <div class="gutter-item threads-cut"><span aria-hidden="true"></span><p class="small muted" role="note">The first {page.threads.items.length} line-comment threads are shown here. <a href={`${here}/files`}>See every line comment on Files changed</a>.</p></div>}
+        {threadsCut && <div class="gutter-item threads-cut"><span aria-hidden="true"></span><p class="small muted" role="note">The newest {page.threads.items.length} line-comment threads are shown here.{unresolvedCut > 0 && <> <strong>{plural(unresolvedCut, "older thread is", "older threads are")} unresolved.</strong></>} <a href={`${here}/files`}>See every line comment on Files changed</a>.</p></div>}
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">

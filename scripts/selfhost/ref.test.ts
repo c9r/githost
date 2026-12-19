@@ -19,7 +19,6 @@ import {
   parseOnly,
   recordVersion,
   resolveRef,
-  takesHandOver,
 } from "./ref.ts";
 import { behind } from "./serving.ts";
 
@@ -141,17 +140,11 @@ put(
   "apps/repo/migrations/feed/0001-initial.sql",
   "CREATE TABLE feed (id INTEGER);\n",
 );
-put(origin, "scripts/selfhost-system.ts", "// old\n");
 const base = commit(origin, "base");
 put(
   origin,
   "apps/repo/migrations/feed/0002-gone.sql",
   "DELETE FROM feed WHERE id < 0;\n",
-);
-put(
-  origin,
-  "scripts/selfhost-system.ts",
-  "const ref = process.env[REF_ENV];\n",
 );
 const floor = commit(origin, "floor");
 put(origin, "apps/repo/src/fix.ts", "export {};\n");
@@ -271,13 +264,6 @@ void describe("the floor", () => {
       notes[0] ?? "",
       /^!! gh-api runs 0123456789ab, which neither this clone nor origin has/,
     );
-  });
-});
-
-void describe("takesHandOver", () => {
-  void it("is true only where the commit's own script reads the hand-over", () => {
-    assert.equal(takesHandOver(git, fix), true);
-    assert.equal(takesHandOver(git, base), false);
   });
 });
 

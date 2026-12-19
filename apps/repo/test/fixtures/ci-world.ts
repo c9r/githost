@@ -98,6 +98,8 @@ interface World {
 const unused = (): Promise<never> =>
   Promise.reject(new Error("no directory call but logins here"));
 const unusedDirectory: Repo.Ports["directory"] = {
+  claimWiki: unused,
+  settle: unused,
   markDeleted: unused,
   restore: unused,
   release: unused,
