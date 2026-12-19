@@ -3816,6 +3816,38 @@ describe("roles for an Inbox's settle", () => {
     ).toEqual(roles([A.orgAgent]));
   });
 
+  it("answers an agent's role as judged, when asked: no more than its person's, and none with no person in its chain", async () => {
+    const o = tenantName("org");
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    const asked = async (chain: readonly number[], judged = true) => {
+      const { roles } = (await ok(
+        o,
+        "POST",
+        "/reach/roles",
+        repoSvc("authorize"),
+        {
+          repos: [REPOS.orgRepo],
+          accounts: [A.orgAgent],
+          chains: [{ accountId: A.orgAgent, chain }],
+          judged,
+        },
+      )) as Reach.RolesAnswer;
+      return roles.map((role) => role.role);
+    };
+    // Its own grant, unless judged; then the lowest over it and its chain.
+    expect(await asked([A.member], false)).toEqual(["admin"]);
+    expect(await asked([A.person])).toEqual(["admin"]);
+    expect(await asked([A.member])).toEqual(["read"]);
+    expect(await asked([A.stranger])).toEqual([]);
+    expect(await asked([])).toEqual([]);
+  });
+
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
     // Agents hold their owner's repositories by explicit grants (A-339).
     await ok(

@@ -34,6 +34,7 @@ import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as CiSql from "../../src/ci/ci-sql.ts";
 import * as DecisionsSql from "../../src/decisions/decisions-sql.ts";
 import * as MergeSql from "../../src/merge/merge-sql.ts";
+import type * as Merge from "../../src/merge/merge.ts";
 import * as MergeQueueSql from "../../src/merge-queue/merge-queue-sql.ts";
 import * as PacksSql from "../../src/packs/packs-sql.ts";
 import * as ProtectionSql from "../../src/protection/protection-sql.ts";
@@ -89,6 +90,13 @@ const onBranches = (
   refs: Acts.Credential["refs"],
 ): Issues.Acting =>
   withAct(acting, { credential: { ...acting.act.credential, refs } });
+
+/** Reviewers who all may still write here, whoever they are. */
+const ALL_WRITE: Merge.Reviewers = new (class extends Map<number, boolean> {
+  override get(): boolean {
+    return true;
+  }
+})();
 
 const ports: Repo.Ports = {
   beacon: NO_BEACON,
@@ -241,6 +249,7 @@ function eventTypes(access: Repo.ContextAccess): string[] {
 }
 
 export {
+  ALL_WRITE,
   T0,
   OWNER,
   PERSON,

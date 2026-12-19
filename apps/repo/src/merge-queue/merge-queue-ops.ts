@@ -321,6 +321,8 @@ function said(
 interface Enterer {
   readonly acting: Issues.Acting;
   readonly bypass: boolean;
+  /** The pull's reviewers, as the Tenant just answered (merge-reviewers.ts). */
+  readonly reviewers: Merge.Reviewers;
 }
 
 /**
@@ -386,7 +388,7 @@ function enqueue(
       );
     const gate = MergeOps.gate(
       access,
-      { acting: by.acting, bypass: by.bypass },
+      { acting: by.acting, bypass: by.bypass, reviewers: by.reviewers },
       number,
     );
     const blockers = gate.blockers.filter((b) => !QUEUE_DECIDES.has(b.rule));
@@ -1179,7 +1181,11 @@ function landOne(
   // Judged as the enqueuer, with the role and bypass MergePath's can() answered just now.
   const blockers = MergeOps.gate(
     access,
-    { acting: verdict.acting, bypass: verdict.bypass },
+    {
+      acting: verdict.acting,
+      bypass: verdict.bypass,
+      reviewers: verdict.reviewers,
+    },
     e.number,
   ).blockers.filter((b) => !LANDING_SKIPS.has(b.rule));
   // Code owners not worked out for the base's new tip yet (the entry ahead just landed): the first

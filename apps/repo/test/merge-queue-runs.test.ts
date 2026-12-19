@@ -17,6 +17,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import { ALARM_BUDGETS } from "../src/routes.ts";
 import * as Rules from "./fixtures/rules.ts";
 import {
+  ALL_WRITE,
   AGENT,
   OWNER,
   T0,
@@ -43,12 +44,14 @@ const config = (
 const owner: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: false,
+  reviewers: ALL_WRITE,
 };
 
 const LANDS: Path.LandVerdict = {
   ok: true,
   acting: acting(OWNER, "admin"),
   bypass: false,
+  reviewers: ALL_WRITE,
 };
 
 /** The nth pull's head and the nth group's head: distinct, valid oids. */
@@ -598,7 +601,7 @@ describe("merge queue: timeouts", () => {
 
 describe("merge queue: the landing's subrequests", () => {
   it("pins merge-queue/land's cost to MAX_LAND_TOGETHER prepares, within the repo's alarm budget", () => {
-    expect(MergeQueueOps.LAND_SUBREQUESTS_PER_ENTRY).toBe(6);
+    expect(MergeQueueOps.LAND_SUBREQUESTS_PER_ENTRY).toBe(7);
     expect(MergeQueueOps.LAND_SUBREQUESTS).toBe(
       MergeQueueOps.MAX_LAND_TOGETHER *
         MergeQueueOps.LAND_SUBREQUESTS_PER_ENTRY,

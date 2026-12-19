@@ -22,18 +22,18 @@ const MERGE_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/pulls/:number(\\d+)/merge",
     accepts: read,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "The merge box for the caller (Merge.MergeBox): the gate (blockers, each with its reason and hint, the mergeable state, the methods), the methods the repository allows, auto-merge if on, and whether the caller may merge or turn on auto-merge. An agent's auto-merge or place in a merge queue, once it's stopped, is put down first (its home asked, ≤2).",
+      "The merge box for the caller (Merge.MergeBox): the gate (blockers, each with its reason and hint, the mergeable state, the methods), the methods the repository allows, auto-merge if on, and whether the caller may merge or turn on auto-merge. An agent's auto-merge or place in a merge queue, once it's stopped, is put down first (its home asked, ≤2). Whether the reviewers may still write, where the rule asks for reviews ≤1.",
   },
   {
     aspect: "merge",
     method: "PUT",
     path: "/pulls/:number(\\d+)/merge",
     accepts: merging,
-    subrequests: 11,
+    subrequests: 12,
     summary:
-      "Merge the pull (MergePath, merge-path.ts): {method?, commitTitle?, commitMessage?, sha?}. 200 Merge.Done; 405 not mergeable (blockers, conflicts), 409 the head or base moved, 403 path grants or the payer's plan, 422/503 the engine (422 too for a fork's head past the object limit). can() 1, a fork head's loan of its packs 1 (forks/lend, once for every call below), the compute ≤3 when stale, the paths' dry run ≤1, the Tenant's reserve 1, the directory's logins 1, the engine's merge 1 (carrying a fork head's objects), and when it finds a githost token the refusal's owner login and leaked-queue send (2: repo/leaked.ts).",
+      "Merge the pull (MergePath, merge-path.ts): {method?, commitTitle?, commitMessage?, sha?}. 200 Merge.Done; 405 not mergeable (blockers, conflicts), 409 the head or base moved, 403 path grants or the payer's plan, 422/503 the engine (422 too for a fork's head past the object limit). can() 1, whether the pull's reviewers may still write ≤1 (503 when their Tenant doesn't answer), a fork head's loan of its packs 1 (forks/lend, once for every call below), the compute ≤3 when stale, the paths' dry run ≤1, the Tenant's reserve 1, the directory's logins 1, the engine's merge 1 (carrying a fork head's objects), and when it finds a githost token the refusal's owner login and leaked-queue send (2: repo/leaked.ts).",
   },
   {
     aspect: "merge",

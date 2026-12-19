@@ -28,6 +28,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import {
+  ALL_WRITE,
   AGENT,
   OWNER,
   T0,
@@ -130,16 +131,19 @@ function world(access: Repo.ContextAccess): void {
 const owner: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: false,
+  reviewers: ALL_WRITE,
 };
 const bypasser: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: true,
+  reviewers: ALL_WRITE,
 };
 /** MergePath's prepare letting the owner land, as can() answered them. */
 const LANDS: Path.LandVerdict = {
   ok: true,
   acting: acting(OWNER, "admin"),
   bypass: false,
+  reviewers: ALL_WRITE,
 };
 
 interface FakeCalls {
@@ -349,6 +353,7 @@ describe("merge queue: entering", () => {
       const agent: MergeQueueOps.Enterer = {
         acting: acting(AGENT, "write", OWNER),
         bypass: false,
+        reviewers: ALL_WRITE,
       };
       MergeQueueOps.enqueue(access, path, agent, a, {}, T0);
       await drain(access, path, 1);
@@ -1025,7 +1030,7 @@ describe("merge queue: building and landing", () => {
       const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath(
         [],
-        { ok: true, acting: owner.acting, bypass: false },
+        { ok: true, acting: owner.acting, bypass: false, reviewers: ALL_WRITE },
         calls,
       );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);

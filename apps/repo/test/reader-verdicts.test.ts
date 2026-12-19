@@ -2,8 +2,11 @@
 // they gave it. A reader's is kept and shown, and decides nothing. The reviews are written straight
 // through PullsOps, past the route's own check, so what's tested is the gate and what it reads.
 import { describe, expect, it } from "vitest";
+import { HttpError } from "@githost/lib/http-error";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergePath from "../src/merge/merge-path.ts";
+import * as MergeReviewers from "../src/merge/merge-reviewers.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
@@ -16,12 +19,14 @@ import type { Role } from "../src/repo/actions.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
+  ALL_WRITE,
   AGENT,
   OTHER,
   OWNER,
   PERSON,
   acting,
   thrown,
+  withAct,
   withCollab,
 } from "./fixtures/collab-world.ts";
 import * as Rules from "./fixtures/rules.ts";
@@ -126,9 +131,8 @@ function review(
     access,
     acting(who, role),
     n,
-    { event, body: "Said." },
+    { event, body: "Said.", teams },
     clock,
-    teams,
   );
 }
 
@@ -154,7 +158,11 @@ function autoMerge(access: Repo.ContextAccess, n: number): void {
   );
 }
 
-const merger = { acting: acting(OWNER, "write"), bypass: false };
+const merger = {
+  acting: acting(OWNER, "write"),
+  bypass: false,
+  reviewers: ALL_WRITE,
+};
 const reasons = (access: Repo.ContextAccess, n: number): string[] =>
   MergeOps.gate(access, merger, n).blockers.map((b) => b.reason);
 const stateOf = (access: Repo.ContextAccess, n: number) =>
@@ -211,9 +219,12 @@ describe("a reader's verdict", () => {
       const n = pull(access);
       autoMerge(access, n);
       review(access, n, PERSON, "read", "APPROVE");
-      const reader = MergeOps.attemptDue(access, n) !== null;
+      const reader = MergeOps.attemptDue(access, n, ALL_WRITE) !== null;
       review(access, n, OTHER, "write", "APPROVE");
-      return { reader, writer: MergeOps.attemptDue(access, n) !== null };
+      return {
+        reader,
+        writer: MergeOps.attemptDue(access, n, ALL_WRITE) !== null,
+      };
     });
     expect(auto).toEqual({ reader: false, writer: true });
     const queue = await withCollab((access) => {
@@ -295,13 +306,37 @@ describe("a reader's verdict", () => {
     });
   });
 
-  it("counts for nobody whose role the review doesn't hold", async () => {
-    const out = await withCollab((access) => {
+  it("is never stored without a role, and one from before roles were kept counts while its giver can write", async () => {
+    const out = await withCollab(async (access) => {
       const n = pull(access);
-      review(access, n, PERSON, null, "APPROVE");
-      return reasons(access, n);
+      const none = thrown(() => review(access, n, PERSON, null, "APPROVE"));
+      const { reviewId } = review(access, n, PERSON, "write", "APPROVE");
+      const { sql } = access.context;
+      sql.exec(
+        "UPDATE acts SET role = NULL WHERE id = (SELECT act FROM reviews WHERE review_id = ?)",
+        reviewId,
+      );
+      const writes = await reasonsNow(
+        tenant(access, { [PERSON]: "write" }).access,
+        n,
+      );
+      const reads = await reasonsNow(
+        tenant(access, { [PERSON]: "read" }).access,
+        n,
+      );
+      sql.exec("UPDATE reviews SET act = 0 WHERE review_id = ?", reviewId);
+      const nobodys = await reasonsNow(
+        tenant(access, { [PERSON]: "write" }).access,
+        n,
+      );
+      return { none: none.status, writes, reads, nobodys };
     });
-    expect(out).toEqual(["approval required"]);
+    expect(out).toEqual({
+      none: 403,
+      writes: [],
+      reads: ["approval required"],
+      nobodys: ["approval required"],
+    });
   });
 
   it("takes no place among the reviewers the gate weighs", async () => {
@@ -322,5 +357,177 @@ describe("a reader's verdict", () => {
       return { full, reasons: reasons(access, n) };
     });
     expect(out).toEqual({ full: false, reasons: ["approval required"] });
+  });
+});
+
+/** `access`, whose Tenant answers `roles` as `now` says, and what it was asked; null: no answer. */
+function tenant(
+  access: Repo.ContextAccess,
+  now: Readonly<Record<number, Role>> | null,
+): { access: Repo.ContextAccess; asked: Reach.RolesBody[] } {
+  const { context } = access;
+  const asked: Reach.RolesBody[] = [];
+  const roles: Repo.Ports["tenant"]["roles"] = (_t, body) => {
+    asked.push(body);
+    return now === null
+      ? Promise.reject(new Error("no answer"))
+      : Promise.resolve({
+          roles: body.accounts.flatMap((accountId) => {
+            const role = now[accountId];
+            return role === undefined
+              ? []
+              : [{ repoId: 1001, accountId, role }];
+          }),
+        });
+  };
+  return {
+    asked,
+    access: {
+      ...access,
+      context: {
+        ...context,
+        ports: { ...context.ports, tenant: { ...context.ports.tenant, roles } },
+      },
+    },
+  };
+}
+
+const reasonsNow = async (access: Repo.ContextAccess, n: number) => {
+  const gate = MergeOps.gate(
+    access,
+    { ...merger, reviewers: await MergeReviewers.reviewersToMerge(access, n) },
+    n,
+  );
+  return gate.blockers.map((b) => b.reason);
+};
+
+describe("a verdict whose giver's access changed since", () => {
+  it("approves nothing and holds nothing back once they can't write, and says why", async () => {
+    const out = await withCollab(async (base) => {
+      const n = pull(base, { reviews: { ...REVIEWS, codeOwners: true } });
+      review(base, n, PERSON, "write", "APPROVE");
+      const still = tenant(base, { [PERSON]: "write" });
+      const reader = tenant(base, { [PERSON]: "read" });
+      const gone = tenant(base, {});
+      const approved = {
+        still: await reasonsNow(still.access, n),
+        reader: await reasonsNow(reader.access, n),
+        gone: await reasonsNow(gone.access, n),
+      };
+      const merged = await MergePath.merge(
+        gone.access,
+        { acting: merger.acting, bypass: false, paths: pathGate([]) },
+        n,
+        { method: "merge" },
+      );
+      review(base, n, PERSON, "write", "REQUEST_CHANGES");
+      review(base, n, OTHER, "write", "APPROVE", [TEAM]);
+      const held = {
+        still: await reasonsNow(
+          tenant(base, { [PERSON]: "write", [OTHER]: "write" }).access,
+          n,
+        ),
+        gone: await reasonsNow(tenant(base, { [OTHER]: "write" }).access, n),
+      };
+      return { approved, merged, held, asked: still.asked };
+    });
+    const refused = ["approval required", "code owner review required"];
+    expect(out.approved).toEqual({ still: [], reader: refused, gone: refused });
+    expect(out.merged).toMatchObject({ ok: false, status: 405 });
+    if (!out.merged.ok)
+      expect(out.merged.blockers?.[0]?.hint).toMatch(
+        /1 approval is by someone who no longer has write access, which doesn't count/,
+      );
+    expect(out.held).toEqual({ still: ["changes requested"], gone: [] });
+    expect(out.asked).toEqual([
+      { repos: [1001], accounts: [PERSON], judged: true, chains: [] },
+    ]);
+  });
+
+  it("isn't made to count by write access given later", async () => {
+    const out = await withCollab(async (base) => {
+      const n = pull(base);
+      review(base, n, PERSON, "read", "APPROVE");
+      const t = tenant(base, { [PERSON]: "admin" });
+      return { reasons: await reasonsNow(t.access, n), asked: t.asked };
+    });
+    expect(out).toEqual({ reasons: ["approval required"], asked: [] });
+  });
+
+  it("asks of an agent with the chain it reviewed with, and of nobody where no review is required", async () => {
+    const out = await withCollab(async (base) => {
+      const n = pull(base);
+      clock += 1;
+      PullsOps.submitReview(
+        base,
+        withAct(acting(OTHER, "write", PERSON), { chain: [PERSON] }),
+        n,
+        { event: "APPROVE" },
+        clock,
+      );
+      const agent = tenant(base, { [OTHER]: "write" });
+      await reasonsNow(agent.access, n);
+      Rules.put(
+        base.context.sql,
+        "main",
+        { ...Protection.MIGRATED, reviews: null, checks: null },
+        OWNER,
+        T0,
+      );
+      const none = tenant(base, null);
+      return {
+        asked: agent.asked[0]?.chains,
+        free: await reasonsNow(none.access, n),
+        none: none.asked.length,
+      };
+    });
+    expect(out).toEqual({
+      asked: [{ accountId: OTHER, chain: [PERSON] }],
+      free: [],
+      none: 0,
+    });
+  });
+
+  it("makes the merge wait, and the page say so, while the Tenant doesn't answer", async () => {
+    const out = await withCollab(async (base) => {
+      const n = pull(base);
+      review(base, n, PERSON, "write", "APPROVE");
+      const { access } = tenant(base, null);
+      const merge = await MergePath.merge(
+        access,
+        { acting: merger.acting, bypass: false, paths: pathGate([]) },
+        n,
+        { method: "merge" },
+      ).then(
+        () => null,
+        (error: unknown) =>
+          error instanceof HttpError ? [error.status, error.message] : null,
+      );
+      const reviewers = await MergeReviewers.reviewersToShow(access, n);
+      const box = MergeOps.mergeBox(access, { ...merger, reviewers }, n);
+      return {
+        merge,
+        canMerge: box.canMerge,
+        reasons: box.gate.blockers.map((b) => b.reason),
+      };
+    });
+    expect(out.merge?.[0]).toBe(503);
+    expect(out.merge?.[1]).toMatch(/so it hasn't merged: try again/);
+    expect(out.canMerge).toBe(false);
+    expect(out.reasons).toContain("checking reviewers");
+  });
+
+  it("given while the merge runs, an approval doesn't count and a change request does", async () => {
+    const out = await withCollab(async (base) => {
+      const n = pull(base);
+      review(base, n, PERSON, "write", "APPROVE");
+      const { access } = tenant(base, { [PERSON]: "write", [OTHER]: "write" });
+      const reviewers = await MergeReviewers.reviewersToMerge(access, n);
+      const before = MergeOps.gate(access, { ...merger, reviewers }, n);
+      review(base, n, OTHER, "write", "REQUEST_CHANGES");
+      const after = MergeOps.gate(access, { ...merger, reviewers }, n);
+      return [before, after].map((g) => g.blockers.map((b) => b.reason));
+    });
+    expect(out).toEqual([[], ["changes requested"]]);
   });
 });

@@ -233,7 +233,8 @@ function evaluate(input: GateInput): Merge.Gate {
     });
 
   // Approvals that count: each reviewer's latest verdict, given with write access (selectVerdicts
-  // leaves out the rest, change requests too), an approval not dismissed; at the current
+  // leaves out the rest, change requests too) that they have still (who.reviewers), an approval not
+  // dismissed; at the current
   // revision when stale approvals are dismissed; never the author's, nor an agent the author owns or
   // whose chain holds the author (however the review was delegated to it); never the last pusher's
   // when the rule asks for an approval of the last push. An agent an agent made that nobody gave a
@@ -266,6 +267,7 @@ function evaluate(input: GateInput): Merge.Gate {
   const current = input.verdicts.filter(
     (v) =>
       v.state === "APPROVED" &&
+      who.reviewers?.get(v.authorId) === true &&
       (reviews?.dismissStale !== true || v.revision === pull.revision),
   );
   // An agent acting for the author (or for whom a run that opened it acts) may approve, and the
@@ -275,6 +277,10 @@ function evaluate(input: GateInput): Merge.Gate {
   const fresh = current.filter((v) => !actingFor(v));
   // The hint's clause names only the author's agents: the run's people are named before it.
   const forAuthor = current.filter((v) => theirs(v, pull.author)).length;
+  // Theirs stopped counting when their access here did.
+  const left = input.verdicts.filter(
+    (v) => v.state === "APPROVED" && who.reviewers?.get(v.authorId) === false,
+  ).length;
   const counted = fresh.filter((v) => {
     const side = sideOf(v);
     return !authors.has(side) && !pushers.has(side);
@@ -306,8 +312,18 @@ function evaluate(input: GateInput): Merge.Gate {
         hint: "more reviewers have reviewed this pull request than the gate weighs: someone on the rule's bypass list merges",
         scope: "pull",
       });
+    if (who.reviewers === null)
+      add({
+        rule: "unknown",
+        reason: "checking reviewers",
+        hint: "githost can't check right now that the reviewers still have write access: try again in a moment",
+        scope: "pull",
+      });
+    // One whose giver can't write here any more holds nothing back; one not asked about still does.
     const changes = input.verdicts.filter(
-      (v) => v.state === "CHANGES_REQUESTED",
+      (v) =>
+        v.state === "CHANGES_REQUESTED" &&
+        who.reviewers?.get(v.authorId) !== false,
     ).length;
     if (changes > 0)
       add({
@@ -321,7 +337,7 @@ function evaluate(input: GateInput): Merge.Gate {
       add({
         rule: "required_pull_request_reviews",
         reason: "approval required",
-        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pull.runPeople.length === 0 ? "" : " other than the people the workflow run that opened it acts for"}${lastPushed ? " other than its last pusher" : ""}${countedHint(sides, authors, pushers)}${forAuthor === 0 ? "" : `. ${String(forAuthor)} ${plural(forAuthor, "approval is by an agent", "approvals are by agents")} acting for the author, which ${plural(forAuthor, "doesn't", "don't")} count`}`,
+        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pull.runPeople.length === 0 ? "" : " other than the people the workflow run that opened it acts for"}${lastPushed ? " other than its last pusher" : ""}${countedHint(sides, authors, pushers)}${forAuthor === 0 ? "" : `. ${String(forAuthor)} ${plural(forAuthor, "approval is by an agent", "approvals are by agents")} acting for the author, which ${plural(forAuthor, "doesn't", "don't")} count`}${left === 0 ? "" : `. ${String(left)} ${plural(left, "approval is by someone who no longer has", "approvals are by people who no longer have")} write access, which ${plural(left, "doesn't", "don't")} count`}`,
         scope: "pull",
       });
     }

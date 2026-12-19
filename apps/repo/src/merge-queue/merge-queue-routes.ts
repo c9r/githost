@@ -24,9 +24,9 @@ const MERGE_QUEUE_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/pulls/:number(\\d+)/queue",
     accepts: write,
-    subrequests: 5,
+    subrequests: 6,
     summary:
-      "Add the pull to its base's merge queue (pulls:merge on the base): {expectedHead?, jump?}. A jump goes to the front, only for someone who may bypass the rule. 403 when a path-limited caller's grants don't cover the pull's changes (forks/lend 1 for a fork's head, the engine's dry run 1). 422 when the base has no queue, its grouping isn't ALLGREEN, the pull isn't ready (its own required checks included), or the queue is full. 200 with MergeQueue.EntryVal; already queued answers its entry, unless an agent stopped since entered it, whose entry goes first (its home asked, ≤2).",
+      "Add the pull to its base's merge queue (pulls:merge on the base): {expectedHead?, jump?}. A jump goes to the front, only for someone who may bypass the rule. 403 when a path-limited caller's grants don't cover the pull's changes (forks/lend 1 for a fork's head, the engine's dry run 1). 503 when whether the pull's reviewers may still write can't be read (their Tenant, ≤1). 422 when the base has no queue, its grouping isn't ALLGREEN, the pull isn't ready (its own required checks included), or the queue is full. 200 with MergeQueue.EntryVal; already queued answers its entry, unless an agent stopped since entered it, whose entry goes first (its home asked, ≤2).",
   },
   {
     aspect: "merge-queue",

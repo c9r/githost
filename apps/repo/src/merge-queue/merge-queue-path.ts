@@ -7,6 +7,7 @@ import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as MergePath from "../merge/merge-path.ts";
+import type * as Merge from "../merge/merge.ts";
 
 /** Build a group: `head` merged onto `onto` as a new commit (never a fast-forward), as `by`, its enqueuer. */
 interface GroupAsk {
@@ -72,6 +73,8 @@ type LandVerdict =
       readonly ok: true;
       readonly acting: Issues.Acting;
       readonly bypass: boolean;
+      /** The pull's reviewers, as the Tenant just answered (merge-reviewers.ts). */
+      readonly reviewers: Merge.Reviewers;
     }
   | {
       readonly ok: false;

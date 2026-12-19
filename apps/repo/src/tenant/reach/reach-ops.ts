@@ -183,6 +183,29 @@ function narrowing(
 }
 
 /**
+ * The lowest rank over a principal and its chain (`accounts`, the principal first) here. An
+ * organization's agent ranks by its grant here, which a person in its chain caps: one with no person
+ * in its chain (none is made so: a person starts every chain) has nothing (rev-authority).
+ */
+function judgedRank(
+  context: Tenant.Context,
+  repoId: number,
+  accounts: readonly number[],
+): number {
+  const [principal] = accounts;
+  const unrooted =
+    principal !== undefined &&
+    accounts.every((id) => isAgentId(id)) &&
+    ReachSql.grantRankOn(context.sql, repoId, principal) !== undefined;
+  return unrooted
+    ? 0
+    : ReachSql.chainRankOn(context.sql, repoId, accounts, {
+        public: false,
+        direct: true,
+      });
+}
+
+/**
  * `GET /reach/role`: no role where a repository is only public, since its own row says whether it
  * still is (repo/can.ts adds that floor; this Tenant hears of a change later). Else the lowest role
  * over the principal and each link of its chain, each link's direct-grant narrowing where its other
@@ -201,17 +224,7 @@ async function role(
     );
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
-  // An organization's agent ranks by its grant here, which a person in its chain caps: one with no
-  // person in its chain (none is made so: a person starts every chain) has nothing (rev-authority).
-  const unrooted =
-    accounts.every((id) => isAgentId(id)) &&
-    ReachSql.grantRankOn(sql, q.repoId, q.accountId) !== undefined;
-  const lowest = unrooted
-    ? 0
-    : ReachSql.chainRankOn(sql, q.repoId, accounts, {
-        public: false,
-        direct: true,
-      });
+  const lowest = judgedRank(context, q.repoId, accounts);
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   for (const id of accounts) {
@@ -388,6 +401,7 @@ function roles(
     readonly people: boolean;
     readonly granted?: boolean | undefined;
     readonly limits?: boolean | undefined;
+    readonly judged?: boolean | undefined;
     readonly chains?: ReadonlyMap<number, readonly number[]> | undefined;
   } = {
     assignable: false,
@@ -416,13 +430,19 @@ function roles(
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
       if (retired.has(accountId)) continue;
-      const rank = MadeOps.rankOn(
-        context,
-        repoId,
-        accountId,
-        { public: !assignable && only.granted !== true, direct: true },
-        only.chains?.get(accountId),
-      );
+      const rank =
+        only.judged === true
+          ? judgedRank(context, repoId, [
+              accountId,
+              ...(only.chains?.get(accountId) ?? []),
+            ])
+          : MadeOps.rankOn(
+              context,
+              repoId,
+              accountId,
+              { public: !assignable && only.granted !== true, direct: true },
+              only.chains?.get(accountId),
+            );
       // An organization is never asked or assigned anything.
       if (
         (only.people || assignable) &&

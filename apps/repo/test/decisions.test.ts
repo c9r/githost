@@ -18,6 +18,7 @@ import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
+  ALL_WRITE,
   AGENT,
   OTHER,
   OWNER,
@@ -262,7 +263,11 @@ describe("decisions: a review", () => {
         reviewers,
         given,
         reviews,
-        gate: MergeOps.gate(access, { acting: null, bypass: false }, n),
+        gate: MergeOps.gate(
+          access,
+          { acting: null, bypass: false, reviewers: ALL_WRITE },
+          n,
+        ),
         events: eventTypes(access).filter((t) => t.startsWith("decisions.")),
         // Home's feed: the holder's Inbox follows each move (decisions-feed.ts).
         feed: access.context.sql
@@ -382,8 +387,11 @@ describe("decisions: a review", () => {
         decided: decided.state,
         verdict,
         direct: direct.state,
-        approvals: MergeOps.gate(access, { acting: null, bypass: false }, n)
-          .approvals,
+        approvals: MergeOps.gate(
+          access,
+          { acting: null, bypass: false, reviewers: ALL_WRITE },
+          n,
+        ).approvals,
       };
     });
     expect(out.toAuthor).toMatchObject({ status: 422 });

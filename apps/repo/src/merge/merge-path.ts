@@ -15,9 +15,9 @@
 //    from the change lists the engine's merge answered with; a refusal is 422 `hooks` and its pack
 //    goes with the receive. The transaction records the runs (pushhooks-write.ts commitWrite).
 //
-// Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
-// directory's logins 1, the engine's merge 1, the hooks leaf ≤2 (and the engine's push-hooks ≤1 when
-// the merge's answer carried none). ≤11.
+// Subrequests, a fixed bound: can() 1, the reviewers' roles ≤1 (merge-reviewers.ts), compute ≤3, the
+// paths' dry run ≤1, the Tenant's reserve 1, the directory's logins 1, the engine's merge 1, the hooks leaf ≤2 (and the engine's push-hooks ≤1 when
+// the merge's answer carried none). ≤12.
 import * as Acts from "../acts/acts.ts";
 import * as Leaked from "../repo/leaked.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -57,6 +57,7 @@ import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as MergeOps from "./merge-ops.ts";
+import * as MergeReviewers from "./merge-reviewers.ts";
 import { actingOf } from "../repo/acting.ts";
 import { canStill } from "../repo/can.ts";
 import type * as QueuePath from "../merge-queue/merge-queue-path.ts";
@@ -179,8 +180,9 @@ function blocked(
   access: Repo.ContextAccess,
   as: MergeAs,
   number: number,
+  reviewers: Merge.Reviewers,
 ): Merge.Refused | null {
-  return judged(access, as, number).refused;
+  return judged(access, as, number, reviewers).refused;
 }
 
 /**
@@ -200,10 +202,11 @@ function judged(
   access: Repo.ContextAccess,
   as: MergeAs,
   number: number,
+  reviewers: Merge.Reviewers,
 ): { refused: Merge.Refused | null; bypass: Issues.Bypass | null } {
   const g = MergeOps.gate(
     access,
-    { acting: as.acting, bypass: as.bypass },
+    { acting: as.acting, bypass: as.bypass, reviewers },
     number,
   );
   return {
@@ -351,6 +354,7 @@ async function mergePull(
   const { context } = access;
   let pre = prepare(access, as, number, req);
   if ("ok" in pre) return pre;
+  const reviewers = await MergeReviewers.reviewersToMerge(access, number);
   // A fork's head lends its packs once for every call this merge makes (forks/lend, 1).
   const borrowed = pre.fork
     ? await ForksOps.borrowedFor(context, number, readsOf(pre))
@@ -358,7 +362,7 @@ async function mergePull(
   // The gate reads mergeability for this head and tip; when it's stale, compute it now.
   const first = MergeOps.gate(
     access,
-    { acting: as.acting, bypass: as.bypass },
+    { acting: as.acting, bypass: as.bypass, reviewers },
     number,
   );
   if (!first.checked && pre.tip !== null) {
@@ -366,7 +370,7 @@ async function mergePull(
     pre = prepare(access, as, number, req);
     if ("ok" in pre) return pre;
   }
-  const gate = blocked(access, as, number);
+  const gate = blocked(access, as, number, reviewers);
   if (gate !== null) return gate;
   // The gate blocks a missing base; this keeps the engine's `ours` a commit if that ever changes.
   if (pre.tip === null)
@@ -409,7 +413,7 @@ async function mergePull(
 
   const made = await engineMerge(access, as, number, req, pre, key, borrowed);
   if ("ok" in made || made.oid === pre.tip)
-    return apply(access, as, number, req, pre, id, made, null);
+    return apply(access, as, number, req, pre, reviewers, id, made, null);
   const judged = await PushHooksWrite.judgeWrite(access, {
     ref: fullRef(pre.baseRef),
     old: pre.tip,
@@ -425,11 +429,22 @@ async function mergePull(
       number,
       req,
       pre,
+      reviewers,
       id,
       refused(422, "hooks", judged.refused),
       null,
     );
-  return apply(access, as, number, req, pre, id, made, judged.verdict);
+  return apply(
+    access,
+    as,
+    number,
+    req,
+    pre,
+    reviewers,
+    id,
+    made,
+    judged.verdict,
+  );
 }
 
 const packOf = (
@@ -576,6 +591,8 @@ function apply(
   number: number,
   req: Merge.Request,
   pre: Prepared,
+  /** As asked before the engine's merge: a verdict since is taken as Merge.Reviewers says. */
+  reviewers: Merge.Reviewers,
   id: string,
   made: Made | Merge.Refused,
   hooks: PushHooks.Verdict | null,
@@ -606,7 +623,7 @@ function apply(
     const tip = RefsSql.select(sql, fullRef(pre.baseRef))?.oid ?? null;
     if (tip !== pre.tip)
       return end(refused(409, "conflict", BASE_MOVED), "base moved");
-    const gate = judged(access, as, number);
+    const gate = judged(access, as, number, reviewers);
     if (gate.refused !== null) return end(gate.refused, "gate refused");
     // The decision may have been taken back or reopened while the engine merged (rev-authority's
     // A-492): merge/auto checked it before, and this is the check that holds.
@@ -1001,7 +1018,8 @@ const landingKey = (ask: QueuePath.LandAsk): string =>
  * A landing's prepare: the enqueuer may still merge into the base (can() pulls:merge, 1) and their
  * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited),
  * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1), and the
- * enqueuer's login for the ref log (the directory, 1).
+ * enqueuer's login for the ref log (the directory, 1), and whether the pull's reviewers may still
+ * write here (the Tenant, 1).
  */
 async function queuePrepareLand(
   access: Repo.ContextAccess,
@@ -1043,8 +1061,9 @@ async function queuePrepareLand(
     (await access.context.ports.directory.logins([ask.enqueuer.accountId])).get(
       ask.enqueuer.accountId,
     ) ?? null;
+  const reviewers = await MergeReviewers.reviewersToMerge(access, ask.number);
   landing.set(landingKey(ask), { acting, hooks, login });
-  return { ok: true, acting, bypass: answer.bypass !== null };
+  return { ok: true, acting, bypass: answer.bypass !== null, reviewers };
 }
 
 /** What a landing's prepare kept for `ask`, let go of when it won't apply (QueuePath.forgetLand). */

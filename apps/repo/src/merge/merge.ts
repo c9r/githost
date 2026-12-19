@@ -116,7 +116,16 @@ interface Who {
   readonly acting: Issues.Acting | null;
   /** can() set `bypass` for this base (bypass by account, by team, or as a non-enforced admin). */
   readonly bypass: boolean;
+  /** The pull's reviewers as they are now; null when the Tenant couldn't say, and the gate says so. */
+  readonly reviewers: Reviewers | null;
 }
+
+/**
+ * Whether each reviewer whose verdict could count may write here now (merge-reviewers.ts). Empty when
+ * the base's rule asks for no reviews. One left out gave a verdict since it was asked, or is past the
+ * most one call asks: their approval doesn't count, and their change request does.
+ */
+type Reviewers = ReadonlyMap<Repo.AccountId, boolean>;
 
 /** What stands between pull `number` and its merge, for `who`. */
 interface Gate {
@@ -258,6 +267,7 @@ export type {
   BlockerRule,
   Blocker,
   MergeableState,
+  Reviewers,
   Who,
   Gate,
   CheckState,

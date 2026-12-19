@@ -78,8 +78,9 @@ function ruleFor(
 function whoOf(
   acting: Issues.Acting | null,
   answer: CanAnswer | null,
+  reviewers: Merge.Who["reviewers"],
 ): Merge.Who {
-  return { acting, bypass: answer?.bypass != null };
+  return { acting, bypass: answer?.bypass != null, reviewers };
 }
 
 /** The gate for pull `number`: rows only, no subrequests. */
@@ -735,12 +736,13 @@ function autoMergeRefused(
 function attemptDue(
   access: Repo.ContextAccess,
   number: number,
+  reviewers: Merge.Reviewers,
 ): { readonly auto: Pulls.AutoMerge; readonly gate: Merge.Gate } | null {
   const { sql } = access.context;
   MergeSql.clearAttempt(sql, number);
   const auto = MergeSql.selectAutoMerge(sql, number);
   if (auto === null) return null;
-  const g = gate(access, { acting: null, bypass: false }, number);
+  const g = gate(access, { acting: null, bypass: false, reviewers }, number);
   return g.mergeableState === "clean" || g.mergeableState === "unstable"
     ? { auto, gate: g }
     : null;

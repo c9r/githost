@@ -6,6 +6,7 @@ import { json, noContent, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergePath from "../merge/merge-path.ts";
+import * as MergeReviewers from "../merge/merge-reviewers.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf } from "../repo/acting.ts";
 import { allows, can } from "../repo/can.ts";
@@ -85,6 +86,7 @@ async function routeMergeQueue(
           type: paths.status === 403 ? "forbidden" : "unavailable",
           message: paths.message,
         });
+      const reviewers = await MergeReviewers.reviewersToMerge(access, number);
       return json(
         MergeQueueOps.enqueue(
           access,
@@ -92,6 +94,7 @@ async function routeMergeQueue(
           {
             acting: actingOf(access, answer),
             bypass: answer.bypass !== null,
+            reviewers,
           },
           number,
           ask,
