@@ -40,7 +40,7 @@ left out of everyone else's list, and reading it answers 403 `machine-login-pers
 | `GET /api/v3/repos/{owner}/{repo}/codespaces` | The same, for machines last started for that repository. |
 | `GET /api/v3/user/codespaces/{codespace_name}` | One codespace. With `?internal=true`, as gh asks before it connects, it carries `connection` (see "Connecting"). |
 | `POST /api/v3/user/codespaces/{codespace_name}/start` | Wakes its machine without waking the agent. The container boots, its folder is restored and its door is served, but no Claude session starts, so nothing of the agent's budget is spent. Answers the codespace, `Starting` until the container is up. 409 `no-machine` if the agent has no live session: start the agent first. |
-| `POST /api/v3/user/codespaces/{codespace_name}/stop` | Stops a machine that was woken for a visit while its agent sleeps. githostd saves the folder and exits. Answers the codespace as `ShuttingDown`. While the agent is working in it, the answer is 409 `agent-working`: a machine call never ends an agent's work, so stop the agent instead (`POST /api/v3/users/{agent}/stop`). |
+| `POST /api/v3/user/codespaces/{codespace_name}/stop` | Stops a machine that was woken for a visit while its agent sleeps. githostd saves the folder and exits. Answers the codespace as `ShuttingDown`. While the agent is working in it, the answer is 409 `agent-working`: a machine call never ends an agent's work, so stop the agent instead (`PUT /api/v3/users/{agent}/suspended`). |
 | `GET /api/v3/user/codespaces/{codespace_name}/machines` | The machine types, `{total_count, machines}`. |
 | `GET /api/v3/repos/{owner}/{repo}/codespaces/machines` | The same, for a repository you read. |
 
