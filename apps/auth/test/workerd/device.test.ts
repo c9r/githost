@@ -5,6 +5,7 @@
 // the token once, and the token verifies as the person's own fine-grained one. A denial is told to
 // the client once; a token, or a session a token opened, can't approve; a code that isn't live is
 // only "no such code".
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
@@ -152,6 +153,8 @@ describe("gh's device flow", () => {
       accountId: ACCOUNTS.person,
       full: false,
       repositories: "all",
+      // The person's own hands: what they do with gh reads as theirs alone (githost#112).
+      ownHands: true,
     });
     // What gh's scopes ask for, as githost's permissions: workflows included, never administration.
     const permissions: unknown = view?.permissions;
@@ -170,7 +173,24 @@ describe("gh's device flow", () => {
       body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
     });
     expect(verified.status).toBe(200);
-    await verified.body?.cancel();
+    const { seal } = await verified.json<{ seal: string }>();
+    const opened = await getAuthClaims(
+      new Request("https://x/", {
+        headers: { Authorization: "Bearer " + seal },
+      }),
+      {
+        keys: await importIssuerKeys(
+          env.PRINCIPAL_PUBLIC_KEYS,
+          env.SERVICE_PUBLIC_KEYS,
+        ),
+        self: "repo",
+      },
+    );
+    expect(opened?.claims).toMatchObject({
+      kind: "user",
+      credential: { kind: "token" },
+    });
+    expect(opened?.claims).not.toHaveProperty("credential.via");
   });
 
   it("tells the client a denial once, and takes no answer twice", async () => {

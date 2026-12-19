@@ -4380,7 +4380,18 @@ const BELOW_LEDGER: readonly Listing.Listed[] = [
 const SPOKEN: readonly Listing.Listed[] = [
   teamRow(BUILDER, "builder-1", 0, {
     saidAt: now - H,
-
+    // It says its goal, ada's, is met: she answers on its row.
+    mayCall: true,
+    held: {
+      state: "says_done",
+      sentence:
+        "Atlas's index loads in under a second, and stays that fast as the index grows",
+      setBy: 101,
+      setAt: now - 30 * H,
+      claim: { at: now - H, evidence: [] },
+      lastCall: null,
+      version: 3,
+    },
     run: { state: "running", since: now - 3 * H, session: "s1" },
     status: {
       id: 41,
@@ -4391,6 +4402,22 @@ const SPOKEN: readonly Listing.Listed[] = [
   }),
   teamRow(LEDGER, "ledger-bot", 0, {
     saidAt: now - 3 * H,
+    // builder-1 set its goal, and ada said "Not yet" to its first claim.
+    held: {
+      state: "working",
+      sentence: "The March ledger balances",
+      setBy: BUILDER,
+      setAt: now - 20 * H,
+      claim: null,
+      lastCall: {
+        verdict: "not_yet",
+        by: 101,
+        at: now - 10 * H,
+        reason: "Two refunds are still missing.",
+        evidence: [],
+      },
+      version: 2,
+    },
 
     creatorId: BUILDER,
     incident: {
@@ -5203,6 +5230,8 @@ const TENANTS: Record<
         toKind: received ? "agent" : "user",
         text,
         session: "s2",
+        // The person's older note came through a program of theirs (githost#112).
+        via: id === "m1" ? "agent-programs" : null,
         steering: received,
         heard:
           received && heard
