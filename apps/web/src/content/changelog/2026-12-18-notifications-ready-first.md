@@ -1,7 +1,7 @@
 ---
 title: "Notifications puts what's ready for you first"
 date: "2026-12-18"
-order: 15
+order: 16
 docs:
   label: "Notifications"
   href: "/docs/using/notifications"
