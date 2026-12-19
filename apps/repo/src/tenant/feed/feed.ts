@@ -140,13 +140,6 @@ interface AgentStats {
    * (with the runner's or Claude Code's words) or ended. Null when none is known.
    */
   readonly now: Status.AgentNow | null;
-  /**
-   * Its newest status (what it said it's on), for a reader of its statuses (itself, its chain, the
-   * Tenant's owners: StatusOps.requireAgent); null when it said none or removed it.
-   * `statusWithheld`: the reader doesn't read its statuses, so null says nothing.
-   */
-  readonly status: Status.Val | null;
-  readonly statusWithheld: boolean;
 }
 
 /** A repository an agent holds a grant on, as /agents names it. */

@@ -17,8 +17,6 @@ import * as ViewsSql from "../views/views-sql.ts";
 import * as TimelineSql from "../timeline/timeline-sql.ts";
 import * as EventPermissions from "../../events/event-permissions.ts";
 import * as FeedSql from "./feed-sql.ts";
-import type * as Status from "../status/status.ts";
-import * as StatusSql from "../status/status-sql.ts";
 import type * as Feed from "./feed.ts";
 import { NO_SIG, SHARED_LISTED } from "./feed.ts";
 
@@ -249,7 +247,6 @@ function agents(
   reader: Directory.Reader,
   ids: readonly number[] | null,
   now: number,
-  readsStatus: (agentId: number) => boolean = () => false,
 ): Feed.AgentsAnswer {
   const owner = context.entity.tenantId;
   const rank = DirectoryOps.readerRank(reader);
@@ -307,11 +304,6 @@ function agents(
       : DirectorySql.selectAccounts(context.sql, ids).filter(
           (a) => a.kind === "Bot" && a.ownerId === owner,
         );
-  // Their newest statuses, one index seek each, for those whose statuses the reader reads.
-  const said = statusesOf(
-    rows.map((a) => a.accountId),
-    readsStatus,
-  );
   return {
     agents: rows.map((a) => {
       const made = MadeOps.of(context, a.accountId);
@@ -325,30 +317,9 @@ function agents(
           ViewsSql.countGrants(context.sql, from, only, AGENT_EVENTS_CAP),
         ...sharedOf(a.accountId, made),
         now: TimelineSql.selectAgentNow(context.sql, a.accountId),
-        status: said.read.has(a.accountId)
-          ? (said.latest.get(a.accountId) ?? null)
-          : null,
-        statusWithheld: !said.read.has(a.accountId),
       };
     }),
   };
-
-  /** The newest status of each of `ids` the reader may read, and which those are. */
-  function statusesOf(
-    ids: readonly number[],
-    reads: (agentId: number) => boolean,
-  ): {
-    readonly read: ReadonlySet<number>;
-    readonly latest: ReadonlyMap<number, Status.Val>;
-  } {
-    const read = new Set(ids.filter(reads));
-    const latest = new Map(
-      [...StatusSql.selectLatest(context.sql, [...read])].filter(
-        ([, s]) => s.removed === null,
-      ),
-    );
-    return { read, latest };
-  }
 }
 
 /** teamsOf reads at most this many; a reader with as many may have more, so isn't signed. */
