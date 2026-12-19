@@ -32,7 +32,7 @@ const latest = (
 const ids = (page: Tenant.Status.Latest[]): number[] =>
   whoIsHere(page, HERE, NOW).map((a) => a.id);
 
-test("lists those whose newest words name it, and those who acted in it this week, in the page's order", () => {
+void test("lists those whose newest words name it, and those who acted in it this week, in the page's order", () => {
   deepStrictEqual(
     ids([
       latest(3, said(3, null), NOW - 2 * DAY),
@@ -43,7 +43,7 @@ test("lists those whose newest words name it, and those who acted in it this wee
   );
 });
 
-test("leaves out those who are elsewhere, or were here longer ago", () => {
+void test("leaves out those who are elsewhere, or were here longer ago", () => {
   deepStrictEqual(
     ids([
       latest(1, said(1, THERE), null),
@@ -54,12 +54,12 @@ test("leaves out those who are elsewhere, or were here longer ago", () => {
   );
 });
 
-test("says when one who acted here has moved on to another repository", () => {
+void test("says when one who acted here has moved on to another repository", () => {
   const [a] = whoIsHere([latest(1, said(1, THERE), NOW - DAY)], HERE, NOW);
   strictEqual(a?.elsewhere, true);
 });
 
-test("takes removed words as none", () => {
+void test("takes removed words as none", () => {
   deepStrictEqual(ids([latest(1, said(1, HERE, true), null)]), []);
   const [a] = whoIsHere([latest(1, said(1, HERE, true), NOW)], HERE, NOW);
   strictEqual(a?.said, null);
