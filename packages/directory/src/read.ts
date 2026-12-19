@@ -1115,6 +1115,39 @@ export async function answersFor(
   return row !== undefined && row.above !== 0;
 }
 
+/** The most senders `answeringToQuery` takes: a delivery's lines, with room. */
+export const MAX_ANSWERING = 100;
+
+/**
+ * Of the agents `agents`, those that answer to the person `person` now: live, and owned by them or
+ * with them up the chain through who made each, as `answersFor` reads one. For a person's own
+ * session, where only their agents' words go (githost#287). One query, however many or however
+ * long the chains; ids past MAX_ANSWERING, and anything not an agent, are left out. Read on the
+ * primary by its caller, so a move just answered is seen.
+ */
+export function answeringToQuery(
+  person: number,
+  agents: readonly number[],
+): Query<{ id: number }[]> {
+  const ids = [...new Set(agents.filter(isAgentId))].slice(0, MAX_ANSWERING);
+  const live =
+    "g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NULL AND g.revoked = 0";
+  return {
+    sql:
+      "WITH RECURSIVE up (start, at, depth) AS (SELECT g.id, " +
+      MAKER +
+      ", 1 FROM agents g WHERE " +
+      live +
+      " UNION ALL SELECT up.start, " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3) " +
+      "SELECT g.id FROM agents g WHERE " +
+      live +
+      " AND g.owner_id = ?2 UNION SELECT up.start AS id FROM up WHERE up.at = ?2",
+    params: [JSON.stringify(ids), person, MAX_CLIMB],
+  };
+}
+
 /** A person who answers for an agent, as `peopleAbove` finds them. */
 export interface PersonAbove {
   readonly id: number;
