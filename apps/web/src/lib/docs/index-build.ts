@@ -11,6 +11,8 @@ export interface IndexPage {
   title: string;
   /** The section's label ("API"), or "" for the docs home. */
   section: string;
+  /** Its place in its section, the section's own index page first. */
+  order: number;
 }
 
 export interface IndexRecord {
@@ -80,6 +82,7 @@ export const plain = (s: string): string =>
 interface Doc {
   id: string;
   title: string;
+  order: number;
   lines: string[];
 }
 
@@ -112,11 +115,15 @@ export function readDocs(root: string): Doc[] {
       const path = rel.replace(/\.md$/, "").replace(/(^|\/)index$/, "");
       const id = path === "" ? "index" : path;
       const { data, body } = front(readFileSync(p, "utf8"));
-      return { id, title: data.title ?? id, lines: body.split("\n") };
+      const order = SECTIONS.some((s) => s.key === id)
+        ? -1
+        : Number(data.order ?? 100);
+      return { id, title: data.title ?? id, order, lines: body.split("\n") };
     });
   docs.push({
     id: "contributing/architecture",
     title: "Architecture",
+    order: 1,
     lines: readFileSync(join(root, "ARCHITECTURE.md"), "utf8").split("\n"),
   });
   return docs;
@@ -133,6 +140,7 @@ export function buildIndex(root: string): SearchIndex {
         href: docsHref(doc.id),
         title: doc.title,
         section: SECTIONS.find((s) => s.key === key)?.label ?? "",
+        order: doc.order,
       }) - 1;
     const seen = new Map<string, number>();
     let cur: IndexRecord = { p, h: "", a: "", d: 1, t: "" };

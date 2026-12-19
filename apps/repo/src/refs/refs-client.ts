@@ -37,6 +37,25 @@ async function listRefs(
 }
 
 /**
+ * `GET /refs?order=recent&prefix=&limit=`: the refs a picker offers, the default branch first and
+ * then the latest pushed. One page: `next` only says there are more.
+ */
+async function recentRefs(
+  access: CollabAccess,
+  repoId: number,
+  q: { readonly prefix: string; readonly limit: number },
+): Promise<Repo.Page<Refs.Val>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs" + query({ order: "recent", prefix: q.prefix, limit: q.limit }),
+    )
+  ).json<Repo.Page<Refs.Val>>();
+}
+
+/**
  * `GET /refs?leads=`: the branches and tags whose name `path` starts with, whole segments only: how
  * `docs/folding/README.md` is told to be README.md on docs/folding. One call, however many refs.
  */
@@ -368,6 +387,7 @@ export {
   listKept,
   listKeptRemovals,
   listRefs as list,
+  recentRefs as recent,
   refsLeading as leading,
   logAfter,
   logBefore,

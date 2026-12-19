@@ -12,6 +12,7 @@ import Flash from "../../../../components/Flash.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
 import Label from "../../../../components/Label.astro";
 import Pagination from "../../../../components/Pagination.astro";
+import OrgFacts from "../../../../components/OrgFacts.astro";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { PERMISSIONS, type Permission } from "../../../../lib/access";
@@ -80,7 +81,8 @@ const deleting = owner && q.get("confirm") === "delete-team";
 const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`${team.name} · Teams · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`${team.name} · Teams · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="stack-lg">
   <nav aria-label="Teams" class="small ot-back"><a href={teamPath(o.login)}>← Teams</a></nav>
   {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}

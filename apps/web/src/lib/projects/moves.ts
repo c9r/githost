@@ -257,10 +257,27 @@ export interface ArchiveForm {
   readonly items: readonly number[];
 }
 
+/**
+ * GitHub's "Add item from repository": several of one repository's issues and pull requests at once
+ * (the Project's POST /items/batch), with the column's or group's values the page was opened from.
+ */
+export interface AddBatchForm {
+  readonly op: "add-batch";
+  readonly owner: string;
+  readonly repo: string;
+  /** Each once, at most MAX_ADD_BATCH. */
+  readonly numbers: readonly number[];
+  readonly values: readonly KeySet[];
+}
+
+/** The most one "Add selected items" adds: the Project's batch (projects.ts MAX_BATCH_ADD). */
+export const MAX_ADD_BATCH = 50;
+
 export type WriteForm =
   | MoveForm
   | SetForm
   | AddForm
+  | AddBatchForm
   | FieldForm
   | ArchiveForm
   | ViewForm;
@@ -385,6 +402,25 @@ export function writeFormOf(
     if (new Set(names.map((n) => n.toLowerCase())).size < names.length)
       return { bad: "the two fields need different names" };
     return { op, names };
+  }
+  if (op === "add-batch") {
+    const m = new RegExp(`^(${NAME})/(${NAME})$`).exec(get("repo").trim());
+    if (m === null) return { bad: "name the repository as owner/name" };
+    const raw = all("n");
+    if (raw.length === 0)
+      return { bad: "choose an issue or pull request to add" };
+    const numbers = [...new Set(raw.map((n) => id(n)))];
+    if (numbers.some((n) => n === undefined))
+      return { bad: "the form's issues aren't numbers" };
+    if (numbers.length > MAX_ADD_BATCH)
+      return { bad: `add at most ${MAX_ADD_BATCH} at a time` };
+    return {
+      op,
+      owner: m[1] ?? "",
+      repo: m[2] ?? "",
+      numbers: numbers.filter((n): n is number => n !== undefined),
+      values,
+    };
   }
   if (op === "add") {
     const title = get("title").trim();

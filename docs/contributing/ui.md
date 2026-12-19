@@ -25,7 +25,7 @@ footer
 
 ```astro
 <Layout title="Repositories" section="repos">…</Layout>
-<Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>…</Layout>
+<Layout title={`Activity · ${name}`} repo={{ name, tab: "code", code: "activity" }}>…</Layout>
 <Layout title="Agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name }]}>…</Layout>
 ```
 
@@ -53,7 +53,7 @@ anything a second page needs becomes a component.
 
 **Naming a tab or nav item.** A tab or nav item is named for the whole of what it holds, nothing
 broader, and its name differs from its parent's and its siblings'. No name stands for two levels:
-"Code" holds files, branches, tags, releases, commits, compare and the ref log, and "Files" is one
+"Code" holds files, branches, tags, releases, commits, compare and Activity, and "Files" is one
 view inside it. Check every strip you touch against this.
 
 **Home and the global sections.** Home (`/`) has no nav item: the brand links to it, named
@@ -279,7 +279,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `blobPath(repo, ref, path)`                                          | `/<owner>/<repo>/blob?ref=&path=`                                                                                            | `/<owner>/<repo>/blob/<ref>/<path>`                                          |
 | `commitsPath(repo, {ref, after})`                                    | `/<owner>/<repo>/commits?ref=`                                                                                               | `/<owner>/<repo>/commits/<ref>`                                              |
 | `commitPath(repo, sha)`                                              | `/<owner>/<repo>/commit/<sha>`                                                                                               | same                                                                         |
-| `repoLogPath(repo)`                                                  | `/<owner>/<repo>/log`                                                                                                        | `/<owner>/<repo>/activity`                                                   |
+| `repoActivityPath(repo, ref, q?)`                                    | `/<owner>/<repo>/activity`                                                                                                   | same                                                                         |
 | `repoPullsPath(repo, state?)`                                        | `/<owner>/<repo>/pulls`                                                                                                      | same                                                                         |
 | `pullPath(repo, n)` (= `reviewPath`)                                 | `/<owner>/<repo>/pull/<n>`                                                                                                   | same                                                                         |
 | `repoIssuesPath`, `issuePath`                                        | `/<owner>/<repo>/issues[/<n>]`                                                                                               | same                                                                         |
@@ -754,7 +754,9 @@ to its page list. Beyond what axe catches:
 - **Two people may be editing it:** send what the form was based on in a hidden field, and have the
   write answer 409 if that has changed. Show both versions, with the new one as the form's base, so
   saving again replaces theirs on purpose. `lib/projects/project-settings.ts` (`RefusedSave`) does
-  both. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
+  both, and so does `lib/edit-conflict.ts` for an issue's or pull request's title and description,
+  comments, line comments and reviews: each field carries `<field>_was`, and the object that stores
+  the text compares it in its own transaction. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
 - **Landmarks and names:** one `<main>`; each `<nav>` and `role="search"` has a unique
   `aria-label`; icon-only controls carry `aria-label` with the visible meaning; decorative icons
   are `aria-hidden`.
@@ -887,7 +889,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |
 | `[owner]/[repo]/issues/new.astro`               | 7       |
-| `[owner]/[repo]/log.astro`                      | 7       |
+| `[owner]/[repo]/activity.astro`                 | 7       |
 | `[owner]/[repo]/people.astro`                   | 5       |
 | `[owner]/[repo]/pull/[n]/commits.astro`         | 7       |
 | `[owner]/[repo]/pull/[n]/files.astro`           | 8       |

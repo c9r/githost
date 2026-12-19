@@ -18,7 +18,7 @@ import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
 import { workRef } from "../../lib/queueref";
 import { kindOf } from "../../lib/collab";
-import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoPullsPath, settingsPath } from "../../lib/format";
+import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoActivityPath, repoPullsPath, settingsPath } from "../../lib/format";
 interface Props {
   name: string;
   repo: RepoDetail;
@@ -75,7 +75,7 @@ const ACCESS_SHOWN = 8;
   </dl>
 </section>
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
-  <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
+  <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoActivityPath(name, null)}>All activity</a></div>
   {pushed.length === 0 ? <p class="muted small">{log.length === 0 ? "No pushes yet." : "Nothing but githost's own bookkeeping lately."}</p> : (
     <ul class="activity">
       {pushed.map((l) => (

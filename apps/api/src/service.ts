@@ -21,6 +21,7 @@ import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminPlaces from "./admin/admin-places.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
+import { routeAdminProjects } from "./admin/admin-projects.ts";
 import { postRestoredRepo } from "./admin/admin-restored-repo.ts";
 import * as AdminNotifyStats from "./admin/admin-notify-stats.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
@@ -237,6 +238,7 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : routing.request.method === "POST"
         ? await postRestoredRepo(call)
         : notAllowed();
+  if (s[0] === "projects") return await routeAdminProjects(call, s.slice(1));
   // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
   if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
     return get
@@ -393,6 +395,18 @@ function underUser(
 /**
  * @route /api/v3
  */
+/** `routing`, its `/repos/:owner/:name` renamed to one no repository can have (`~` is never in a name). */
+function asNoRepository(routing: ApiRouting): ApiRouting {
+  const raw = routing.path.split("/");
+  raw[3] = "~" + (raw[3] ?? "");
+  const path = raw.join("/");
+  const url = new URL(routing.url);
+  if (url.pathname.endsWith(routing.path))
+    url.pathname =
+      url.pathname.slice(0, url.pathname.length - routing.path.length) + path;
+  return { ...routing, path, url };
+}
+
 async function routeV3(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
@@ -406,15 +420,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   const [a, b, c] = s;
   if (s.length === 0) return await get(() => RestOps.getRoot(call));
   // A repository's wiki isn't a repository over REST, as on GitHub: git, the web and MCP read it. One
-  // read of the directory, for a name that could be one's.
+  // read of the directory, for a name that could be one's. It goes on as a repository that never was,
+  // under a name none can have, so every route answers it exactly as it answers one: an answer of
+  // its own would differ where a route asks a signed-out caller to sign in, and say the wiki is there.
   if (
     a === "repos" &&
     b !== undefined &&
     c !== undefined &&
     /\.wiki$/i.test(c) &&
+    // Not again for the name it goes on under, so a wiki asks the directory as often as any `.wiki` name.
+    !c.startsWith("~") &&
     (await isWikiNamed(reads(routing.env.directory), b, c))
   )
-    return notFound();
+    return await routeV3(asNoRepository(routing));
   // GitHub's Projects: /orgs|users/:owner/projectsV2/… and /user/:user_id/projectsV2/:n/drafts.
   if (b !== undefined && c === "projectsV2") {
     const answer = await ProjectsOps.routeProjects(call, s);

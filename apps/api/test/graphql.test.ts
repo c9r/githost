@@ -2187,6 +2187,115 @@ describe("sub-issues (gh issue view)", () => {
   });
 });
 
+describe("sub-issue mutations", () => {
+  const sub = (n: number): string => nodeId("Issue", PIN, n);
+  const add =
+    "mutation($i:AddSubIssueInput!){ addSubIssue(input:$i){ clientMutationId issue{ number subIssuesSummary{ total } } subIssue{ id } } }";
+  const writes = (w: FakeWorld) =>
+    w.sent
+      .filter((s) => s.to === "repo" && s.method !== "GET")
+      .map((s) => [s.method, s.path, s.body]);
+
+  it("adds a sub-issue by its id or its URL, one write on the parent each", async () => {
+    const w = world();
+    const byId = await gql(w, add, {
+      i: { issueId: ISSUE_ID, subIssueId: sub(8), clientMutationId: "c" },
+    });
+    bounded(byId);
+    expect(answerOf(byId).errors).toEqual([]);
+    expect(answerOf(byId).data).toMatchObject({
+      addSubIssue: {
+        clientMutationId: "c",
+        issue: { number: 1 },
+        subIssue: { id: sub(8) },
+      },
+    });
+    const byUrl = await gql(w, add, {
+      i: {
+        issueId: ISSUE_ID,
+        subIssueUrl: "https://githost.test/Acceptance/pin/issues/9",
+        replaceParent: true,
+      },
+    });
+    bounded(byUrl);
+    expect(answerOf(byUrl).errors).toEqual([]);
+    expect(writes(w)).toEqual([
+      [
+        "POST",
+        "/issues/1/sub_issues",
+        { sub_issue_id: 8, replace_parent: false },
+      ],
+      [
+        "POST",
+        "/issues/1/sub_issues",
+        { sub_issue_id: 9, replace_parent: true },
+      ],
+    ]);
+  });
+
+  it("removes a sub-issue, and moves one beside a sibling", async () => {
+    const w = world();
+    const gone = await gql(
+      w,
+      "mutation($i:RemoveSubIssueInput!){ removeSubIssue(input:$i){ issue{ number } subIssue{ id } } }",
+      { i: { issueId: ISSUE_ID, subIssueId: sub(8) } },
+    );
+    bounded(gone);
+    expect(answerOf(gone)).toEqual({
+      data: {
+        removeSubIssue: { issue: { number: 1 }, subIssue: { id: sub(8) } },
+      },
+      errors: [],
+    });
+    const move =
+      "mutation($i:ReprioritizeSubIssueInput!){ reprioritizeSubIssue(input:$i){ issue{ number } } }";
+    const moved = await gql(w, move, {
+      i: { issueId: ISSUE_ID, subIssueId: sub(8), afterId: sub(9) },
+    });
+    bounded(moved);
+    expect(answerOf(moved).errors).toEqual([]);
+    expect(writes(w)).toEqual([
+      ["DELETE", "/issues/1/sub_issue", { sub_issue_id: 8 }],
+      [
+        "PATCH",
+        "/issues/1/sub_issues/priority",
+        { sub_issue_id: 8, after_id: 9 },
+      ],
+    ]);
+  });
+
+  it("refuses another repository's issue, and an input that doesn't say which, before any write", async () => {
+    const w = world();
+    const move =
+      "mutation($i:ReprioritizeSubIssueInput!){ reprioritizeSubIssue(input:$i){ clientMutationId } }";
+    for (const [q, i, says] of [
+      [
+        add,
+        {
+          issueId: ISSUE_ID,
+          subIssueUrl: "https://githost.test/acceptance/other/issues/8",
+        },
+        "parent's repository only",
+      ],
+      [
+        add,
+        { issueId: ISSUE_ID, subIssueUrl: "https://githost.test/acceptance" },
+        "isn't an issue's URL",
+      ],
+      [add, { issueId: ISSUE_ID }, "one of subIssueId and subIssueUrl"],
+      [
+        move,
+        { issueId: ISSUE_ID, subIssueId: sub(8) },
+        "one of afterId and beforeId",
+      ],
+    ] as const) {
+      const r = await gql(w, q, { i });
+      expect(JSON.stringify(answerOf(r).errors)).toContain(says);
+    }
+    expect(writes(w)).toEqual([]);
+  });
+});
+
 describe("search, and gh pr status", () => {
   const n = PULL.issue.number;
   const entry = (kind: "issue" | "pull", number: number) => ({

@@ -81,12 +81,13 @@ const TAB = 8;
  * phone a long line wraps under its own code, not back at the gutter, so the indentation that shows
  * its structure survives the wrap. In ch, a tab to the next stop of TAB.
  */
-export function indentStyle(text: string): { "--ind": string } {
+export function indentStyle(text: string): { "--ind": string } | undefined {
   let n = 0;
   for (const c of text) {
     if (c === " ") n += 1;
     else if (c === "\t") n += TAB - (n % TAB);
     else break;
   }
-  return { "--ind": `${String(n)}ch` };
+  // Unindented: none, as content.css's default (0ch) says, and a long diff's rows carry less.
+  return n === 0 ? undefined : { "--ind": `${String(n)}ch` };
 }
