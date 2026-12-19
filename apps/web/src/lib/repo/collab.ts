@@ -871,7 +871,11 @@ export function eventOf(
     case "blocked_by_removed":
     case "blocking_added":
     case "blocking_removed":
-      return { ...base, related: { number: d.issue } };
+      // One in another repository is named on the API's timeline only where the reader can open it
+      // (access-set): here, without a read, the page says only that it's elsewhere.
+      return d.repoId === undefined
+        ? { ...base, related: { number: d.issue } }
+        : { ...base, elsewhere: true };
     case "issue_type_added":
     case "issue_type_changed":
     case "issue_type_removed":

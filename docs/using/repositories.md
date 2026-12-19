@@ -137,6 +137,8 @@ If you may only read a repository, fork it and push to your fork: **Fork**, besi
 name, asks where to put it (your account, or an organization you own) and what to call it. From the
 API it's `POST /api/v3/repos/<owner>/<repo>/forks`, and from a terminal `gh repo fork <owner>/<repo>`.
 Forking copies nothing, so it's instant at any size. A fork keeps the original's visibility.
+Beside **Fork** is how many public forks the repository has (the API's `forks_count`); a deleted
+fork leaves the count, and comes back to it if it's restored.
 Propose changes back with a pull request.
 
 A fork's **Overview** and **Code** pages say what it was forked from, and how many commits the branch
