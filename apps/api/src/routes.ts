@@ -540,7 +540,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged. With ?sort=tree|changed|incident (below=<agent>, ready_for_you=true, cause=&about= for incident; per_page ≤100), the listing rows of MECHANISMS.md §1, each with creator, depth, agents_count, suspended, run, stopped_by, unreachable, machine, spend, status, ready_for_you and changed_at: the owner's Tenant's GET /agents/listing (1, one index range: ≤ per_page + 1 rows), the owner's and creators' names (1), the Tenant's activity counts (1); an agent's own Account first (1): rest listOwnListing (≤4).",
+      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged. With ?sort=tree|changed|status|incident (status: the live ones and the retired that said something (retired_at), the one that spoke last first; below=<agent>; creator=<agent> with status, those it made itself, as an agent gets its own; ready_for_you=true; cause=&about= for incident; per_page ≤100), the listing rows of MECHANISMS.md §1, each with creator, depth, agents_count, suspended, run, stopped_by, unreachable, machine, spend, status, ready_for_you and changed_at: the owner's Tenant's GET /agents/listing (1, one index range: ≤ per_page + 1 rows), the owner's and creators' names (1), the Tenant's activity counts (1); an agent's own Account first (1): rest listOwnListing (≤4).",
   },
   {
     aspect: "rest",
@@ -577,6 +577,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 6,
     summary:
       "Home, read 2 (MECHANISMS.md), ?time_zone=<IANA, default UTC>: what the agents the person answers for spent today and the 7 days before in the reader's days, `since` when it's counted, `basis: estimate`, what's left of their budgets, when that runs out at the last hour's pace, how many made by a person have no budget, and the leads (≤20) with their days, `filling` and `left_out` as /user/home/stops: the person's organizations (1), each owner's Tenant GET /agents/spend (≤4, at once), the owners' names (1): rest homeSpend (≤6). An agent is 403; none read is 503.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/home/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "The agents the person answers for, live and retired (retired_at) ones that said something, over every owner, by when each last spoke, newest first (?per_page=≤100&cursor=): `agents`, each as /user/agents?sort=status answers it without what it reaches, `next` (a cursor, or null), and `left_out` as /user/home/stops: the person's organizations (1), each owner's Tenant GET /agents/listing (≤4, at once), then the names of the owners and creators (1): rest homeStatuses (≤6). An agent is 403; none read is 503.",
   },
   {
     aspect: "rest",
@@ -5463,7 +5472,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "The org's agents by name, each with repos_count, pushed_at and last_active_at, Link-paged; members only (the org's Account decides: others 404), anonymous 401, acceptance 404: rest listOrgAgents (≤3: the org from the directory, its Account's GET /agents on the caller's seal, its Tenant's agent stats). With ?sort=tree|changed|incident (below=, ready_for_you=true, cause=&about=), the listing rows as GET /user/agents answers them: rest listOrgListing (≤4: the org, then the listing's 3).",
+      "The org's agents by name, each with repos_count, pushed_at and last_active_at, Link-paged; members only (the org's Account decides: others 404), anonymous 401, acceptance 404: rest listOrgAgents (≤3: the org from the directory, its Account's GET /agents on the caller's seal, its Tenant's agent stats). With ?sort=tree|changed|status|incident (below=, creator=, ready_for_you=true, cause=&about=), the listing rows as GET /user/agents answers them: rest listOrgListing (≤4: the org, then the listing's 3).",
   },
   {
     aspect: "principals",

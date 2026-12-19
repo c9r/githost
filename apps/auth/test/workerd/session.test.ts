@@ -4523,11 +4523,18 @@ describe("the owner's list", () => {
       AgentsRetellOps.resume(c);
       AgentsRetellOps.resume(c);
       const once = queued();
+      const { due } = c.sql
+        .exec<{ due: number }>(
+          "SELECT scheduled AS due FROM actor_queue WHERE type = 'agents/retell'",
+        )
+        .one();
       await AgentsRetellOps.retell(c, { type: "agents/retell" });
       const left = AgentsSql.selectRetell(c.sql);
-      return { once, left };
+      return { once, left, wait: due - Date.now() };
     });
-    expect(asks).toEqual({ once: 1, left: undefined });
+    expect(asks).toMatchObject({ once: 1, left: undefined });
+    // Not before its agents' home runs the code that reads what they say.
+    expect(asks.wait).toBeGreaterThan(AgentsRetellOps.FIRST_MS - 60_000);
     await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
     const after = await told();
     expect(after).toHaveLength(before + 1);
