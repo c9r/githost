@@ -18,6 +18,7 @@ export const DIRECTORY_MIGRATIONS = [
   "0013-project-templates.sql",
   "0014-wikis.sql",
   "0015-agent-ids-int.sql",
+  "0016-agent-reach-parts.sql",
 ] as const;
 export const FACTS_MIGRATIONS = [
   "0001-facts.sql",

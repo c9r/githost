@@ -1,19 +1,18 @@
 // The home's agents' repository counts, copied to the directory (agent_reach, repo's table) for the site
-// administrators' list of agents, as main's account_reach was. Triggers mark an agent when a row
-// its count reads changes (views 0008); a request or a drain that leaves marks queues one
-// views/agent-reach, which counts a page of them and writes the home's own agents' counts in one
-// batch (the directory 1). A failed write puts its marks back and tries again a minute on.
+// administrators' list of agents: what each has been given here. Triggers keep each agent's count as
+// its parts and mark it when they move (views 0016); a request or a drain that leaves marks queues
+// one views/agent-reach, which reads a page of them, one row each, and writes the home's own agents'
+// in one batch (the directory 1). A failed write puts its marks back and tries again a minute on.
 import { reads } from "@githost/directory/d1";
 import { setAgentReach } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as DirectorySql from "../directory/directory-sql.ts";
-import * as MadeOps from "../reach/made-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as AgentReachSql from "./agent-reach-sql.ts";
 
-/** Marked agents one write counts (one bound id each in the accounts read, under DO SQL's 100). */
+/** Marked agents one write reads (one row each of accounts and of their counts). */
 const REACH_PAGE = 50;
 /** How long a mark waits for others before its write: a burst of grants goes in one batch. */
 const COALESCE_MS = 2_000;
@@ -40,8 +39,8 @@ function queueIfMarked(context: Tenant.Context, now: number): void {
 }
 
 /**
- * views/agent-reach: count a page of the marked agents and write the home's own (an agent of
- * another owner, granted here, is its home's to count) to the directory. Never throws: a failed
+ * views/agent-reach: read a page of the marked agents' kept counts and write the home's own (an agent
+ * of another owner, given rows here, is its home's to count) to the directory. Never throws: a failed
  * write marks them again for a try a minute on. Marks taken before the write's await, so a grant
  * changed during it marks its agent afresh.
  */
@@ -50,21 +49,17 @@ async function write(context: Tenant.Context, now: number): Promise<void> {
   AgentReachSql.setQueued(sql, false);
   const ids = AgentReachSql.selectMarks(sql, REACH_PAGE);
   AgentReachSql.clearMarks(sql, ids);
-  // Once: an agent that others are made below is never one an agent made.
-  AgentReachSql.markBelow(sql, ids);
   const owner = context.entity.tenantId;
+  const given = AgentReachSql.selectGiven(sql, ids);
   const counts = DirectorySql.selectAccounts(sql, ids)
     .filter((a) => a.kind === "Bot" && a.ownerId === owner)
     .map((a) => {
-      const made = MadeOps.of(context, a.accountId);
+      const g = given.get(a.accountId);
       return {
         id: a.accountId,
-        repos: AgentReachSql.countReach(
-          sql,
-          a.accountId,
-          made?.anchorId ?? a.accountId,
-          made?.repos ?? null,
-        ),
+        repos: g?.own ?? 0,
+        shut: g?.shut ?? 0,
+        whole: g?.whole ?? false,
       };
     });
   try {
@@ -88,4 +83,4 @@ async function write(context: Tenant.Context, now: number): Promise<void> {
   queueIfMarked(context, now);
 }
 
-export { queueIfMarked, write };
+export { REACH_PAGE, queueIfMarked, write };

@@ -10473,7 +10473,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       },
     );
     // The directory's copy for the site administrators' list: written from the home's queue once
-    // its grants change (views/agent-reach), its own agents only, here and elsewhere counted.
+    // its grants change (views/agent-reach), its own agents only, as given here.
     await addAccount(env.directory, { id: A.person, login: "mona" });
     await env.directory
       .prepare(
@@ -10503,7 +10503,9 @@ describe("the feed and reviews, as a reader sees them", () => {
         .prepare("SELECT repos FROM agent_reach WHERE id = ?")
         .bind(A.agent)
         .first("repos"),
-    ).toBe(2);
+      // What it's been given here, its one collaborator row: a grant another Tenant told this home
+      // of is that Tenant's, not reach here (access-set).
+    ).toBe(1);
     // Counted, but not named: it isn't here.
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
       agents: [

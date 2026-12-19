@@ -568,10 +568,16 @@ export async function sweep(
 
 // ---- agents' reach (directory 0008): repo's own table ----
 
-/** An owned agent's repository count, as its home counted it. */
+/**
+ * An owned agent's repository count, as its home keeps it: with "all of" its owner's repositories
+ * (`whole`), all but `shut` of them (the reader takes the owner's count from repo_counts); else
+ * `repos`, its collaborator rows.
+ */
 export interface AgentReach {
   readonly id: number;
   readonly repos: number;
+  readonly shut: number;
+  readonly whole: boolean;
 }
 
 /**
@@ -588,9 +594,11 @@ export async function setAgentReach(
   await write(w, [
     statement<never[]>({
       sql:
-        "INSERT INTO agent_reach (id, owner_id, repos) " +
-        "SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.repos') FROM json_each(?) WHERE true " +
-        "ON CONFLICT (id) DO UPDATE SET repos = excluded.repos WHERE agent_reach.owner_id = excluded.owner_id",
+        "INSERT INTO agent_reach (id, owner_id, repos, shut, whole) " +
+        "SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.repos'), json_extract(value, '$.shut'), " +
+        "json_extract(value, '$.whole') FROM json_each(?) WHERE true " +
+        "ON CONFLICT (id) DO UPDATE SET repos = excluded.repos, shut = excluded.shut, whole = excluded.whole " +
+        "WHERE agent_reach.owner_id = excluded.owner_id",
       params: [ownerId, JSON.stringify(counts)],
     }),
   ]);

@@ -31,10 +31,12 @@ const viewsPolicies: Queue.Policies<ViewsMessage> = {
     why: "The marks wait in agent_reach_marks until written, and only this writes them: lost, an agent's count on the administrators' list stays stale until its next grant change. The receiver never throws: a failed write marks them again and queues its own successor a minute on.",
     cost: 1,
     // A full page by construction (MECHANISMS.md: a use over a list is priced per page): REACH_PAGE
-    // (50) agents at about 10 rows read and 2 written each (its mark read and cleared, its account,
-    // its count), and a fixed 20 read. A batch holds as many as coalesced, so the round's read 15 to
-    // 42. An agent's count reads its own grants, so this holds while an agent reaches few repositories.
-    rows: { read: 520, written: 100 },
+    // agents at 4 rows read and 1 written each (its mark read and cleared, its account, its kept
+    // count: one row, however many repositories it reaches), and a fixed 20 read and 10 written.
+    rows: {
+      read: AgentReachOps.REACH_PAGE * 4 + 20,
+      written: AgentReachOps.REACH_PAGE + 10,
+    },
   },
 };
 
