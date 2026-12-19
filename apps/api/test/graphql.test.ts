@@ -1616,6 +1616,46 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     ]);
   });
 
+  it("locks with a reason and unlocks as gh does, the record's locked and activeLockReason after; a reason GitHub lacks is refused unwritten", async () => {
+    const w = world();
+    const lock = await gql(
+      w,
+      "mutation($input:LockLockableInput!){ lockLockable(input:$input){ lockedRecord{ locked activeLockReason } } }",
+      { input: { lockableId: ISSUE_ID, lockReason: "SPAM" } },
+    );
+    expect(answerOf(lock).errors).toEqual([]);
+    bounded(lock);
+    const unlock = await gql(
+      w,
+      "mutation($input:UnlockLockableInput!){ unlockLockable(input:$input){ unlockedRecord{ locked } } }",
+      { input: { lockableId: ISSUE_ID } },
+    );
+    expect(answerOf(unlock).errors).toEqual([]);
+    bounded(unlock);
+    const read = await gql(
+      w,
+      "query($id:ID!){ node(id:$id){ ...on Issue{ locked activeLockReason } } }",
+      { id: ISSUE_ID },
+    );
+    expect(answerOf(read).errors).toEqual([]);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path === "/issues/1/lock")
+        .map((s) => [s.method, s.body]),
+    ).toEqual([
+      ["PUT", { reason: "spam" }],
+      ["DELETE", null],
+    ]);
+    const before = repoCalls(w).length;
+    const odd = await gql(
+      w,
+      "mutation($input:LockLockableInput!){ lockLockable(input:$input){ clientMutationId } }",
+      { input: { lockableId: ISSUE_ID, lockReason: "BORING" } },
+    );
+    expect(answerOf(odd).errors.length).toBe(1);
+    expect(repoCalls(w).slice(before)).toEqual([]);
+  });
+
   it("adds labels in one write, and removes them by reading and replacing, one write however many", async () => {
     const w = world();
     const add = await gql(

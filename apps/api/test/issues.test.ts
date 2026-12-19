@@ -364,7 +364,7 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     ]);
   });
 
-  it("refuses a bare number where an issue's id goes, and a blocker in another repository, alike for one hidden and one that isn't anywhere: no write", async () => {
+  it("refuses a bare number where an issue's id goes, and a sub-issue or blocker elsewhere, alike for one hidden and one that isn't anywhere: no write", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
     const ROUTES = [
@@ -397,16 +397,26 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       expect(m).toContain("not its number");
     // A sub-issue elsewhere is added only in a repository of this owner the caller can read; one
     // that's there but hidden (777) and one that isn't anywhere get the same words.
-    const hidden = await refused(issueId(777, 2), [0, 3, 4]);
-    expect(await refused(issueId(999_999, 2), [0, 3, 4])).toEqual(hidden);
-    expect(hidden[0]).toContain("names no issue you can read");
-    for (const m of hidden.slice(1)) expect(m).toContain("another repository");
+    // A blocker elsewhere, likewise, in a repository of this owner or another owner's public one.
+    const hidden = await refused(issueId(777, 2), [0, 3]);
+    expect(await refused(issueId(999_999, 2), [0, 3])).toEqual(hidden);
+    for (const m of hidden) expect(m).toContain("names no issue you can read");
     expect(repoCalls(w)).toEqual([]);
   });
 
-  it("drops and moves a sub-issue in another repository at the parent's end, naming it by its repository's id", async () => {
+  it("drops and moves a sub-issue in another repository at the parent's end, and drops a blocker there at the blocked end, naming each by its repository's id", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
+    const unblocked = await call(
+      w,
+      "DELETE",
+      PIN + "/issues/1/dependencies/blocked_by/" + String(issueId(777, 5)),
+      { auth },
+    );
+    expect(unblocked.status).toBe(200);
+    expect(
+      w.sent.find((s) => s.path === "/issues/1/dependencies-elsewhere")?.body,
+    ).toEqual({ side: "blocked_by", repo_id: 777, number: 5 });
     await call(w, "DELETE", PIN + "/issues/1/sub_issue", {
       auth,
       body: { sub_issue_id: issueId(777, 5) },
@@ -416,9 +426,20 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       body: { sub_issue_id: issueId(777, 5), before_id: idOf(2) },
     });
     expect(repoCalls(w)).toEqual([
+      "DELETE /issues/1/dependencies-elsewhere",
       "DELETE /issues/1/sub-issues-elsewhere",
       "PATCH /issues/1/sub_issues/priority",
     ]);
+  });
+
+  it("names a link's other issue in another repository only where the caller can open it, and here always", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const events = await call(w, "GET", PIN + "/issues/1/events", { auth });
+    expect(events.status).toBe(200);
+    const [, away, here] = listOf(events.body);
+    expect(field(away, "blocking_issue")).toBeNull();
+    expect(field(field(here, "blocking_issue"), "number")).toBe(2);
   });
 
   it("answers an issue's events and timeline as GitHub's: a comment is `commented` with its author as actor", async () => {

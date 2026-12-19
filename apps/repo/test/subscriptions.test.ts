@@ -2,6 +2,7 @@
 // copy on the outbox stream in the same transaction, and its watchers a page at a time.
 import { describe, expect, it } from "vitest";
 import type * as Repo from "../src/repo/repo.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import * as SubscriptionsSql from "../src/subscriptions/subscriptions-sql.ts";
 import * as SubscriptionsOps from "../src/subscriptions/subscriptions-ops.ts";
 import {
@@ -47,15 +48,12 @@ const seen = (
 
 /** What each Inbox was sent of the repository's watching, in order. */
 const told = (access: Repo.ContextAccess): string[] =>
-  access.context.sql
-    .exec<{ dest: string; event: string }>(
-      "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY rowid",
-    )
-    .toArray()
+  ReplicationOps.pending(access.context)
+    .filter((r) => r.dest.startsWith("inbox:"))
     .map((r) => {
       const e = JSON.parse(r.event) as { type: string; since: number };
       return (
-        r.dest.slice("inbox:".length, r.dest.indexOf("@")) +
+        r.dest.slice("inbox:".length) +
         " " +
         e.type +
         " " +
