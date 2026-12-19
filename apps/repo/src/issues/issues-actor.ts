@@ -6,6 +6,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesClosing from "./issues-closing.ts";
 import * as IssuesOps from "./issues-ops.ts";
+import * as IssuesSubs from "./issues-subs.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
@@ -19,7 +20,8 @@ type IssuesMessage =
   | IssuesSweepMessage
   | IssuesClosing.ClosesMessage
   | IssuesClosing.PullClosesMessage
-  | IssuesXref.Message;
+  | IssuesXref.Message
+  | IssuesSubs.SubLinkDropMessage;
 
 /**
  * issues/sweep: one step. It never lets a throw out: a failed step rolls back, and the mark stays set,
@@ -69,11 +71,16 @@ function receiveIssuesMessage(
       return IssuesXref.outStep(access.context, message, Date.now());
     case "issues/xref-send":
       return IssuesXref.sendStep(access.context, message);
+    case "issues/sub-link-drop":
+      return IssuesSubs.subLinkDropStep(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
 const issuesPolicies: Queue.Policies<IssuesMessage> = {
   ...IssuesXref.policies,
+  ...IssuesSubs.subLinkPolicies,
   "issues/sweep": {
     kind: "must-not-be-lost",
     why: "The sweep's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would keep every later version and tombstone past the window, counted against the payer.",
@@ -84,6 +91,7 @@ const issuesPolicies: Queue.Policies<IssuesMessage> = {
     why: "A page of a default-branch move's commits read for closing keywords (issues-closing.ts): ordered after the move, and paged so no step grows with the push. Its range row is its record; a failed read is counted and retried, and a range that keeps failing is dropped, logged. Lost, the issues it names would stay open.",
     // The engine's log, the directory's owner login, and canStill when a folder's Project holds one.
     cost: 4,
+    rows: { read: 40, written: 6 },
   },
   "issues/pull-closes": {
     kind: "must-not-be-lost",

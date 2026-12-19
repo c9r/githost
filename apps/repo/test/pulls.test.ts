@@ -850,6 +850,52 @@ describe("pulls: a pending review's draft comments", () => {
   });
 });
 
+describe("pulls: two tabs editing the same text", () => {
+  it("refuses a line comment's, a draft's and a review's edit when the text changed since it was read", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const line = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { body: "First", path: "a.ts", line: 1, side: "RIGHT" },
+        T0 + 1,
+      ).commentId;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "First" },
+        T0 + 2,
+      ).reviewId;
+      const pending = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { body: "First", comments: [{ path: "a.ts", line: 3, body: "First" }] },
+        T0 + 3,
+      ).reviewId;
+      const draft =
+        PullsOps.draftsOf(access, owner, n, pending)?.[0]?.commentId ?? 0;
+      const onLine = (id: number) => (body: string, was: string) =>
+        PullsOps.editLineComment(access, owner, id, body, T0 + 4, was).body;
+      const onReview = (id: number) => (body: string, was: string) =>
+        PullsOps.editReview(access, owner, n, id, body, T0 + 4, was).body;
+      return [
+        onLine(line),
+        onLine(draft),
+        onReview(review),
+        onReview(pending),
+      ].map((edit) => [
+        edit("Second", "First"),
+        thrown(() => edit("Mine", "First")).status,
+        edit("Mine", "Second"),
+      ]);
+    });
+    expect(out).toEqual(Array(4).fill(["Second", 409, "Mine"]));
+  });
+});
+
 describe("pulls: threads and merging", () => {
   it("puts a reply where the comment it answers is, whatever it says (a missing pull is 404)", async () => {
     const out = await withCollab((access) => {

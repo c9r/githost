@@ -79,6 +79,100 @@ export class AccountDomain {
               ? this.env.VERIFIED_BY_TOKEN
               : this.env.VERIFIED,
       );
+    // An answer to builder-1's goal goes through; any other agent's is refused.
+    if (request.method === "POST" && path === "/goal/calls")
+      return this.name === `a${2 ** 40 + 1}`
+        ? json(JSON.stringify({ goal: null, lastCall: null, mayCall: false }))
+        : new Response(JSON.stringify({ message: "Not yours to call" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          });
+    // builder-1's goal, set by ada, with its brief, and x-sync's without; every other Account has none here.
+    if (request.method === "GET" && path === "/goal")
+      return this.name === `a${2 ** 40 + 1}`
+        ? json(
+            JSON.stringify({
+              goal: {
+                sentence: "Atlas's index loads in under a second",
+                body: "Measure first.\nThen fix the slowest query.",
+                issue: { repository: "ada/atlas", number: 3 },
+                state: "working",
+                stateAt: 1,
+                setBy: 101,
+                setAt: Date.UTC(2026, 11, 1),
+                version: 1,
+                claim: null,
+              },
+              lastCall: null,
+              mayCall: true,
+            }),
+          )
+        : this.name === `a${String(2 ** 40 + 9)}`
+          ? // x-sync's, read as by someone outside its chain: the brief withheld.
+            json(
+              JSON.stringify({
+                goal: {
+                  sentence: "Sync keeps up with every push",
+                  body: null,
+                  issue: null,
+                  state: "working",
+                  stateAt: 1,
+                  setBy: 101,
+                  setAt: Date.UTC(2026, 11, 1),
+                  version: 1,
+                  claim: null,
+                },
+                lastCall: null,
+                mayCall: false,
+              }),
+            )
+          : new Response("not in the mock", { status: 404 });
+    // GET /page: each part as its own route answers it here, a refusal (403, 404) kept as that part's.
+    if (request.method === "GET" && path === "/page") {
+      const q = new URL(request.url).searchParams;
+      const part = async (route: string): Promise<unknown> => {
+        const r = await this.fetch(
+          new Request(new URL(route, request.url), {
+            headers: request.headers,
+          }),
+        );
+        if (r.status === 403 || r.status === 404) return { refused: r.status };
+        if (!r.ok) throw new Error(`page part ${route}: ${String(r.status)}`);
+        const value: unknown = await r.json();
+        return { value };
+      };
+      const [account, tree, grant, goal, sessions, budget, tokens] =
+        await Promise.all([
+          part("/"),
+          part("/tree"),
+          part("/grant"),
+          part("/goal"),
+          part(`/session/list?limit=${q.get("sessions") ?? "10"}`),
+          part(`/budget?limit=${q.get("ledger") ?? "1"}`),
+          q.get("tokens") === "1" ? part("/tokens") : Promise.resolve(null),
+        ]);
+      return json(
+        JSON.stringify({
+          account,
+          tree,
+          grant,
+          goal,
+          sessions,
+          budget,
+          tokens,
+          // ada's agents, read by ada: all hers to steer, fund and revoke; giving is an agent's.
+          may: {
+            goal: true,
+            start: true,
+            wake: true,
+            stop: true,
+            fund: true,
+            give: false,
+            revoke: true,
+          },
+        }),
+      );
+    }
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
     // An administrator signs a person out everywhere (auth's DELETE /credentials).

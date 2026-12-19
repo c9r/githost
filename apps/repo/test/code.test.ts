@@ -554,6 +554,79 @@ describe("RepoService /code", () => {
     ]);
   });
 
+  it("never answers a diff with whitespace hidden where the ordinary one was asked, or the other way, in either order", async () => {
+    // The engine's two answers differ as a re-indented block's would: 80 lines, or the one.
+    const file = (lines: number) => ({
+      mergeBase: MAIN,
+      files: [{ path: "a.ts", additions: lines / 2, deletions: lines / 2 }],
+      totalFiles: 1,
+    });
+    const calls = await repository(3113, "ws", "private", REFS, (action, p) => {
+      const files = file(p.ignoreWhitespace === true ? 2 : 80);
+      return {
+        ok: true,
+        value:
+          action === "commit"
+            ? { ...engineCommit(MAIN), tree: "9".repeat(40), ...files }
+            : action === "compare"
+              ? { ...files, commits: [] }
+              : files,
+      };
+    });
+    const read = (action: "diff" | "compare" | "commit", hidden: boolean) =>
+      codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "ws" },
+        action,
+        params: {
+          ...(action === "commit"
+            ? { oid: MAIN }
+            : { base: "main", head: "main" }),
+          ...(hidden ? { ignoreWhitespace: true } : {}),
+        },
+      });
+    const lines = async (
+      action: "diff" | "compare" | "commit",
+      hidden: boolean,
+    ) => {
+      const r = await read(action, hidden);
+      return "ok" in r && r.ok
+        ? (r.value as ReturnType<typeof file>).files[0]!.additions
+        : r;
+    };
+    // Each kind of diff, the ordinary one first; then, from a fresh cache, the hidden one first.
+    for (const action of ["diff", "compare", "commit"] as const) {
+      expect([await lines(action, false), await lines(action, true)]).toEqual([
+        40, 1,
+      ]);
+      expect([await lines(action, false), await lines(action, true)]).toEqual([
+        40, 1,
+      ]);
+    }
+    expect(calls).toHaveLength(6);
+    for (const key of (await env.reads.list({ prefix: "code/3113/" })).keys)
+      await env.reads.delete(key.name);
+    for (const action of ["diff", "compare", "commit"] as const) {
+      expect([await lines(action, true), await lines(action, false)]).toEqual([
+        1, 40,
+      ]);
+      expect([await lines(action, true), await lines(action, false)]).toEqual([
+        1, 40,
+      ]);
+    }
+    expect(calls).toHaveLength(12);
+    // Only a diff asked with whitespace hidden carries it: an ordinary one's params are as before.
+    const shownFirst = ["absent", true];
+    const hiddenFirst = [true, "absent"];
+    expect(calls.map((c) => c.params.ignoreWhitespace ?? "absent")).toEqual([
+      ...shownFirst,
+      ...shownFirst,
+      ...shownFirst,
+      ...hiddenFirst,
+      ...hiddenFirst,
+      ...hiddenFirst,
+    ]);
+  });
+
   it("resolves a tag by its short name, peeled, and joins each commit's provenance: its push and its trailers", async () => {
     const calls = await repository(3102, "log", "public", REFS, () => ({
       ok: true,
@@ -1008,7 +1081,7 @@ describe("RepoService /code", () => {
     ]);
   });
 
-  it("sends the engine at most MAX_TIPS branches, the first by name, and answers the true total, truncated", async () => {
+  it("sends the engine at most MAX_TIPS branches, the default and the latest pushed, and answers the true total and how many it listed", async () => {
     const many = Array.from(
       { length: MAX_TIPS + 1 },
       (_, i) =>
@@ -1028,6 +1101,16 @@ describe("RepoService /code", () => {
         },
       }),
     );
+    await runInDurableObject(
+      stub(3190),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO ref_log (ref, old, new, act, at) VALUES ('refs/heads/b05000', ?, ?, 0, 1)",
+          MAIN,
+          DEV,
+        );
+      },
+    );
     const out = await codeClient.read(access(owner, serviceEngine([])), {
       repo: { owner: "acme", name: "wide" },
       action: "branches",
@@ -1035,15 +1118,14 @@ describe("RepoService /code", () => {
     });
     expect(out).toMatchObject({
       ok: true,
-      value: { total: MAX_TIPS + 2, truncated: true },
+      value: { total: MAX_TIPS + 2, listed: MAX_TIPS },
     });
     const tips = calls[0]?.params["tips"];
     expect(Array.isArray(tips) ? tips.length : -1).toBe(MAX_TIPS);
-    // The first by name: b00000 … b04999; main and b05000 are past the cut.
-    expect(Array.isArray(tips) ? tips.at(-1) : null).toEqual([
-      "refs/heads/b04999",
-      DEV,
-    ]);
+    // main and the last pushed, b05000, are kept, though both come past the cut by name.
+    expect(tips).toContainEqual(["refs/heads/main", MAIN]);
+    expect(tips).toContainEqual(["refs/heads/b05000", DEV]);
+    expect(tips).not.toContainEqual(["refs/heads/b04999", DEV]);
   });
 
   it("routes markdown with the repository's name for its references", async () => {

@@ -12,6 +12,8 @@
 //   the repository first), else a draft by its title; then its column's and lane's values (a second PATCH, without
 //   `expect`: nobody else has seen it yet).
 // - `op=field`: a date field by its name, as a roadmap with none offers it.
+// - `op=add-batch`: GitHub's "Add item from repository", several of one repository's at once: the
+//   repository from the directory (1), then the Project's batch (1), whatever the count.
 // - `op=archive` and `op=restore`: the items it names, in one write; Undo of an archive is a restore.
 // - `op=view-*`: the view's own writes (viewWrite), through the Project's views (GitHub's
 //   createProjectV2View and updateProjectV2View): New view, Save, Save as a new view and Duplicate,
@@ -50,8 +52,10 @@ import {
   isViewForm,
   valueOfKey,
   writeFormOf,
+  type AddBatchForm,
   type AddForm,
   type ArchiveForm,
+  type ColumnForm,
   type FieldForm,
   type KeySet,
   type MoveForm,
@@ -472,6 +476,82 @@ async function archive(
       };
 }
 
+/** "3 items", "1 item". */
+const items = (n: number): string =>
+  `${String(n)} ${n === 1 ? "item" : "items"}`;
+
+/**
+ * GitHub's "Add selected items": the repository from the directory, then the Project adds them all
+ * in one write (POST /items/batch), each with the column's or group's values it was opened from.
+ */
+async function addBatch(
+  s: Services,
+  projectId: number,
+  form: AddBatchForm,
+): Promise<Outcome> {
+  const v = valueSets(form.values);
+  if ("bad" in v) return refused(`Nothing was added: ${v.bad}.`);
+  s.budget.spend("directory repo by name");
+  const found = await repoByName(await s.directory(), form.owner, form.repo);
+  if (found === undefined)
+    // Said as projects-api says an item it can't read, so a private repository's name tells
+    // nobody it exists.
+    return refused(
+      `Nothing was added: ${items(form.numbers.length)} couldn't be found, or you can't read ${form.numbers.length === 1 ? "it" : "them"}.`,
+    );
+  const done = await onProject(s, "project items add", (a) =>
+    ProjectsClient.addItems(a, projectId, {
+      repoId: found.id,
+      owner: found.owner,
+      repo: found.name,
+      numbers: form.numbers,
+      values: v.sets,
+    }),
+  );
+  const parts = [
+    done.added.length > 0 ? `Added ${items(done.added.length)}.` : "",
+    done.already.length > 0
+      ? `${items(done.already.length)} ${done.already.length === 1 ? "was" : "were"} here already.`
+      : "",
+    done.unreadable.length > 0
+      ? `${items(done.unreadable.length)} couldn't be found, or you can't read ${done.unreadable.length === 1 ? "it" : "them"}.`
+      : "",
+  ].filter((x) => x !== "");
+  return {
+    kind: done.added.length > 0 ? "added" : "refused",
+    // The first one added is marked, and the view brings it into sight: on a long board the
+    // column it went to may be far from where the page opens.
+    item: done.added[0]?.itemId,
+    said:
+      done.added.length > 0
+        ? parts.join(" ")
+        : `Nothing was added: ${parts.join(" ")}`,
+    undo: undefined,
+  };
+}
+
+/** What a delete took, and what it left: an issue is where it was, a draft is nowhere. */
+export function deletedSaid(item: ItemVal): string {
+  const c = item.content;
+  if (c.type === "DraftIssue") return `Deleted the draft “${itemTitle(item)}”.`;
+  if (c.type === "Redacted")
+    return "Deleted a redacted item from this project. It’s still in its repository.";
+  const what = c.type === "PullRequest" ? "pull request" : "issue";
+  return `Deleted “${itemTitle(item)}” from this project. The ${what} is still in ${c.facts.owner}/${c.facts.repo}.`;
+}
+
+/** One item deleted, and what it was, from the delete's own answer (1 subrequest). */
+export async function deleteFromProject(
+  s: Services,
+  projectId: number,
+  itemId: number,
+): Promise<string> {
+  const { item } = await onProject(s, "project item delete", (a) =>
+    ProjectsClient.deleteItem(a, projectId, itemId),
+  );
+  return deletedSaid(item);
+}
+
 const refused = (said: string): Outcome => ({
   kind: "refused",
   item: undefined,
@@ -572,6 +652,17 @@ function copyOf(
   };
 }
 
+/** What a column's write did. */
+function columnSaid(name: string, set: ColumnForm["set"]): string {
+  if ("hidden" in set)
+    return set.hidden
+      ? `Hid the column “${name}”. Its items are as they were, and Show brings it back, after the last column.`
+      : `“${name}” shows again.`;
+  return set.limit === null
+    ? `“${name}” has no limit now.`
+    : `“${name}” has a limit of ${set.limit}.`;
+}
+
 /** A view's write, made: where it lands (a view's path), and what it says there. */
 async function viewWrite(
   s: Services,
@@ -650,6 +741,27 @@ async function viewWrite(
       `Deleted the view “${view.name}”. Its items are as they were.`,
     );
   }
+  if (form.op === "view-column") {
+    await onProject(s, "project column", (a) =>
+      ProjectsClient.patchColumn(a, projectId, n, {
+        key: form.key,
+        limit: "limit" in form.set ? form.set.limit : undefined,
+        hidden: "hidden" in form.set ? form.set.hidden : undefined,
+      }),
+    );
+    return said(href.with({}), columnSaid(form.name, form.set));
+  }
+  if (form.op === "view-option") {
+    await onProject(s, "project option", (a) =>
+      ProjectsClient.patchOption(a, projectId, form.fieldId, {
+        id: form.key,
+        name: form.name,
+        color: form.color,
+        description: form.description,
+      }),
+    );
+    return said(href.with({}), `Saved the column “${form.name}”.`);
+  }
   const { view: v } = await onProject(s, "project view", (a) =>
     ProjectsClient.view(a, projectId, n),
   );
@@ -725,9 +837,18 @@ export async function projectWrite(
               ? await newFields(s, found.id, form)
               : form.op === "add"
                 ? await add(s, found.id, form)
-                : form.op === "archive" || form.op === "restore"
-                  ? await archive(s, found.id, form)
-                  : refused("Nothing changed: the form names no view.");
+                : form.op === "add-batch"
+                  ? await addBatch(s, found.id, form)
+                  : form.op === "archive" || form.op === "restore"
+                    ? await archive(s, found.id, form)
+                    : form.op === "delete"
+                      ? {
+                          kind: "deleted",
+                          item: undefined,
+                          said: await deleteFromProject(s, found.id, form.item),
+                          undo: undefined,
+                        }
+                      : refused("Nothing changed: the form names no view.");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     outcome = refusedBy(e);

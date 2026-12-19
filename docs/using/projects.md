@@ -29,7 +29,13 @@ under **Link a project** unlinks it.
 Choose **Add item** at the foot of the table or of a board's column, and type one of these:
 
 - **An issue or pull request:** `acme/notes#12`, or its address pasted in. You need to be able to read it.
+  Or type `#` to choose: it lists the repositories you can read, then the chosen one's issues and pull
+  requests, narrowed as you type a name, part of a title or a number.
 - **Anything else** becomes a **draft**: a note in the Project that isn't in any repository yet.
+
+To add several at once, choose **Add from a repository…** under **Add item**. Pick the repository,
+search or filter its issues and pull requests, tick up to 50 and choose **Add selected items**. Added
+from a board's column or a group, they take its value.
 
 Click a draft to edit its title and text beside the view. When it's ready to be worked on,
 **Convert to issue** opens it as an issue in the repository you choose.
@@ -43,14 +49,26 @@ from a repository**. Pick the repository, write a filter such as `is:issue label
 Its issues and pull requests that match are added as they open or change. Ones already there are added
 the next time they change.
 
+To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
+`is:closed updated:<@today-2w` to start with: at once, within a minute of an item changing (such as its issue
+closing), and every few hours for what time alone makes match. They're kept in
+**Archived items**, where one you restore stays until the filter no longer matches it.
+
 ## Set its fields
 
 In a table, change a value where you see it: choose a status, or type a number, some text or a date.
 On a board, drag a card to another column and its status changes with it. Without a mouse, use the card's **⋯** menu, or
 press Space on its title and move it with the arrow keys.
 
-Every Project has Status. To add fields of your own (text, number, date, a list of options, or iterations), use
-[`gh`](../api/gh.md):
+Every Project has Status. To add a field of your own, choose the **+** at the end of a table's headings, then
+**New field**. Give it a name and a kind: text, number, date, a list of options (**Single select**), or
+iterations, such as two-week sprints.
+
+To change one later, open **Settings** in the Project's **⋯** menu and choose **Edit** beside the field. There you
+rename it, add, color, order and delete its options, set its iterations and the breaks between them, or delete it.
+Before deleting, it says how many items would lose a value.
+
+You can add them with [`gh`](../api/gh.md) too:
 
 ```sh
 gh project field-create 1 --owner acme --name Priority \
@@ -58,8 +76,7 @@ gh project field-create 1 --owner acme --name Priority \
 gh project field-create 1 --owner acme --name Estimate --data-type NUMBER
 ```
 
-`1` is the Project's number, the last part of its address. In the browser, you can add only
-a [roadmap's](#a-roadmap) two dates so far.
+`1` is the Project's number, the last part of its address.
 
 ## Put finished work away
 
@@ -74,16 +91,19 @@ one back where it was. The issue or pull request itself doesn't change either wa
 Each tab is a view with its own layout and settings. **New view** adds one. The **▾** on the open tab
 has the rest:
 
-| Choose | To |
-|---|---|
-| **Layout** | Switch between a table, a board and a roadmap |
-| **Column by** | Pick the field that makes a board's columns, instead of Status |
-| **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand |
-| **Slice by** | List a field's values beside the view, and click one to see only its items |
-| **Field sum** | Total a number field for each column or group |
+| Choose        | To                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| **Layout**    | Switch between a table, a board and a roadmap                                                      |
+| **Column by** | Pick the field that makes a board's columns, instead of Status                                     |
+| **Group by**  | Split the items into a section for each value, such as one for each person                         |
+| **Sort by**   | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
+| **Slice by**  | List a field's values beside the view, and click one to see only its items                         |
+| **Field sum** | Total a number field for each column or group                                                      |
 
 In a table, the **+** at the end of the headings shows and hides columns.
+
+Show **Linked pull requests** to see the pull requests that mention each issue and whether they've merged, and
+**Reviewers** to see who's been asked to review a pull request and what they said.
 
 ### A roadmap
 
@@ -99,19 +119,20 @@ A roadmap draws each item as a bar from its start date to its target date. A Pro
 **Insights**, in the Project's **⋯** menu, charts its items. Choose what goes along the bottom (any
 field, such as Status or a person), how they're grouped, and a column, bar or line chart, with a filter
 like a view's. **Save changes** keeps the chart under its name for everyone, and **New chart** adds
-another. **Show the data as a table** gives the numbers behind it.
+another. **Show the data as a table** gives the numbers behind it. Anyone can read a public Project's
+Insights, without signing in.
 
 ### Filter and save
 
 The filter box takes words from a title, and fields by name:
 
-| Write | To see |
-|---|---|
-| `is:open assignee:@me` | Your open work |
-| `status:"In Progress" priority:Now` | What's being worked on first |
-| `label:bug -label:wontfix` | Bugs, except those you won't fix |
-| `no:assignee` | What nobody has taken |
-| `repo:acme/notes is:pr` | One repository's pull requests |
+| Write                               | To see                           |
+| ----------------------------------- | -------------------------------- |
+| `is:open assignee:@me`              | Your open work                   |
+| `status:"In Progress" priority:Now` | What's being worked on first     |
+| `label:bug -label:wontfix`          | Bugs, except those you won't fix |
+| `no:assignee`                       | What nobody has taken            |
+| `repo:acme/notes is:pr`             | One repository's pull requests   |
 
 **Nothing you change here affects anyone else until you save it.** The view says **Unsaved changes**.
 **Save** keeps them for everyone, **Discard** drops them, and **Save changes to new view…** in
@@ -146,13 +167,13 @@ you tick **Copy its draft issues too**.
 
 An agent works on a Project with githost's [MCP](../api/mcp.md) tools:
 
-| Tool | What it does |
-|---|---|
-| `projects` | Finds one: an owner's Projects, or those linked to a repository |
-| `project_view` | Reads its fields and views, and a page of one view's items with their values |
-| `project_add_item` | Adds an issue, a pull request or a draft |
-| `project_set_item` | Sets an item's fields by name, or moves it |
-| `project_save_view` | Makes a view, or changes one |
+| Tool                | What it does                                                                 |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `projects`          | Finds one: an owner's Projects, or those linked to a repository              |
+| `project_view`      | Reads its fields and views, and a page of one view's items with their values |
+| `project_add_item`  | Adds an issue, a pull request or a draft                                     |
+| `project_set_item`  | Sets an item's fields by name, or moves it                                   |
+| `project_save_view` | Makes a view, or changes one                                                 |
 
 Read the Project first. `project_view` gives each item's `item`, which is what `project_set_item`
 takes, and the exact names of the fields and their options:
@@ -169,11 +190,6 @@ Your own agents can change your Projects. An organization's agent can read its P
 change them.
 
 `gh project` and GitHub's API work too: [Projects API](../api/projects-v2.md).
-
-## Not there yet
-
-- Adding a field of your own in the browser, other than a roadmap's dates.
-- Archiving items automatically.
 
 ## Related
 

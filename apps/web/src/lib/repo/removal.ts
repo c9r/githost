@@ -1,5 +1,5 @@
 // Removing a commit for good (docs/api/archived-refs.md, "Removing a commit"), on repo's removal
-// client: the pages under /<owner>/<repo>/log/removals ask, read and confirm through these. Repo
+// client: the pages under /<owner>/<repo>/activity/removals ask, read and confirm through these. Repo
 // decides who may (members:admin, a signed-in person): the pages offer them only to an administrator.
 //
 // Bounds, in subrequests: each call 1.
@@ -14,7 +14,7 @@ export type { Removal };
 
 /** Where removals are asked for, and where removal `id` is followed. */
 export const removalsPath = (repo: string, id?: number) =>
-  `${repoPath(repo)}/log/removals${id === undefined ? "" : `/${String(id)}`}`;
+  `${repoPath(repo)}/activity/removals${id === undefined ? "" : `/${String(id)}`}`;
 
 /** A full commit id, as repo takes it; a person may paste it in capitals or with spaces around. */
 export function commitOf(typed: string): string | null {

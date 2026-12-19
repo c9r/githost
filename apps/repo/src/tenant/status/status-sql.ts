@@ -8,6 +8,7 @@ import migration0003 from "../../../migrations/status/0003-assuming.sql";
 import migration0004 from "../../../migrations/status/0004-answered.sql";
 import migration0005 from "../../../migrations/status/0005-no-answered.sql";
 import migration0006 from "../../../migrations/status/0006-assuming-in-words.sql";
+import copiesMigration0001 from "../../../migrations/status-copies/0001-copies.sql";
 import type * as Status from "./status.ts";
 
 const statusMigrations: readonly Migration[] = [
@@ -21,6 +22,12 @@ const statusMigrations: readonly Migration[] = [
     version: 6,
     name: "assuming-in-words",
     sql: migration0006,
+  },
+  {
+    aspect: "status-copies",
+    version: 1,
+    name: "copies",
+    sql: copiesMigration0001,
   },
 ];
 
@@ -98,7 +105,7 @@ function fromRow(row: StatusRow): Status.Val {
 }
 
 /** Who speaks, and when: what githost adds to the agent's own words. */
-interface StatusSaid extends Status.Def {
+interface StatusSaid extends Status.Saying {
   readonly at: number;
   readonly agentId: number;
   readonly creatorId: number | null;
@@ -112,7 +119,7 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
     sql
       .exec<StatusRow>(
         "INSERT INTO status (at, agent_id, creator_id, session, text, issue_repo_id, issue_repo, " +
-          "issue_number, issue_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+          "issue_number, issue_path, copies) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
           COLUMNS,
         said.at,
         said.agentId,
@@ -123,6 +130,7 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
         issue?.repo ?? null,
         issue !== null && "number" in issue ? issue.number : null,
         issue !== null && "path" in issue ? issue.path : null,
+        JSON.stringify(said.copies),
       )
       .one(),
   );
@@ -133,6 +141,49 @@ function selectStatus(sql: SqlStorage, id: number): Status.Val | undefined {
     .exec<StatusRow>("SELECT " + COLUMNS + " FROM status WHERE seq = ?", id)
     .toArray()[0];
   return row === undefined ? undefined : fromRow(row);
+}
+
+/** Every repository given a copy of one, by id: its issue's first. */
+function selectCopies(sql: SqlStorage, id: number): readonly number[] {
+  const row = sql
+    .exec<{ issue: number | null; copies: string }>(
+      "SELECT issue_repo_id AS issue, copies FROM status WHERE seq = ?",
+      id,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  // This column's own writer, insertStatus.
+  const others = JSON.parse(row.copies) as readonly number[];
+  return row.issue === null ? others : [row.issue, ...others];
+}
+
+/**
+ * The repositories an agent's newest `looked` statuses named, newest first, each once with the newest
+ * status that named it, at most `most`: each status's issue's, then its copies'. One range of
+ * status_agent, `looked` rows.
+ */
+function selectNamedIn(
+  sql: SqlStorage,
+  agentId: number,
+  looked: number,
+  most: number,
+): Status.NamedIn[] {
+  const rows = sql
+    .exec<{ seq: number; issue: number | null; copies: string }>(
+      "SELECT seq, issue_repo_id AS issue, copies FROM status INDEXED BY status_agent " +
+        "WHERE agent_id = ? ORDER BY seq DESC LIMIT ?",
+      agentId,
+      looked,
+    )
+    .toArray();
+  const named = new Map<number, number>();
+  for (const row of rows) {
+    // This column's own writer, insertStatus.
+    const others = JSON.parse(row.copies) as readonly number[];
+    for (const repoId of row.issue === null ? others : [row.issue, ...others])
+      if (named.size < most && !named.has(repoId)) named.set(repoId, row.seq);
+  }
+  return [...named].map(([repoId, statusId]) => ({ repoId, statusId }));
 }
 
 /** Empty one's words, keeping its place; the first removal stands. */
@@ -255,8 +306,10 @@ export {
   listStatuses as list,
   listStatusesOf as listOf,
   removeStatus as remove,
+  selectCopies,
   selectLatest,
   selectMadeNow,
+  selectNamedIn,
   selectNow,
   selectStatus as select,
 };

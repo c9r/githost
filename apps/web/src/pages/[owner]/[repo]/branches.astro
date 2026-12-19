@@ -27,7 +27,7 @@ import StateLabel from "../../../components/StateLabel.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, plural, pullPath, refLogPath, refName, repoParam, treePath } from "../../../lib/format";
+import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, plural, pullPath, repoActivityPath, refName, repoParam, treePath } from "../../../lib/format";
 import { viewerCan } from "../../../lib/can";
 import { flash, load } from "../../../lib/page";
 import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
@@ -109,9 +109,9 @@ const deletedRows = deleted.items.filter((a) => a.ref.startsWith("refs/heads/") 
 const note = refusal === null ? flash(Astro.url) : null;
 const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
 const confirming = canWrite && asked ? deletedRows.find((a) => a.name === asked) : undefined;
-const { branches, total, perPage } = list;
+const { branches, total, listed, perPage } = list;
 const deleting = canWrite && q.get("confirm") === "delete" ? branches.find((b) => refName(b.name) === q.get("branch") && !b.default) : undefined;
-const pages = Math.max(1, Math.ceil(total / perPage));
+const pages = Math.max(1, Math.ceil((listed ?? total) / perPage));
 const at = (p: number) => {
   const s = new URLSearchParams();
   if (filter !== "") s.set("q", filter);
@@ -123,7 +123,7 @@ const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo, openPulls: found.openPulls }}>
-  <PageHeader title="Branches" named><Fragment slot="description">{filter !== "" ? <>{plural(total, "branch", "branches")} matching “{filter}” · <a href={branchesPath(name)}>all branches</a></> : <>{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}</>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  <PageHeader title="Branches" named><Fragment slot="description">{filter !== "" ? <>{listed !== undefined ? `${total.toLocaleString("en")}+ branches` : plural(total, "branch", "branches")} matching “{filter}”{total > 0 && <> · <a href={branchesPath(name)}>all branches</a></>}</> : <>{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{listed !== undefined && ` · the ${listed.toLocaleString("en")} latest pushed are listed, search finds the rest`}</>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   <div class="stack">
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not restored." })} focus>{note.text}</Flash>}
   {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
@@ -201,15 +201,19 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
               <td class="small" data-label="Last commit">
                 <span class="last">
                   <Oid oid={b.oid} href={commitPath(name, b.oid)} />
-                  <span class="by" title={b.account?.login ?? b.author.name}><Who name={b.account?.login ?? b.author.name} kind={b.account?.type} link={false} size={16} /></span>
+                  <span class="by" title={b.account?.login ?? b.author.name}><Who name={b.account?.login ?? b.author.name} kind={b.account?.type ?? "unknown"} link={false} size={16} /></span>
                   <span class="muted when"><Time at={b.committedAt} /></span>
                 </span>
               </td>
-              <td class:list={["nowrap small", { nil: b.default || b.ahead === null || b.behind === null }]} data-label={base ? `Against ${base}` : "Against the default"}>
-                {b.default || b.ahead === null || b.behind === null ? (
-                  <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">{b.default ? "the default branch" : "no default branch"}</span></span>
+              <td class:list={["nowrap small", { nil: b.default || b.ahead === null || b.behind === null || (b.ahead === 0 && b.behind === 0) }]} data-label={base ? `Against ${base}` : "Against the default"}>
+                {b.default ? (
+                  <span class="sr-only">the default branch</span>
+                ) : b.ahead === null || b.behind === null ? (
+                  <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">no default branch</span></span>
+                ) : b.ahead === 0 && b.behind === 0 ? (
+                  <span class="sr-only">level with {base}</span>
                 ) : (
-                  <span class="ab" title={`${count(b.behind, b.behindCapped ?? b.countsCapped)} behind, ${count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead of ${base}`}>{count(b.behind, b.behindCapped ?? b.countsCapped)} behind <span class="muted" aria-hidden="true">·</span><span class="sr-only">,</span> {count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead</span>
+                  <span class="ab" title={`${count(b.behind, b.behindCapped ?? b.countsCapped)} behind, ${count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead of ${base}`}>{b.behind > 0 && `${count(b.behind, b.behindCapped ?? b.countsCapped)} behind`}{b.behind > 0 && b.ahead > 0 && <>{" "}<span class="muted" aria-hidden="true">·</span><span class="sr-only">,</span>{" "}</>}{b.ahead > 0 && `${count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead`}</span>
                 )}
               </td>
               <td class:list={["small", { nil: !b.pull }]} data-label="Pull request">
@@ -218,7 +222,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                     <StateLabel state={b.pull.draft ? "draft" : b.pull.state} size="sm" />{" "}
                     <a href={pullPath(name, b.pull.number)} title={b.pull.title}>#{b.pull.number}<span class="sr-only"> {b.pull.title}</span></a>
                   </span>
-                ) : <span class="muted">no PR</span>}
+                ) : <span class="sr-only">no pull request</span>}
               </td>
               <td class:list={["actions tools", { writes: canWrite }]}>
                 <span class="tools-in">
@@ -257,7 +261,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                 <li class="item-row">
                   <span class="disc lg" aria-hidden="true"><Icon name="git-branch" /></span>
                   <div class="item-main">
-                    <a class="item-title ref-title" href={refLogPath(name, a.ref)} title={`Updates to ${refName(a.ref)}`}><span class="ref"><span class="ref-t">{refName(a.ref)}</span></span></a>
+                    <a class="item-title ref-title" href={repoActivityPath(name, a.ref)} title={`Updates to ${refName(a.ref)}`}><span class="ref"><span class="ref-t">{refName(a.ref)}</span></span></a>
                     <p class="meta-line ink-links dmeta">
                       <span>Deleted{a.archived_by && <> by <Who name={a.archived_by.login} kind={kindOf(a)} size={16} /></>} <Time at={k?.at ?? Date.parse(a.archived_at)} /></span>
                       <span>was <Oid oid={a.sha} href={commitPath(name, a.sha)} /></span>
@@ -299,7 +303,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   .last > .by :global(.who > span:not(.mark)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .last > .when, .last > :not(.by) { flex: none; white-space: nowrap; }
   /* The name links to its files; default and protected are said beside it, only where true. */
-  .name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; max-width: 100%; }
   /* History and compare: quiet icon buttons at the row's end, as GitHub ends a branch row. */
   td.tools { width: 1%; white-space: nowrap; padding-block: 0; vertical-align: middle; }
   .tools-in { display: inline-flex; gap: var(--space-1); }
@@ -321,7 +325,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
     .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
     :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
     .writes .tools-in { inline-size: calc(3 * var(--control-sm) + 2 * var(--space-1)); }
-    :global(.cards table.data) tbody tr:has(.writes) th { padding-inline-end: 6.5rem; }
+    :global(.cards table.data) tbody tr:has(.writes) th { padding-inline-end: calc(3 * var(--control-sm) + 3 * var(--space-1)); }
     /* A card says only what's there: no "—" against the default for the default, no "no PR". */
     :global(.cards table.data) td.nil { display: none; }
   }

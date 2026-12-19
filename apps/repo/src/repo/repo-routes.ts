@@ -77,11 +77,15 @@ const REPO_ROUTES: readonly Route[] = [
   {
     aspect: "repo",
     method: "POST",
-    path: "/facts/archived",
-    accepts: [service(["repo"], "archived-facts")],
+    path: "/facts/backfill",
+    accepts: [service(["repo"], "facts-backfill")],
     subrequests: 0,
     summary:
-      "The owner's Tenant's backfill (directory 0011): an archived repository records its facts for the Tenant again, so its review lists learn it's archived; one that isn't records nothing. 204.",
+      "The owner's Tenant's backfill (directory 0011, 0012): an archived repository records its facts for the Tenant again, so its review lists learn it's archived, and one that hasn't worked out whether its default branch passes does, and sends it. 204.",
+    // The facts (a few rows) and, for a repository with no answer yet, its default branch worked out: the
+    // ref, up to 20 tips with their code commits, each tip's checks by the rank indexes, and when the
+    // deciding one finished. Written: the answer and the two sends.
+    rows: { read: 300, written: 12 },
   },
   {
     aspect: "repo",
@@ -109,6 +113,7 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The repository and the caller's permission, whether they're inside, whether it keeps a record, and for an administrator the payer's usage. Not-found for a caller who can't read it.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "repo",
@@ -245,7 +250,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/refs/kept/removed",
-    accepts: [principal, COLLAB],
+    accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
       "Removals of kept tips before they expired, newest first: who, when, and which ref's (null: every one's), never the ids. Paged by `before` (contents:write).",

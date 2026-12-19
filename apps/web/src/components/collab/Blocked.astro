@@ -1,0 +1,16 @@
+---
+/**
+ * "Blocked": an open issue blocks this one (GitHub's issue dependencies). The same icon and word on
+ * the Issues list, a Project's board card and a phone's line under an issue's title; by what is the
+ * issue's own page to say (SideDependencies.astro).
+ *
+ * @example {i.blocked && <Blocked />}
+ */
+import Icon from "../Icon.astro";
+---
+<span class="blocked"><Icon name="blocked" size={14} />Blocked</span>
+<style>
+  .blocked { display: inline-flex; align-items: baseline; gap: var(--space-1); white-space: nowrap; color: var(--fg-default); font-weight: var(--fw-medium); }
+  /* The word sets the baseline, so "Blocked" sits on the line with the text around it; the icon centers on it. */
+  .blocked > :global(svg) { flex: none; align-self: center; color: var(--fg-danger); }
+</style>

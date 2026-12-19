@@ -14,7 +14,8 @@ import { pullPath } from "../format";
 import { decisionHref, readableRepos } from "../home/read";
 import { cardOf, decisionsAsked } from "../inbox/read";
 import { peopleAndNames } from "../repo/collab";
-import { readReviews, reviewIds, type Listed } from "../reviews/read";
+import { readReviews, reviewIds } from "../reviews/read";
+import { isReady } from "../ready-list";
 import type { Services } from "../services/request";
 import { readStatusLinks } from "../status-links";
 import type { RefsNow, SaidStatus } from "../status-refs";
@@ -22,22 +23,6 @@ import type { AgentsOwner } from "./agents";
 import { onTenant } from "./on-tenant";
 import { openByAgent, type OpenItem } from "./open-items";
 import { INDEX_PAGE, type PeopleIndex } from "./people-index";
-
-/** Ready for this viewer's review: theirs to review, nothing in the way, and no verdict on it yet. */
-function isReady(e: Listed, viewer: number | null): boolean {
-  const { pull } = e;
-  return (
-    pull !== null &&
-    viewer !== null &&
-    e.authorId !== viewer &&
-    (e.role === "write" || e.role === "maintain" || e.role === "admin") &&
-    !pull.draft &&
-    pull.mergeable !== "conflicting" &&
-    pull.failingRequired.length === 0 &&
-    pull.waitingOn.kind !== "author" &&
-    (pull.myVerdict === null || !pull.myVerdict.current)
-  );
-}
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -155,7 +140,7 @@ export async function agentsAtWork(
         // Last, so a busy feed is what's left unnamed past one read's most.
         ...acts.map((e) => e.repoId),
       ]),
-    ]),
+    ]).then((r) => r.names),
   ]);
 
   const mine = (login: string): boolean =>

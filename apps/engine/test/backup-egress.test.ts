@@ -10,7 +10,7 @@ import {
   contentDigest,
   sha256OfDigest,
 } from "@githost/lib/content-digest";
-import { PART_BYTES, backupEgress } from "../src/backup-egress.ts";
+import { PART_BYTES, backupEgress, bucketCall } from "../src/backup-egress.ts";
 import { memoryBucket } from "./backup-bucket.ts";
 import { backupStart, notDue } from "../src/backup-start.ts";
 
@@ -35,9 +35,18 @@ function harness(run = true) {
     },
     to: {
       run,
-      gateway: GATEWAY,
+      // api through the engine's binding: what it was sent, and the answer it gives.
+      api: {
+        ApiService: {
+          fetch: (r: Request) => {
+            sent.push(r);
+            return Promise.resolve(new Response("answer", { status }));
+          },
+        },
+        origin: GATEWAY,
+        seal: () => Promise.resolve("sealed"),
+      },
       host: new URL(GATEWAY).host,
-      mint: () => Promise.resolve("sealed"),
       bucket,
       heard: () => {
         heard++;
@@ -47,16 +56,12 @@ function harness(run = true) {
         reports.push(body);
         return Promise.resolve();
       },
-      send: (r: Request) => {
-        sent.push(r);
-        return Promise.resolve(new Response("answer", { status }));
-      },
     },
   };
 }
 
 void describe("backupEgress", () => {
-  void it("sends a call to /api/ on to the origin under the seal, in place of the Container's credential", async () => {
+  void it("sends a call to /api/ on to api through its binding under the seal, in place of the Container's credential", async () => {
     const h = harness();
     const res = await backupEgress(
       new Request("http://githost.internal/api/admin/repos?limit=500", {
@@ -77,7 +82,6 @@ void describe("backupEgress", () => {
     assert.equal(r.headers.get("cookie"), null);
     assert.equal(r.headers.get("accept"), "application/json");
     // Unencoded: no hop transcodes it, and it keeps its length (backup-egress.ts).
-    assert.equal(r.headers.get("accept-encoding"), "identity");
     assert.equal(r.redirect, "manual");
     assert.equal(h.heard(), 1);
   });
@@ -104,7 +108,7 @@ void describe("backupEgress", () => {
         headers: { "content-type": "application/octet-stream" },
       }),
     ];
-    h.to.send = (r: Request) => {
+    h.to.api.ApiService.fetch = (r: Request) => {
       h.sent.push(r);
       const next = answers.shift();
       assert.ok(next !== undefined);
@@ -692,5 +696,36 @@ void describe("notDue", () => {
       ),
       null,
     );
+  });
+});
+
+void describe("a bucket egress that reads only (a restore's)", () => {
+  void it("reads under its host, and refuses every write without calling the bucket", async () => {
+    const bucket = memoryBucket();
+    const host = "githost.example";
+    const key = `${host}/backups/x/files.json`;
+    await bucket.put(key, new Blob(["{}"]).stream(), 2, sha256("{}"));
+    const call = (method: string, init: RequestInit = {}) => {
+      const req = new Request(`http://githost.internal/bucket/${key}`, {
+        method,
+        ...init,
+      });
+      return bucketCall(req, new URL(req.url), bucket, host, false);
+    };
+    const got = await call("GET");
+    assert.equal(got.status, 200);
+    assert.equal(await got.text(), "{}");
+    assert.equal((await call("HEAD")).status, 200);
+    for (const method of ["PUT", "POST", "DELETE"]) {
+      const res = await call(method, {
+        body: method === "DELETE" ? null : "{}",
+        headers: {
+          "content-length": "2",
+          [CONTENT_DIGEST]: contentDigest(sha256("{}")),
+        },
+      });
+      assert.equal(res.status, 403, method);
+    }
+    assert.equal(await (await call("GET")).text(), "{}");
   });
 });

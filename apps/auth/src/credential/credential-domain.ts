@@ -198,6 +198,7 @@ async function postTokens(
   if (issued === undefined) {
     AccountOps.requireNotSession(access);
     AccountOps.requireFullCredential(access);
+    AccountOps.refuseOpenedMaking(access);
     if (access.context.entity.type === "User")
       AccountOps.requireSignedIn(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
@@ -297,21 +298,24 @@ function postTokenExported(
       type: "forbidden",
       message: "Only api, acting for this account, records its exports",
     });
-  const repository: unknown = AccountOps.isRecord(body)
-    ? body["repository"]
-    : undefined;
-  if (
-    repository !== null &&
-    (typeof repository !== "number" ||
-      !Number.isSafeInteger(repository) ||
-      repository <= 0)
-  )
+  const id = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  const { repository, project }: Readonly<Record<string, unknown>> =
+    AccountOps.isRecord(body) ? body : {};
+  const what: Credential.ExportedByToken | undefined =
+    id(project) && repository === undefined
+      ? { project }
+      : project === undefined && (repository === null || id(repository))
+        ? { repository }
+        : undefined;
+  if (what === undefined)
     throw new HttpError({
       status: 422,
       type: "invalid",
-      message: "repository: a repository's id, or null for the accounts",
+      message:
+        "repository: a repository's id, or null for the accounts; or project: a Project's",
     });
-  CredentialOps.recordExport(context, tokenId, repository, Date.now());
+  CredentialOps.recordExport(context, tokenId, what, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -612,6 +616,7 @@ async function postTokenRotate(
   AccountOps.requireNotSession(access);
   if (access.context.entity.type === "User") AccountOps.requireSignedIn(access);
   else AccountOps.requireFullCredential(access);
+  AccountOps.refuseOpenedMaking(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,
@@ -629,29 +634,29 @@ async function postTokenRotate(
 }
 
 export {
-  postLeaked,
-  postBrowserCode,
-  postBrowserSessions,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
+  deleteTokensEnding,
   getTokenAgents,
   getTokenRunners,
   getTokens,
-  postTokenAgent,
-  postTokenRunner,
+  getTokensEnding,
+  postBrowserCode,
+  postBrowserSessions,
+  postLeaked,
   postSessions,
   postSessionsOidc,
+  postTokenAgent,
   postTokenExported,
   postTokenRotate,
+  postTokenRunner,
   postTokens,
-  deleteTokensEnding,
-  getTokensEnding,
   postTokensEnding,
-  putTokensEnd,
-  putTokensEnding,
   postTokensFull,
   postTokensMadeBy,
   postVerify,
   postVerifyFront,
+  putTokensEnd,
+  putTokensEnding,
 };

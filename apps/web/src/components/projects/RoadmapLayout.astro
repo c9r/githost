@@ -87,8 +87,8 @@ const toggled = (k: Projects.RoadmapMarker) => (on.has(markerKey(k)) ? settings.
 const ZL: Record<Zoom, string> = { month: "Month", quarter: "Quarter", year: "Year" };
 
 // Words.
-// An issue's or pull request's page; a draft's opens it in the item panel (lib/projects/item-pane.ts).
-const urlOf = (r: R): string | undefined => (r.type === "DraftIssue" ? paneHref(href, r.itemId) : r.repo === null || r.number === null ? undefined : `/${r.repo.owner}/${r.repo.name}/${r.type === "PullRequest" ? "pull" : "issues"}/${r.number}`);
+// Every item opens in the item panel, as on GitHub (lib/projects/item-pane.ts); the panel links out to its page.
+const urlOf = (r: R): string => paneHref(href, r.itemId);
 const stateIcon = (r: R) => (r.type === "DraftIssue" ? "issue-draft" : r.type === "PullRequest" ? (r.merged ? "git-merge" : r.state === "closed" ? "git-pull-request-closed" : r.draft ? "git-pull-request-draft" : "git-pull-request") : r.state === "closed" ? "issue-closed" : "issue-opened");
 const stateClass = (r: R) => (r.type === "DraftIssue" ? "rm-s-draft" : r.merged ? "rm-s-merged" : r.state === "closed" ? (r.type === "Issue" && r.stateReason === "not_planned" ? "rm-s-muted" : "rm-s-done") : "rm-s-open");
 const words = (row: Row<R>): string => {
@@ -139,6 +139,8 @@ const order = (e: Entry) => (e.kind === "today" ? 0 : e.kind === "row" ? 1 : 2);
 const agenda = [...months.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, es]) => ({ key, ...monthSpan(key), entries: es.sort((a, b) => (a.d !== b.d ? a.d - b.d : order(a) - order(b))) }));
 const unscheduled = allRows.filter((r) => r.bar === undefined);
 const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
+// An iteration field needs its length and start, so it's made on the Project's field page, which comes back here.
+const newIteration = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/new?${new URLSearchParams({ type: "iteration", back: href.with({}) }).toString()}`;
 ---
 <section class:list={["rm", `rm-z-${zoom}`, { "rm-iters": bands.length > 0 }]} aria-labelledby="rm-h" style={`--day:${w.px}px;--days:${w.days}`} data-rm data-start={isoOf(w.start)} data-at={atDay - w.start} data-px={w.px}>
   <div class="rm-head">
@@ -161,6 +163,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
             <button class="btn btn-sm">Add</button>
           </form>
         )}
+        {can.write && <a class="menu-item rm-newiter" href={newIteration}><Icon name="plus" />New iteration field…</a>}
       </Menu>
       <Menu label="Markers" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <ul class="menu-list">
@@ -272,7 +275,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                       <span class="rm-t">
                         <span class:list={["rm-state", stateClass(r)]} aria-hidden="true"><Icon name={stateIcon(r)} /></span>
                         <span class="rm-tt">
-                          {url !== undefined ? <a href={url} class="rm-title" title={r.title}><TitleText text={r.title} /></a> : <span class="rm-title" title={r.title}><TitleText text={r.title} /></span>}
+                          <a href={url} class="rm-title" title={r.title}><TitleText text={r.title} /></a>
                           {r.repo !== null && r.number !== null && <span class="rm-num small">#{r.number}</span>}
                         </span>
                         <button type="button" class="btn btn-sm btn-invisible btn-icon rm-datesbtn" popovertarget={pop(r)} aria-label={`Dates: ${row.label}`} title="Dates"><Icon name="calendar" /></button>
@@ -377,7 +380,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
           <input type="hidden" name="op" value="set" />
           <input type="hidden" name="item" value={r.itemId} />
           <input type="hidden" name="expect" value={r.itemUpdatedAt} />
-          <p class="rm-pop-h">{urlOf(r) !== undefined ? <a href={urlOf(r)}><TitleText text={r.title} /></a> : <TitleText text={r.title} />}</p>
+          <p class="rm-pop-h"><a href={urlOf(r)}><TitleText text={r.title} /></a></p>
           {ends.length > 0 ? (
             <div class="rm-pop-f">
               {ends.map((e) => input(e.field, e.end === "start" ? r.start : r.target, `value:${e.field.fieldId}`, e.field.name))}
@@ -413,6 +416,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-newfield { display: flex; align-items: end; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-default); }
   .rm-newfield label { display: grid; flex: 1; gap: var(--space-1); min-width: 0; }
   .rm-newfield input { width: 100%; }
+  .rm-newiter { border-top: 1px solid var(--border-default); }
   .rm-unset-f label { display: grid; gap: var(--space-1); }
   .rm-unset-f input { width: 14rem; max-width: 100%; }
   .rm-unset { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-subtle); }

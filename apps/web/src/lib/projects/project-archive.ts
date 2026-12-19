@@ -4,7 +4,8 @@
 // hidden as it is in a view; a writer brings them back, one or several in one write, where they were.
 //
 // Bounds, in subrequests, beside the shell's: the directory's number (1), then the page of items (1).
-// A write: the directory's number (1), then one POST (1) whatever the count, then a redirect.
+// A write: the directory's number (1), then one POST (1) whatever the count, or one DELETE (1), then
+// a redirect.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as ProjectsClient from "@githost/repo/projects-client";
@@ -12,11 +13,11 @@ import type { FramedArchive, ItemVal } from "@githost/repo/projects";
 import { cursorAt, withCursor, type CursorAt } from "../cursor-trail";
 import { issuePath, pullPath } from "../format";
 import type { Services } from "../services/request";
-import { archiveFormOf } from "./moves";
+import { archiveFormOf, writeFormOf } from "./moves";
 import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
 import { projectBase } from "./project-settings";
-import { archivedNone, archivedSaid } from "./project-write";
+import { archivedNone, archivedSaid, deleteFromProject } from "./project-write";
 import type { StateOf } from "./rows";
 
 /** The archived items a page holds, as the lists of Projects do. */
@@ -70,8 +71,8 @@ export async function archivePage(
 }
 
 /**
- * Items brought back: the one whose own button was pressed (`only`), else the checked ones. Then the
- * same page of the same search again, with what happened.
+ * Items brought back: the one whose own button was pressed (`only`), else the checked ones; or one
+ * deleted (`op=delete`). Then the same page of the same search again, with what happened.
  */
 export async function archiveWrite(
   s: Services,
@@ -89,14 +90,38 @@ export async function archiveWrite(
   );
   const back = (kind: "done" | "failed", text: string): string =>
     `${here}${here.includes("?") ? "&" : "?"}${new URLSearchParams({ [kind]: text }).toString()}`;
+  /** A write, or the same page saying why not. */
+  const attempt = async (write: () => Promise<string>): Promise<string> => {
+    try {
+      return await write();
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return back(
+        "failed",
+        e.status === 403
+          ? "You can read this Project but not change it."
+          : e.status === 404
+            ? "Nothing changed: that item isn’t in this project now."
+            : `Nothing changed: ${e.message.replace(/\.$/, "")}.`,
+      );
+    }
+  };
   const form = await request.formData().catch(() => new FormData());
+  if (form.get("op") === "delete") {
+    const asked = writeFormOf(form);
+    if ("bad" in asked || asked.op !== "delete")
+      return back("failed", "Nothing changed: the form names no item.");
+    return attempt(async () =>
+      back("done", await deleteFromProject(s, found.id, asked.item)),
+    );
+  }
   const named = form.has("only") ? form.getAll("only") : form.getAll("item");
   const f = archiveFormOf(
     "restore",
     named.filter((v): v is string => typeof v === "string"),
   );
   if ("bad" in f) return back("failed", `Nothing changed: ${f.bad}.`);
-  try {
+  return attempt(async () => {
     const { items } = await onProject(s, "project restore", (a) =>
       ProjectsClient.setArchived(a, found.id, {
         items: f.items,
@@ -106,16 +131,7 @@ export async function archiveWrite(
     return items.length === 0
       ? back("failed", archivedNone(f))
       : back("done", archivedSaid("restore", items));
-  } catch (e) {
-    if (!(e instanceof HttpError) || e.status >= 500) throw e;
-    if (e.status === 404) return undefined;
-    return back(
-      "failed",
-      e.status === 403
-        ? "You can read this Project but not change it."
-        : `Nothing changed: ${e.message.replace(/\.$/, "")}.`,
-    );
-  }
+  });
 }
 
 /** An archived item as its row shows it: its state, its page, and where it's from. */
@@ -124,6 +140,8 @@ export interface ArchivedRow {
   readonly href: string | undefined;
   /** `owner/repo#12`; undefined for a draft, and for one the viewer can't read. */
   readonly ref: string | undefined;
+  /** `owner/repo`, when `ref` is there. */
+  readonly from: string | undefined;
 }
 
 export function archivedRow(item: ItemVal): ArchivedRow {
@@ -139,6 +157,7 @@ export function archivedRow(item: ItemVal): ArchivedRow {
       },
       href: undefined,
       ref: undefined,
+      from: undefined,
     };
   const f = c.facts;
   const repo = `${f.owner}/${f.repo}`;
@@ -152,5 +171,6 @@ export function archivedRow(item: ItemVal): ArchivedRow {
     },
     href: (f.isPull ? pullPath : issuePath)(repo, f.number),
     ref: `${repo}#${f.number}`,
+    from: repo,
   };
 }

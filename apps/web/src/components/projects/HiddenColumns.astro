@@ -1,0 +1,51 @@
+---
+/**
+ * The columns a board's view hides, named and counted so what's in them isn't forgotten, each with Show
+ * for someone who may write (the column's `view-column` form, lib/projects/moves.ts ColumnForm). After
+ * the last column, one under another; `across`, under the lanes, in a row.
+ *
+ * @example <HiddenColumns columns={hidden} field={moves?.field} action={moves?.action} />
+ */
+import type { FieldVal, GridColumn } from "@githost/repo/projects";
+import { plural } from "../../lib/format";
+import Icon from "../Icon.astro";
+
+interface Props {
+  columns: readonly GridColumn[];
+  /** The columns' field and where Show posts: undefined for a reader. */
+  field: FieldVal | undefined;
+  action: string | undefined;
+  across?: boolean;
+}
+const { columns, field, action, across = false } = Astro.props;
+---
+<div class:list={["hc", "small", "muted", { across }]}>
+  <p class="hc-h"><Icon name="eye-closed" />{plural(columns.length, "hidden column")}</p>
+  <ul role="list">
+    {columns.map((c) => (
+      <li>
+        <span class="hc-name">{c.name} <span class="hc-n">{c.count}</span></span>
+        {field !== undefined && action !== undefined && (
+          <form method="post" action={action}>
+            <input type="hidden" name="op" value="view-column" />
+            <input type="hidden" name="field" value={field.fieldId} />
+            <input type="hidden" name="key" value={c.key} />
+            <input type="hidden" name="name" value={c.name} />
+            <button type="submit" class="btn btn-sm" name="hidden" value="0" aria-label={`Show the column “${c.name}”`}>Show</button>
+          </form>
+        )}
+      </li>
+    ))}
+  </ul>
+</div>
+<style>
+  .hc-h { display: flex; align-items: center; gap: var(--space-1); min-height: 32px; margin: 0; white-space: nowrap; }
+  .hc ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+  .hc li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; }
+  .hc-name { max-width: 14rem; overflow-wrap: anywhere; }
+  .hc-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .hc form { margin: 0; }
+  .across { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); }
+  .across ul { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+  .across li { gap: var(--space-2); }
+</style>

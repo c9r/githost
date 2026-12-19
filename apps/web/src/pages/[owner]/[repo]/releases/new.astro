@@ -1,0 +1,44 @@
+---
+/**
+ * Draft a new release (`?tag=` fills its tag in), as GitHub's form: saved as a draft, or published, which
+ * makes its tag when there isn't one. Writers only.
+ *
+ * Calls: the repository (2), then its branches and tags (2). A post saves (1) or renders a preview (3)
+ * first, and is done unless it's refused.
+ */
+import ReleaseForm from "../../../../components/repo/ReleaseForm.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { viewerCan } from "../../../../lib/can";
+import { refName, releasePath, releasesPath, repoParam, shortRef } from "../../../../lib/format";
+import { repoPage } from "../../../../lib/repo/page";
+import { readRefs } from "../../../../lib/repo/read";
+import { answerRelease, type ReleaseState, shortTarget } from "../../../../lib/repo/release-writes";
+
+const name = repoParam(Astro.params);
+const s = Astro.locals.services;
+if (Astro.locals.me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const posted = Astro.request.method === "POST";
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+// Someone whose access went while they typed gets their text back with the reason: Repo refuses the save.
+if (!posted && !viewerCan(repo, "contents:write")) return Astro.rewrite("/404");
+let state: ReleaseState;
+if (posted) {
+  const answer = await answerRelease(s, found, await Astro.request.formData());
+  if ("done" in answer) return Astro.redirect(`${releasePath(name, answer.tag)}?${new URLSearchParams({ done: answer.done })}`, 303);
+  state = answer;
+} else state = { fields: { tag: Astro.url.searchParams.get("tag") ?? "", target: shortTarget(repo.defaultBranch ?? ""), name: "", body: "", prerelease: false, latest: true }, opened: undefined };
+const { refs } = await readRefs(s, found);
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name));
+---
+<Layout title={`New release · ${name}`} repo={{ name, tab: "code", code: "releases", detail: repo, openPulls: found.openPulls }}>
+  <PageHeader title="New release" />
+  {branches.length === 0 ? (
+    <p class="blankslate inline">A release names a commit, and there are none here yet. Push one first.</p>
+  ) : (
+    <ReleaseForm {...state} branches={branches} tags={tags} cancel={releasesPath(name)} posted={posted} />
+  )}
+</Layout>

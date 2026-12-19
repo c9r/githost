@@ -268,6 +268,8 @@ async function receiveMergeMessage(
     case "merge/sweep":
       receiveMergeSweep(access, message);
       return;
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
@@ -281,6 +283,7 @@ const mergePolicies: Queue.Policies<MergeMessage> = {
     kind: "may-be-dropped",
     why: "Pages a moved base's open pulls into merge/compute so no step grows with the pulls. Local SQL only; a lost page leaves those pulls' checks at the old tip until their next push or the base's next move.",
     cost: 0,
+    rows: { read: 20, written: 4 },
   },
   "merge/auto": {
     kind: "may-be-dropped",

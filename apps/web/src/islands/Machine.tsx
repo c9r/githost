@@ -1,5 +1,5 @@
 // An agent's codespace, in the page (program#394, journey 1; the frames in program's project/design,
-// projects/design/machines): its folder as a tree, what it changed lately, a file read (Markdown rendered,
+// projects/design/machines): its folder as a tree, what changed in it lately, a file read (Markdown rendered,
 // an image shown, a log that tails), files put in and taken out, and shells of the person's own. The page
 // (pages/agents/[...name]/codespace.astro) only places it; from arriving on, every call is the page's own
 // to `/-/machine/<op>` (lib/machine.ts says what each answers), same origin. Where the page says
@@ -14,6 +14,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useLayoutEffect,
   useState,
   type DragEvent,
   type ReactNode,
@@ -150,20 +151,25 @@ export default function Machine(props: Props): ReactNode {
   }, [agent]);
 
   const wake = useCallback(async () => {
+    // Said at once: the request is on its way, and a press that shows nothing reads as broken.
+    setTick(0);
+    setState({ kind: "waking", since: Date.now() });
     const res = await fetch(machineUrl(agent, "wake"), {
       method: "POST",
       credentials: "same-origin",
-    });
-    if (!res.ok) {
+    }).catch(() => null);
+    if (res === null)
+      setState({
+        kind: "refused",
+        refusal: { kind: "unreachable", status: 0 },
+      });
+    else if (!res.ok) {
       const { type, message } = await refusalBody(res);
       setState({
         kind: "refused",
         refusal: refusalOf(res.status, type, message),
       });
-      return;
     }
-    setTick(0);
-    setState({ kind: "waking", since: Date.now() });
   }, [agent]);
 
   // Arriving: from the agent's page's "Wake its machine" (`?wake`), an asleep machine is woken straight away.
@@ -196,8 +202,11 @@ export default function Machine(props: Props): ReactNode {
         const r = await arrive();
         if ("folder" in r) setState({ kind: "open", opened: r });
         else if (
-          r.kind !== "asleep" &&
-          !(r.kind === "unreachable" && Date.now() - state.since < 180_000)
+          // Past three minutes it isn't coming: still asleep, it offers to wake it again.
+          !(
+            (r.kind === "asleep" || r.kind === "unreachable") &&
+            Date.now() - state.since < 180_000
+          )
         )
           setState({ kind: "refused", refusal: r });
       })();
@@ -484,6 +493,27 @@ function Open({
   const [shown, setShown] = useState<Shown>({ kind: "lately" });
   const [changes, setChanges] = useState(lately);
   const [note, setNote] = useState<Note | null>(null);
+  const [noteAt, setNoteAt] = useState<string | undefined>(undefined);
+  // A notice sits just above the shell's bar or the docked shell, so it never covers them.
+  useLayoutEffect(() => {
+    if (note === null) return;
+    const place = (): void => {
+      const foot = document.querySelector(".mc-dockbar, .mc-dock.open");
+      const top = foot?.getBoundingClientRect().top;
+      setNoteAt(
+        top === undefined || top >= window.innerHeight
+          ? undefined
+          : `${String(Math.round(window.innerHeight - top + 12))}px`,
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, { passive: true });
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place);
+    };
+  }, [note]);
   const [drag, setDrag] = useState<{
     readonly over: string;
     readonly name: string;
@@ -601,7 +631,8 @@ function Open({
           text:
             res.status === 422 ? (
               <>
-                <code>{file.name}</code> arrived damaged; try again.
+                <code>{file.name}</code> arrived damaged each time it was sent,
+                so it wasn’t put in. Try again.
               </>
             ) : (
               <>Not put in: {await reason(res)}</>
@@ -617,7 +648,7 @@ function Open({
         text: (
           <>
             <b>Put in.</b> <code>{file.name}</code> is in{" "}
-            <code>{dir === "" ? "its folder" : `${dir}/`}</code>, and {short}{" "}
+            {dir === "" ? "its folder" : <code>{`${dir}/`}</code>}, and {short}{" "}
             hasn’t been told.{" "}
             <a
               href={`${back}?${new URLSearchParams({ draft: `I put ${path} in your folder.` }).toString()}#write`}
@@ -720,8 +751,9 @@ function Open({
         </a>
       </div>
       <p className="mc-note">
-        You’re in {short}’s codespace. What you open, put in or take out shows
-        on its page, as one line for this visit.
+        You’re in {short}’s codespace. Its page keeps a line for this visit:
+        that you came, whether you used the shell, and what you put in or took
+        out.
       </p>
 
       <div
@@ -871,7 +903,20 @@ function Open({
         </button>
       )}
       {note !== null && (
-        <div className={`mc-toast ${note.tone}`} role="status">
+        <div
+          className={`mc-toast ${note.tone}`}
+          role="status"
+          style={
+            noteAt === undefined
+              ? undefined
+              : ({ "--mc-toast-at": noteAt } as React.CSSProperties)
+          }
+        >
+          {note.tone === "failed" && (
+            <span className="mc-toast-i">
+              <Ico name="alert" />
+            </span>
+          )}
           <p>{note.text}</p>
           <button
             type="button"
@@ -1000,7 +1045,7 @@ function TreeItem(p: TreeProps & { entry: MachineEntry }): ReactNode {
   );
 }
 
-/** What the agent changed in the last hour, newest first: nearly always why someone came. */
+/** What changed in its folder in the last hour, whoever changed it, newest first: nearly always why someone came. */
 function Lately(p: {
   agent: string;
   short: string;
@@ -1024,18 +1069,19 @@ function Lately(p: {
       <h2 id="mc-lately-h">Lately</h2>
       {files.length === 0 ? (
         <p className="mc-lede">
-          {p.short} hasn’t changed anything in its folder in the last hour. Its
-          whole folder is in the tree.
+          Nothing in {p.short}’s folder changed in the last hour. The whole
+          folder is in the tree.
         </p>
       ) : (
         <>
           <p className="mc-lede">
-            What {p.short} changed in the last hour, newest first.
+            What changed in {p.short}’s folder in the last hour, newest first.
           </p>
           <ul className="mc-sheet mc-changes">
             {files.map((c) => {
               const { dir, name } = splitPath(c.path);
-              const writing = live(c.mtime, at);
+              // Only a log says it's being written: any other file just changed, perhaps by whoever is looking.
+              const writing = lookOf(c.path) === "log" && live(c.mtime, at);
               return (
                 <li key={c.path}>
                   <Ico

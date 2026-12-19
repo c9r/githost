@@ -382,7 +382,7 @@ export const events = (): IssueEvent[] => [
   }),
 ];
 
-/** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */
+/** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources, a grant that holds an agent below the role it was added with. */
 const member = (
   login: string,
   type: "User" | "Bot",
@@ -414,4 +414,9 @@ export const peopleGroups = groupPeople([
     { kind: "direct", role: "triage" },
   ]),
   member("auditor", "Bot", "rhea", "read", [{ kind: "org", role: "read" }]),
+  // An org's agent whose grant allows only Read, added with Write.
+  member("routing-triage", "Bot", undefined, "read", [
+    { kind: "grant", role: "read" },
+    { kind: "direct", role: "write" },
+  ]),
 ]);

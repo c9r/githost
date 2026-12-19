@@ -13,6 +13,7 @@
 // Subrequests: can() ≤ 2; a read then names the people in front matter (≤ 2, record-people.ts) and a
 // list its filters' logins (1). A write is one record write (record-routes.ts), read back.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { JOB_ID } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -85,9 +86,10 @@ function closedBy(
 ): RecordSql.ClosedBy[] {
   const folder = RecordOps.issuesFolderOf(sql);
   return projects.map((project) => {
-    const { key, closed } = RecordOps.issueKeysOf(sql, project, folder).state;
+    const { state } = RecordOps.issueKeysOf(sql, project, folder);
     // JSON paths have no escape for a quote: no schema's key holds one that a file could match.
-    return { project, path: `$."${key.replaceAll('"', "")}"`, closed };
+    const key = state.key.replaceAll('"', "");
+    return { project, key, path: `$."${key}"`, closed: state.closed };
   });
 }
 
@@ -118,9 +120,18 @@ function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
 const whoOf = (json: string | null): Record_.Who | null =>
   json === null ? null : (JSON.parse(json) as Record_.Who);
 
+/** Whom a file's row credits (its pusher, record-credit.ts), as the issue's actor; nobody when none. */
 const actorOf = (who: Record_.Who | null): Repo.Actor => ({
   accountId: who?.accountId ?? Issues.NOBODY,
-  ownerId: null,
+  ownerId: who?.accountId == null ? null : (who.ownerId ?? null),
+});
+
+/** The file's facts about who it's credited to: the name, and the author line where it's only a claim. */
+const creditOf = (
+  who: Record_.Who | null,
+): Pick<Issues.File, "author" | "claimed"> => ({
+  author: who?.name ?? null,
+  ...(who?.claimed === undefined ? {} : { claimed: who.claimed.name }),
 });
 
 /**
@@ -220,6 +231,7 @@ async function issuesOf(
       mergedAt: null,
       // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
       parent: null,
+      parentElsewhere: null,
       subIssues: { total: 0, completed: 0 },
       dependencies: Issues.NO_DEPENDENCIES,
       type: null,
@@ -227,7 +239,7 @@ async function issuesOf(
       file: {
         path: r.path,
         branch: r.branch,
-        author: author?.name ?? null,
+        ...creditOf(author),
         assignees,
         column: columnOf(front, r.project),
         truncated: r.body_truncated !== 0,
@@ -280,7 +292,7 @@ function commentOf(
     file: {
       path: r.path,
       branch: r.branch,
-      author: author?.name ?? null,
+      ...creditOf(author),
       assignees: [],
       column: null,
       truncated: r.body_truncated !== 0,
@@ -404,7 +416,7 @@ type Asks = "speak" | "state" | "triage" | "own";
 /**
  * Who a write to the issue file at `path` is for. One who may push it commits it themselves. Anyone
  * else with a role somebody gave them here, and issues: write on what they came with, has githost
- * commit it, protected branch or not: keeping issues as files is the owner's consent to that folder
+ * commit it (a CI job too, on its token's `issues: write`, as github-actions[bot]), protected branch or not: keeping issues as files is the owner's consent to that folder
  * changing so. They may do what they could on a numbered issue: `speak`; close or reopen (`state`)
  * their own, or any with triage; label and assign with `triage`. A comment they change is their
  * `own`, always. Someone who only reads a public repository is refused. All of it is judged on the
@@ -463,7 +475,8 @@ async function behalfOf(
   asked?: CanAnswer,
 ): Promise<RecordWrites.Writer> {
   const answer = asked ?? (await can(access, action));
-  if (!answer.inside || answer.subject.accountId === null)
+  const { accountId, kind } = answer.subject;
+  if (!answer.inside || (accountId === null && kind !== "job"))
     return forbidden(
       "this issue is a file, and changing it takes a role in the repository",
     );
@@ -499,12 +512,16 @@ const narrowed = (
   },
 });
 
-/** Whether the caller is who githost saw add the file at `path`; a commit's author line isn't asked. */
+/**
+ * Whether the caller is who githost saw add the file at `path`; a commit's author line isn't asked. What
+ * one CI job of this repository added is any job's of it, as its numbered comments are (acting.ts).
+ */
 function isTheirs(sql: SqlStorage, path: string, answer: CanAnswer): boolean {
   const sha = RecordSql.selectFileRow(sql, "record_files", path)?.added_sha;
   if (sha === undefined || sha === null) return false;
   const by = ProvenanceSql.selectCommitPushes(sql, [sha]).get(sha)?.agentId;
-  return by !== undefined && by !== null && by === answer.subject.accountId;
+  const me = answer.subject.kind === "job" ? JOB_ID : answer.subject.accountId;
+  return by !== undefined && by !== null && by === me;
 }
 
 /** A file beside issue `path`, where its comments go: what path grants are asked about. */
@@ -1267,16 +1284,21 @@ async function similar(
   const reads =
     (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
     true;
-  const files = reads
-    ? RecordSql.selectOpenNumberedTitles(
-        sql,
-        closedBy(
-          sql,
-          RecordSql.selectNewestProjects(sql, Issues.SIMILAR_AMONG),
-        ),
-        Issues.SIMILAR_AMONG,
-      ).map((f) => ({ ...f, isPull: false }))
+  const numbered = reads
+    ? RecordSql.selectNewestFiles(sql, Issues.SIMILAR_AMONG)
     : [];
+  const by = new Map(
+    closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map((b) => [
+      b.project,
+      b,
+    ]),
+  );
+  const files = numbered.flatMap(({ number, title: named, project, front }) => {
+    const b = by.get(project);
+    return b === undefined || RecordSql.isClosed(front, b)
+      ? []
+      : [{ number, title: named, isPull: false }];
+  });
   const newest = [
     ...IssuesSql.selectOpenTitles(sql, Issues.SIMILAR_READ),
     ...files,

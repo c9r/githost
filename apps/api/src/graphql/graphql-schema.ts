@@ -51,6 +51,9 @@ type Mutation {
   updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
   addBlockedBy(input: AddBlockedByInput!): AddBlockedByPayload
   removeBlockedBy(input: RemoveBlockedByInput!): RemoveBlockedByPayload
+  addSubIssue(input: AddSubIssueInput!): AddSubIssuePayload
+  removeSubIssue(input: RemoveSubIssueInput!): RemoveSubIssuePayload
+  reprioritizeSubIssue(input: ReprioritizeSubIssueInput!): ReprioritizeSubIssuePayload
   updateIssueIssueType(input: UpdateIssueIssueTypeInput!): UpdateIssueIssueTypePayload
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
@@ -615,6 +618,7 @@ type Issue implements Node & UniformResourceLocatable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
+  fullDatabaseId: String
   number: Int!
   title: String!
   body: String!
@@ -749,7 +753,20 @@ type Commit implements Node {
   abbreviatedOid: String!
   url: URI!
   statusCheckRollup: StatusCheckRollup
+  "Answered on a pull request's commits (its list of at most 250)."
+  message: String!
+  messageHeadline: String!
+  messageBody: String!
+  committedDate: DateTime!
+  authoredDate: DateTime!
+  author: GitActor
+  committer: GitActor
+  "Its author, then each Co-authored-by trailer's."
+  authors(first: Int, after: String, last: Int, before: String): GitActorConnection!
 }
+type GitActor { name: String, email: String, date: DateTime, user: User, avatarUrl(size: Int): URI! }
+type GitActorEdge { cursor: String!, node: GitActor }
+type GitActorConnection { nodes: [GitActor], edges: [GitActorEdge], totalCount: Int!, pageInfo: PageInfo! }
 type PullRequestCommit implements Node { id: ID!, commit: Commit!, url: URI! }
 type PullRequestCommitConnection { nodes: [PullRequestCommit], totalCount: Int, pageInfo: PageInfo! }
 
@@ -757,6 +774,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
+  fullDatabaseId: String
   number: Int!
   title: String!
   body: String!
@@ -869,6 +887,12 @@ input AddBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: 
 type AddBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
 input RemoveBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
 type RemoveBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
+input AddSubIssueInput { issueId: ID!, subIssueId: ID, subIssueUrl: String, replaceParent: Boolean, clientMutationId: String }
+type AddSubIssuePayload { clientMutationId: String, issue: Issue, subIssue: Issue }
+input RemoveSubIssueInput { issueId: ID!, subIssueId: ID!, clientMutationId: String }
+type RemoveSubIssuePayload { clientMutationId: String, issue: Issue, subIssue: Issue }
+input ReprioritizeSubIssueInput { issueId: ID!, subIssueId: ID!, afterId: ID, beforeId: ID, clientMutationId: String }
+type ReprioritizeSubIssuePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueIssueTypeInput { issueId: ID!, issueTypeId: ID, clientMutationId: String }
 type UpdateIssueIssueTypePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }

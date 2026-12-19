@@ -161,6 +161,50 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
     .toArray();
 }
 
+/** How far back in the ref log selectRecent looks: the rows one picker's list may read. */
+const RECENT_MOVES = 1000;
+
+/**
+ * At most `limit` refs under `prefix` for a picker: `lead` (a full name) first, then those moved in
+ * the last RECENT_MOVES log rows, latest first, then the rest by name. Reads the same few rows
+ * however many refs there are. Refs one push moved together share a time and go by name, tags
+ * highest first, so an imported repository's newest versions lead.
+ */
+function selectRecent(
+  sql: SqlStorage,
+  prefix: string,
+  lead: string,
+  limit: number,
+): Refs.Val[] {
+  const names = prefix === "refs/tags/" ? "DESC" : "ASC";
+  const moved = sql
+    .exec<RefRow>(
+      `SELECT r.name, r.oid, r.peeled
+       FROM (SELECT ref, max(at) AS at FROM (SELECT ref, at FROM ref_log ORDER BY seq DESC LIMIT ?1)
+             WHERE ref >= ?2 AND ref < ?3 GROUP BY ref) m
+       CROSS JOIN refs r ON r.name = m.ref
+       ORDER BY m.at DESC, r.name ${names} LIMIT ?4`,
+      RECENT_MOVES,
+      prefix,
+      prefix + TOP,
+      limit,
+    )
+    .toArray();
+  const first = lead.startsWith(prefix) ? selectRef(sql, lead) : undefined;
+  const out = new Map<string, Refs.Val>();
+  if (first !== undefined) out.set(first.name, first);
+  for (const r of moved) if (out.size < limit) out.set(r.name, r);
+  if (out.size < limit)
+    for (const r of sql.exec<RefRow>(
+      `SELECT name, oid, peeled FROM refs WHERE name >= ?1 AND name < ?2 ORDER BY name ${names} LIMIT ?3`,
+      prefix,
+      prefix + TOP,
+      limit,
+    ))
+      if (out.size < limit) out.set(r.name, r);
+  return [...out.values()];
+}
+
 /**
  * The refs under `prefix` whose name past it contains `needle`, ignoring ASCII case, by name: one
  * scan of the prefix's range, at most `limit`.
@@ -1211,6 +1255,7 @@ export {
   hasBranches,
   selectRefs as selectMany,
   selectContaining,
+  selectRecent,
   selectNamed,
   branchesAt,
   selectTargets,

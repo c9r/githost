@@ -72,10 +72,11 @@ export const REACTIONS: readonly {
   { content: "rocket", emoji: "🚀", name: "rocket" },
   { content: "eyes", emoji: "👀", name: "eyes" },
 ];
-export type Reactions = { total_count: number } & Record<
-  ReactionContent,
-  number
->;
+export type Reactions = {
+  total_count: number;
+  /** Those the viewer gave, shown pressed: pressing one again takes it back. */
+  mine?: readonly ReactionContent[] | undefined;
+} & Record<ReactionContent, number>;
 
 /** Abilities as the API reports them (`viewer` on an issue or pull request). */
 export type Ability =
@@ -227,6 +228,8 @@ export interface Issue {
   parent?: number | undefined;
   /** Its sub-issues, counted; absent for none. */
   sub_issues?: { total: number; completed: number } | undefined;
+  /** Whether an open issue blocks it. */
+  blocked?: boolean | undefined;
   /** Its organization's issue type; absent for none. */
   type?:
     | { name: string; description: string | null; color: string | null }
@@ -242,6 +245,20 @@ export interface Issue {
   viewer?: Viewer;
   /** Where it was imported from; absent when it wasn't. */
   imported_from?: ImportedFrom | undefined;
+}
+/** One end of an issue dependency, as the other's page links it. */
+export interface IssueDependency {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  state_reason: string | null;
+}
+/** What an issue is blocked by and what it blocks, as far as the viewer may know. */
+export interface IssueDependencies {
+  blocked_by: IssueDependency[];
+  blocking: IssueDependency[];
+  /** It's blocked by an open issue the viewer can't see: said, with nothing of what it is. */
+  hidden: boolean;
 }
 export interface IssueComment {
   id: number;
@@ -320,7 +337,7 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
-  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  /** The other issue: a sub-issue, the parent, one that blocks this, or one this blocks. */
   related?: { number: number };
   /** issue_type_added, _changed and _removed: the type's name now, and before. */
   issue_type?: { name: string | null; from: string | null };
@@ -374,7 +391,13 @@ export interface Pull {
   assignees: User[];
   requested_reviewers: User[];
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
-  head: { ref: string; sha: string; fork?: boolean | undefined };
+  head: {
+    ref: string;
+    sha: string;
+    fork?: boolean | undefined;
+    /** The fork holding it was deleted. */
+    gone?: boolean | undefined;
+  };
   base: { ref: string; sha: string | null };
   /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
   head_not_copied?: string | null;
@@ -561,7 +584,7 @@ export interface PullFile {
   changes: number;
   patch?: string;
   /** githost's: why the diff budget left `patch` out (docs/api/repositories.md). */
-  omitted?: "budget" | "large" | "binary" | "generated";
+  omitted?: "budget" | "large" | "binary" | "generated" | "whitespace";
   previous_filename?: string;
   /** With hl=1 (ours): per patch line, highlighting tokens or null (as compare's files[]). */
   hl?: (Array<[string, string]> | null)[];

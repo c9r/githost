@@ -1,0 +1,52 @@
+---
+/**
+ * Edit a release, or a draft and publish it (ReleaseForm). Writers only. What's typed over a release
+ * that someone else changed or deleted meanwhile comes back unsaved, beside theirs.
+ *
+ * Calls: the repository (2), then the release, the latest, and the branches and tags (4). A post saves
+ * first (1, or 2 when someone changed it meanwhile) or renders a preview (3), and is done unless it's
+ * refused; then the branches and tags (2).
+ */
+import ReleaseForm from "../../../../../components/repo/ReleaseForm.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import Layout from "../../../../../layouts/Layout.astro";
+import { viewerCan } from "../../../../../lib/can";
+import { refName, releasePath, releasesPath, repoParam, shortRef } from "../../../../../lib/format";
+import { load } from "../../../../../lib/page";
+import { onRepo } from "../../../../../lib/repo/collab";
+import { repoPage } from "../../../../../lib/repo/page";
+import { readRefs } from "../../../../../lib/repo/read";
+import { answerRelease, fieldsOf, latestOf, openedOf, type ReleaseState } from "../../../../../lib/repo/release-writes";
+import * as ReleasesClient from "@githost/repo/releases-client";
+
+const name = repoParam(Astro.params);
+const s = Astro.locals.services;
+if (Astro.locals.me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const tag = Astro.params.tag ?? "";
+const posted = Astro.request.method === "POST";
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+// Someone whose access went while they typed gets their text back with the reason: Repo refuses the save.
+if (!posted && !viewerCan(repo, "contents:write")) return Astro.rewrite("/404");
+let state: ReleaseState;
+if (posted) {
+  const answer = await answerRelease(s, found, await Astro.request.formData());
+  if ("done" in answer) return Astro.redirect(`${releasePath(name, answer.tag)}?${new URLSearchParams({ done: answer.done })}`, 303);
+  state = answer;
+  // Nothing was saved: someone else's edit, or its deletion, came first.
+  if (answer.theirs !== undefined || answer.gone === true) Astro.response.status = 409;
+} else {
+  const r = await load(Astro, () => onRepo(s, "repo release by tag", (a) => ReleasesClient.getRelease(a, found.repoId, { kind: "tag", tag })));
+  if (r instanceof Response) return r;
+  const latest = await latestOf(s, found.repoId, r);
+  state = { fields: fieldsOf(r, latest), opened: openedOf(r, latest) };
+}
+const { refs } = await readRefs(s, found);
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name));
+---
+<Layout title={`Edit ${tag} · Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: repo, openPulls: found.openPulls }}>
+  <PageHeader title={`Edit ${state.opened?.draft === true ? "draft " : ""}${tag}`} />
+  <ReleaseForm {...state} branches={branches} tags={tags} cancel={state.gone === true ? releasesPath(name) : releasePath(name, tag)} posted={posted} />
+</Layout>

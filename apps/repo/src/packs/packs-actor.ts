@@ -207,6 +207,8 @@ async function receivePacksMessage(
       return OrphansOps.sweep(access.context);
     case "packs/swap":
       return JobsOps.swap(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
@@ -368,21 +370,25 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "must-not-be-lost",
     why: "A push's usage, decided in its commit's transaction, or a create's slot, in its construction's: lost, the payer's count is wrong forever. Queued so neither makes the call, and retried by itself.",
     cost: 1,
+    rows: { read: 20, written: 4 },
   },
   "packs/repack": {
     kind: "may-be-dropped",
     why: "A merge repackPlan says is due, marked by a pack insert: ordered against the swap that lists its output. Lost, the next insert marks it again, and only streaming efficiency waits. Its one call starts the Container job.",
     cost: 1,
+    rows: { read: 40, written: 16 },
   },
   "packs/reclaim": {
     kind: "must-not-be-lost",
     why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Two calls: the job's roots stored (EngineService put), then the Container job started; a failed start is recorded and retried by itself, never thrown.",
     cost: 2,
+    rows: { read: 100, written: 27 },
   },
   "packs/index": {
     kind: "may-be-dropped",
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
     cost: 1,
+    rows: { read: 50, written: 17 },
   },
   "packs/mirror": {
     kind: "may-be-dropped",
@@ -418,6 +424,8 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "may-be-dropped",
     why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and put off (1 h, 6 h, then 24 h in a row), never thrown.",
     cost: 1,
+    // A fixed part and a part per commit the step adds, up to a page (commits-ops.ts WALK_ROWS).
+    rows: CommitsOps.WALK_ROWS,
   },
   "packs/collect": {
     kind: "must-not-be-lost",
@@ -433,6 +441,7 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "must-not-be-lost",
     why: "A job's end, on its report or at its deadline: only it lists the output or makes it garbage, and frees the repository for its next job. One transaction, no call; every failure is recorded as a refusal.",
     cost: 0,
+    rows: { read: 170, written: 36 },
   },
 };
 

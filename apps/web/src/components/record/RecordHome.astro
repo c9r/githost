@@ -165,7 +165,7 @@ const crumbs = path
           <Blankslate icon="file" title="No status yet" level={3}>{config.status[0]} appears here once it's written, with who last changed it.</Blankslate>
         ) : (
           <div class="box status" id="status">
-            {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? undefined : record.status.last.author.kind} forWhom={record.status.last.author.owner ?? undefined} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>}{steering ? <> <Time at={at(record.status.last)} format="words" />{since > 0 && <> · <a href={boardPath(name, path)}>{since === 1 ? "1 card" : `${since} cards`} changed since</a></>}</> : <> · changed <Time at={at(record.status.last)} /></>} · <a class="status-file" href={blobPath(name, shortRef(record.status.branch), record.status.path)}><code>{record.status.path}</code></a></p>}
+            {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind} forWhom={record.status.last.author.owner ?? undefined} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>}{steering ? <> <Time at={at(record.status.last)} format="words" />{since > 0 && <> · <a href={boardPath(name, path)}>{since === 1 ? "1 card" : `${since} cards`} changed since</a></>}</> : <> · changed <Time at={at(record.status.last)} /></>} · <a class="status-file" href={blobPath(name, shortRef(record.status.branch), record.status.path)}><code>{record.status.path}</code></a></p>}
                         {statusHtml ? <article class:list={["markdown status-body", { long: statusLead === undefined && (long || steering), thin: steering && statusLead === undefined }]} set:html={nested(statusLead ?? statusBody, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">{record.status.too_large !== undefined ? `${record.status.path} is over 1 MiB, too long to show here.` : "Too long to show here."}</p>}
             {record.plan && !steering && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
             {(long || steering || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
@@ -236,7 +236,7 @@ const crumbs = path
                 <Icon name="file" class="muted" />
                 <div class="note-main">
                   <a class="note-title" href={blobPath(name, ref, n.path)}>{n.heading}</a>
-                  <div class="small muted"><span class="mono path">{n.path}</span> · <Who name={whoName(n.last.author)} kind={n.last.author.kind === "unknown" ? undefined : n.last.author.kind} forWhom={n.last.author.owner ?? undefined} link={false} size={16} /> · <Time at={at(n.last)} /></div>
+                  <div class="small muted"><span class="mono path">{n.path}</span> · <Who name={whoName(n.last.author)} kind={n.last.author.kind} forWhom={n.last.author.owner ?? undefined} link={false} size={16} /> · <Time at={at(n.last)} /></div>
                 </div>
               </li>
             ))}

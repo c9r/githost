@@ -339,6 +339,44 @@ void describe("an agent's container", () => {
     assert.equal(w.alarm, w.now + Life.CHECK_MS);
   });
 
+  void it("is asked down once by a person's codespace stop, and ended if it stays", async () => {
+    const w = new World();
+    // Nothing up: nothing to stop.
+    assert.equal(await w.life.askStop("visit-stopped"), "down");
+    w.work = { open_jobs: 0, sessions: [{ state: "asleep" }] };
+    await w.life.boot(OF);
+    assert.equal(await w.life.askStop("visit-stopped"), "stopping");
+    assert.equal(await w.life.askStop("visit-stopped"), "stopping");
+    assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
+    for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
+    // Told as an end nobody asked for: repo's cutOff wakes a running session, and none ran here.
+    assert.deepEqual(w.reports.at(-1), { cut: "its container stopped" });
+  });
+
+  void it("isn't asked down by a codespace stop while its agent works", async () => {
+    const w = new World();
+    w.work = { open_jobs: 1, sessions: [{ state: "asleep" }] };
+    await w.life.boot(OF);
+    assert.equal(await w.life.askStop("visit-stopped"), "busy");
+    w.work = { open_jobs: 0, sessions: [{ state: "running" }] };
+    assert.equal(await w.life.askStop("visit-stopped"), "busy");
+    assert.deepEqual(w.signals, []);
+  });
+
+  void it("cuts, and so wakes, a session started between a codespace stop's check and its end", async () => {
+    const w = new World();
+    w.work = { open_jobs: 0, sessions: [{ state: "asleep" }] };
+    await w.life.boot(OF);
+    assert.equal(await w.life.askStop("visit-stopped"), "stopping");
+    // A send wakes the agent while githostd saves and exits.
+    w.work = { open_jobs: 0, sessions: [{ state: "running" }] };
+    for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
+    assert.equal(w.destroyed, 1);
+    assert.equal(w.calls.at(-1), ENDED);
+    assert.equal(typeof Reflect.get(Object(w.reports.at(-1)), "cut"), "string");
+  });
+
   void it("stops one that has run its longest, though it says it's working", async () => {
     const w = new World();
     w.work = { open_jobs: 0, sessions: [{ state: "stopping" }] };

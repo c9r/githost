@@ -34,8 +34,23 @@ function mayOpenHolding(holds: unknown, by: string | null): boolean {
 const VISIT_IDLE_MS = 10 * 60_000;
 
 /** What a machine call may ask of the door: its own paths, no others. */
-const OPS = new Set(["shell", "ls", "file", "tar", "lately", "health"]);
-type MachineOp = "shell" | "ls" | "file" | "tar" | "lately" | "health";
+const OPS = new Set([
+  "shell",
+  "tunnel",
+  "ls",
+  "file",
+  "tar",
+  "lately",
+  "health",
+]);
+type MachineOp =
+  | "shell"
+  | "tunnel"
+  | "ls"
+  | "file"
+  | "tar"
+  | "lately"
+  | "health";
 
 const isMachineOp = (v: string): v is MachineOp => OPS.has(v);
 
@@ -119,7 +134,7 @@ async function relay(
   const url = doorUrl(op, new URL(request.url).searchParams);
   const headers = new Headers({ [DOOR_HEADER]: key });
   visits.touch(now());
-  if (op === "shell") {
+  if (op === "shell" || op === "tunnel") {
     headers.set("Upgrade", "websocket");
     const res = await port.fetch(url, { headers });
     const door: unknown = Reflect.get(res, "webSocket");
@@ -135,7 +150,14 @@ async function relay(
       ended: () => visits.closed(now()),
     });
   }
-  for (const name of ["content-type", "content-length", "if-none-match"]) {
+  // `content-digest` both ways: the door keeps nothing damaged on its way in, and the page checks
+  // what it reads.
+  for (const name of [
+    "content-type",
+    "content-length",
+    "content-digest",
+    "if-none-match",
+  ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
@@ -149,6 +171,7 @@ async function relay(
   for (const name of [
     "content-type",
     "content-length",
+    "content-digest",
     "x-size",
     "x-mtime",
     "x-truncated",

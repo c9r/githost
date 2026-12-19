@@ -85,7 +85,7 @@ without asking who said so. Any other name is a **reported** check: shown with w
 and satisfied by whoever posts it.
 
 A new rule also asks for a pull request with one approval, and nobody can approve their own. If you
-work alone, set **How a change lands** to _A pull request, no approval needed_, or nothing will merge.
+work alone, set **How a change gets in** to _A pull request, no approval needed_, or nothing will merge.
 
 ## Report your own check
 
@@ -506,6 +506,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It works on issues kept as files as it does on numbered ones: it can comment on, label, open and
+  close them, as `github-actions[bot]`.
 - It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, the
   repository's own settings (as on GitHub, changing them takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
@@ -515,7 +517,9 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   A `pull_request_target` run is the repository's own, and gets what its `permissions:` ask for.
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
-  cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
+  cancels runs, through `gh`, `/api/v3` or `/api/graphql`. Where a repository keeps
+  [issues as files](../program/issues.md), `issues: write` is still all an issue or a comment takes: githost
+  commits it, as `github-actions[bot]`.
 - It is no account, so it does nothing that takes one: it gets GitHub's 403, "Resource not
   accessible by integration", for approving or requesting changes on a pull request, deciding,
   reacting, `GET /user`, notifications, and anything of an account's or organization's. Unlike
@@ -694,7 +698,7 @@ The checks are posted on the head sha, which is what the PR and branch protectio
 pull request together, as a merge commit on a temporary `gh-readonly-queue/<base>/...` branch,
 and sends `merge_group` `checks_requested`. Workflows with `on: merge_group` run there
 (`GITHUB_SHA` = that commit, `GITHUB_REF` = that branch, `github.event.merge_group` with
-`head_sha`, `head_ref`, `base_sha`, `base_ref` and `head_commit`), and their checks land on
+`head_sha`, `head_ref`, `base_sha`, `base_ref` and `head_commit`), and their checks go on
 that commit, which the queue reads for the base branch's required checks. A workflow that
 gates pull requests with required checks needs `merge_group` in its `on:` too, or the queue
 waits for checks that never come. When the group goes (`destroyed`: merged, invalidated or
@@ -777,7 +781,7 @@ somebody's push, a tag. Each run is judged by its own workflow file, so one push
 secrets and some without. A run by hand (`workflow_dispatch`) and a re-run are judged by whoever pushed
 the commit, not by who started them. `schedule`, `issues` and the other events that run the default
 branch's own workflow have the secrets, and so does a merge queue's group, whose every change
-whoever queued it could land.
+whoever queued it could merge.
 
 **A commit githost makes on top of someone's work is held to their limits too.** An applied suggestion,
 or a file written to a branch that's there through the API or a page here, still carries what was under

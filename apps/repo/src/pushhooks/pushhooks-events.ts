@@ -6,7 +6,7 @@
 //
 // `pushhooks/event`, one event: the body (names 1, engine ≤ 2), a push's changed paths (engine 1),
 // for a hook with `work: true` the other work's pushers' logins (directory 1, only when there's
-// work; the work itself is the overlap index's, local SQL), the leaf's /event (1). A draft release's
+// work; the work itself is the overlaps rows', local SQL), the leaf's /event (1). A draft release's
 // asks whether whoever landed the file may see it (1). Each hook's run is recorded once however often this runs, and what it
 // asked for is its own message (pushhooks-effects.ts), queued with it.
 // It schedules itself again when a call fails that may pass, up to TRIES; the last try records its
@@ -407,9 +407,10 @@ async function receiveEvent(
         ? `${sender} can't write here, so this hook didn't hear of it: add from: "anyone" to hear of what anyone does`
         : `this build runs code from someone who can't write here, so this hook didn't hear of it: add from: "anyone" to hear of anyone's`,
     );
-    const hidden = isDraft(e.ev)
-      ? await PushHooksLanding.hiddenDraft(access, landing)
-      : null;
+    const hidden =
+      isDraft(e.ev) && PushHooksLanding.permissionsOf(reg).contents !== "write"
+        ? "only those who can write here see a draft release, and register.ts's permissions don't include contents: write"
+        : null;
     if (hidden !== null) runs = [...stranger, ...skip(hooks, hidden)];
     else {
       const changed =
@@ -554,8 +555,7 @@ const eventPolicies: Queue.Policies<EventMessage> = {
     kind: "must-not-be-lost",
     why: "register.ts's hooks' reaction to one event, off the write that made it: the webhook's body for it, a push's changed paths, and the leaf's /event; then each hook's run, with what it asked for queued as its own message. Records a failure on the hook's runs and schedules its own retry; never throws.",
     // A push: the body 3, its changed paths 1, the other work's pushers' logins 1 (a hook with
-    // `work: true`, when there's work), the leaf 1. A draft release: names 1, the leaf 1, and
-    // whoever landed the file 1.
+    // `work: true`, when there's work), the leaf 1.
     cost: 6,
   },
 };

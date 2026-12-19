@@ -1,0 +1,52 @@
+---
+/**
+ * A text in a box, with Edit and Preview over it where it's Markdown (`tabs`): the page renders what
+ * was typed and draws this again with `preview`, the text still in the form, unseen. The buttons are
+ * named `view` ("edit" or "preview") and post the form they're in.
+ *
+ * @example <PreviewedText id="rel-body" name="body" label="Release notes" content={text} tabs preview={html} />
+ */
+interface Props {
+  id: string;
+  name: string;
+  /** What the text is, for who can't see where it stands. */
+  label: string;
+  content: string;
+  /** "ready" draws them unseen, for a script to show (`data-text-tabs`). */
+  tabs?: boolean | "shown" | "ready";
+  preview?: string | undefined;
+  /** As a file view shows it: monospace, and no wrapping unless `wraps` (prose, such as Markdown). */
+  mono?: boolean;
+  wraps?: boolean;
+  placeholder?: string;
+}
+const { id, name, label, content, tabs = false, preview, mono = false, wraps = false, placeholder } = Astro.props;
+// A textarea drops one leading newline: a text that starts with one keeps it by having two.
+const shown = content.startsWith("\n") ? `\n${content}` : content;
+const lines = content.split("\n").length;
+---
+<div class="pt-box">
+  {tabs !== false && (
+    <div class="pt-tabs" role="group" aria-label="View" data-text-tabs hidden={tabs === "ready"}>
+      <button type="submit" name="view" value="edit" class="pt-tab" aria-pressed={preview === undefined ? "true" : "false"} formnovalidate>Edit</button>
+      <button type="submit" name="view" value="preview" class="pt-tab" aria-pressed={preview !== undefined ? "true" : "false"} formnovalidate>Preview</button>
+    </div>
+  )}
+  {preview !== undefined && (preview === "" ? <p class="pt-preview muted">Nothing to preview.</p> : <div class="pt-preview markdown body-text" set:html={preview} />)}
+  <label for={id} class="sr-only">{label}</label>
+  <textarea id={id} name={name} class:list={["pt-text", { mono }]} rows={Math.min(40, Math.max(14, lines + 2))} spellcheck={mono ? "false" : undefined} autocapitalize={mono ? "off" : undefined} autocomplete="off" wrap={mono && !wraps ? "off" : undefined} placeholder={placeholder} hidden={preview !== undefined}>{shown}</textarea>
+</div>
+<style>
+  .pt-box { border: 1px solid var(--border-default); border-radius: var(--radius-container); overflow: hidden; background: var(--bg-canvas); }
+  .pt-tabs { display: flex; gap: var(--space-1); padding: var(--space-2); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .pt-tabs[hidden] { display: none; }
+  .pt-tab { font: inherit; font-size: var(--text-sm); padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; min-height: var(--control-sm); }
+  .pt-tab[aria-pressed="true"] { background: var(--bg-canvas); border-color: var(--border-default); color: var(--fg-default); font-weight: var(--fw-semibold); }
+  .pt-tab:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -1px; }
+  /* No box of its own inside the box. */
+  .pt-text { display: block; border: 0; border-radius: 0; padding: var(--space-3); min-height: 18rem; }
+  .pt-text.mono { font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; tab-size: 4; }
+  .pt-text[wrap="off"] { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+  .pt-text:focus-visible { outline-offset: -2px; }
+  .pt-preview { margin: 0; padding: var(--space-4) var(--sheet-inset, var(--space-4)); min-height: 18rem; }
+</style>

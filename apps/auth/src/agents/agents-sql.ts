@@ -1,5 +1,6 @@
 // The agents aspect's DO SQL: AgentGrant, one row at an agent's object, by primary key.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as ChainSince from "@githost/lib/chain-since";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { MAX_AGENT_ID } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
@@ -18,6 +19,9 @@ import migration0012 from "../../migrations/agents/0012-retold.sql";
 import migration0013 from "../../migrations/agents/0013-tell-home.sql";
 import migration0014 from "../../migrations/agents/0014-ask-retired.sql";
 import migration0015 from "../../migrations/agents/0015-ask-stopped.sql";
+import migration0016 from "../../migrations/agents/0016-ask-goals.sql";
+import since0001 from "../../migrations/chain-since/0001-initial.sql";
+import machine0001 from "../../migrations/agents-machine/0001-ask-machine.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -42,6 +46,16 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 13, name: "tell-home", sql: migration0013 },
   { aspect: "agents", version: 14, name: "ask-retired", sql: migration0014 },
   { aspect: "agents", version: 15, name: "ask-stopped", sql: migration0015 },
+  // A table of its own, so an aspect of its own.
+  { aspect: "chain-since", version: 1, name: "initial", sql: since0001 },
+  { aspect: "agents", version: 16, name: "ask-goals", sql: migration0016 },
+  // An aspect of its own, after the table it fills.
+  {
+    aspect: "agents-machine",
+    version: 1,
+    name: "ask-machine",
+    sql: machine0001,
+  },
 ];
 
 const OWNED_COLUMNS =
@@ -674,16 +688,47 @@ function insertTree(sql: SqlStorage, accountId: number, tree: Tree): Tree {
   return { creatorId: row.creatorId, chain: decodeChain(row.chain) };
 }
 
+/** Since when each account above the agent has been; undefined for one that never moved. */
+function selectSince(
+  sql: SqlStorage,
+  accountId: number,
+): ChainSince.Since | undefined {
+  const row = sql
+    .exec<{ since: string }>(
+      "SELECT since FROM ChainSince WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : ChainSince.decode(row.since);
+}
+
 /**
- * The agent moves up to `to`, with `chain` (`to` first), while its creator is still `from`: its
- * creator retired. The row as it stands after; undefined when the account isn't an agent.
+ * The agent moves to `tree`'s creator and chain at `at`, while its creator is still `from`: adopted,
+ * handed on, or passed up as its creator retired. Whoever is new above it reads its transcripts from
+ * `at`. The row as it stands after; undefined when the account isn't an agent.
  */
 function rechain(
   sql: SqlStorage,
   accountId: number,
   from: number,
   tree: Tree,
+  at: number,
 ): Tree | undefined {
+  const was = selectTree(sql, accountId);
+  if (was === undefined || was.creatorId !== from) return was;
+  sql.exec(
+    "INSERT INTO ChainSince (accountId, since) VALUES (?, ?) " +
+      "ON CONFLICT (accountId) DO UPDATE SET since = excluded.since",
+    accountId,
+    ChainSince.encode(
+      ChainSince.movedTo(
+        selectSince(sql, accountId),
+        was.chain,
+        tree.chain,
+        at,
+      ),
+    ),
+  );
   sql
     .exec(
       "UPDATE AgentTree SET creatorId = ?, chain = ? WHERE accountId = ? AND creatorId = ? " +
@@ -984,6 +1029,7 @@ export {
   selectCreatedCount,
   selectLiveCount,
   selectOwned,
+  selectSince,
   selectTree,
   setBlock,
   takeId,

@@ -17,7 +17,7 @@ import {
 } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import updateGuard from "../migrations/packs/0021-update-guard.sql";
+import updateGuard from "../migrations/packs/0022-update-guard.sql";
 import * as CollectOps from "../src/packs/collect-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as GuardSql from "../src/packs/guard-sql.ts";
@@ -613,6 +613,119 @@ describe("reclaim", () => {
     await inRepo(9250, (c) => {
       expect(PacksSql.selectReach(c.sql)?.key).toBe(reach);
       expect(garbageAll(c.sql)).toContain(second);
+    });
+  });
+
+  it("still gives a read by id what was saved since the scan after a merge, which never takes it in with what only the set vouches for", async () => {
+    // A wiki save writes its page's blob B in a pack listed since the scan; a merge then due (that
+    // pack overlaps older ones) once took it in with an older pack holding what the scan found
+    // unreachable. Only the set vouched for the output, and B wasn't in the set: the next save's
+    // read of B by id as its base was refused, and the save answered 409 until the next scan ended.
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9272, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await step(9272);
+    const scan = started[0];
+    if (scan?.job.kind !== "scan" || scan.job.reach === undefined)
+      throw new Error("no scan started");
+    const reach = scan.job.reach;
+    const live = (key: string, unreachable: number) => ({
+      key,
+      bytes: 1000,
+      live: 1000 - unreachable,
+      unreachable,
+      duplicates: 0,
+    });
+    await reportAndSwap(9272, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [live(p0, 0), live(p1, 400)],
+        reachable: 25,
+        missing: 0,
+        reach,
+      },
+    });
+    const blob = oid(9);
+    const p2 = "r9272/1700000000009-p2.pack";
+    await inRepo(9272, (c) => {
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: p2,
+            objects: 10,
+            bytes: 1000,
+            duplicates: 1,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+      });
+      expect(ReadableOps.readableFor(c, [blob])).toEqual({
+        reach,
+        fresh: [p2],
+        ids: [blob],
+      });
+    });
+    // The merge due takes every pack, by size, but never p1 (judged) with p2 (fresh): the newer side
+    // goes, with p0, which the set found wholly reachable.
+    started.length = 0;
+    await inRepo(9272, (c) => JobsOps.repack(c));
+    const req = started[0];
+    if (req?.job.kind !== "repack") throw new Error("no merge started");
+    expect(req.job.merge).toEqual([p0, p2]);
+    const merged = req.job.key;
+    await reportAndSwap(9272, req, {
+      ok: true,
+      kind: "repack",
+      value: { key: merged, objects: 20, bytes: 2000 },
+    });
+    await inRepo(9272, (c) => {
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([p1, merged]);
+      // The next save reads B by id: the merge that holds it now is listed as p2 was.
+      expect(ReadableOps.readableFor(c, [blob])).toEqual({
+        reach,
+        fresh: [merged],
+        ids: [blob],
+      });
+    });
+    // A merge of both sides, had one been planned, is refused at its swap, its inputs left listed.
+    const mixed = `r9272/${String(Date.now())}-mixed.pack`;
+    await inRepo(9272, (c) => {
+      c.storage.transactionSync(() => {
+        PacksSql.insertJob(c.sql, {
+          jobId: "mixed",
+          kind: "repack",
+          inputs: [p1, merged],
+          outputKey: mixed,
+          startedAt: Date.now(),
+          deadline: Date.now() + JOB_DEADLINE_MS,
+        });
+      });
+    });
+    const report: PackJobReport = {
+      repo: "r9272",
+      job_id: "mixed",
+      kind: "repack",
+      result: {
+        ok: true,
+        kind: "repack",
+        value: { key: mixed, objects: 30, bytes: 3000 },
+      },
+    };
+    expect((await post(9272, "mixed", report)).status).toBe(200);
+    await inRepo(9272, (c) => {
+      JobsOps.swap(c, { type: "packs/swap", jobId: "mixed" });
+      expect(PacksSql.selectJob(c.sql, "mixed")?.state).toBe("refused");
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([p1, merged]);
+      expect(ReadableOps.readableFor(c, [blob])).toEqual({
+        reach,
+        fresh: [merged],
+        ids: [blob],
+      });
     });
   });
 
@@ -2741,7 +2854,7 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
   /**
    * A repository as it stood at the roots log's update: `n` packs, the last scan before it having
    * found `unreachable` of each one's `bytes` unneeded, and the migration's own statements run
-   * (0021-update-guard.sql's INSERTs), as they run on a repository that had packs then.
+   * (0022-update-guard.sql's INSERTs), as they run on a repository that had packs then.
    */
   async function atUpdate(
     repoId: number,

@@ -33,6 +33,7 @@ const VIEW: Session.View = {
   effort: null,
   modelFrom: null,
   effortFrom: null,
+  ran: null,
   failed: null,
   goalSetAt: 1000,
   goalSetBy: 101,
@@ -41,6 +42,7 @@ const VIEW: Session.View = {
   cause: null,
   wokenBy: null,
   wokenAt: null,
+  wokenFrom: null,
   kept: null,
   guide: null,
 };

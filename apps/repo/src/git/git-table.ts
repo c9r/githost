@@ -51,6 +51,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The refs a client sees, HEAD and repo's capabilities: read for upload-pack, write for receive-pack.",
+    rows: { read: 20, written: 4 },
   },
   {
     aspect: "git",
@@ -61,6 +62,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 9,
     summary:
       "A fetch's plan and its pack grant (FetchHead → FetchPlan): stored packs to stream, the engine's call, or a refusal. Read is required. 1 call (can()'s reach), and a loan from each fork pull's head repository whose head it wants (≤ 8, git-fetch.ts MAX_LENT); except a fork pull's own run's: the engine asked whether this repository holds the wants no ref is at (1), the head's loan (1), and when that's refused, whether this repository holds the run's commit (1).",
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "git",
@@ -71,6 +73,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A push's start (ReceiveStart → ReceiveStarted): write and each ref authorized (the Tenant's role once), the bytes reserved, the receive opened with its expiry, and the push granted.",
+    rows: { read: 10, written: 9 },
   },
   {
     aspect: "git",
@@ -90,7 +93,8 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     accepts: [service(["git"], "push")],
     subrequests: 3,
     summary:
-      "A push's commit (ReceiveCommit → {report}): when the engine found githost credentials, the owner's login (the directory, 1) and their hashes on githost-credential-leaked (one sendBatch, 1); the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
+      "A push's commit (ReceiveCommit → {report}): when the engine found githost credentials, the owner's login (the directory, 1) and their hashes on githost-credential-leaked (one sendBatch, 1); the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction. A refusal for githost tokens writes instead a placeholder for each (≤ 32, each with its 2 index entries: 96) and prunes expired ones (≤ 32, 96).",
+    rows: { read: 130, written: 200 },
   },
 ];
 

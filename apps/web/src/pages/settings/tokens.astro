@@ -176,7 +176,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
 
     {created && (
       <Flash variant="success" title={`Token “${created.name}” created.`} focus>
-        <span class="token-once">Copy it now: it's shown only this once. {created.backup ? <>Give it to your backup job as <code>GITHOST_TOKEN</code> for <code>pnpm backup backup</code>.</> : <>Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.</>}{created.full && " It has full access: whoever holds it can do everything you can, so keep it like your password."}{created.backup && " It reads this githost's whole export, every account and repository, so keep it as carefully as the backups themselves."}</span>
+        <span class="token-once">Copy it now: it's shown only this once. {created.backup ? <>Give it to your backup job as <code>GITHOST_TOKEN</code> for <code>pnpm backup backup</code>.</> : <>Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.</>}{created.full && " It has full access: whoever holds it can do everything you can, so keep it like your password."}{created.backup && " It reads this githost's whole export, every account, repository and Project, private ones included, so keep it as carefully as the backups themselves."}</span>
         <CloneUrl id="new-token" url={created.secret} label="New token" labelHidden copyLabel="Copy token" class="token-secret" />
       </Flash>
     )}
@@ -294,7 +294,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
                   </label>
                 )}
                 <p class="token-full-note" id="token-full-note"><Icon name="alert" /> <span>Anyone who holds this token can act as you everywhere: every repository, your organizations and your agents. Use it only where a fine-grained token can't do the job, and revoke it when you're done. It always expires.</span></p>
-                {mayBackup && <p class="token-full-note token-backup-note" id="token-backup-note"><Icon name="alert" /> <span>It reads every account and repository on this githost, as you, for <code>pnpm backup backup</code>, and is refused everywhere else: no other API, git or MCP. It stops working if you stop being a site administrator. It always expires, so make its replacement before it does.</span></p>}
+                {mayBackup && <p class="token-full-note token-backup-note" id="token-backup-note"><Icon name="alert" /> <span>It reads every account, repository and Project on this githost, private ones and drafts included, as you, for <code>pnpm backup backup</code>, and is refused everywhere else: no other API, git or MCP. It stops working if you stop being a site administrator. It always expires, so make its replacement before it does.</span></p>}
                 <div class="token-ends token-ends-full" role="status">{DAYS.map((d) => <p data-days={String(d)}>The agents it makes stay. Tokens it gives them end on <Time at={endAfter(d)} format="long" />, when it does.</p>)}</div>
               </fieldset>
             )}
@@ -335,7 +335,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
           </fieldset>
           {orgs.length > 0 && <div class="token-ends token-ends-org token-fine" role="status">{DAYS.map((d) => <p data-days={String(d)}>The agents it makes stay. Tokens it gives them end on <Time at={endAfter(d)} format="long" />, when it does.</p>)}</div>}
           <div class="set-foot">
-            <p class="set-foot-note">Never more than {whose === "your account" ? "you" : whose} may do.</p>
+            <p class="set-foot-note">It can’t do more than {whose === "your account" ? "you" : whose} can.</p>
             <Button href={here}>Cancel</Button>
             <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
           </div>

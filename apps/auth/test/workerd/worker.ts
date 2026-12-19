@@ -16,6 +16,8 @@ interface Sent {
   readonly body: unknown;
   /** Who a machine call says it's by (x-githost-by), when it says. */
   readonly by?: string;
+  /** A file's digest (RFC 9530), when a machine call carries one. */
+  readonly digest?: string;
 }
 
 class FakeRepoDomainBase extends DurableObject<Env> {
@@ -26,7 +28,16 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       method: request.method,
       path: url.pathname + url.search,
       authorization: request.headers.get("Authorization"),
-      body: text === "" ? null : JSON.parse(text),
+      // A file put in a machine is its own bytes, kept as text; every other body is JSON.
+      body:
+        text === ""
+          ? null
+          : url.pathname === "/machine/file"
+            ? text
+            : JSON.parse(text),
+      ...(request.headers.has("content-digest")
+        ? { digest: request.headers.get("content-digest") ?? "" }
+        : {}),
       ...(request.headers.has("x-githost-by")
         ? { by: request.headers.get("x-githost-by") ?? "" }
         : {}),
@@ -378,6 +389,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         },
       );
     }
+    // A codespace's stop, as a container's queue answers it: asked down, so it's going.
+    if (request.method === "POST" && url.pathname === "/machine/down")
+      return Response.json({ stopping: true });
     return new Response(null, { status: 204 });
   }
 }

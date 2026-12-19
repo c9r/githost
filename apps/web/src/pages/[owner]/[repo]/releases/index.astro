@@ -6,6 +6,8 @@
  * its authors (1) and its notes (3): 7.
  */
 import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
 import Label from "../../../../components/Label.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
@@ -13,9 +15,9 @@ import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { nested } from "../../../../lib/nest";
-import { plural, releasePath, releasesPath, repoParam, tagsPath } from "../../../../lib/format";
+import { editReleasePath, newReleasePath, plural, releasePath, releasesPath, repoParam, tagsPath } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
-import { load } from "../../../../lib/page";
+import { flash, load } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
 import { readReleases } from "../../../../lib/repo/releases";
 
@@ -26,13 +28,15 @@ if (found instanceof Response) return found;
 const data = await load(Astro, () => readReleases(Astro.locals.services, found, before));
 if (data instanceof Response) return data;
 const { items, next, latest } = data;
+const note = flash(Astro.url);
 const writer = viewerCan(found.detail, "contents:write");
 ---
 <Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
-  <PageHeader title="Releases" named><Fragment slot="description">{items.length > 0 && "Newest first · "}<a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
+  <PageHeader title="Releases" named>{items.length > 0 && <Fragment slot="description">Newest first</Fragment>}{writer && items.length > 0 && <Button slot="actions" variant="primary" size="sm" href={newReleasePath(name)}>Draft a new release</Button>}</PageHeader>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
   {items.length === 0 ? (
     <Blankslate icon="tag" title="No releases yet">
-      {writer ? <>A release names a tag and says what's in it. Publish one from your terminal with <code class="nowrap">gh release create &lt;tag&gt; -R {name}</code>. <a href="/docs/using/repositories#releases">How releases work</a></> : <>When there's a release, its notes and downloads are here. Until then, <a href={tagsPath(name)}>the tags</a> mark versions.</>}
+      {writer ? <>A release names a tag and says what's in it. <a href={newReleasePath(name)}>Draft a new release</a>, or publish one from your terminal with <code class="nowrap">gh release create &lt;tag&gt; -R {name}</code>. <a href="/docs/using/repositories#releases">How releases work</a></> : <>When there's a release, its notes and downloads are here. Until then, <a href={tagsPath(name)}>the tags</a> mark versions.</>}
     </Blankslate>
   ) : (
     <ol class="releases stack-lg">
@@ -45,6 +49,7 @@ const writer = viewerCan(found.detail, "contents:write");
                 {r.id === latest && <Label size="sm" class="latest">Latest</Label>}
                 {r.draft && <Label size="sm">Draft</Label>}
                 {r.prerelease && <Label size="sm">Pre-release</Label>}
+                {writer && <Button variant="invisible" size="sm" icon="pencil" href={editReleasePath(name, r.tag)} title="Edit" aria-label={`Edit ${r.name || r.tag}`} />}
               </span>
               <p class="small muted rel-meta">
                 <span class="ref"><span class="ref-t">{r.tag}</span></span>

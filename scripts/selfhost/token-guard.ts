@@ -24,6 +24,45 @@ export const GUARD_EVERY_MS = 15_000;
 /** Failures in a row that roll the deploy back: one is a blip, two in 15 s aren't. */
 export const GUARD_FAILURES = 2;
 
+/**
+ * Asks in a row that say nothing about sign-in (a spent request limit) before the guard stops waiting for a
+ * real answer: two minutes at its pace. It then says so, loudly, and doesn't roll back.
+ */
+export const GUARD_UNSURE = 8;
+
+/**
+ * Whether a failed ask says nothing about sign-in: the instance limited the requests (429). Every account
+ * answering that isn't every token refused, and rolling back for it would put a healthy deploy back. What
+ * December 17's fault answered, 404 to every token, is still a failure.
+ */
+export const unsure = (c: Checked): boolean =>
+  !c.ok && (c.alone === true || /^HTTP 429\b/.test(c.detail));
+
+/**
+ * The deploying agent's ask, with a second account as witness. One account in trouble (suspended, its token
+ * revoked, its object faulty) answers just as December 17's fault did, when every account answered 404. So when the
+ * deploying account fails, the witness is asked: if it signs in, the failure is that account's alone and counts
+ * neither way; if it fails too, it's everyone's. Without a witness, the deploying account's failure is taken for
+ * everyone's.
+ */
+export function witnessed(
+  ask: () => Promise<Checked>,
+  witness: (() => Promise<Checked>) | undefined,
+): () => Promise<Checked> {
+  return async () => {
+    const c = await ask();
+    if (c.ok || unsure(c) || witness === undefined) return c;
+    const w = await witness();
+    return w.ok
+      ? {
+          ...c,
+          alone: true,
+          detail: `${c.detail}; the witness account signs in, so it's this account alone`,
+        }
+      : c;
+  };
+}
+
 /** One ask: `GET https://<host>/api/v3/user` with the token, which must answer 200 and a login. */
 export async function checkUser(host: string, token: string): Promise<Checked> {
   const name = "GET /api/v3/user";
@@ -59,7 +98,8 @@ export async function checkUser(host: string, token: string): Promise<Checked> {
   }
   if (typeof login !== "string" || login === "")
     return { name, ok: false, detail: "200 without a login" };
-  return { name, ok: true, detail: "200, a login" };
+  // The login is said, so whoever deploys sees whose sign-in guards it.
+  return { name, ok: true, detail: `200, signed in as ${login}` };
 }
 
 export interface GuardPorts {
@@ -72,7 +112,8 @@ export interface GuardPorts {
 /**
  * Asks until `forMs` has passed (at least once), and answers the failing check once
  * GUARD_FAILURES asks in a row have failed, or undefined when sign-in held. With `forMs` 0 it asks
- * once, and again after `everyMs` only if that failed.
+ * once, and again after `everyMs` only if that failed. An ask that's `unsure` counts neither way: it asks
+ * again, until GUARD_UNSURE of them in a row, when it gives up saying so and answers undefined.
  */
 export async function guardSignIn(
   ports: GuardPorts,
@@ -84,8 +125,24 @@ export async function guardSignIn(
     ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const end = now() + options.forMs;
   let inARow = 0;
+  let unsureInARow = 0;
   for (;;) {
     const c = await ports.probe();
+    if (unsure(c)) {
+      unsureInARow += 1;
+      ports.say(
+        `  sign-in can't be told (${unsureInARow} in a row): ${c.name}, ${c.detail}`,
+      );
+      if (unsureInARow >= GUARD_UNSURE) {
+        ports.say(
+          "  !! the instance kept limiting the guard's requests: sign-in is UNCHECKED, and nothing rolls back for it. Sign in yourself now.",
+        );
+        return undefined;
+      }
+      await wait(options.everyMs);
+      continue;
+    }
+    unsureInARow = 0;
     if (c.ok) {
       inARow = 0;
       if (now() >= end) return undefined;
@@ -166,17 +223,59 @@ export function rolledBackWhy(
     : `${still} ${cause}, so ${wentBack.join(", ")} went back.`;
 }
 
-/** Puts each uploaded Worker back on its earlier version, the last uploaded first. */
+/** Why a Worker stays on the deploy: the migrations it applies that the code before can't follow. */
+export const staysWhy = (migrations: readonly string[]): string =>
+  migrations.length === 0
+    ? "the commit it served before can't be read, so what the code there would make of the data now isn't known"
+    : `it applies ${migrations.join(", ")}, and the code before would run on data they changed`;
+
+/**
+ * What a deploy says before uploading about the Workers a rollback would leave on it. When sign-in's own Worker
+ * is one of them, the guard can't mend a sign-in this deploy breaks, so it says so before anything goes up.
+ */
+export function staysWarnings(
+  stays: ReadonlyMap<string, readonly string[]>,
+  auth: string,
+): string[] {
+  const lines = [...stays].map(
+    ([worker, migrations]) =>
+      `!! ${worker} can't go back once it's uploaded: ${staysWhy(migrations)}`,
+  );
+  if (stays.has(auth))
+    lines.push(
+      `!! ${auth} is where sign-in lives, and nothing will put it back: if this deploy breaks sign-in, only a fix forward mends it. Before going on, judge each of its migrations above: one that earlier code reads as before goes in config/rollback-floor.ts's readable, saying why`,
+    );
+  else if (stays.size > 0)
+    lines.push(
+      "!! if sign-in breaks, only the other Workers go back by themselves: have whoever can fix it forward at hand",
+    );
+  return lines;
+}
+
+/**
+ * Puts each uploaded Worker back on its earlier version, the last uploaded first, except those in `stays`
+ * (ref.ts cantGoBack). The others going back without them is what every deploy has for minutes, while its Workers
+ * go up one by one.
+ */
 export async function rollBack(
   uploaded: readonly Before[],
   run: (
     args: string[],
   ) => Promise<{ readonly code: number | null; readonly said: string }>,
+  stays: ReadonlyMap<string, readonly string[]> = new Map(),
 ): Promise<RolledBack> {
   const lines: string[] = [];
   const wentBack: string[] = [];
   const stayed: string[] = [];
   for (const b of [...uploaded].reverse()) {
+    const kept = stays.get(b.worker);
+    if (kept !== undefined) {
+      stayed.push(b.worker);
+      lines.push(
+        `${b.worker}: NOT rolled back, still on this deploy: ${staysWhy(kept)}`,
+      );
+      continue;
+    }
     if (b.version === undefined) {
       stayed.push(b.worker);
       lines.push(
@@ -193,6 +292,25 @@ export async function rollBack(
     );
   }
   return { lines, wentBack, stayed };
+}
+
+/**
+ * After a rollback that left Workers on the deploy: whether the others going back was the cure, and what to
+ * do. Undefined when every Worker went back.
+ */
+export async function afterPartial(
+  { stayed }: Pick<RolledBack, "stayed">,
+  ask: () => Promise<Checked | undefined>,
+): Promise<string | undefined> {
+  if (stayed.length === 0) return undefined;
+  const failing = await ask();
+  return failing === undefined
+    ? `Sign-in works again, with ${stayed.join(", ")} still on this deploy. Deploy a fix, so every Worker is on one version.`
+    : [
+        `!! SIGN-IN IS STILL BROKEN (${failing.name}, ${failing.detail}), and ${stayed.join(", ")} can't go back by itself.`,
+        "!! People and agents may be locked out now. Tell whoever can fix it, by a way that doesn't need this instance.",
+        "Fix forward: deploy a commit that mends it. Going back by hand can damage what's stored.",
+      ].join("\n");
 }
 
 /** The repository the sealed calls read: any the deploying agent may read. */

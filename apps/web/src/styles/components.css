@@ -346,9 +346,29 @@
    a long fade, clear for its last 2.5rem (past the chevron button over it, --control-sm wide), so a
    tab cut by the edge dissolves instead of showing a sharp half word, or a sliver of one beside the
    chevron. The Layout script sets data-more and scrolls the current tab into view. */
-.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 5.5rem), transparent calc(100% - 2.5rem)); }
-.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 5.5rem), transparent calc(100% - 2.5rem)); }
-.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 2.5rem, #000 5.5rem, #000 calc(100% - 5.5rem), transparent calc(100% - 2.5rem)); }
+.underline-nav[data-more="end"] {
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - 5.5rem),
+    transparent calc(100% - 2.5rem)
+  );
+}
+.underline-nav[data-more="start"] {
+  mask-image: linear-gradient(
+    to left,
+    #000 calc(100% - 5.5rem),
+    transparent calc(100% - 2.5rem)
+  );
+}
+.underline-nav[data-more="both"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 2.5rem,
+    #000 5.5rem,
+    #000 calc(100% - 5.5rem),
+    transparent calc(100% - 2.5rem)
+  );
+}
 .underline-nav ul {
   list-style: none;
   margin: 0;
@@ -369,7 +389,13 @@
      No wrapping: a phone keeps the icon, words and count on one line. */
   padding-block: max(0px, calc((3rem - 1lh) / 2));
 }
-.underline-nav a > :where(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
+.underline-nav a > :where(svg) {
+  align-self: baseline;
+  position: relative;
+  top: calc((16px - 1cap) / 2);
+  margin-block-start: calc(1cap - 16px);
+  flex-shrink: 0;
+} /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 .underline-nav a .octicon {
   color: var(--fg-muted);
 }
@@ -417,13 +443,17 @@
 }
 .underline-nav a .counter {
   margin-left: 0;
+  /* A tint of the ink, not --bg-neutral: the tabs sit on the header's band, which in light is
+     --bg-neutral's own shade, and the pill vanished there. The same pill in both schemes. */
+  background: color-mix(in oklab, var(--fg-default) 10%, transparent);
 }
 /* A square focus ring: the tab carries a bar, and a bar never sits on a rounded box (tests/ui gate). */
 .underline-nav a:focus-visible {
   outline-offset: -2px;
   border-radius: 0;
   /* The strip scrolls, so it clips anything outside a tab: the halo goes inside, under the ring. */
-  box-shadow: inset 0 0 0 calc(var(--focus-width) + 5px) color-mix(in oklab, var(--focus-color) 22%, transparent);
+  box-shadow: inset 0 0 0 calc(var(--focus-width) + 5px)
+    color-mix(in oklab, var(--focus-color) 22%, transparent);
 }
 /* A strip that doesn't fit: a chevron button over each faded side with more (UnderlineNav), so a
    tab cut by the edge reads as "more this way", never as the strip's end. It scrolls the strip. */
@@ -457,8 +487,10 @@
 .tabstrip-more[data-dir="end"] {
   right: 0;
 }
-.tabstrip:has(> .underline-nav:is([data-more="end"], [data-more="both"])) > .tabstrip-more[data-dir="end"],
-.tabstrip:has(> .underline-nav:is([data-more="start"], [data-more="both"])) > .tabstrip-more[data-dir="start"] {
+.tabstrip:has(> .underline-nav:is([data-more="end"], [data-more="both"]))
+  > .tabstrip-more[data-dir="end"],
+.tabstrip:has(> .underline-nav:is([data-more="start"], [data-more="both"]))
+  > .tabstrip-more[data-dir="start"] {
   display: inline-flex;
 }
 /* Reserve the bold width so the row doesn't shift when the current tab changes. */
@@ -497,7 +529,14 @@
   white-space: nowrap;
   text-decoration: none;
 }
-.lstate a > .octicon { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; color: inherit; } /* an icon among words: on their baseline, its middle on their cap height's */
+.lstate a > .octicon {
+  align-self: baseline;
+  position: relative;
+  top: calc((16px - 1cap) / 2);
+  margin-block-start: calc(1cap - 16px);
+  flex-shrink: 0;
+  color: inherit;
+} /* an icon among words: on their baseline, its middle on their cap height's */
 .lstate a:hover {
   color: var(--fg-default);
   text-decoration: none;
@@ -555,7 +594,13 @@
 .subnav a .octicon {
   color: var(--fg-muted);
 }
-.subnav a > .octicon { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
+.subnav a > .octicon {
+  align-self: baseline;
+  position: relative;
+  top: calc((16px - 1cap) / 2);
+  margin-block-start: calc(1cap - 16px);
+  flex-shrink: 0;
+} /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 .subnav a:hover {
   background: var(--bg-hover);
   text-decoration: none;
@@ -765,7 +810,8 @@
   padding: var(--space-3) var(--sheet-inset);
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-default);
-  border-radius: calc(var(--radius-container) - 1px) calc(var(--radius-container) - 1px) 0 0;
+  border-radius: calc(var(--radius-container) - 1px)
+    calc(var(--radius-container) - 1px) 0 0;
 }
 .box-title {
   font-size: var(--text-sm);
@@ -804,7 +850,8 @@
 }
 /* A one-line row's lead (an icon, a mark, a disc) centers on the row; its texts, main and side, share
    the row's baseline (the owner's rule, tests/ui/rule.ts). */
-.box-row:not(:has(> .box-row-main > .box-row-meta)) > :is(.octicon, .mark, .disc):first-child {
+.box-row:not(:has(> .box-row-main > .box-row-meta))
+  > :is(.octicon, .mark, .disc):first-child {
   align-self: center;
 }
 .box-rows > .box-row:first-child {
@@ -1024,10 +1071,20 @@ select {
   appearance: none;
   padding-right: 36px;
   background-image:
-    linear-gradient(45deg, transparent calc(50% - 0.5px), var(--fg-muted) calc(50% + 0.5px)),
-    linear-gradient(135deg, var(--fg-muted) calc(50% - 0.5px), transparent calc(50% + 0.5px));
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.5px),
+      var(--fg-muted) calc(50% + 0.5px)
+    ),
+    linear-gradient(
+      135deg,
+      var(--fg-muted) calc(50% - 0.5px),
+      transparent calc(50% + 0.5px)
+    );
   background-size: 4px 4px;
-  background-position: right 20px center, right 16px center;
+  background-position:
+    right 20px center,
+    right 16px center;
   background-repeat: no-repeat;
   text-overflow: ellipsis;
 }
@@ -1133,15 +1190,20 @@ legend {
   display: none;
 }
 :where(summary)::before {
-  --chevron: calc(1ex * 16 / 9.6); /* the chevron spans 9.6 of the icon's 16 units: its height is 1ex */
+  --chevron: calc(
+    1ex * 16 / 9.6
+  ); /* the chevron spans 9.6 of the icon's 16 units: its height is 1ex */
   content: "";
   display: inline-block;
   width: var(--chevron);
   height: var(--chevron);
   margin-inline: calc(var(--chevron) * -0.3) 0.25em; /* spacing: the icon's empty left third, then a quarter em to the words */
-  vertical-align: calc(0.5ex - var(--chevron) / 2); /* its middle on the x-height's */
+  vertical-align: calc(
+    0.5ex - var(--chevron) / 2
+  ); /* its middle on the x-height's */
   background: var(--fg-muted);
-  mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>') center / contain no-repeat;
+  mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>')
+    center / contain no-repeat;
 }
 :where(details[open] > summary)::before {
   rotate: 90deg;
@@ -1152,7 +1214,20 @@ legend {
   }
 }
 /* Summaries that are controls or carry their own head: no chevron. */
-:where(summary.btn, summary.icon-btn, summary.avatar-btn, summary.reaction, .menu > summary, .side-edit > summary, .docs-contents > summary, .board-col > summary, .thread-reply > summary, .tc-edit summary, summary.rf-again-s, .settings-pick > summary)::before {
+:where(
+  summary.btn,
+  summary.icon-btn,
+  summary.avatar-btn,
+  summary.reaction,
+  .menu > summary,
+  .side-edit > summary,
+  .docs-contents > summary,
+  .board-col > summary,
+  .thread-reply > summary,
+  .tc-edit summary,
+  summary.rf-again-s,
+  .settings-pick > summary
+)::before {
   content: none;
 }
 /* ---- Radio. The platform's own, accessible and familiar, in our accent: the drawn checkbox's
@@ -1219,7 +1294,9 @@ legend {
      baseline is its letter's, the grid's one item). Its height doesn't count toward the line's, so it
      never makes a taller line of its own. */
   align-self: baseline;
-  margin-block: calc(var(--size) / -2); /* spacing: takes the mark's height out of the line's */
+  margin-block: calc(
+    var(--size) / -2
+  ); /* spacing: takes the mark's height out of the line's */
   /* A critter has no edge (its ground is a faint wash), so the gap alone read as none: a tenth of
      the mark more, 6px beside a 20px mark, against the 4px between the words that follow. */
   margin-inline-end: calc(var(--size) / 10); /* spacing: scales with the mark */
@@ -1287,7 +1364,10 @@ legend {
   height: var(--size);
   /* A tile's corner is barely there at any size: 2px at 20, never past 4px (a big tile with a
      round corner read as an app icon, not an identity). */
-  border-radius: min(calc(var(--size) / 10), 4px); /* spacing: an identity mark's drawn shape (agents' slab), out of curvature's scope */
+  border-radius: min(
+    calc(var(--size) / 10),
+    4px
+  ); /* spacing: an identity mark's drawn shape (agents' slab), out of curvature's scope */
   font-size: calc(var(--size) * 0.5);
   font-weight: 600;
   line-height: 1;
@@ -1295,7 +1375,11 @@ legend {
   /* Each identity its own muted, warm-leaning color from its name's hue: agents in a quiet,
      slate-to-clay range, people a little brighter. White letters stay ≥ 4.5:1. */
   /* Agents: a solid tile in their tone, a soft vertical light across it. */
-  background: linear-gradient(170deg, oklch(0.54 0.055 var(--hue)), oklch(0.42 0.05 var(--hue)));
+  background: linear-gradient(
+    170deg,
+    oklch(0.54 0.055 var(--hue)),
+    oklch(0.42 0.05 var(--hue))
+  );
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
   text-transform: uppercase;
   user-select: none;
@@ -1304,8 +1388,15 @@ legend {
   border-radius: var(--radius-full);
   /* People: a round, lighter disc in their tone with the letter in its ink: a face, not a tile. */
   color: light-dark(oklch(0.38 0.07 var(--hue)), oklch(0.9 0.04 var(--hue)));
-  background: light-dark(oklch(0.9 0.035 var(--hue)), oklch(0.4 0.05 var(--hue)));
-  box-shadow: inset 0 0 0 1px light-dark(oklch(0.38 0.07 var(--hue) / 0.18), oklch(0.9 0.04 var(--hue) / 0.14));
+  background: light-dark(
+    oklch(0.9 0.035 var(--hue)),
+    oklch(0.4 0.05 var(--hue))
+  );
+  box-shadow: inset 0 0 0 1px
+    light-dark(
+      oklch(0.38 0.07 var(--hue) / 0.18),
+      oklch(0.9 0.04 var(--hue) / 0.14)
+    );
 }
 .mark.nobody {
   /* A name that's no account's: no tone and no creature, only its letter. */
@@ -1316,29 +1407,64 @@ legend {
 }
 .mark.org {
   /* Organizations: a tile in their own identity tone like an agent's, with a softer corner. */
-  border-radius: min(calc(var(--size) / 5), 10px); /* spacing: an identity mark's drawn shape (an org), out of curvature's scope */
+  border-radius: min(
+    calc(var(--size) / 5),
+    10px
+  ); /* spacing: an identity mark's drawn shape (an org), out of curvature's scope */
 }
 /* Critters (lib/critters): the creature is drawn by brand's kit, clipped round for a person and to a
    slab for an agent, in both moods; CSS shows the page's. Its ground is the mark's own box, barely
    distinct from the page, in the same shape. The letter stays, unseen, as the mark's baseline. */
-.mark.critter { position: relative; background: var(--critter-ground); box-shadow: none; color: transparent; }
-.mark.critter.square { border-radius: calc(var(--size) * 0.24); } /* spacing: the kit's slab (rx 24 of 100) */
-.mark.critter svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.mark.critter .critter-l { visibility: hidden; }
-.mark.critter .cr-night { display: none; }
+.mark.critter {
+  position: relative;
+  background: var(--critter-ground);
+  box-shadow: none;
+  color: transparent;
+}
+.mark.critter.square {
+  border-radius: calc(var(--size) * 0.24);
+} /* spacing: the kit's slab (rx 24 of 100) */
+.mark.critter svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mark.critter .critter-l {
+  visibility: hidden;
+}
+.mark.critter .cr-night {
+  display: none;
+}
 @media (prefers-color-scheme: dark) {
-  .mark.critter .cr-day { display: none; }
-  .mark.critter .cr-night { display: block; }
+  .mark.critter .cr-day {
+    display: none;
+  }
+  .mark.critter .cr-night {
+    display: block;
+  }
 }
 /* An element with its own scheme (Specimen's panes on /-/ui) shows that scheme's creature. */
-[data-scheme="light"] .mark.critter .cr-day { display: block; }
-[data-scheme="light"] .mark.critter .cr-night { display: none; }
-[data-scheme="dark"] .mark.critter .cr-day { display: none; }
-[data-scheme="dark"] .mark.critter .cr-night { display: block; }
+[data-scheme="light"] .mark.critter .cr-day {
+  display: block;
+}
+[data-scheme="light"] .mark.critter .cr-night {
+  display: none;
+}
+[data-scheme="dark"] .mark.critter .cr-day {
+  display: none;
+}
+[data-scheme="dark"] .mark.critter .cr-night {
+  display: block;
+}
 
 /* A profile's kind label (ProfileLayout) in its kind's ink. */
-.kind-agent { color: var(--fg-agent); }
-.kind-user { color: var(--fg-person); }
+.kind-agent {
+  color: var(--fg-agent);
+}
+.kind-user {
+  color: var(--fg-person);
+}
 
 /* ---- Ref, Oid */
 .ref {
@@ -1435,7 +1561,9 @@ dl.summary dd {
 dl.summary dd::before {
   content: "\200b";
   line-height: 1.5rem;
-  margin-inline-end: calc(-1 * var(--gap)); /* spacing: the strut takes no room */
+  margin-inline-end: calc(
+    -1 * var(--gap)
+  ); /* spacing: the strut takes no room */
 }
 /* On a phone, side by side wrapped into ragged columns (Started over nothing, Attempt alone): there
    it's a list instead, each label in one column at the left and its value beside it on its line. */
@@ -1474,7 +1602,8 @@ dl.summary dd::before {
    neutral for what's undoable), what happens in reading-size words, then the act and Cancel.
    The sheet's own edge is the plain border in both themes; the head alone says danger. */
 .confirm {
-  border: 1px solid var(--border-surface); border-radius: var(--radius-container);
+  border: 1px solid var(--border-surface);
+  border-radius: var(--radius-container);
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
 }
@@ -1484,10 +1613,17 @@ dl.summary dd::before {
   gap: var(--space-2);
   padding: var(--space-3) var(--card-pad);
   background: var(--bg-danger-subtle);
-  border-bottom: 1px solid color-mix(in oklab, var(--border-danger) 40%, var(--border-default));
+  border-bottom: 1px solid
+    color-mix(in oklab, var(--border-danger) 40%, var(--border-default));
   color: var(--fg-danger);
 }
-.confirm-head > :where(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
+.confirm-head > :where(svg) {
+  align-self: baseline;
+  position: relative;
+  top: calc((16px - 1cap) / 2);
+  margin-block-start: calc(1cap - 16px);
+  flex-shrink: 0;
+} /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 .confirm-title {
   margin: 0;
   font-size: var(--text-md);
@@ -1716,7 +1852,8 @@ dl.summary dd::before {
   min-width: 0;
 }
 /* A choice's box starts at the sheet's inset, as text does (no UA start margin). */
-:is(.set-sheet, .review-form, .sheet, .box) input:is([type="radio"], [type="checkbox"]) {
+:is(.set-sheet, .review-form, .sheet, .box)
+  input:is([type="radio"], [type="checkbox"]) {
   margin-inline-start: 0;
 }
 .set-icon {
@@ -1873,7 +2010,8 @@ a.set-name:hover {
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-6) var(--space-5);
-  border: 1px solid var(--border-surface); border-radius: var(--radius-container);
+  border: 1px solid var(--border-surface);
+  border-radius: var(--radius-container);
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
 }
@@ -1962,13 +2100,62 @@ a.set-name:hover {
 /* ---- Sheet corners. A sheet takes the container radius; the parts that paint at its corners (a
    head band, a gray foot, the last row's hover) round with it, the radius less its 1px border, so
    nothing pokes past the curve. Nothing is clipped, so a menu inside still opens out of it. */
-:where(.lsheet, .sr-sheet, .nt-group, .feed, .pf-stats, .pf-creds, .ag-sheet, .auth-sheet, .err, .confirm, .oi-sheet, .rp-sheet, .op-sheet, .nr-sheet, .profile-card)
+:where(
+    .lsheet,
+    .sr-sheet,
+    .nt-group,
+    .feed,
+    .pf-stats,
+    .pf-creds,
+    .ag-sheet,
+    .auth-sheet,
+    .err,
+    .confirm,
+    .oi-sheet,
+    .rp-sheet,
+    .op-sheet,
+    .nr-sheet,
+    .profile-card
+  )
   > :where(:first-child, .sr-only:first-child + *) {
   border-start-start-radius: calc(var(--radius-container) - 1px);
   border-start-end-radius: calc(var(--radius-container) - 1px);
 }
-:where(.lsheet, .sr-sheet, .nt-group, .feed, .pf-stats, .pf-creds, .ag-sheet, .auth-sheet, .err, .confirm, .oi-sheet, .rp-sheet, .op-sheet, .nr-sheet, .profile-card) > :last-child,
-:where(.lsheet, .sr-sheet, .nt-group, .feed, .pf-stats, .pf-creds, .ag-sheet, .auth-sheet, .err, .confirm, .oi-sheet, .rp-sheet, .op-sheet, .nr-sheet, .profile-card)
+:where(
+    .lsheet,
+    .sr-sheet,
+    .nt-group,
+    .feed,
+    .pf-stats,
+    .pf-creds,
+    .ag-sheet,
+    .auth-sheet,
+    .err,
+    .confirm,
+    .oi-sheet,
+    .rp-sheet,
+    .op-sheet,
+    .nr-sheet,
+    .profile-card
+  )
+  > :last-child,
+:where(
+    .lsheet,
+    .sr-sheet,
+    .nt-group,
+    .feed,
+    .pf-stats,
+    .pf-creds,
+    .ag-sheet,
+    .auth-sheet,
+    .err,
+    .confirm,
+    .oi-sheet,
+    .rp-sheet,
+    .op-sheet,
+    .nr-sheet,
+    .profile-card
+  )
   > :where(ul, ol):last-child
   > li:last-child {
   border-end-start-radius: calc(var(--radius-container) - 1px);
@@ -2108,13 +2295,17 @@ a.set-name:hover {
     top: var(--outline-top, var(--space-3));
     inset-inline: auto;
     width: auto;
-    max-block-size: calc(100dvh - var(--outline-top, var(--space-3)) - var(--space-3));
+    max-block-size: calc(
+      100dvh - var(--outline-top, var(--space-3)) - var(--space-3)
+    );
     margin: 0;
     overflow-y: auto;
     background: var(--bg-canvas);
     box-shadow: none;
   }
-  .with-outline[data-outline-closed] .outline-grid > .outline.pop-panel[popover] {
+  .with-outline[data-outline-closed]
+    .outline-grid
+    > .outline.pop-panel[popover] {
     display: none;
   }
   /* Beside the document its button is only for hiding and showing it: without the script, which

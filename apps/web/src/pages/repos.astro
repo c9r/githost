@@ -24,10 +24,13 @@ import { atLeast, exactly, keyAt, keyLinks } from "../lib/paging";
 
 const { services } = Astro.locals;
 const at = keyAt(Astro.url, readsKey);
-const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
+/** Events listed beside the repositories. */
+const RECENT = 8;
+// A page's worth is read and the newest RECENT kept: the feed also holds kinds it doesn't draw (CI,
+// labels), and a busy run's alone would fill a read of RECENT and leave "No activity yet".
 const [page, recent] = await Promise.all([
   myRepos(services, at.after),
-  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 8 }).catch((): EventsPage => none),
+  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 50 }).catch((): EventsPage | null => null),
 ]);
 const repos = page.items;
 const links = keyLinks(Astro.url, at, page.next);
@@ -56,11 +59,11 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
                   {r.pushedAt !== null ? <span>Pushed <Time at={r.pushedAt} />{r.lastPush !== null && r.lastPush.by !== null && <> by <Who name={r.lastPush.by.name} kind={r.lastPush.by.kind} forWhom={r.lastPush.by.forWhom} size={16} /></>}</span> : <span>Nothing pushed yet</span>}
                 </p>
               </div>
-              <p class="rp-side">
-                {r.openPulls > 0
-                  ? <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openPulls, "open pull request")}</a>
-                  : <span class="rp-none">No open pull requests</span>}
-              </p>
+              {r.openPulls > 0 && (
+                <p class="rp-side">
+                  <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openPulls, "open pull request")}</a>
+                </p>
+              )}
             </li>
           ))}
         </ul>
@@ -72,7 +75,7 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
-      <ActivityFeed viewer={Astro.locals.me === null ? null : { name: Astro.locals.me.name, kind: Astro.locals.me.kind }} initial={recent.events} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />
+      {recent === null ? <p class="hint">Recent activity couldn't be read just now. Reload to try again.</p> : <ActivityFeed viewer={Astro.locals.me === null ? null : { name: Astro.locals.me.name, kind: Astro.locals.me.kind }} initial={recent.events.slice(-RECENT)} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />}
     </section>
   </div>
 </Layout>
@@ -150,14 +153,17 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   .rp-meta :global(.who a) {
     line-height: 24px;
   }
-  /* What it is, in its own words: one line, the rest in an ellipsis. */
+  /* What it is, in its own words: up to two lines, the rest in an ellipsis. */
   .rp-desc {
     margin: 0;
     font-size: var(--text-sm);
     color: var(--fg-default);
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .rp-side {
     font-size: var(--text-meta);
@@ -179,9 +185,6 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   .rp-open:is(:hover, :focus-visible) {
     color: var(--fg-accent);
     text-decoration: underline;
-  }
-  .rp-none {
-    color: var(--fg-subtle);
   }
   .rp-recent {
     display: flex;

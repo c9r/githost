@@ -1,4 +1,4 @@
-// The roots log's update guard (migrations/packs/0021-update-guard.sql): the packs listed at the
+// The roots log's update guard (migrations/packs/0022-update-guard.sql): the packs listed at the
 // update with what the last scan before it judged, the first replacement's day, the week a
 // replaced one is kept, the replacements held for a person, and clean-up stopped by a pack put
 // back. Read and written by reclaim-ops.ts (the rewrite's swap), jobs-ops.ts (the repack's),

@@ -9,6 +9,7 @@
  * @example <FileEditor repo={name} branch="main" dir="docs" name="README.md" content={text} />
  */
 import { treePath } from "../../lib/format";
+import PreviewedText from "./PreviewedText.astro";
 interface Props {
   repo: string;
   branch: string;
@@ -19,15 +20,12 @@ interface Props {
   content: string;
   /** Markdown, rendered: the Preview tab's content, shown in place of the text. */
   preview?: string | undefined;
-  /** Whether Preview is offered (a Markdown file). */
+  /** Whether Preview is offered (a Markdown file); the page's script follows the name as it's typed. */
   markdown?: boolean;
 }
 const { repo, branch, dir, name, content, preview, markdown = false } = Astro.props;
 const parts = dir === "" ? [] : dir.split("/");
 const short = repo.slice(repo.indexOf("/") + 1);
-// A textarea drops one leading newline: a file that starts with one keeps it by having two.
-const shown = content.startsWith("\n") ? `\n${content}` : content;
-const lines = content.split("\n").length;
 ---
 <div class="fe-where">
   <nav class="fe-path" aria-label="Where the file goes">
@@ -44,36 +42,18 @@ const lines = content.split("\n").length;
   <span class="hint sr-only" id="fe-name-hint">Type “/” to put it in a new folder.</span>
 </div>
 <input type="hidden" name="dir" value={dir} />
-<div class="fe-box">
-  {markdown && (
-    <div class="fe-tabs" role="group" aria-label="View">
-      <button type="submit" name="view" value="edit" class="fe-tab" aria-pressed={preview === undefined ? "true" : "false"} formnovalidate>Edit</button>
-      <button type="submit" name="view" value="preview" class="fe-tab" aria-pressed={preview !== undefined ? "true" : "false"} formnovalidate>Preview</button>
-    </div>
-  )}
-  {preview !== undefined && <div class="fe-preview markdown body-text" set:html={preview} />}
-  <label for="fe-content" class="sr-only">Contents of the file</label>
-  <textarea id="fe-content" name="content" class="fe-content" rows={Math.min(40, Math.max(14, lines + 2))} spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" hidden={preview !== undefined}>{shown}</textarea>
-</div>
+<PreviewedText id="fe-content" name="content" label="Contents of the file" content={content} tabs={markdown ? "shown" : "ready"} preview={preview} mono wraps={markdown} />
 <style>
   .fe-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-2); min-width: 0; }
   .fe-path { min-width: 0; flex: 0 1 auto; }
   .fe-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) 0; font-size: var(--text-md); }
   .fe-path li { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; }
-  .fe-path li + li::before { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  /* Each "/" ends the part before it, so none starts a line where the path wraps. */
+  .fe-path li:not(:last-child)::after { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
   .fe-path a { color: var(--fg-accent); text-decoration: none; }
   .fe-path li:first-child a { font-weight: var(--fw-semibold); }
   .fe-path a:hover { text-decoration: underline; }
   .fe-name { width: 16rem; max-width: 100%; }
   .fe-name-li { flex: 0 1 16rem; }
   .fe-in { color: var(--fg-muted); font-size: var(--text-sm); white-space: nowrap; }
-  .fe-box { border: 1px solid var(--border-default); border-radius: var(--radius-container); overflow: hidden; background: var(--bg-canvas); }
-  .fe-tabs { display: flex; gap: var(--space-1); padding: var(--space-2); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
-  .fe-tab { font: inherit; font-size: var(--text-sm); padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; min-height: var(--control-sm); }
-  .fe-tab[aria-pressed="true"] { background: var(--bg-canvas); border-color: var(--border-default); color: var(--fg-default); font-weight: var(--fw-semibold); }
-  .fe-tab:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -1px; }
-  /* The text, as the file view shows it: monospace, no wrapping, no box of its own inside the box. */
-  .fe-content { display: block; border: 0; border-radius: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; tab-size: 4; padding: var(--space-3); min-height: 18rem; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
-  .fe-content:focus-visible { outline-offset: -2px; }
-  .fe-preview { padding: var(--space-4) var(--sheet-inset, var(--space-4)); min-height: 18rem; }
 </style>

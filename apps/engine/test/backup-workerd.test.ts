@@ -35,13 +35,15 @@ before(async () => {
           fetch(request, env) {
             return backupEgress(request, {
               run: true,
-              gateway: "https://${HOST}",
+              api: {
+                ApiService: { fetch: () => Promise.resolve(new Response("no api here", { status: 500 })) },
+                origin: "https://${HOST}",
+                seal: () => Promise.resolve("sealed"),
+              },
               host: "${HOST}",
-              mint: () => Promise.resolve("sealed"),
               bucket: backupBucket(env.backups),
               heard: () => Promise.resolve(),
               report: () => Promise.resolve(),
-              send: () => Promise.resolve(new Response("no api here", { status: 500 })),
             });
           },
         };`,

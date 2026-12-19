@@ -38,6 +38,8 @@ import {
   type GroupCheck,
   type ImportedFrom,
   type Issue,
+  type IssueDependencies,
+  type IssueDependency,
   type IssueEvent,
   type Label,
   type Milestone,
@@ -434,12 +436,10 @@ export function pullOf(
       ref: p.head.ref.replace(/^refs\/heads\//, ""),
       sha: p.head.oid,
       fork: p.head.repoId !== p.repoId,
+      gone: p.head.goneAt !== null,
     },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
-    head_not_copied:
-      p.headCopy?.missing == null
-        ? null
-        : Pulls.HEAD_MISSING[p.headCopy.missing],
+    head_not_copied: Pulls.headMissing(p),
     draft: p.draft,
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
@@ -482,7 +482,13 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
       i.file?.author ??
       i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
       null;
-    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+    return {
+      login: null,
+      name: named ?? "ghost",
+      kind: null,
+      pushed_by: null,
+      ...claimOf(i.file?.claimed, null),
+    };
   }
   const author = who(i.author.accountId);
   return {
@@ -490,8 +496,21 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
     name: author.login,
     kind: author.type === "Bot" ? "agent" : "user",
     pushed_by: null,
+    ...claimOf(i.file?.claimed, author.login),
   };
 }
+
+/**
+ * The name a file's commit gives, where it's someone other than who pushed it (`login`): a claim,
+ * said as one. A name that's the pusher's own login says nothing more, so it isn't one.
+ */
+export const claimOf = (
+  name: string | undefined,
+  login: string | null,
+): { claimed?: string } =>
+  name === undefined || name.trim().toLowerCase() === login?.toLowerCase()
+    ? {}
+    : { claimed: name };
 
 /**
  * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,
@@ -516,6 +535,7 @@ export function subjectOf(i: Issues.Val, who: People): Subject {
     created: writtenAt(i.createdAt),
     updated: writtenAt(i.updatedAt),
     comments: i.comments,
+    blocked: i.state === "open" && i.dependencies.blockedBy > 0,
     due: null,
     past_due: false,
     path: null,
@@ -674,9 +694,23 @@ const windowItems = (w: Issues.TimelineWindow): Issues.TimelineItem[] => [
   ...w.tail,
 ];
 
-export function reactionsOf(r: Issues.ReactionCounts): Reactions {
+/** The viewer's own reactions on one comment of a page (Issues.Viewer.reacted). */
+export const mineOn = (
+  viewer: Issues.Viewer,
+  subject: Issues.ReactionSubject,
+  id: number,
+): Issues.Reaction[] =>
+  (viewer.reacted ?? [])
+    .filter((r) => r.subject === subject && r.subjectId === id)
+    .map((r) => r.content);
+
+export function reactionsOf(
+  r: Issues.ReactionCounts,
+  mine: readonly Issues.Reaction[] = [],
+): Reactions {
   return {
     total_count: r.total,
+    mine,
     "+1": r.counts["+1"],
     "-1": r.counts["-1"],
     laugh: r.counts.laugh,
@@ -692,6 +726,7 @@ export function commentOf(
   c: Issues.CommentVal,
   who: People,
   html: string | undefined,
+  mine: readonly Issues.Reaction[],
 ): Commented {
   const user = who(c.author.accountId);
   return {
@@ -702,7 +737,7 @@ export function commentOf(
     actor: user,
     created_at: writtenAt(c.createdAt),
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
-    reactions: reactionsOf(c.reactions),
+    reactions: reactionsOf(c.reactions, mine),
     event: "commented",
     ...importedOf(c.importedFrom),
     ...(c.reach === undefined || c.reach.length === 0
@@ -829,6 +864,10 @@ export function eventOf(
     case "sub_issue_removed":
     case "parent_issue_added":
     case "parent_issue_removed":
+    case "blocked_by_added":
+    case "blocked_by_removed":
+    case "blocking_added":
+    case "blocking_removed":
       return { ...base, related: { number: d.issue } };
     case "issue_type_added":
     case "issue_type_changed":
@@ -895,12 +934,20 @@ export function windowOf(
   who: People,
   places: Places,
   html: ReadonlyMap<number, string | undefined>,
+  viewer: Issues.Viewer,
   reviewed: (reviewId: number) => TimelineEntry | undefined = () => undefined,
 ): TimelineWindow {
   const entries = (items: readonly Issues.TimelineItem[]): TimelineEntry[] =>
     items.flatMap((t): TimelineEntry[] => {
       if (t.kind === "comment")
-        return [commentOf(t.comment, who, html.get(t.comment.commentId))];
+        return [
+          commentOf(
+            t.comment,
+            who,
+            html.get(t.comment.commentId),
+            mineOn(viewer, "issue-comment", t.comment.commentId),
+          ),
+        ];
       if (t.event.data.event === "reviewed") {
         const r = reviewed(t.event.data.reviewId);
         return r === undefined ? [] : [r];
@@ -953,6 +1000,35 @@ export function viewerOf(v: Issues.Viewer): Viewer {
   return out;
 }
 
+/**
+ * An issue's dependencies as its page shows them. Those in this repository, which whoever reads the
+ * issue reads too; one anywhere else isn't drawn, and an open blocker among them is only said to be
+ * there (the issue's own count of open blockers is more than those shown).
+ */
+export function dependenciesOf(
+  i: Issues.Val,
+  d: Issues.Dependencies,
+  hereId: number,
+): IssueDependencies {
+  const shown = (all: readonly Issues.Dependency[]): IssueDependency[] =>
+    all
+      .filter((x) => x.repoId === hereId)
+      .map((x) => ({
+        number: x.number,
+        title: x.title,
+        state: x.state,
+        state_reason: x.stateReason,
+      }));
+  const blocked_by = shown(d.blockedBy);
+  return {
+    blocked_by,
+    blocking: shown(d.blocking),
+    hidden:
+      i.dependencies.blockedBy >
+      blocked_by.filter((x) => x.state === "open").length,
+  };
+}
+
 /** An issue as the issue page draws it (lib/collab.ts Issue). */
 export function issueOf(
   i: Issues.Val,
@@ -973,6 +1049,7 @@ export function issueOf(
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     ...(i.parent === null ? {} : { parent: i.parent }),
     ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
+    blocked: i.dependencies.blockedBy > 0,
     ...(i.type === null
       ? {}
       : {
@@ -989,7 +1066,7 @@ export function issueOf(
     created_at: writtenAt(i.createdAt),
     updated_at: iso(i.updatedAt),
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
-    reactions: reactionsOf(i.reactions),
+    reactions: reactionsOf(i.reactions, viewer.reactions),
     viewer: viewerOf(viewer),
     ...importedOf(i.importedFrom),
   };
@@ -1175,6 +1252,7 @@ function marksOf(
 export function lineCommentOf(
   c: Pulls.ReviewCommentVal,
   who: People,
+  viewer: Issues.Viewer,
 ): ReviewComment {
   return {
     id: c.commentId,
@@ -1193,7 +1271,10 @@ export function lineCommentOf(
     original_line: c.originalLine,
     side: c.side,
     subject_type: "line",
-    reactions: reactionsOf(c.reactions),
+    reactions: reactionsOf(
+      c.reactions,
+      mineOn(viewer, "review-comment", c.commentId),
+    ),
     ...marksOf(c.reach, who),
   };
 }

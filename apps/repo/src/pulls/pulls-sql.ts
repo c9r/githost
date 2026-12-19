@@ -5,7 +5,7 @@
 // Pending reviews and their comments live in their own tables and are read only by the functions
 // named `pending…`, which take their author: nothing else (lists, counts, threads, the merge gate,
 // events) can show a draft to anyone else.
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -70,6 +70,8 @@ type PullRow = {
   readonly headOid: string;
   readonly headRepoId: number;
   readonly headGoneAt: number | null;
+  /** When a deleted fork's head came to be stored here (markHeadKept). */
+  readonly headKeptAt: number | null;
   readonly baseRef: string;
   readonly baseOid: string;
   readonly draft: number;
@@ -98,7 +100,7 @@ type PullRow = {
 
 const PULL_COLUMNS =
   "p.number, p.head_ref AS headRef, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
-  "p.head_gone_at AS headGoneAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
+  "p.head_gone_at AS headGoneAt, p.head_kept_at AS headKeptAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
   "p.maintainer_can_modify AS maintainerCanModify, p.revision, p.decision, p.merged_at AS mergedAt, " +
   "p.merged_by_id AS mergedById, p.merged_by_owner_id AS mergedByOwnerId, p.merged_oid AS mergedOid, " +
   "p.merge_method AS mergeMethod, p.facts_head AS factsHead, p.mergeable, p.rebaseable, p.commits, " +
@@ -547,6 +549,28 @@ function selectPullRow(sql: SqlStorage, number: number): PullRow | undefined {
     .toArray()[0];
 }
 
+/**
+ * Why pull `number`'s head can't be read or merged here, or null: its fork was deleted and the base
+ * kept no copy of the head (Pulls.HEAD_GONE). One local read.
+ */
+function headGoneWhy(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): string | null {
+  const row = selectPullRow(sql, number);
+  if (
+    row === undefined ||
+    row.headRepoId === repoId ||
+    row.headGoneAt === null ||
+    row.headKeptAt !== null
+  )
+    return null;
+  return ForksSql.selectHeadCopy(sql, number, row.headOid).oid === row.headOid
+    ? null
+    : Pulls.HEAD_GONE;
+}
+
 /** The reviews' outcome: the decisive verdict at the current head, else whether anyone reviewed. */
 function reviewStateOf(
   sql: SqlStorage,
@@ -587,8 +611,8 @@ function fromPullRow(
         ? null
         : {
             ...ForksSql.selectHeadCopy(sql, row.number, row.headOid),
-            // A deleted fork's packs are kept for its pulls (forks/head-gone).
-            ...(row.headGoneAt === null ? {} : { missing: null }),
+            // Stored here as its fork went, whatever an earlier copy said.
+            ...(row.headKeptAt === null ? {} : { missing: null }),
           },
     base: { ref: row.baseRef, oid: row.baseOid, repoId },
     draft: row.draft !== 0,
@@ -759,15 +783,16 @@ function selectOpenPullsWithHead(
     .map((r) => r.number);
 }
 
-/** Pulls headed in repository `headRepoId` not marked head-gone yet, by number, at most `limit`. */
+/** Pulls headed in repository `headRepoId` marked head-gone (`gone`), or not, by number, at most `limit`. */
 function selectPullsHeadedIn(
   sql: SqlStorage,
   headRepoId: number,
+  gone: boolean,
   limit: number,
 ): number[] {
   return sql
     .exec<{ number: number }>(
-      "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NULL ORDER BY number LIMIT ?",
+      `SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS ${gone ? "NOT NULL" : "NULL"} ORDER BY number LIMIT ?`,
       headRepoId,
       limit,
     )
@@ -785,6 +810,11 @@ function markHeadKept(sql: SqlStorage, number: number, now: Repo.Millis): void {
     now,
     number,
   );
+}
+
+/** The fork is back: its next heads are stored by copies, so nothing says they're kept already. */
+function clearHeadKept(sql: SqlStorage, number: number): void {
+  sql.exec("UPDATE pulls SET head_kept_at = NULL WHERE number = ?", number);
 }
 
 /**
@@ -834,6 +864,26 @@ function selectOpenPullsForHeads(
     const pull = selectPull(sql, repoId, r.number);
     return pull === undefined ? [] : [pull];
   });
+}
+
+/**
+ * Of `oids`, those that are or were a pull request's head, with the newest such pull's number: each
+ * a lookup in pull_revisions_head. A ref log page's commits, so its length bounds them.
+ */
+function selectProposedAt(
+  sql: SqlStorage,
+  oids: readonly (Repo.Oid | null)[],
+): ReadonlyMap<string | null, number> {
+  return new Map(
+    sql
+      .exec<{ oid: string; number: number }>(
+        "SELECT head_oid AS oid, max(number) AS number FROM pull_revisions " +
+          "WHERE head_oid IN (SELECT value FROM json_each(?)) GROUP BY head_oid",
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => [r.oid, r.number] as const),
+  );
 }
 
 /** A pull that merged as one of the commits asked about (pulls_merged_oid). */
@@ -1472,7 +1522,10 @@ function selectPusher(
   if (row === undefined) return null;
   const act = ActsSql.select(sql, row.act);
   // A CI job's push is no account's: its run's people stand for it.
-  const accountId = act.accountId === JOB_ID ? null : act.accountId;
+  const accountId =
+    act.accountId === null || isBuiltinBot(act.accountId)
+      ? null
+      : act.accountId;
   const runPeople = ActsSql.runPeopleOf(sql, act);
   return accountId === null && runPeople.length === 0
     ? null
@@ -2689,13 +2742,16 @@ export {
   selectAct,
   updatePull as update,
   selectPullRow as selectRow,
+  headGoneWhy,
   selectPull as select,
   selectPulls as list,
   selectOpenPullsWithHead,
   selectPullsHeadedIn,
   selectGoneHeadedIn,
   markHeadKept,
+  clearHeadKept,
   selectOpenPullsForHeads,
+  selectProposedAt,
   selectCommitPulls,
   selectMergedAs,
   selectMergedInto,

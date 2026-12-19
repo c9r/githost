@@ -14,6 +14,7 @@ import {
   packs,
   service,
   type Method,
+  type ObjectRows,
   type Route,
 } from "@githost/lib/route-table";
 
@@ -197,6 +198,9 @@ const DOMAIN_ROUTES: readonly Route[] = [
     path: "/" + action,
     accepts: [packs],
     subrequests: FORWARD,
+    // send() writes the repository's size when the call grows it (a push), and the running
+    // Container's kid when it started before EngineDomain kept one: two kv rows at most.
+    rows: { read: 20, written: 2 },
     summary: "Forwarded to the repository's Container (FORWARD).",
   })),
   {
@@ -207,6 +211,8 @@ const DOMAIN_ROUTES: readonly Route[] = [
     subrequests: FORWARD,
     summary:
       "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the repository's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
+    // Forwarded through send(), as the actions above: its size and kid writes.
+    rows: { read: 20, written: 2 },
   },
   {
     aspect: "code",
@@ -216,6 +222,7 @@ const DOMAIN_ROUTES: readonly Route[] = [
     subrequests: FORWARD,
     summary:
       "A code read, forwarded to the Container (FORWARD); archive's is below.",
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "code",
@@ -225,6 +232,17 @@ const DOMAIN_ROUTES: readonly Route[] = [
     subrequests: 2 * (FORWARD + 1) + 1,
     summary:
       "Built, then once more forced if its tmp object is gone: each pass a FORWARD and an R2 head; then the get it streams.",
+  },
+  {
+    aspect: "code",
+    method: "POST",
+    path: "/search/query",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A code search over this repository's own index, under a search grant: the one Container call (FORWARD). The segments its manifest names, at most twice SEARCH_MAX_SEGMENTS, the Container reads through its egress, which are its subrequests, not this Worker's.",
+    // Nothing is written (the rows suite: read 1, written 0). The egress's mint is crypto alone.
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "logs",
@@ -243,6 +261,7 @@ const DOMAIN_ROUTES: readonly Route[] = [
     subrequests: FORWARD + 1,
     summary:
       "202, then in waitUntil: the job forwarded (FORWARD) and its report sent to githost-pack-jobs (1).",
+    rows: { read: 20, written: 6 },
   },
 ];
 
@@ -317,6 +336,15 @@ const CONTAINER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A file put into an agent's machine: its body streamed to githostd's door in one call.",
+  },
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/machine/down",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A person's codespace stop (program#394), for an asleep agent's machine woken for a visit: githost's view of its runner (GET /api/runner, 1), then githostd asked to save and exit as an idle container is (a signal). 409 agent-working when a job is open or a session isn't asleep; a session started after is cut and woken. {stopping}: false when it isn't up.",
   },
 ];
 
@@ -424,6 +452,7 @@ const READER_ROUTES: readonly Route[] = [
     subrequests: FORWARD,
     summary:
       "Admitted by its estimated memory, then forwarded to the reader's Container (FORWARD); a 503 reader-busy before the client's request is read when there's no room.",
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "reader",
@@ -453,6 +482,18 @@ function engineMaxSubrequests(): number {
   return maxSubrequests([...ENGINE_ROUTES, ...READER_ROUTES], []);
 }
 
+/**
+ * Each Domain class's own rows (route-table's ObjectRows): what every request pays before its route's
+ * own `rows`, and an alarm's rows outside its messages. EngineDomain keeps almost nothing in rows (its
+ * uploads), so its requests pay none. tests/system/rows.test.ts holds each use to them.
+ */
+const OBJECT_ROWS: Readonly<Record<string, ObjectRows>> = {
+  EngineDomain: {
+    request: { read: 0, written: 0 },
+    alarm: { read: 20, written: 4 },
+  },
+};
+
 export {
   DOMAIN_ROUTES,
   EGRESS_ROUTES,
@@ -463,6 +504,7 @@ export {
   JOB_ROUTES,
   MAX_CONCAT,
   MAX_CONCAT_GETS,
+  OBJECT_ROWS,
   SERVICE_ROUTES,
   engineMaxSubrequests,
 };

@@ -28,7 +28,7 @@ const SPEND_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "collab")],
     subrequests: 1,
     summary:
-      "What the agents each rule here started have spent (issues:read, can() 1, githost#114): the `limit` largest rows (50 when none is asked, at most 200), largest first, each {kind, rule, agentId, budgetId, ownerId, microUsd, at}, and `more` when rows were left out. Unfiltered by whose money it is, as GET /spend: the reader asks auth which agents' budgets the viewer may read and shows only those. Web pages only, on the viewer's seal: never on api, MCP, record or search.",
+      "What the agents each rule here started have spent (issues:read, can() 1, githost#114): the `limit` largest rows (50 when none is asked, at most 200), largest first, each {kind, rule, agentId, budgetId, ownerId, microUsd, weekMicroUsd, at} (`weekMicroUsd` of it in the last 7 days, UTC), and `more` when rows were left out. Unfiltered by whose money it is, as GET /spend: the reader asks auth which agents' budgets the viewer may read and shows only those. Web pages only, on the viewer's seal: never on api, MCP, record or search.",
   },
   {
     aspect: "spend",
@@ -37,7 +37,7 @@ const SPEND_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "usage/cause")],
     subrequests: 0,
     summary:
-      "auth, acting for an agent after it spent in a session a rule here started: what it has spent in that rule's sessions from one budget so far ({ownerId, budgetId, kind, rule, microUsd, at}; `rule` the rule's name here, opaque, \"\" for a kind without one), kept as the larger, so a retry changes nothing. The rule is auth's record of what started the session, so it's kept without asking can(). 204. Never exported, and read only by the Agents tab.",
+      "auth, acting for an agent after it spent in a session a rule here started: what it has spent in that rule's sessions from one budget so far ({ownerId, budgetId, kind, rule, microUsd, at}; `rule` the rule's name here, opaque, \"\" for a kind without one), kept as the larger, so a retry changes nothing. The rule is auth's record of what started the session, so it's kept without asking can(). What it grew by is kept as today's too, for a week. 204. Never exported, and read only by the Overview's \"Starts agents here\".",
   },
   {
     aspect: "spend",

@@ -488,7 +488,8 @@
 .mc-toast {
   position: fixed;
   left: 50%;
-  bottom: 4.25rem;
+  /* Above the shell's bar, wherever it is (Machine.tsx measures it); with none, near the foot. */
+  bottom: var(--mc-toast-at, 1rem);
   transform: translateX(-50%);
   width: min(40rem, calc(100vw - 2rem));
   background: var(--bg-overlay);
@@ -505,8 +506,11 @@
   margin: 0;
   flex: 1;
 }
-.mc-toast.failed {
-  border-left: 3px solid var(--fg-danger);
+/* What failed says so with the danger icon, as other notices do. */
+.mc-toast-i {
+  display: inline-flex;
+  margin-top: 0.125rem;
+  color: var(--fg-danger);
 }
 .mc-x {
   border: 0;
@@ -544,8 +548,14 @@
   font-size: var(--text-sm);
   color: var(--fg-muted);
 }
+/* It opens where its bar was, at the foot of the screen, with the files still above it. */
 .mc-dock.open {
-  padding: 0 var(--page-pad, 1.25rem) var(--space-5);
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: var(--space-2) var(--page-pad, 1.25rem) var(--space-3);
+  border-top: 1px solid var(--border-muted);
+  background: var(--bg-canvas);
 }
 .mc-shellpage {
   flex: 1;
@@ -625,6 +635,14 @@
   padding: var(--space-2) var(--space-3);
   min-height: 12rem;
 }
+/* Beside the files it takes less than half the screen, so the file it was opened next to can be read. */
+.mc-dock.open .mc-term {
+  height: min(24rem, 45dvh);
+}
+.mc-dock.open :is(.mc-shellbox, .mc-xterm) {
+  min-height: 0;
+  overflow: hidden;
+}
 .mc-xterm .xterm-viewport {
   background: transparent !important;
 }
@@ -668,6 +686,10 @@
 
 /* 390 wide: one thing at a time. Files or Shell from the strip; a file open fills the view, with a way back. */
 @media (max-width: 40rem) {
+  /* The strip sits right under the header. */
+  .mc {
+    margin-top: calc(-1 * var(--space-5));
+  }
   .mc-strip {
     flex-wrap: wrap;
     gap: var(--space-2);
@@ -706,6 +728,10 @@
   }
   .mc-fback {
     display: block;
+  }
+  /* A file's name has a line of its own, beside the way back. */
+  .mc-crumb {
+    flex-basis: calc(100% - 3rem);
   }
   .mc-crumb .mc-dir {
     display: none;
@@ -762,9 +788,6 @@
   .mc-drop {
     min-height: 12rem;
   }
-  .mc-toast {
-    bottom: 1rem;
-  }
 }
 
 /* Arriving, waking and the refusals: one quiet column, the agent's mark above a sentence. */
@@ -800,7 +823,8 @@
   max-width: 20rem;
   height: 4px;
   border-radius: 2px;
-  background: var(--bg-inset);
+  /* The track reads as a bar from the first second, in light and dark. */
+  background: color-mix(in oklab, var(--border-control) 45%, transparent);
   overflow: hidden;
   margin-top: var(--space-2);
 }

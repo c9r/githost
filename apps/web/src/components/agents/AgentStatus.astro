@@ -18,6 +18,8 @@ import { actOf, type Mention, type Spoke } from "../../lib/account/spoke-words";
 import { leadEnd } from "../../lib/status-lead";
 import { accountPath, agentShown, sessionsPath } from "../../lib/format";
 import { statusLinks, type RefsNow } from "../../lib/status-refs";
+import type { GoalCalled } from "../../lib/account/goal-call";
+import GoalBeside from "./GoalBeside.astro";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import StatusText from "../StatusText.astro";
@@ -38,8 +40,10 @@ interface Props {
   agentHref?: ((login: string) => string) | undefined;
   /** The viewer may start and fund it. */
   mayAct?: boolean;
+  /** Its goal's line under the words, where the list shows goals: the viewer, lowercase, where its answers post, and what came of one just given. */
+  goals?: { readonly viewer: string; readonly action: string; readonly called: GoalCalled | null } | undefined;
 }
-const { agent: a, links, within, whose = null, mention, agentHref = (login) => accountPath(login, "agent"), mayAct = false } = Astro.props;
+const { agent: a, links, within, whose = null, mention, agentHref = (login) => accountPath(login, "agent"), mayAct = false, goals } = Astro.props;
 const owner = a.login.slice(0, a.login.indexOf("/"));
 const shown = agentShown(a.login, owner);
 const { said, trouble } = a;
@@ -80,6 +84,7 @@ const by = trouble?.kind === "chosen" ? trouble : null;
         {long && <details class="sr-all"><summary><span class="sr-more">Show all</span><span class="sr-less">Show less</span><span class="sr-only"> of what {shown} said</span></summary></details>}
       </div>
     )}
+    {goals !== undefined && a.goal !== null && <GoalBeside goal={a.goal} login={a.login} agentId={a.id} shown={shown} viewer={goals.viewer} mayChange={mayAct && !a.retired} action={goals.action} called={goals.called} />}
     {by !== null && <p class="sr-chosen">Stopped by {by.by}{by.since !== null && <> <Time at={by.since} format="words" /></>}{by.why !== null && <>: {by.why}</>}</p>}
     {trouble !== null && trouble.kind !== "chosen" && (
       <div class:list={["sr-fault", { "sr-wait": trouble.kind === "unheard" || act === "wait" }]}>
@@ -102,7 +107,7 @@ const by = trouble?.kind === "chosen" ? trouble : null;
   {said !== null && statusLinks(said, links).length > 0 && <div class="sr-links"><StatusLinks said={said} links={links} within={within} /></div>}
 </li>
 <style>
-  .said-row { display: grid; grid-template-columns: 12.25rem minmax(0, 1fr) 19.25rem; gap: var(--space-5); padding: 1.125rem var(--space-5); scroll-margin-top: var(--space-5); }
+  .said-row { display: grid; grid-template-columns: 12.25rem minmax(0, 1fr) 19.25rem; gap: var(--space-5); padding: 1.125rem var(--sheet-inset); scroll-margin-top: var(--space-5); }
   .said-row p { margin: 0; }
   .sr-who { display: flex; gap: 0.625rem; align-items: flex-start; min-width: 0; }
   .sr-id { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-meta); line-height: 1.4; }
