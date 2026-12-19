@@ -1,7 +1,7 @@
 ---
 /**
  * A heading's field sums (GitHub's Field sum), after its count: each number field's total, named.
- * The count is already in the heading, so it isn't said twice.
+ * The count is already in the heading, so it isn't said twice. A sum of nothing isn't said.
  *
  * @example <SumWords sums={group.sums} fields={grid.fields} />
  */
@@ -15,10 +15,10 @@ const { sums, fields } = Astro.props;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const totals = sums === null ? [] : fields.flatMap((f) => {
   const n = sums.fields[String(f.fieldId)];
-  return n === undefined ? [] : [{ name: f.name, n: number.format(n) }];
+  return n === undefined || n === 0 ? [] : [{ name: f.name, n: number.format(n) }];
 });
 ---
 {totals.map((t) => <span class="pj-sum">{t.name}: {t.n}</span>)}
 <style>
-  .pj-sum { margin-inline-start: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .pj-sum { margin-inline-start: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
