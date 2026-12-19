@@ -2,34 +2,29 @@
 // with a newer read (the page's script). Pure, so it's tested without a browser.
 import { isAgentId } from "@githost/directory/read";
 
-/** The page is about now: a status older than this isn't on it. */
+/** "Today", for what agents got merged. */
 export const A_DAY = 24 * 3600_000;
 /** Merged pull requests it lists. */
 export const DONE_SHOWN = 8;
 
-/** Each agent's newest words from the last day, newest first. */
-export function nowOf<
-  T extends {
-    readonly agentId: number;
-    readonly at: number;
-    readonly text: string;
-    readonly removed: unknown;
-  },
->(statuses: readonly T[], now: number): T[] {
-  const seen = new Set<number>();
-  return [...statuses]
-    .sort((a, b) => b.at - a.at)
-    .filter((x) => {
-      if (
-        seen.has(x.agentId) ||
-        x.removed !== null ||
-        x.text.trim() === "" ||
-        now - x.at > A_DAY
-      )
-        return false;
-      seen.add(x.agentId);
-      return true;
-    });
+/** What agents said, with each one's name, without those retired or revoked since. */
+export function stillHere<T extends { readonly agentId: number }>(
+  statuses: readonly T[],
+  agents: ReadonlyMap<
+    number,
+    {
+      readonly login: string;
+      readonly retiredAt: number | undefined;
+      readonly revoked: boolean;
+    }
+  >,
+): { said: T; login: string }[] {
+  return statuses.flatMap((said) => {
+    const a = agents.get(said.agentId);
+    return a === undefined || a.retiredAt !== undefined || a.revoked
+      ? []
+      : [{ said, login: a.login }];
+  });
 }
 
 /** What agents got merged in the last day, newest first; where nothing was, the latest they did. */

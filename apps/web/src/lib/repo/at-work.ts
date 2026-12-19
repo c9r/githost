@@ -1,11 +1,13 @@
 // A repository's public Agents page (githost/githost#257): what each agent last said about the
 // repository in the last day, and the pull requests agents got merged. The same for every reader who
-// may open it. Shown to everyone on a public repository, it's read as someone who isn't signed in,
-// whoever is looking, so nothing meant for one person can reach the page and a cached copy is right
+// may open it: the Repo picks each agent's words (its said/said-now-ops.ts), and answers members what
+// it answers strangers once the page is shown to everyone. Then it's read as someone who isn't signed
+// in, whoever is looking, so nothing meant for one person can reach the page and a cached copy is right
 // for all. Otherwise it's read as its viewer, who has to have a role, and is kept for nobody else.
 //
 // Bounds, in subrequests: 4. Side by side the statuses (1) and the closed pull requests changed last
 // (1), then the names (1), then what the words point to (1).
+import { namedByIds } from "@githost/directory/read";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type { CollabAccess } from "@githost/repo/issues-client";
 import * as SaidClient from "@githost/repo/said-client";
@@ -13,11 +15,11 @@ import type { Spoke } from "../account/spoke-words";
 import type { Services } from "../services/request";
 import { readStatusLinks } from "../status-links";
 import type { RefsNow } from "../status-refs";
-import { doneOf, nowOf } from "./at-work-words";
-import { onRepo, people } from "./collab";
+import { doneOf, stillHere } from "./at-work-words";
+import { onRepo } from "./collab";
 import type { FoundRepo } from "./page";
 
-/** Statuses, and closed pull requests, one page reads. */
+/** Closed pull requests one page reads. */
 const READ = 100;
 
 /** A merged pull request, and the agent that brought it. */
@@ -62,11 +64,7 @@ export async function readAtWork(
 ): Promise<AtWork> {
   const [said, pulls] = await Promise.all([
     asItsReaders(s, found, "repo statuses", (a) =>
-      SaidClient.list(a, found.repoId, {
-        of: { kind: "newest" },
-        before: null,
-        limit: READ,
-      }),
+      SaidClient.now(a, found.repoId),
     ),
     asItsReaders(s, found, "repo merged pulls", (a) =>
       PullsClient.list(a, found.repoId, {
@@ -77,7 +75,6 @@ export async function readAtWork(
       }),
     ),
   ]);
-  const spoke = nowOf(said.statuses, now);
   const merged = doneOf(
     pulls.items.flatMap((p) =>
       p.merged === null
@@ -93,32 +90,30 @@ export async function readAtWork(
     ),
     now,
   );
-  const who = await people(s, [
-    ...spoke.map((x) => x.agentId),
+  const ids = [
+    ...said.statuses.map((x) => x.agentId),
     ...merged.done.map((x) => x.authorId),
-  ]);
+  ];
+  if (ids.length > 0) s.budget.spend("directory names by id");
+  const { agents } = await namedByIds(await s.directory(), ids);
   const repo = found.detail.name;
-  const rows = spoke.flatMap((x): Spoke[] => {
-    const { login, type } = who(x.agentId);
-    if (type !== "Bot") return [];
-    return [
-      {
-        id: x.agentId,
-        login,
-        said: {
-          text: x.text,
-          at: x.at,
-          issue: x.issue === null ? null : { repo, ...x.issue },
-        },
-        withheld: false,
-        madeAt: x.at,
-        creator: null,
-        working: false,
-        retired: false,
-        trouble: null,
+  const rows = stillHere(said.statuses, agents).map(
+    ({ said: x, login }): Spoke => ({
+      id: x.agentId,
+      login,
+      said: {
+        text: x.text,
+        at: x.at,
+        issue: x.issue === null ? null : { repo, ...x.issue },
       },
-    ];
-  });
+      withheld: false,
+      madeAt: x.at,
+      creator: null,
+      working: false,
+      retired: false,
+      trouble: null,
+    }),
+  );
   return {
     said: rows,
     links: await readStatusLinks(
@@ -127,8 +122,8 @@ export async function readAtWork(
       { as: forAnyone(found) ? "anyone" : "viewer" },
     ),
     done: merged.done.flatMap(({ authorId, ...p }) => {
-      const { login, type } = who(authorId);
-      return type === "Bot" ? [{ ...p, by: login }] : [];
+      const by = agents.get(authorId)?.login;
+      return by === undefined ? [] : [{ ...p, by }];
     }),
     today: merged.today,
   };

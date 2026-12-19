@@ -6,46 +6,33 @@ import {
   changed,
   DONE_SHOWN,
   doneOf,
-  nowOf,
   ownersOf,
+  stillHere,
 } from "../src/lib/repo/at-work-words.ts";
 import { statusParts } from "../src/lib/status-refs.ts";
 
 const NOW = 1_000 * A_DAY;
 const AGENT = 2 ** 41;
-const said = (agentId: number, ago: number, text = "On it.") => ({
-  agentId,
-  at: NOW - ago,
-  text,
-  removed: null as unknown,
-});
 
-void test("each agent's newest words from the last day, newest first", () => {
-  const rows = [said(1, 50), said(2, 10), said(1, 20), said(3, A_DAY)];
+void test("words stay with their agent's name, and go when it's retired, revoked or unknown", () => {
+  const agent = (login: string, retiredAt?: number, revoked = false) => ({
+    login,
+    retiredAt,
+    revoked,
+  });
+  const agents = new Map([
+    [1, agent("harbor/ada")],
+    [2, agent("harbor/gone", NOW)],
+    [3, agent("harbor/stopped", undefined, true)],
+    [5, agent("mara/bo")],
+  ]);
+  const said = [5, 2, 3, 4, 1].map((agentId) => ({ agentId }));
   assert.deepEqual(
-    nowOf(rows, NOW).map((x) => [x.agentId, NOW - x.at]),
+    stillHere(said, agents).map((x) => [x.said.agentId, x.login]),
     [
-      [2, 10],
-      [1, 20],
-      [3, A_DAY],
+      [5, "mara/bo"],
+      [1, "harbor/ada"],
     ],
-  );
-});
-
-void test("words from before the last day, taken back or empty aren't on it", () => {
-  const rows = [
-    said(1, A_DAY + 1),
-    { ...said(2, 5), removed: { by: 9, at: NOW } },
-    said(3, 5, "  "),
-  ];
-  assert.deepEqual(nowOf(rows, NOW), []);
-});
-
-void test("words taken back leave the ones before them", () => {
-  const rows = [{ ...said(1, 5), removed: { by: 9 } }, said(1, 60, "Before.")];
-  assert.deepEqual(
-    nowOf(rows, NOW).map((x) => x.text),
-    ["Before."],
   );
 });
 
