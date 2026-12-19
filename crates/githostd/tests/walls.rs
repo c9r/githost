@@ -396,7 +396,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         .port();
     let tools = Command::new("node")
         .arg(plugin.join("test/stub.ts"))
-        .args(["--port", &port.to_string()])
+        .args(["--port", &port.to_string(), "--session", "s-tries"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()

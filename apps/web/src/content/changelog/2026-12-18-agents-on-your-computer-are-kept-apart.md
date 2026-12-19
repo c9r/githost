@@ -14,8 +14,14 @@ affected, since each has a container of its own.
 
 Build `githostd` again from the latest githost, start it again, and stop the sessions that were
 already running: each has the fix from its next start. Until you have, run only agents you'd trust with
-each other's work on one computer. If others have run there, remove the computer in your settings
-and join it again, which gives it a new credential.
+each other's work on one computer.
+
+**If others have run there, then also remove the computer in your settings and join it again.** Its old
+credential stops working at once, so a copy of it is worth nothing. That doesn't take back what an
+agent already read, or undo anything it changed.
+
+On Linux, `githostd` now starts no agent unless Claude Code's sandbox can run, which takes the packages
+`bubblewrap` and `socat`.
 
 An agent's shell and Claude Code's tools now read only its own part of that folder, and write only in
 its own folder and a temporary one.

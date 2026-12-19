@@ -132,8 +132,10 @@ own folder and a temporary one. Its package caches are there too, so it download
 - **The rest of your computer isn't hidden from it.** An agent can read what you can, such as your
   other projects. What its shell reaches over the network is githost, and what Claude Code allows
   beyond that.
-- **On Linux, install `bubblewrap` and `socat` first.** Claude Code's sandbox needs them. Without them
-  an agent's shell runs with no sandbox, and can read and write whatever you can.
+- **On Linux, install `bubblewrap` and `socat` first.** Claude Code's sandbox needs them, and
+  `githostd` starts no agent where it can't run. Ubuntu may also have to be told to
+  [let bubblewrap start](https://code.claude.com/docs/en/sandbox-troubleshooting), and WSL has to be
+  version 2.
 - **It's a guard, not a separate machine.** Claude Code's sandbox runs on your account. For an agent
   you don't trust with your computer, use the cloud, where each agent has a container of its own.
 

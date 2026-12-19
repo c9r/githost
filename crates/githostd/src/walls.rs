@@ -255,6 +255,65 @@ pub fn hooks(exe: &str, rules: &str) -> Value {
     }] }] })
 }
 
+/// Whether Claude Code's sandbox can run here, and if not, what to do about it. On Linux it's
+/// bubblewrap, with socat for its network: not always installed, and not always allowed to run
+/// (Ubuntu's AppArmor rule on user namespaces, WSL 1, a container without the privileges). So it's
+/// tried, the way Claude Code starts it, in the session's own environment.
+#[cfg(target_os = "linux")]
+pub fn sandbox_works(env: &[(String, String)]) -> Result<(), String> {
+    const NO: &str = "no agent starts on this computer, as Claude Code's sandbox can't run here and \
+                      nothing else would keep agents to their own files";
+    let run = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .env_clear()
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::null())
+            .output()
+    };
+    if run("socat", &["-V"]).is_err() || run("bwrap", &["--version"]).is_err() {
+        return Err(format!(
+            "{NO}: install the packages `bubblewrap` and `socat`"
+        ));
+    }
+    let tried = run(
+        "bwrap",
+        &[
+            "--new-session",
+            "--die-with-parent",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--unshare-net",
+            "--unshare-pid",
+            "--proc",
+            "/proc",
+            "--",
+            "/bin/sh",
+            "-c",
+            "exit 0",
+        ],
+    )
+    .map_err(|e| format!("{NO}: bwrap: {e}"))?;
+    if tried.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&tried.stderr);
+    Err(format!(
+        "{NO}: bubblewrap is installed but can't start ({}). \
+         https://code.claude.com/docs/en/sandbox-troubleshooting says what to change",
+        said.lines().last().unwrap_or("it gave no reason").trim()
+    ))
+}
+
+/// On a Mac the sandbox is the system's own, always there.
+#[cfg(not(target_os = "linux"))]
+pub fn sandbox_works(_env: &[(String, String)]) -> Result<(), String> {
+    Ok(())
+}
+
 /// `githostd guard --rules <file>`: the call Claude Code is about to make, on stdin. 0 lets it
 /// go on; 2 refuses it, with why on stderr, which the model reads.
 pub fn guard(rules: &Path, call: &[u8]) -> Result<(), String> {

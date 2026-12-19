@@ -1964,6 +1964,9 @@ impl Runner {
             sandbox["filesystem"]["denyRead"] = json!(hidden);
             sandbox["filesystem"]["allowRead"] = json!(own);
             sandbox["allowUnsandboxedCommands"] = json!(false);
+            // Claude Code's own word for `check_sandbox`: without it, a sandbox that can't start
+            // leaves the commands to run with none.
+            sandbox["failIfUnavailable"] = json!(true);
             // So the package managers' caches are the agent's own: the person's, outside its
             // folder, can't be written from the sandbox, and a shared one would let an agent
             // change what another's builds run.
@@ -2647,6 +2650,15 @@ impl Runner {
         })
     }
 
+    /// Can a session's commands be held to their walls here? On a person's computer, nothing runs
+    /// without that. A container is its own wall.
+    fn check_sandbox(&self) -> Res<()> {
+        if self.cfg.container.is_some() {
+            return Ok(());
+        }
+        crate::walls::sandbox_works(&self.base_env())
+    }
+
     // ---- jobs ----
 
     /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
@@ -2740,6 +2752,7 @@ impl Runner {
             ));
         }
         self.check_budget(job)?;
+        self.check_sandbox()?;
         self.at_capacity()?;
         self.check_disk()?;
         let workdir = folder_for(&self.root(), &job.agent.login)?;
@@ -3402,6 +3415,7 @@ impl Runner {
             return fresh("its folder was reclaimed".into());
         };
         self.check_budget(job)?;
+        self.check_sandbox()?;
         let ended_with = (self
             .state
             .lock()
@@ -3554,6 +3568,7 @@ impl Runner {
             );
         }
         self.check_budget(job)?;
+        self.check_sandbox()?;
         // As its owner has it now: turned on or off since it last ran.
         s.agent.remote_control = job.agent.remote_control;
         let plugin = self.resumes_with_plugin(s.plugin);
@@ -4594,6 +4609,12 @@ impl Runner {
                 "Claude Code doesn't trust {} yet, so `claude --bg` will refuse to start sessions there: run `githostd trust`",
                 root.display()
             );
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
+        // Said before anyone starts an agent here, not only when one can't.
+        if let Err(w) = self.check_sandbox() {
+            eprintln!("githostd: {w}");
             record(&self.home, json!({ "warning": w }));
             self.warnings.lock().unwrap().push(w);
         }

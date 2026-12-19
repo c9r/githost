@@ -97,9 +97,30 @@ fn start_runner_in(
         String::from_utf8_lossy(&t.stdout),
         String::from_utf8_lossy(&t.stderr)
     );
+    // Stand-ins for what Claude Code's sandbox runs on Linux, which a CI machine may not have or
+    // let run. `"bwrap": "refuses"` among the knobs is a computer where it's installed and can't start.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = if knobs["bwrap"] == "refuses" {
+        "[ \"$1\" = --version ] || { echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1; }"
+    } else {
+        "exit 0"
+    };
+    for (name, does) in [("bwrap", bwrap), ("socat", "exit 0")] {
+        use std::os::unix::fs::PermissionsExt;
+        let f = bin.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
         .args(["run", "--home"])
         .arg(&home)
+        .env("PATH", path)
         .env("CLAUDE_CONFIG_DIR", home.join("claude"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -234,6 +255,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
             .contains(&json!(folder))
     );
     assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
     let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
@@ -902,6 +924,31 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
 
 /// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
 /// a budget isn't run at all, and the job says what to do about it. One without a budget is.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_agent_starts_where_claude_codes_sandbox_cant() {
+    let fake = Fake::start();
+    let r = start_runner(&fake, json!({}), json!({ "bwrap": "refuses" }));
+    fake.agent("ada", "unused-until-minted");
+    fake.push_job(json!({
+        "id": "j1", "kind": "start", "session": "s1", "message": "Hello.", "by": "owner",
+        "agent": { "login": "ada", "name": "ada", "email": "1+ada@noreply.githost.test" }, "repos": []
+    }));
+    let a = ack_of(&fake, "j1", 30);
+    assert_eq!(a["ok"], false, "{a}");
+    let why = a["error"].as_str().unwrap();
+    assert!(
+        why.contains("can't start") && why.contains("uid map"),
+        "{why}"
+    );
+    assert!(
+        records(&r)
+            .iter()
+            .any(|x| x["warning"].as_str().is_some_and(|w| w.contains("uid map"))),
+        "said as githostd starts too"
+    );
+}
+
 #[test]
 fn an_agent_with_a_budget_runs_only_with_the_plugin() {
     let start = |id: &str, budget: bool| json!({ "id": id, "kind": "start", "agent": { "login": "dora", "budget": budget }, "session": format!("s-{id}") });
