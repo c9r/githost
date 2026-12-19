@@ -39,6 +39,21 @@ if (changed === undefined) {
   );
   process.exit(2);
 }
+// A change that seems to touch hundreds of files is usually a base that's hours behind main (an origin/main
+// nobody fetched), and checking it runs nearly every suite on this machine: say so instead.
+const MANY = 300;
+if (
+  changed.length > MANY &&
+  process.env.GATE_BASE === undefined &&
+  process.env.GATE_FILES === undefined &&
+  !args.includes("--list")
+) {
+  console.error(
+    `check: ${String(changed.length)} files changed since ${base}, which is probably behind main. ` +
+      "Fetch main and set GATE_BASE to it (land.ts does), or run it on GitHub with away.ts.",
+  );
+  process.exit(2);
+}
 // What's deleted has nothing left to check, but what imported it does: the types say so.
 const files = changed.filter((f) => existsSync(join(root, f)));
 

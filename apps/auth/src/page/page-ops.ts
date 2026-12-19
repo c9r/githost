@@ -10,6 +10,8 @@ import * as BudgetOps from "../budget/budget-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as GoalOps from "../goal/goal-ops.ts";
 import * as SessionOps from "../session/session-ops.ts";
+import * as StopOps from "../stop/stop-ops.ts";
+import * as TreeOps from "../tree/tree-ops.ts";
 import type * as Page from "./page.ts";
 
 /** A part's answer, or its refusal. Anything else that goes wrong is the whole read's failure. */
@@ -26,6 +28,42 @@ async function part<T>(read: () => Promise<T>): Promise<Page.Part<T>> {
   }
 }
 
+/** Whether `check` lets the caller through: false where it refuses them (403 or 404). */
+async function allows(check: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await check();
+    return true;
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return false;
+    throw error;
+  }
+}
+
+/** What the caller may do to the agent: each act's own first check, which writes nothing. */
+async function mayOf(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<Page.May> {
+  const [goal, start, wake, stop, fund, give, revoke] = await Promise.all([
+    allows(() => SessionOps.requireMayRun(access, "set the goal of", now)),
+    allows(async () => {
+      const by = await StopOps.standingOf(access, "start", now);
+      if (by.rank === "agent")
+        await AgentsOps.requireStartsAgents(access, by, now);
+    }),
+    allows(() => SessionOps.requireMayRun(access, "wake", now)),
+    allows(() => StopOps.standingOf(access, "stop", now)),
+    allows(() => BudgetOps.requireFunder(access)),
+    allows(() => BudgetOps.requireAgentFunder(access, now)),
+    allows(() => TreeOps.requireRevoker(access)),
+  ]);
+  return { goal, start, wake, stop, fund, give, revoke };
+}
+
 /** ?sessions=&ledger=&tokens=1: a page of each when not said. The ops refuse a number past theirs. */
 function parseQuery(params: URLSearchParams): Page.Query {
   return {
@@ -39,6 +77,7 @@ function parseQuery(params: URLSearchParams): Page.Query {
 async function read(
   given: Account.ContextAccess,
   q: Page.Query,
+  now: number,
 ): Promise<Page.View> {
   if (given.context.entity.type !== "Bot")
     throw new HttpError({
@@ -49,7 +88,7 @@ async function read(
   const access: Account.ContextAccess = { ...given, asked: new Map() };
   const limited = (limit: number) =>
     new URLSearchParams({ limit: String(limit) });
-  const [account, tree, grant, goal, sessions, budget, tokens] =
+  const [account, tree, grant, goal, sessions, budget, tokens, may] =
     await Promise.all([
       part(async () => {
         const whole = await AccountOps.readsWhole(access);
@@ -62,8 +101,9 @@ async function read(
       part(() => SessionOps.listSessions(access, limited(q.sessions))),
       part(() => BudgetOps.getBudget(access, limited(q.ledger))),
       q.tokens ? part(() => CredentialOps.tokensOf(access)) : null,
+      mayOf(access, now),
     ]);
-  return { account, tree, grant, goal, sessions, budget, tokens };
+  return { account, tree, grant, goal, sessions, budget, tokens, may };
 }
 
 export { parseQuery, read };

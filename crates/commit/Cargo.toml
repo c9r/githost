@@ -16,5 +16,6 @@ gix-object = { version = "0.67", default-features = false, features = ["sha1"] }
 gix-pack = { version = "0.78", default-features = false, features = ["generate", "sha1"] }
 gix-actor = "0.45"
 gix-date = "0.19"
+gix-validate = "0.13"
 gix-zlib = "0.4"
 crc32fast = "1.5"

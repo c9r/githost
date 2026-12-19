@@ -17,6 +17,7 @@ import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
 import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import type * as Goal from "@githost/auth/goal";
 import type * as Session from "@githost/auth/session";
 import type * as Commits from "@githost/repo/commits";
 import type * as Inbox from "@githost/repo/inbox";
@@ -199,6 +200,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agents: {},
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
+    goal_done: { evidence: [{ kind: "pull_request", ref: "mona/kiosk#8" }] },
+    answer_goal: { agent: "scout", answer: "not_yet", reason: "It's slow." },
     cancel_session: { agent: "scout" },
     suspend_agent: { agent: "scout", reason: "looping" },
     unsuspend_agent: { agent: "scout" },
@@ -612,15 +615,29 @@ function grantOf(v: unknown): Agents.Grant | null {
   };
 }
 
-/** PUT /session/goal's goal, as auth keeps it: an issue, an issue file, or null for anything else. */
-function goalOf(v: unknown): Session.View["goal"] {
-  const repo = at(v, "repo");
-  const number = at(v, "number");
-  const path = at(v, "path");
-  if (typeof repo !== "string") return null;
-  if (typeof number === "number") return { repo, number };
-  if (typeof path === "string") return { repo, path };
-  return null;
+/** An agent's goal as its Account answers a set, a claim or a call on it. */
+function goalAnswer(s: Sent): Goal.View {
+  const cleared = s.path === "/goal" && at(s.body, "goal") === null;
+  const called = at(s.body, "verdict") === "done";
+  const sentence = at(s.body, "goal", "sentence");
+  return {
+    goal:
+      cleared || called
+        ? null
+        : {
+            sentence: typeof sentence === "string" ? sentence : "Tills open",
+            body: "",
+            issue: null,
+            state: s.path === "/goal/claim" ? "says_done" : "working",
+            stateAt: 0,
+            setBy: 101,
+            setAt: 0,
+            version: 2,
+            claim: null,
+          },
+    lastCall: null,
+    mayCall: false,
+  };
 }
 
 /** scout as its owner's Account lists it in the tree: running, on issue 7, with $5. */
@@ -742,15 +759,16 @@ function accountAnswer(s: Sent): Answer {
               chosen: null,
             } satisfies Agents.GrantAnswer),
     };
-  if (s.path === "/session" || s.path === "/session/goal")
+  if (s.path.startsWith("/goal"))
+    return {
+      status: s.path === "/goal/calls" ? 201 : 200,
+      body: goalAnswer(s),
+    };
+  if (s.path === "/session")
     return {
       status: s.method === "POST" ? 201 : 200,
       body: {
         ...SCOUT_SESSION,
-        goal:
-          s.path === "/session/goal"
-            ? goalOf(at(s.body, "goal"))
-            : SCOUT_SESSION.goal,
       } satisfies Session.View,
     };
   if (s.path.startsWith("/transcripts/"))
@@ -2053,7 +2071,8 @@ function callerOf(t: (typeof ALL_TOOLS)[number]) {
   return t.name === "status" ||
     t.name === "status_since" ||
     t.name === "turn_end" ||
-    t.name === "turn_rest"
+    t.name === "turn_rest" ||
+    t.name === "goal_done"
     ? "agent"
     : "person";
 }
@@ -5130,7 +5149,86 @@ describe("the supervisor tools", () => {
       goal: { repo: "kiosk", number: 7 },
     });
     expect(at(badGoal.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls().filter((c) => c.path === "/session/goal")).toEqual([]);
+    expect(w.repoCalls().filter((c) => c.path === "/goal")).toEqual([]);
+  });
+
+  it("set_goal sets the agent's own goal, its words, brief and issue; a brief needs a goal", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const { token } = w.accounts.person;
+    const set = await callTool(w, token, "set_goal", {
+      agent: "scout",
+      goal: { repo: "mona/kiosk", number: 7, text: "Tills open by email" },
+      message: "Keep the old link working.",
+    });
+    expect(at(set.body, "result", "structuredContent")).toMatchObject({
+      agent: "mona/scout",
+      goal: { sentence: "Tills open by email", state: "working", version: 2 },
+    });
+    await callTool(w, token, "set_goal", { agent: "scout", goal: null });
+    const alone = await callTool(w, token, "set_goal", {
+      agent: "scout",
+      goal: null,
+      message: "Stop there.",
+    });
+    expect(at(alone.body, "result", "isError")).toBe(true);
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.path === "/goal")
+        .map((c) => [c.method, c.body]),
+    ).toEqual([
+      [
+        "PUT",
+        {
+          goal: {
+            sentence: "Tills open by email",
+            body: "Keep the old link working.",
+            issue: { repository: "mona/kiosk", number: 7 },
+          },
+        },
+      ],
+      ["PUT", { goal: null }],
+    ]);
+  });
+
+  it("goal_done claims the caller's own goal, and answer_goal answers a report's", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const evidence = [{ kind: "pull_request", ref: "mona/kiosk#8" }];
+    const said = await callTool(w, w.accounts.agent.token, "goal_done", {
+      evidence,
+      version: 2,
+    });
+    expect(at(said.body, "result", "structuredContent")).toMatchObject({
+      goal: { state: "says_done" },
+    });
+    const { token } = w.accounts.person;
+    const person = await callTool(w, token, "goal_done", { evidence });
+    expect(at(person.body, "result", "isError")).toBe(true);
+    const bad = await callTool(w, token, "answer_goal", {
+      agent: "scout",
+      answer: "maybe",
+      reason: "Hm.",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    const done = await callTool(w, token, "answer_goal", {
+      agent: "scout",
+      answer: "done",
+      reason: "I signed up with it.",
+    });
+    expect(at(done.body, "result", "structuredContent")).toEqual({
+      agent: "mona/scout",
+      answer: "done",
+      goal: null,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.path.startsWith("/goal"))
+        .map((c) => [c.path, c.body]),
+    ).toEqual([
+      ["/goal/claim", { evidence, version: 2 }],
+      ["/goal/calls", { verdict: "done", reason: "I signed up with it." }],
+    ]);
   });
 
   /** What auth and repo answer as an agent makes `worker`: `created` is auth's answer. */
@@ -6583,20 +6681,40 @@ describe("the code tools", () => {
     expect(at(out, "matches_truncated")).toBe(true);
   });
 
-  it("search has the wiki's pages beside the files, read as the caller; with no wiki, or one unread, the files still answer", async () => {
-    const page = {
-      repo: "mona/kiosk.wiki",
-      path: "ops/Release-Process.md",
-      sha: "e".repeat(40),
-      language: "Markdown",
-      score: 1,
-      matches: [{ line: 3, text: "Ship the kiosk", ranges: [[9, 14]] }],
-      match_lines: 1,
+  it("search has the wiki's pages beside the files, from its own index, read as the caller; with no wiki, or one unread, the files still answer", async () => {
+    const WIKI = { id: 503, owner_id: 101, name: "kiosk.wiki" };
+    const found = {
+      state: "behind",
+      truncated: false,
+      total: 7,
+      pages: [
+        {
+          name: "Release-Process",
+          path: "ops/Release-Process.md",
+          blob: "e".repeat(40),
+          title: "Release Process",
+          titleRanges: [],
+          lines: [
+            {
+              line: 3,
+              text: "Ship the kiosk",
+              ranges: [[9, 14]],
+              before: false,
+              after: false,
+            },
+          ],
+          score: 2,
+        },
+      ],
     };
-    const world = (wiki: Answer) =>
+    const world = (wiki: Answer | null) =>
       fakeWorld({
-        reads: (s) =>
-          at(s.body, "repo", "name") === "kiosk.wiki" ? wiki : answerFor(s),
+        repos: wiki === null ? [] : [WIKI],
+        reads: answerFor,
+        repo: (s) =>
+          s.path.startsWith("/wiki/search") && wiki !== null
+            ? wiki
+            : repoAnswer(s),
       });
     const ask = async (
       w: ReturnType<typeof fakeWorld>,
@@ -6606,62 +6724,60 @@ describe("the code tools", () => {
         (
           await callTool(w, w.accounts.person.token, "search", {
             repo: "mona/kiosk",
-            query: "kiosk OR booth",
+            query: "kiosk OR booth path:docs/ /ki.sk/",
             ...more,
           })
         ).body,
         "result",
         "structuredContent",
       );
-    const w = world({
-      status: 200,
-      body: {
-        ok: true,
-        value: {
-          total_count: 1,
-          incomplete_results: false,
-          items: [page],
-          indexed: "a".repeat(40),
-          behind: false,
-        },
-      },
-    });
+    const w = world({ status: 200, body: found });
     const out = await ask(w);
     expect(arrayAt(at(out, "items"))).toHaveLength(1);
-    expect(at(out, "wiki", "repo")).toBe("mona/kiosk.wiki");
-    const [found] = arrayAt(at(out, "wiki", "pages"));
-    expect(found).toMatchObject({
+    expect(at(out, "wiki")).toMatchObject({
+      repo: "mona/kiosk.wiki",
+      total_count: 7,
+      index_behind: true,
+    });
+    const [page] = arrayAt(at(out, "wiki", "pages"));
+    expect(page).toMatchObject({
       name: "Release-Process",
       path: "ops/Release-Process.md",
       matches: [{ line: 3, fragment: "Ship the kiosk", ranges: [[9, 14]] }],
     });
-    expect(String(at(found, "page"))).toMatch(
+    expect(String(at(page, "page"))).toMatch(
       /\/mona\/kiosk\/wiki\/Release-Process$/,
     );
-    const asked = code(w).find(
-      (s) => at(s.body, "repo", "name") === "kiosk.wiki",
-    );
-    // The whole query is kept to pages, its OR included.
-    expect(String(at(asked?.body, "params", "q"))).toMatch(
-      /^\(kiosk OR booth\) extension:md /,
-    );
-    // A later page is the files' alone.
+    const asked = w.repoCalls().find((s) => s.path.startsWith("/wiki/search"));
+    // The wiki's own object, asked for the words alone: a code search's qualifiers and regexes aren't its.
+    expect(asked?.name).toBe(`r${String(WIKI.id)}`);
+    expect(
+      new URL("http://x" + (asked?.path ?? "")).searchParams.get("q"),
+    ).toBe("kiosk OR booth");
+    // A later page is the files' alone, and so is a query of nothing but qualifiers.
     expect(at(await ask(w, { page: 2 }), "wiki")).toBeUndefined();
+    expect(at(await ask(w, { query: "path:docs/" }), "wiki")).toBeUndefined();
 
-    const none = await ask(
-      world({
-        status: 200,
-        body: { refused: "not-found", message: "Not Found" } satisfies Refused,
-      }),
-    );
-    expect(at(none, "wiki")).toBeUndefined();
-    expect(arrayAt(at(none, "items"))).toHaveLength(1);
-
+    for (const [why, wiki] of [
+      ["no wiki", null],
+      [
+        "can't read it",
+        { status: 404, body: { type: "not-found", message: "Not Found" } },
+      ],
+      [
+        "nothing found",
+        {
+          status: 200,
+          body: { ...found, state: "current", total: 0, pages: [] },
+        },
+      ],
+    ] as const) {
+      const none = await ask(world(wiki));
+      expect(at(none, "wiki"), why).toBeUndefined();
+      expect(arrayAt(at(none, "items"))).toHaveLength(1);
+    }
     const down = await ask(world({ status: 503, body: {} }));
-    expect(at(down, "wiki")).toEqual({
-      repo: "mona/kiosk.wiki",
-      unread: true,
-    });
+    expect(at(down, "wiki")).toEqual({ repo: "mona/kiosk.wiki", unread: true });
     expect(arrayAt(at(down, "items"))).toHaveLength(1);
   });
 });

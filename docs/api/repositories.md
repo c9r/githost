@@ -208,7 +208,8 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
   no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
-  asks the organization fresh, so whoever leaves the team stops bypassing at once. The response lists them as
+  asks the organization fresh, so whoever leaves the team stops bypassing at once. A team's maintainers
+  decide who is on it, so naming a team here trusts them too. The response lists them as
   `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.

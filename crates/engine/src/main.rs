@@ -60,6 +60,7 @@ mod pathgrant;
 mod make;
 mod markdown;
 mod rawdiff;
+mod linediff;
 mod session;
 mod overlap;
 mod pushhooks;
@@ -2488,7 +2489,7 @@ fn look_made(
         clean()?;
         return Ok(out);
     };
-    let found = references(&idx_path, &data_path)?;
+    let found = references(&idx_path, &data_path, false)?;
     let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
     let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
     if !found.tokens.is_empty() {
@@ -2511,7 +2512,10 @@ fn look_made(
 /// inflated once and each delta applied once, however deep the chains), and collect what the
 /// commits, trees and tags reference. Blobs reference nothing. Cost grows with the pack, not
 /// with objects × chain depth, as looking objects up one by one did.
-fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
+/// With `check_names`, a pushed pack's: a tree with an entry no clone can check out (githost_commit::check_name)
+/// refuses it, naming the tree and the entry, in the same one pass. A pack githost made itself has its names
+/// checked as it's made.
+fn references(idx_path: &Path, data_path: &Path, check_names: bool) -> Res<Found> {
     let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
     let pack = gix_pack::data::File::at(data_path, gix::hash::Kind::Sha1)?;
     let refs = Arc::new(Mutex::new(Vec::<ObjectId>::new()));
@@ -2551,6 +2555,18 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
                     }
                 }
                 (Kind::Tree, Ok(gix::objs::ObjectRef::Tree(t))) => {
+                    if check_names
+                        && let Some((name, why)) = t.entries.iter().find_map(|e| {
+                            githost_commit::commit::check_name(e.filename, e.mode.is_link()).err().map(|why| (e.filename, why))
+                        })
+                    {
+                        // At most 80 characters of the name: one can be any length.
+                        let read = String::from_utf8_lossy(name);
+                        let shown: String = read.chars().take(80).collect();
+                        let more = if read.chars().count() > 80 { "…" } else { "" };
+                        failed.lock().unwrap().get_or_insert_with(|| format!("tree {}: {shown:?}{more}: {why}", entry.oid));
+                        return Ok(());
+                    }
                     local.extend(t.entries.iter().filter(|e| !e.mode.is_commit()).map(|e| e.oid.to_owned()));
                 }
                 (Kind::Tag, Ok(gix::objs::ObjectRef::Tag(t))) => {
@@ -2840,7 +2856,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
             let data_path = o.data_path.as_ref().ok_or("no pack path")?;
             let tc = std::time::Instant::now();
-            let found = references(idx_path, data_path)?;
+            let found = references(idx_path, data_path, true)?;
             commits = found.commits;
             // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
             // path below deletes what was staged. The Repo has them revoked and says where they are.
@@ -7309,7 +7325,7 @@ mod leaked_tests {
         let commit = git(&src, &["commit-tree", &tree, "-m", &format!("oops {in_message}")], "");
         let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
         let pack = src.join("objects/pack");
-        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack")), true).unwrap();
         assert!(!found.tokens.more);
         let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
         let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
@@ -7321,6 +7337,75 @@ mod leaked_tests {
         assert_eq!((tokens[1].account, tokens[1].commit.as_deref(), tokens[1].path.as_deref()), (202, Some(commit.as_str()), None));
         let answered = serde_json::to_string(&tokens).unwrap();
         assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pushed tree with a name no clone can check out refuses the pack, in the one pass that reads it, naming
+    /// the tree and the name; one with names only Windows can't hold, as git and GitHub take them, is read.
+    #[test]
+    fn a_push_with_a_name_no_clone_can_check_out_is_refused() {
+        let root = std::env::temp_dir().join(format!("names-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], "x\n");
+        let sub = git(&src, &["mktree"], &format!("100644 blob {blob}\tconfig\n"));
+        // Each name in a tree of its own, pushed alone: the refusal, and the words it's refused with.
+        let pushed = |entry: String| {
+            let tree = git(&src, &["mktree"], &format!("{entry}\n100644 blob {blob}\tREADME\n"));
+            let commit = git(&src, &["commit-tree", &tree, "-m", "names"], "");
+            let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+            let pack = src.join("objects/pack");
+            (tree, references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack")), true))
+        };
+        let long = "x".repeat(256);
+        for (entry, words) in [
+            (format!("040000 tree {sub}\t.git"), ".git"),
+            (format!("040000 tree {sub}\t.GIT"), ".git"),
+            (format!("040000 tree {sub}\tgit~1"), ".git"),
+            (format!("040000 tree {sub}\t.git."), ".git"),
+            (format!("120000 blob {blob}\t.gitmodules"), ".gitmodules"),
+            (format!("100644 blob {blob}\t{long}.md"), "255 bytes"),
+            (format!("040000 tree {sub}\t{long}"), "255 bytes"),
+        ] {
+            let (tree, found) = pushed(entry.clone());
+            let refused = found.err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(refused.starts_with(&format!("tree {tree}: ")) && refused.contains(words), "{entry:.40}: {refused:?}");
+        }
+        assert!(pushed(format!("040000 tree {sub}\t.github")).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\taux")).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\ta:b.md")).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\t{}.md", "x".repeat(252))).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\t.gitmodules")).1.is_ok());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A token-shaped string whose account id no account can have (past 2^53 - 1) is no token, and the real
+    /// one beside it in the same push is still answered, so it's revoked: an answer naming such an id is one
+    /// the Repo can't read, and would leave every token in the push unrevoked.
+    #[test]
+    fn an_id_no_account_can_have_leaves_the_real_token_beside_it_answered() {
+        let root = std::env::temp_dir().join(format!("leaked-id-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let (made_up, real) = (format!("ghp_{}.1.9007199254740992", "C".repeat(43)), token(303, 'D'));
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], &format!("A={made_up}\nB={real}\n"));
+        let tree = git(&src, &["mktree"], &format!("100644 blob {blob}\tkeys.env\n"));
+        let commit = git(&src, &["commit-tree", &tree, "-m", "two"], "");
+        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+        let pack = src.join("objects/pack");
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack")), true).unwrap();
+        let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let tokens = found.tokens.found(&db, &ids).unwrap();
+        assert_eq!(tokens.len(), 1, "{tokens:?}");
+        assert_eq!((tokens[0].account, tokens[0].hash.as_str()), (303, leaked::hash(real.as_bytes()).as_str()));
+        assert_eq!((tokens[0].path.as_deref(), tokens[0].line), (Some("keys.env"), 2));
+        assert!(found.tokens.refusing(&[], false).is_some(), "and it refuses the push");
 
         std::fs::remove_dir_all(&root).ok();
     }
