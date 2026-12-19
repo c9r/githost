@@ -20,7 +20,7 @@ const COALESCE_MS = 2_000;
 /** A failed write's next try. */
 const RETRY_MS = 60_000;
 /** Counts for a display yield to the Tenant's other queued work. */
-const REACH_PRIORITY = Queue.PRIORITY_BACKGROUND + 1;
+const REACH_PRIORITY = Queue.PRIORITY_IDLE;
 
 /** Queue views/agent-reach for `at` when there are marks and none is queued. */
 function queueAt(context: Tenant.Context, at: number): void {
