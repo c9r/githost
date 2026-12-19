@@ -129,6 +129,7 @@ function gate(
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
     check,
     who,
+    headGone: PullsSql.headGoneWhy(sql, access.context.entity.repoId, number),
   });
 }
 

@@ -461,6 +461,7 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
           below: null,
           ready: false,
           creator: null,
+          repo: null,
           after,
           limit,
         },
