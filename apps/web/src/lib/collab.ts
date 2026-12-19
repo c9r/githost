@@ -18,6 +18,9 @@ export interface User {
    * `placeholder`). Its bylines read "imported", never as an agent that worked here. Absent otherwise.
    */
   imported?: true | undefined;
+  /** No account answers to this name (a file names someone githost doesn't know, or "ghost"): it has
+   *  no page, so it's never a link. Absent otherwise. */
+  nobody?: true | undefined;
 }
 /**
  * Someone as a sentence names them: an agent by its own name ("builder-1"), where the page has said
@@ -1014,8 +1017,14 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 /** The identity kind of a v3 user, for IdentityMark / Who. */
 export const kindOf = (
   u: User | null | undefined,
-): Kind | "User" | "Bot" | "imported" =>
-  u?.imported === true ? "imported" : u?.type === "Bot" ? "agent" : "user";
+): Kind | "User" | "Bot" | "imported" | "unknown" =>
+  u?.imported === true
+    ? "imported"
+    : u?.nobody === true
+      ? "unknown"
+      : u?.type === "Bot"
+        ? "agent"
+        : "user";
 export const ms = (iso: string | null | undefined) =>
   iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 
