@@ -2612,10 +2612,15 @@ describe("each tool", () => {
     expect(saidTo()).toEqual({
       text: "Retrying the carriers (#7)",
       issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+      copies: [],
     });
     // A repository it can't see: the words stand, indexed by nothing.
     await said({ text: "Reading mona/secret#2" });
-    expect(saidTo()).toEqual({ text: "Reading mona/secret#2", issue: null });
+    expect(saidTo()).toEqual({
+      text: "Reading mona/secret#2",
+      issue: null,
+      copies: [],
+    });
     // Not a reference: inside a word, a path or a URL.
     await said({
       text: "Fixed the C# build at https://x.dev/a#3 and in a/b/c#4",

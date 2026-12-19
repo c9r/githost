@@ -13,7 +13,6 @@
 import { namedByIds, reads, repoByName } from "@githost/directory/read";
 import { fetchDomain } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
 import type { Bindings } from "../cloudflare.ts";
 import { json } from "./rest-http.ts";
