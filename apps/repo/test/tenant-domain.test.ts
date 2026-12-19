@@ -1336,8 +1336,8 @@ describe("ingest", () => {
     // stays says why: what the replay found, where it found something.
     expect(
       kept.refused
-        .map((r) => [r.stream.kind + " " + String(r.seq), r.why])
-        .sort(),
+        .map((r) => [r.stream.kind + " " + String(r.seq), r.why] as const)
+        .sort((a, b) => a[0].localeCompare(b[0])),
     ).toEqual([
       ["account 53", "authority: replay by hand"],
       ["repo 52", "authority: replay by hand"],
