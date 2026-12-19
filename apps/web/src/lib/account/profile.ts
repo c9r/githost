@@ -1234,7 +1234,9 @@ export async function agentProfile(
       goal === null
         ? null
         : {
-            sentence: goal.sentence,
+            // None for a viewer who can't read its issue when the sentence was only its reference:
+            // GoalLine says "An issue you can't read" for an empty sentence with no issue.
+            sentence: goal.sentence ?? "",
             body: goal.body,
             issue: goal.issue,
             setBy: loginOf(goal.setBy),

@@ -208,6 +208,38 @@ describe("GET /page", () => {
     expect(await goalOf(beside)).toBe(404);
   });
 
+  it("gives a colleague no issue's reference in the sentence: none for an issue alone, the words after it otherwise", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const sibling = await ofOrg("sibling", GRANT);
+    const owner = await principalSeal("person", "session");
+    const beside = await sealOf(sibling);
+    const issue = { repository: "org/secret", number: 3 };
+    const sentenceFor = async (sentence: string): Promise<unknown> => {
+      const set = await send(agent.id, owner, "PUT", "/goal", {
+        goal: { sentence, body: "", issue },
+      });
+      expect(set.status, await set.text()).toBeLessThan(300);
+      const read = await send(agent.id, beside, "GET", "/goal");
+      expect(read.status).toBe(200);
+      const { goal } = (await read.json()) as { goal: { sentence: unknown } };
+      return goal.sentence;
+    };
+    // Set as the issue alone, as assigning it does (a session's goal of {repo, number} says its key).
+    expect(await sentenceFor("org/secret#3")).toBeNull();
+    expect(await sentenceFor("Org/Secret#3 — ")).toBeNull();
+    expect(await sentenceFor("org/secret#3: fix the build")).toBe("fix the build");
+    // Another issue's number, a mention further in, and the owner's own words: as written.
+    expect(await sentenceFor("org/secret#34 first")).toBe("org/secret#34 first");
+    expect(await sentenceFor("Fix org/secret#3 today")).toBe("Fix org/secret#3 today");
+    expect(await sentenceFor("Fix the build")).toBe("Fix the build");
+    // Whoever reads the issue reads the sentence as set.
+    const whole = await send(agent.id, owner, "GET", "/goal");
+    expect(await whole.json()).toMatchObject({ goal: { sentence: "Fix the build", issue } });
+    expect((await pageOf(agent.id, beside)).goal).toMatchObject({
+      value: { goal: { sentence: "Fix the build", issue: null } },
+    });
+  });
+
   it("asks the organization who the caller is once, not once a part", async () => {
     const agent = await ofOrg("worker", GRANT);
     const asks = async () =>
