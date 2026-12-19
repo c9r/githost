@@ -12830,6 +12830,72 @@ jobs:
       inBudget(`${base}/views/1/add`, adding);
       v = await audit(`${base}/views/1/add`, adding.html);
       expect(v.length === 0, v.join("\n    "));
+      // A heading's menu: sort by it, move it, hide it, each a link to the view with that change.
+      const headings = (html: string): string[] =>
+        [...html.matchAll(/class="hm-name"[^>]*>([^<]*)</g)].map(
+          (m) => m[1] ?? "",
+        );
+      const choice = (
+        html: string,
+        heading: string,
+        label: string,
+      ): string | undefined => {
+        const from = html.indexOf(`aria-label="${heading}`);
+        const menu = html.slice(from, html.indexOf("</ul>", from));
+        const link = new RegExp(
+          `<a href="([^"]*)"[^>]*>(?:<svg(?:(?!</a>)[\\s\\S])*</svg>)?${label}`,
+        ).exec(menu);
+        return link?.[1]?.replace(/&amp;/g, "&");
+      };
+      const chosen = async (
+        html: string,
+        heading: string,
+        label: string,
+      ): Promise<Page> => {
+        const to = must(
+          choice(html, heading, label),
+          `${label} in ${heading}'s menu`,
+        );
+        const got = await b.get(to);
+        expect(got.status === 200, `${to}: ${got.status}`);
+        inBudget(to, got);
+        return got;
+      };
+      expect(
+        headings(table.html).join() === "Title,Assignees,Status" &&
+          choice(table.html, "Title", "Hide field") === undefined &&
+          choice(table.html, "Title", "Move right") === undefined &&
+          choice(table.html, "Status", "Move right") === undefined,
+        `the table's headings: ${headings(table.html).join()}`,
+      );
+      const leftward = await chosen(table.html, "Status", "Move left");
+      expect(
+        headings(leftward.html).join() === "Title,Status,Assignees" &&
+          shows(leftward.html, "Unsaved changes") &&
+          !shows(
+            (await chosen(leftward.html, "Status", "Move right")).html,
+            "Unsaved changes",
+          ),
+        "Move left doesn't move the column, or moving it back leaves a change",
+      );
+      const hid = await chosen(leftward.html, "Status", "Hide field");
+      expect(
+        headings(hid.html).join() === "Title,Assignees",
+        "Hide field doesn't hide it",
+      );
+      const down = await chosen(table.html, "Title", "Sort descending");
+      expect(
+        shows(down.html, 'aria-sort="descending"') &&
+          down.html.indexOf("Ship the importer") <
+            down.html.indexOf("Review the pricing copy") &&
+          !shows(
+            (await chosen(down.html, "Title", "Sort descending")).html,
+            "Unsaved changes",
+          ),
+        "Sort descending doesn't sort, or choosing it again doesn't put the order back",
+      );
+      v = await audit(`${base}/views/1`, down.html);
+      expect(v.length === 0, v.join("\n    "));
       const boardPath = `${base}/views/${board.number}`;
       const shown = await b.get(boardPath);
       expect(shown.status === 200, `the board: ${shown.status}`);
