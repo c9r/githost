@@ -2270,6 +2270,8 @@ void describe("server rendering", () => {
     });
     assert.equal(res.status, 503);
     assert.equal(res.headers.get("refresh"), null);
+    // What a board's script reads (lib/lost-save.ts).
+    assert.equal(res.headers.get("x-githost-not-saved"), "updating");
     const page = await res.text();
     assert.match(page, /githost is updating/);
     assert.match(page, /wasn’t saved/);

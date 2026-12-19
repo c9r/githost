@@ -784,6 +784,11 @@ describe("overlap: review round 1", () => {
       await foldAll(plain);
       const access = measuring(plain, "fail", calls);
       push(access, agent, "feature", C, changed("new.ts"), true);
+      // Folded by hand at this test's T0: the push's own message, due by the real clock, would cover
+      // the retry asked for at T0 + 30 s (one message waits per kind).
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'overlap/fold'",
+      );
       for (let i = 0; i < 4; i++)
         expect(await OverlapOps.foldStep(access, T0)).toBe(true);
       expect(

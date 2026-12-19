@@ -442,7 +442,7 @@ try {
   );
   assert.match(
     s.states.find((y) => y.session === "s6" && y.state === "asleep")?.why ?? "",
-    /^its last turn failed: API Error: 400/,
+    /^its last turn failed: Claude's API refused the turn \(400\)$/,
   );
   ask("/test/away", { away: null });
   step("its turn failed for good: githost is told why it sleeps");

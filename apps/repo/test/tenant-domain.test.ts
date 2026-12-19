@@ -19,6 +19,7 @@ import * as AuditActs from "../src/tenant/audit-acts.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
@@ -27,6 +28,8 @@ import * as StatusSql from "../src/tenant/status/status-sql.ts";
 import * as Status from "../src/tenant/status/status.ts";
 import type * as Timeline from "../src/tenant/timeline/timeline.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import type * as Directory from "../src/tenant/directory/directory.ts";
+import * as DirectoryOps from "../src/tenant/directory/directory-ops.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
@@ -35,6 +38,7 @@ import * as ReachAskersOps from "../src/tenant/reach/reach-askers-ops.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
 import CHAIN_ROLES from "../migrations/reach/0020-chain-roles.sql";
+import FAILED_CAUSES from "../migrations/timeline-causes/0001-failed-causes.sql";
 import * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
@@ -2519,6 +2523,71 @@ describe("lists", () => {
     const byCreated = await list(as("person"), "sort=created&limit=100");
     const bravo = byCreated.repos.find((r) => r["name"] === "Bravo");
     expect(bravo?.["createdAt"]).toBe(3000);
+  });
+
+  it("reads a filtered page in as many rows however many repositories the owner has", async () => {
+    const out = await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("person")),
+      async (tenant: TenantDomain) => {
+        const context = tenant.initContext();
+        if (context === undefined) throw new Error("no Tenant");
+        const add = (from: number, to: number): void => {
+          for (let i = from; i < to; i++)
+            DirectorySql.putRepo(context.sql, {
+              repoId: 10_000 + i,
+              name: "r" + String(i).padStart(5, "0"),
+              ownerId: A.person,
+              visibility: i % 2 === 0 ? "private" : "public",
+              createdAt: 10_000 + i,
+            });
+        };
+        const exec = context.sql.exec.bind(context.sql);
+        const page = async (
+          narrow: Pick<Directory.ListReposQuery, "privacy" | "fork">,
+        ) => {
+          const cursors: ReturnType<SqlStorage["exec"]>[] = [];
+          Object.defineProperty(context.sql, "exec", {
+            configurable: true,
+            value: (query: string, ...bindings: unknown[]) => {
+              const cursor = exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            },
+          });
+          const answer = await DirectoryOps.listRepos(
+            context,
+            { kind: "all" },
+            {
+              ownerId: A.person,
+              sort: "name",
+              direction: null,
+              cursor: null,
+              limit: 30,
+              ...narrow,
+            },
+            Date.now(),
+          );
+          Reflect.deleteProperty(context.sql, "exec");
+          return {
+            found: answer.repos.length,
+            more: answer.next !== null,
+            read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+          };
+        };
+        const both = async () => ({
+          // Half of them match; none does, so the scan runs to its most (MAX_SCAN) and says there's more.
+          privately: await page({ privacy: "private" }),
+          forks: await page({ fork: true }),
+        });
+        add(0, 2_100);
+        const few = await both();
+        add(2_100, 2_600);
+        return { few, many: await both() };
+      },
+    );
+    expect(out.few.privately).toMatchObject({ found: 30, more: true });
+    expect(out.few.forks).toMatchObject({ found: 0, more: true });
+    expect(out.many).toEqual(out.few);
   });
 
   it("orders by name case-insensitively by default, newest first by created, and one owner's alone", async () => {
@@ -6802,6 +6871,94 @@ describe("the feed and reviews, as a reader sees them", () => {
     }
   });
 
+  it("reads an agent's messages to its chain alone: not to an organization's owner outside it, nor a fine-grained token", async () => {
+    const home = tenantName("org");
+    await deliver(home, { kind: "account", id: A.orgAgent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.orgAgent,
+        chain: [A.member],
+      },
+    ]);
+    const told = (id: string, from: number, text: string) => ({
+      id,
+      at: Date.now() - 60_000,
+      accountId: A.orgAgent,
+      direction: "received",
+      fromId: from,
+      fromKind: "user",
+      toId: A.orgAgent,
+      toKind: "agent",
+      text,
+      session: null,
+      steering: true,
+    });
+    await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+      messages: [
+        told("w1", A.member, "words from its maker"),
+        told("w2", A.person, "words from an owner"),
+      ],
+      heard: [],
+    });
+    await ok(home, "POST", "/statuses", as("orgAgent"), {
+      text: "On it",
+      issue: null,
+      assuming: [],
+    });
+    const of = "/timeline?accountId=" + String(A.orgAgent);
+    const words = (page: Timeline.Page): string[] =>
+      page.events.flatMap((e) => (e.kind === "message" ? [e.text] : [])).sort();
+    const read = async (who: Account, q = of): Promise<Timeline.Page> =>
+      (await ok(home, "GET", q, as(who))) as Timeline.Page;
+    const both = ["words from an owner", "words from its maker"];
+    expect(words(await read("orgAgent"))).toEqual(both);
+    expect(words(await read("member"))).toEqual(both);
+    // An owner outside the chain: the rest of the list, and what they said to it themselves,
+    // however they ask.
+    for (const q of [
+      of,
+      "/timeline?all=1",
+      "/timeline?agentIds=" + String(A.orgAgent),
+      of + "&with=" + String(A.person),
+    ])
+      expect(words(await read("person", q)), q).toEqual([
+        "words from an owner",
+      ]);
+    expect((await read("person")).events.map((e) => e.kind)).toContain(
+      "status",
+    );
+    expect(
+      words(await read("person", of + "&with=" + String(A.member))),
+    ).toEqual([]);
+    // A fine-grained token for every repository reads the list and none of its messages.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("member"),
+        token: {
+          id: "t1",
+          scopes: { metadata: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    const narrow = await env.TenantDomain.getByName(home).fetch(
+      "https://tenant.local" + of,
+      { headers: { Authorization: "Bearer " + seal } },
+    );
+    expect(narrow.status).toBe(200);
+    const page: Timeline.Page = await narrow.json();
+    expect(words(page)).toEqual([]);
+    expect(page.events.map((e) => e.kind)).toContain("status");
+  });
+
   it("reads an agent's stream: its statuses and the notes that steer it, each with when it heard it", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [
@@ -7173,7 +7330,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       moment: "resumed",
       why: null,
     });
-    // A failed turn leaves it asleep: the owner's list of agents says so, with Claude Code's words.
+    // A failed turn leaves it asleep: the owner's list of agents says so, with its cause, though its
+    // Account sent the turn's own text (one queued before it kept that to itself).
     await deliver(home, agentStream, [
       moment(n(7), 10, "s-new", "failed", "turn", {
         detail: "API Error: 529 overloaded",
@@ -7187,13 +7345,13 @@ describe("the feed and reviews, as a reader sees them", () => {
       moment: "failed",
       why: "turn",
       until: null,
-      detail: "API Error: 529 overloaded",
+      detail: "Claude was unavailable (529)",
       by: null,
       at: now - 10 * 60_000,
     });
     expect(byText(await list()).get("Landing the fix")).toMatchObject({
       moment: "failed",
-      detail: "API Error: 529 overloaded",
+      detail: "Claude was unavailable (529)",
     });
     // The timeline lists the moments with what was said, newest first.
     const page = (await ok(
@@ -8436,7 +8594,10 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await numbers("&commenterId=" + String(A.member))).toEqual([2]);
     // involves: is the author too.
     expect(await numbers("&involvesId=" + String(A.person))).toEqual([1]);
-    for (const bad of ["&requestedId=x", "&noAssignee=yes"])
+    // user: and org: the repository's owner (orgRepo is the org's).
+    expect(await numbers("&ownerId=" + String(A.org))).toEqual([2, 1]);
+    expect(await numbers("&ownerId=" + String(A.person))).toEqual([]);
+    for (const bad of ["&requestedId=x", "&noAssignee=yes", "&ownerId=0"])
       expect(
         (await call(t, "GET", "/reviews?state=all" + bad, as("person"))).status,
       ).toBe(400);
@@ -12327,6 +12488,8 @@ describe("archived repositories, as the Tenant learns of them", () => {
         env.TenantDomain.getByName(t()),
         async (instance: TenantDomain, state: DurableObjectState) => {
           await state.storage.deleteAlarm();
+          // A wake holds nothing of the queue, nor of the alarm this deleted.
+          QueueSql.forget(state.storage.sql);
           Reflect.set(instance, "context", undefined);
           instance.initContext();
         },
@@ -13085,5 +13248,122 @@ describe("the record of who was given access", () => {
         expect(AuditSql.drained(sql)).toBe(true);
       },
     );
+  });
+});
+
+/** A failed turn's raw words as older code kept them, and the cause each becomes. */
+const RAW_CAUSES: readonly (readonly [string, string])[] = [
+  [
+    "API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
+    "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
+  ],
+  [
+    "You've hit your weekly limit · resets 2am (UTC)",
+    "Claude's usage limit was reached",
+  ],
+  ["5-hour limit reached", "Claude's usage limit was reached"],
+  ["API Error: 401 tgraw key", "Claude refused its sign-in"],
+  ["API Error: 429 tgraw", "Claude was busy and asked it to wait"],
+  ["API Error: 529 tgraw", "Claude was unavailable (529)"],
+  [
+    "API Error: 400 tgraw too long: 210000 > 200000",
+    "Claude's API refused the turn (400)",
+  ],
+  ["context limit reached tgraw", "Claude's API refused the turn"],
+  ["You've hit your context limit tgraw", "Claude's API refused the turn"],
+  ["tgraw words nobody can place", "Claude's API refused the turn"],
+  // Said by githostd already: as it is.
+  ["Claude was unavailable (503)", "Claude was unavailable (503)"],
+  [
+    "Claude's API refused the turn (413)",
+    "Claude's API refused the turn (413)",
+  ],
+  ["Claude's usage limit was reached", "Claude's usage limit was reached"],
+  // Shapes nobody expected: every one still ends as a cause, with none of its own words.
+  ["", "Claude's API refused the turn"],
+  ["API Error: tgraw then API Error: 500", "Claude's API refused the turn"],
+  ["API Error: 40", "Claude's API refused the turn"],
+  ["api error: 500 tgraw", "Claude's API refused the turn"],
+  [
+    "tgraw 429\nAPI Error: 503\n{'a': \"%_*[0-9]\"} é🙂",
+    "Claude was unavailable (503)",
+  ],
+  ["Claude was unavailable (503) tgraw", "Claude's API refused the turn"],
+  ["tgraw ".repeat(5000), "Claude's API refused the turn"],
+];
+const GAVE_UP =
+  "still on its owner's Claude usage limit after 24 waits in a row, so it isn't woken again until someone does";
+
+describe("the migration of failed turns' raw words (timeline-causes 0001)", () => {
+  it("turns each into its cause and leaves every other row and column as it was", async () => {
+    const home = tenantName("person");
+    await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent),
+      as("person"),
+    );
+    const rows = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_i: unknown, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const cases: readonly (readonly [
+          string,
+          string | null,
+          string | null,
+          string | null,
+        ])[] = [
+          ...RAW_CAUSES.map(
+            ([raw, cause]) => ["failed", "turn", raw, cause] as const,
+          ),
+          [
+            "failed",
+            "wake-refused",
+            GAVE_UP + " (its last turn failed: tgraw",
+            GAVE_UP,
+          ],
+          [
+            "failed",
+            "wake-refused",
+            "every container is in use",
+            "every container is in use",
+          ],
+          ["ended", "stopped", "its words", "its words"],
+          ["failed", "turn", null, null],
+          [
+            "ended",
+            "start",
+            "its last turn failed: kept",
+            "its last turn failed: kept",
+          ],
+          ["started", null, null, null],
+        ];
+        cases.forEach(([moment, why, raw], i) => {
+          sql.exec(
+            "INSERT INTO timeline_session (account_id, session, moment, why, detail, at) VALUES (990001, ?, ?, ?, ?, ?)",
+            "s" + String(i),
+            moment,
+            why,
+            raw,
+            1000 + i,
+          );
+        });
+        const read = () =>
+          sql
+            .exec<Record<string, string | number | null>>(
+              "SELECT * FROM timeline_session WHERE account_id = 990001 ORDER BY seq",
+            )
+            .toArray();
+        const before = read();
+        sql.exec(FAILED_CAUSES);
+        const once = read();
+        sql.exec(FAILED_CAUSES);
+        return { cases, before, once, twice: read() };
+      },
+    );
+    expect(rows.once).toEqual(
+      rows.before.map((r, i) => ({ ...r, detail: rows.cases[i]?.[3] })),
+    );
+    expect(rows.twice).toEqual(rows.once);
   });
 });

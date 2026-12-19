@@ -699,6 +699,11 @@ describe("watches: ringing", () => {
         },
       });
       push(failing, OTHER, MAIN, B, C, null);
+      // The steps run by hand here: the push's own message, due by the real clock, would cover the
+      // retry asked for at this test's T0 (one message waits per kind).
+      failing.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'watches/ring'",
+      );
       for (let i = 0; i < 4; i++) {
         expect(await WatchesOps.ringStep(failing, T0)).toBe(true);
         expect(rings(failing, PERSON)).toHaveLength(1);
@@ -772,6 +777,9 @@ describe("watches: reordering is quiet (the gateway's changed_keys)", () => {
 
       // Not read yet: the step waits, and looks again in 2 s.
       push(access, OTHER, MAIN, B, C, paths("issues/x.md", "issues/y.md"));
+      // Run by hand at this test's T0: the push's own message, due by the real clock, would cover
+      // the look asked for at T0 + 2 s (one message waits per kind).
+      sql.exec("DELETE FROM actor_queue WHERE type = 'watches/ring'");
       expect(await WatchesOps.ringStep(access, T0 + 1)).toBe(false);
       expect(rings(access, PERSON)).toEqual([]);
       expect(sql.exec("SELECT seq FROM watch_pending").toArray()).toHaveLength(

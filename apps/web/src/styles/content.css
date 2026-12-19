@@ -609,8 +609,6 @@ table.code tr.note td {
 .markdown > :is(p, ul, ol, dl, blockquote, details, h1, h2, h3, h4, h5, h6) {
   max-inline-size: var(--measure);
 }
-.markdown > :first-child { margin-top: 0; }
-.markdown > :last-child { margin-bottom: 0; }
 .markdown :is(p, ul, ol, blockquote, pre, table, hr, .footnote-definition) {
   margin: 0 0 var(--space-4);
 }
@@ -783,4 +781,10 @@ table.code tr.note td {
   vertical-align: middle;
 }
 .markdown code.math-error { color: var(--fg-danger); }
+
+/* The box around the text sets the space at its ends, so the first and last blocks add none. Kept
+   after the blocks' own margins: those rules are as specific (their lists name a class), so the
+   later one wins. */
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
 

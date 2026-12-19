@@ -117,6 +117,11 @@ type CollabEventType =
   | "issues.sub_issue_removed"
   | "issues.parent_issue_added"
   | "issues.parent_issue_removed"
+  // Issue dependencies (GitHub's issue_dependencies event): on the blocked issue, then on its blocker.
+  | "issues.blocked_by_added"
+  | "issues.blocked_by_removed"
+  | "issues.blocking_added"
+  | "issues.blocking_removed"
   | "issues.restored"
   | "issues.comment_created"
   // Another issue or pull request named this one (issues-xref.ts): its subscribers hear the sentence.

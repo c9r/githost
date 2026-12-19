@@ -9,9 +9,10 @@
 // isn't revoked), or a service (whose job names the row's owner). Errors become responses, an
 // unread body is drained, and the `finally` arms the alarm from the actor queue.
 //
-// The runner waits on a Hibernatable WebSocket (`GET /channel`) in place of a long-poll: a job
-// queued, a lease freed or a place opened sends "ready", and the runner takes over HTTP, so a
-// dropped socket loses nothing. The fetch path makes no outside call but the owner check's one
+// A person's computer holds a Hibernatable WebSocket (`GET /socket`, link/link-ops.ts) and is handed
+// its jobs down it; whether that socket is open is whether it's online, and its closing or going silent
+// is how a silent death is seen (MECHANISMS.md §8). A container's githostd still takes over HTTP, and
+// api's take waits on `GET /channel`, which says "ready". The fetch path makes no outside call but the owner check's one
 // Tenant read. Moves go to the outbox, and only the alarm's drain sends them.
 //
 // Interleaving
@@ -20,7 +21,10 @@
 // - await the alarm's drain: one message at a time; requests interleave at its send.
 // - Every write runs in one transactionSync.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -34,6 +38,8 @@ import { type Migration, Schema } from "@githost/lib/migrate";
 import type * as Queue from "@githost/lib/queue";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
+import type { WebSocket } from "@cloudflare/workers-types";
+import { isAgentSize } from "@githost/lib/agent-size";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
@@ -47,6 +53,8 @@ import * as UnansweredActor from "./jobs/unanswered-actor.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
 import * as AnswerActor from "./jobs/answer-actor.ts";
 import * as DiskOps from "./disk/disk-ops.ts";
+import * as LinkActor from "./link/link-actor.ts";
+import * as LinkOps from "./link/link-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -66,6 +74,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...JobsSql.migrations,
   ...SessionsSql.migrations,
   ...OutboxSql.migrations,
+  ...OutboxSql.causesMigrations,
   ...BootSql.migrations,
 ];
 
@@ -76,7 +85,8 @@ type RunnerQueueMessage =
   | ForgetActor.Message
   | UntakenActor.Message
   | AnswerActor.Message
-  | UnansweredActor.Message;
+  | UnansweredActor.Message
+  | LinkActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -95,6 +105,8 @@ async function receive(
       return AnswerActor.receive(access, message);
     case "jobs/unanswered":
       return UnansweredActor.receive(access, message);
+    case "link/lost":
+      return LinkActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -109,6 +121,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...UntakenActor.policies,
   ...AnswerActor.policies,
   ...UnansweredActor.policies,
+  ...LinkActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -137,6 +150,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
     this.context = undefined;
     this.ports = undefined;
     this.askedAt = undefined;
+    // A runner's ping is answered by the runtime, without waking the object; the watch reads its time.
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair(LinkOps.PING, LinkOps.PONG),
+    );
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
@@ -149,16 +166,27 @@ class RunnerQueueDomain extends DurableObject<Env> {
       return toHttpErrorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
-      if (this.context !== undefined)
-        await QueueOps.scheduleNextAlarm(this.context, Date.now());
+      if (this.context !== undefined) await this.schedule(this.context);
     }
   }
 
-  override async alarm(): Promise<void> {
+  /** The next alarm: the queue's, or the watch's while a runner is connected. */
+  async schedule(context: Ctx.Context, watchAt?: number): Promise<void> {
+    const now = Date.now();
+    const at =
+      watchAt ??
+      LinkOps.nextWatch(context, now, await context.storage.getAlarm());
+    await QueueOps.scheduleNextAlarm(context, now, at);
+  }
+
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
+    let watchAt: number | undefined;
     try {
+      watchAt = LinkOps.watch(context, Date.now());
       await QueueOps.drain<Ctx.Context, RunnerQueueMessage>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "runner-queue:" + this.self(),
         ...QueueOps.drainBudget<Ctx.Context, RunnerQueueMessage>(
           ALARM_BUDGETS.RunnerQueueDomain,
@@ -170,7 +198,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
     } finally {
-      await QueueOps.scheduleNextAlarm(context, Date.now());
+      await this.schedule(context, watchAt);
     }
   }
 
@@ -247,6 +275,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         );
         if (entity !== undefined)
           context.entity = SessionsOps.withHeard(entity, context.heard);
+        LinkOps.removed(context, now);
         return noContent();
       }
       case "PUT /capacity": {
@@ -256,7 +285,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         );
         if (entity !== undefined)
           context.entity = SessionsOps.withHeard(entity, context.heard);
-        this.ready(context);
+        LinkOps.offer(context, Date.now());
         return json(context.entity);
       }
       case "POST /jobs": {
@@ -270,7 +299,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
             UnansweredActor.queueBound(context, queued.jobId, now);
           return queued;
         });
-        this.ready(context);
+        LinkOps.offer(context, Date.now());
         return json(answer, 201);
       }
       case "GET /machine/:op":
@@ -283,23 +312,35 @@ class RunnerQueueDomain extends DurableObject<Env> {
         );
       case "GET /channel":
         return this.channel(request, context);
-      case "POST /jobs/take":
+      case "GET /socket":
+        return this.socket(request, context);
+      case "POST /jobs/take": {
+        // The size of the container asking, when it says (GITHOST_SIZE): a start asking another waits
+        // for one of its size (jobs-ops.ts `resizing`).
+        const asked: unknown =
+          request.headers.get("Content-Type")?.includes("json") === true
+            ? Reflect.get(Object(await readObject(request)), "size")
+            : undefined;
+        const size = isAgentSize(asked) ? asked : undefined;
         RunnerSql.asked(context.sql, now);
         this.askedAt = now;
+        // Before the transaction: a silent socket found here is closed, and its leaving written.
+        const connected = LinkOps.online(context, now);
         return json(
           storage.transactionSync(() => {
             // It asked for work, so its container is up: the boot is settled.
             BootSql.settle(context.sql);
-            return JobsOps.take(context, now);
+            return JobsOps.take(context, now, connected, size);
           }),
         );
+      }
       case "POST /jobs/:jobId/ack": {
         const result = Parse.parseResult(await readObject(request));
         const jobId = params.jobId ?? "";
         const answer = storage.transactionSync(() =>
           JobsOps.ack(context, jobId, result, now),
         );
-        this.ready(context);
+        LinkOps.offer(context, Date.now());
         return json(answer);
       }
       case "PUT /sessions/:sessionId/state": {
@@ -309,7 +350,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.sessionState(context, sessionId, body, now),
         );
         if (!out.found) return notFound();
-        if (out.moved !== undefined) this.ready(context);
+        if (out.moved !== undefined) LinkOps.offer(context, Date.now());
         return noContent();
       }
       case "GET /sessions/:sessionId/agent": {
@@ -324,7 +365,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const out = storage.transactionSync(() =>
           SessionsOps.reconcile(context, report, now),
         );
-        if (out.moved.length > 0) this.ready(context);
+        if (out.moved.length > 0) LinkOps.offer(context, Date.now());
         if (context.entity.kind === "container")
           await BootActor.renewPlace(context, now);
         if (report.disk_free !== undefined)
@@ -367,7 +408,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
             context.entity.kind === "container" &&
             ran !== undefined &&
             RunnerSql.endedFirst(context.sql, ran.start) &&
-            JobsOps.releaseHeld(context, now) > 0
+            // A job it was held back from (another size, jobs-ops.ts `resizing`) was never taken, so
+            // it isn't released, but it waits all the same: the next container is booted for it too.
+            (JobsOps.releaseHeld(context, now) > 0 ||
+              JobsSql.countQueued(context.sql, now) > 0)
           ) {
             BootSql.settle(context.sql);
             BootActor.queueAsk(context, now);
@@ -387,7 +431,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
             ).moved,
           ];
         });
-        if (moved.length > 0) this.ready(context);
+        if (moved.length > 0) LinkOps.offer(context, Date.now());
         if (context.entity.kind === "container")
           await BootActor.givePlaceBack(context);
         return noContent();
@@ -570,6 +614,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
       askedAt: this.askedAt ?? context.entity.askedAt,
+      online: LinkOps.online(context),
     };
   }
 
@@ -586,32 +631,60 @@ class RunnerQueueDomain extends DurableObject<Env> {
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
     const queued = JobsSql.countQueued(context.sql, Date.now());
-    if (queued > 0) server.send(JSON.stringify(this.frame(queued)));
+    if (queued > 0) {
+      const frame: RunnerQueue.ChannelFrame = { kind: "ready", queued };
+      server.send(JSON.stringify(frame));
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  frame(queued: number): RunnerQueue.ChannelFrame {
-    return { kind: "ready", queued };
+  /**
+   * `GET /socket`: a self-hosted runner's own socket (link-ops.ts), handed its jobs as they're ready.
+   * A container's githostd takes over HTTP instead: its liveness is its Container's.
+   */
+  socket(request: Request, context: Ctx.Context): Response {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+      throw new HttpError({
+        status: 426,
+        type: "upgrade",
+        message: "The socket is a WebSocket",
+      });
+    if (context.entity.kind === "container")
+      throw new HttpError({
+        status: 409,
+        type: "container",
+        message: "A container takes its jobs over HTTP",
+      });
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    LinkOps.accept(context, pair[1], Date.now());
+    return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Tell every connected socket what's ready to take, if anything is. */
-  ready(context: Ctx.Context): void {
-    const queued = JobsSql.countQueued(context.sql, Date.now());
-    if (queued === 0) return;
-    const text = JSON.stringify(this.frame(queued));
-    for (const ws of this.ctx.getWebSockets())
-      try {
-        ws.send(text);
-      } catch (error) {
-        console.error(
-          "runner-queue " + this.self() + ": a channel send failed",
-          error,
-        );
-      }
-  }
-
-  /** The runner says nothing on the channel that matters; a ping is answered by the runtime. */
+  /** Nothing the runner says on a socket matters: a ping is answered by the runtime. */
   override webSocketMessage(): void {}
+
+  override async webSocketClose(
+    ws: WebSocket,
+    code: number,
+    reason: string,
+  ): Promise<void> {
+    await this.socketGone(ws, code, reason);
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    await this.socketGone(ws, 1006, "error");
+  }
+
+  async socketGone(ws: WebSocket, code: number, reason: string): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    try {
+      LinkOps.closed(context, ws, code, reason, Date.now());
+    } finally {
+      await this.schedule(context);
+    }
+  }
 }
 
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
