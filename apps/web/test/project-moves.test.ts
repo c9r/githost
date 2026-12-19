@@ -267,6 +267,23 @@ void test("a view's write is read from its form, and a bad one says why", () => 
   assert.deepEqual(writeFormOf(form([["op", "view-save"]])), {
     op: "view-save",
   });
+  const move = (view: string, after: string) =>
+    writeFormOf(
+      form([
+        ["op", "view-move"],
+        ["view", view],
+        ["after", after],
+      ]),
+    );
+  assert.deepEqual(move("3", "1"), { op: "view-move", view: 3, after: 1 });
+  assert.deepEqual(move("3", "0"), { op: "view-move", view: 3, after: null });
+  for (const [view, after] of [
+    ["0", "1"],
+    ["3", ""],
+    ["3", "3"],
+    ["x", "1"],
+  ])
+    assert.ok("bad" in move(view ?? "", after ?? ""), `${view} ${after}`);
   assert.deepEqual(writeFormOf(form([["op", "view-delete"]])), {
     op: "view-delete",
   });

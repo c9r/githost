@@ -4651,14 +4651,16 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       });
     await invite(A.stranger);
     await invite(A.agent);
-    // To the org too: the world's invitation declined, and stranger invited again.
+    // To the org too, as its People page invites: the world's invitation declined, and stranger
+    // invited again.
     await ok(org(), "DELETE", "/reach/invitations/1", as("stranger"));
-    await ok(org(), "POST", "/reach/invitations", as("person"), {
-      kind: "org",
-      repoId: null,
-      inviteeId: A.stranger,
-      role: "member",
-    });
+    await ok(
+      org(),
+      "PUT",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+      { role: "member" },
+    );
     // The notices wait behind what else the invitations queued.
     for (let i = 0; i < 4; i += 1) await drainOrg();
     // Each Inbox holds the line: a repository's as a slot, to settle on its own queue
