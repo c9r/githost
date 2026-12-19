@@ -27,12 +27,14 @@
 // variables, against an egress that stands in (see tests/backup).
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { client, redact, restoreAll, verifyExport, type BackupReader } from "./backup.ts";
 import {
-  fetchListed,
-  targetFromEnv,
-  type FileList,
-} from "./backup-upload.ts";
+  client,
+  redact,
+  restoreAll,
+  verifyExport,
+  type BackupReader,
+} from "./backup.ts";
+import { fetchListed, targetFromEnv, type FileList } from "./backup-upload.ts";
 import { projectOfContents } from "./backup-projects.ts";
 import { env } from "./env.ts";
 import type {
@@ -94,11 +96,15 @@ async function say(p: RestoreProgressBody): Promise<void> {
   const res = await domain("POST", "/progress", p);
   const text = await res.text();
   if (res.status === 409) {
-    log("the restore has ended (an administrator, or its time limit): stopping");
+    log(
+      "the restore has ended (an administrator, or its time limit): stopping",
+    );
     process.exit(1);
   }
   if (!res.ok)
-    throw new Error(`progress wasn't kept: ${String(res.status)} ${redact(text)}`);
+    throw new Error(
+      `progress wasn't kept: ${String(res.status)} ${redact(text)}`,
+    );
 }
 
 const resumed = await domain("GET", "/resume");
@@ -118,7 +124,9 @@ log(
 
 const list = await target.getJson<FileList>(`${host}/${prefix}/files.json`);
 if (list === null) {
-  await say({ ended: { ok: false, why: `${host}/${prefix} has no files.json` } });
+  await say({
+    ended: { ok: false, why: `${host}/${prefix} has no files.json` },
+  });
   process.exit(1);
 }
 const byRepo = new Map<string, FileList["files"]>();
@@ -142,7 +150,8 @@ const files = join(scratch, "file");
 rmSync(scratch, { recursive: true, force: true });
 // The backup's own files (accounts.jsonl, backup.json, its Projects under _projects/, …), each
 // against its sha256.
-for (const f of own) bytes += await fetchListed(target, f, join(root, ...f.path.split("/")));
+for (const f of own)
+  bytes += await fetchListed(target, f, join(root, ...f.path.split("/")));
 
 const reader: BackupReader = {
   root,

@@ -848,7 +848,10 @@ export async function exportRestoreCheck({
     if (r.run.ended === undefined)
       problems.push(`restore: it never ended (exit ${String(r.exit)})`);
     const named = `hal/${PLAIN}.wiki`;
-    if (!r.failed.some((f) => f.what === named) || r.repos[named]?.state === "done")
+    if (
+      !r.failed.some((f) => f.what === named) ||
+      r.repos[named]?.state === "done"
+    )
       problems.push(`restore: ${named}, no wiki, wasn't reported`);
     for (const f of r.failed.filter((x) => x.what !== named))
       problems.push(`restore: ${JSON.stringify(f)}`);
@@ -869,7 +872,9 @@ export async function exportRestoreCheck({
       const pub = await tried("hal/wiki-public");
       const refused = await tried("hal/wiki-private");
       return [
-        ...(pub === 200 ? [] : [`publish: hal/wiki-public answered ${String(pub)}`]),
+        ...(pub === 200
+          ? []
+          : [`publish: hal/wiki-public answered ${String(pub)}`]),
         ...(refused === 409
           ? []
           : ["publish: one the backup had private was made public"]),
@@ -878,7 +883,11 @@ export async function exportRestoreCheck({
     // Every repository back, but the acceptance interface's own, which are left out and counted.
     const own = b.done.filter((n) => n.toLowerCase().startsWith("acceptance/"));
     for (const name of b.done)
-      if (!own.includes(name) && name !== named && r.repos[name]?.state !== "done")
+      if (
+        !own.includes(name) &&
+        name !== named &&
+        r.repos[name]?.state !== "done"
+      )
         problems.push(`restore: ${name} not restored`);
     for (const name of own)
       if (r.repos[name] !== undefined)

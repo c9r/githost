@@ -7,7 +7,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { restoreAccounts, restoreSignin, type Client } from "../../scripts/backup.ts";
+import {
+  restoreAccounts,
+  restoreSignin,
+  type Client,
+} from "../../scripts/backup.ts";
 
 const STARTER = "ada";
 
@@ -17,7 +21,8 @@ function recording(): { c: Client; calls: string[] } {
   const req = (method: string, path: string, opts?: { body?: unknown }) => {
     calls.push(`${method} ${path} ${JSON.stringify(opts?.body ?? null)}`);
     const body = opts?.body as { name?: string } | undefined;
-    const taken = method === "POST" && path === "/api/principals" && body?.name === STARTER;
+    const taken =
+      method === "POST" && path === "/api/principals" && body?.name === STARTER;
     return Promise.resolve(
       taken
         ? new Response("{}", { status: 409 })
@@ -29,8 +34,11 @@ function recording(): { c: Client; calls: string[] } {
     c: {
       base: "http://githost.internal",
       req,
-      json: async <T,>(method: string, path: string, opts?: { body?: unknown }) =>
-        (await (await req(method, path, opts)).json()) as T,
+      json: async <T>(
+        method: string,
+        path: string,
+        opts?: { body?: unknown },
+      ) => (await (await req(method, path, opts)).json()) as T,
     },
   };
 }
@@ -42,7 +50,13 @@ void test("the administrator who starts a restore keeps their id and site role",
     const lines = [
       {
         format: 2,
-        signin: { name: "old", join: "open", domains: [], verifiedEmail: false, invites: [] },
+        signin: {
+          name: "old",
+          join: "open",
+          domains: [],
+          verifiedEmail: false,
+          invites: [],
+        },
       },
       {
         login: STARTER,

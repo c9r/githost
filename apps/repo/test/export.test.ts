@@ -1254,9 +1254,7 @@ describe("restore", () => {
         new Request(`https://repo/restore/acme/${dst.name}/${id}/commit`, {
           method: "POST",
           headers: {
-            authorization:
-              "Bearer " +
-              (await restoreClaim(OTHER_ID)),
+            authorization: "Bearer " + (await restoreClaim(OTHER_ID)),
           },
         }),
         env,

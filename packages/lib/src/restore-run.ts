@@ -170,7 +170,13 @@ const isStep = (v: unknown): v is RestoreStep =>
 function parseCounts(v: unknown): RestoreCounts | undefined {
   if (!isRecord(v)) return undefined;
   const { accounts: a, retired: r, repositories: p, projects: j, bytes } = v;
-  if (!isRecord(a) || !isRecord(r) || !isRecord(p) || !isRecord(j) || !isCount(bytes))
+  if (
+    !isRecord(a) ||
+    !isRecord(r) ||
+    !isRecord(p) ||
+    !isRecord(j) ||
+    !isCount(bytes)
+  )
     return undefined;
   const raw = [
     a["made"],

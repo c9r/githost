@@ -116,11 +116,14 @@ void test("a restore's claim outside its requests is 403 before anything is aske
     ["POST", "/api/user/tokens"],
     ["PUT", "/api/admin/signin/claim"],
   ] as const)
-    await assert.rejects(restoreWriter(await engineClaim(p, m)), (e: unknown) => {
-      assert.ok(e instanceof HttpError, String(e));
-      assert.equal(e.status, 403);
-      return true;
-    });
+    await assert.rejects(
+      restoreWriter(await engineClaim(p, m)),
+      (e: unknown) => {
+        assert.ok(e instanceof HttpError, String(e));
+        assert.equal(e.status, 403);
+        return true;
+      },
+    );
   // One of its requests goes on to ask the engine whether the run is going: the stand-in says so.
   await assert.rejects(
     restoreWriter(await engineClaim("/api/principals", "POST")),
@@ -129,7 +132,10 @@ void test("a restore's claim outside its requests is 403 before anything is aske
 });
 
 void test("repo's restore routes take the instance's restore, never a site administrator's own claim", async () => {
-  const keys = await importIssuerKeys(TEST_KEYS.principalPublic, TEST_KEYS.servicePublic);
+  const keys = await importIssuerKeys(
+    TEST_KEYS.principalPublic,
+    TEST_KEYS.servicePublic,
+  );
   const opened = async (purpose: string) =>
     await openClaims(
       await testSeal({

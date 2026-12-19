@@ -99,8 +99,7 @@ async function progressCall(
   const body = parseProgress(parsed);
   if (body === undefined)
     return refuse(req, "progress is lib's RestoreProgressBody", 400);
-  if (!(await progress(body)))
-    return refuse(req, "the restore has ended", 409);
+  if (!(await progress(body))) return refuse(req, "the restore has ended", 409);
   return new Response(null, { status: 204 });
 }
 

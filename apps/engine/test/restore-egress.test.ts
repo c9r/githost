@@ -27,7 +27,10 @@ function harness(opts: { restore?: boolean; going?: boolean } = {}) {
     run: {
       id: RUN,
       by: { id: 7, login: "ada" },
-      source: { host: "githost.ai", dir: "backups/20261219T041200Z-85d5f77732ab" },
+      source: {
+        host: "githost.ai",
+        dir: "backups/20261219T041200Z-85d5f77732ab",
+      },
       startedAt: 1,
       step: "accounts",
       counts: NO_COUNTS,
@@ -61,7 +64,9 @@ function harness(opts: { restore?: boolean; going?: boolean } = {}) {
       bucket,
       domain: {
         sealFor: () =>
-          Promise.resolve(going ? { id: RUN, by: 7, host: "githost.ai" } : null),
+          Promise.resolve(
+            going ? { id: RUN, by: 7, host: "githost.ai" } : null,
+          ),
         resume: () => Promise.resolve(going ? resume : null),
         progress: (b: RestoreProgressBody) => {
           progress.push(b);
@@ -82,7 +87,10 @@ void describe("restoreEgress", () => {
     const res = await restoreEgress(
       new Request("http://githost.internal/api/principals", {
         method: "POST",
-        headers: { authorization: "Bearer stolen", "content-type": "application/json" },
+        headers: {
+          authorization: "Bearer stolen",
+          "content-type": "application/json",
+        },
         body: "{}",
       }),
       h.to,
@@ -110,16 +118,25 @@ void describe("restoreEgress", () => {
 
   void it("answers nothing once the run has ended", async () => {
     const h = harness({ going: false });
-    const api = await restoreEgress(new Request("http://githost.internal/api/principals"), h.to);
+    const api = await restoreEgress(
+      new Request("http://githost.internal/api/principals"),
+      h.to,
+    );
     assert.equal(api.status, 409);
-    const resume = await restoreEgress(new Request("http://githost.internal/resume"), h.to);
+    const resume = await restoreEgress(
+      new Request("http://githost.internal/resume"),
+      h.to,
+    );
     assert.equal(resume.status, 409);
     assert.equal(h.sent.length, 0);
   });
 
   void it("answers only the restore's Container", async () => {
     const h = harness({ restore: false });
-    const res = await restoreEgress(new Request("http://githost.internal/resume"), h.to);
+    const res = await restoreEgress(
+      new Request("http://githost.internal/resume"),
+      h.to,
+    );
     assert.equal(res.status, 403);
   });
 
@@ -154,7 +171,10 @@ void describe("restoreEgress", () => {
 
   void it("keeps progress it can read, and refuses what it can't", async () => {
     const h = harness();
-    const good = JSON.stringify({ step: "repositories", repos: { "acme/web": { state: "begun", id: "r1" } } });
+    const good = JSON.stringify({
+      step: "repositories",
+      repos: { "acme/web": { state: "begun", id: "r1" } },
+    });
     const ok = await restoreEgress(
       new Request("http://githost.internal/progress", {
         method: "POST",
@@ -185,7 +205,12 @@ void describe("restoreStart", () => {
       dir: "backups/20261219T041200Z-85d5f77732ab",
     });
     assert.ok("options" in start);
-    assert.deepEqual(start.options.entrypoint, ["/usr/bin/tini", "--", "node", "scripts/restore-run.ts"]);
+    assert.deepEqual(start.options.entrypoint, [
+      "/usr/bin/tini",
+      "--",
+      "node",
+      "scripts/restore-run.ts",
+    ]);
     const env = start.options.env ?? {};
     assert.equal(env["RESTORE_HOST"], "githost.ai");
     assert.equal(env["GITHOST_URL"], "http://githost.internal");

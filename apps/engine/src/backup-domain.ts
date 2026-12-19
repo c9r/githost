@@ -189,7 +189,8 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     let restoring: boolean;
     try {
       restoring =
-        (await this.env.RestoreDomain.getByName(RESTORE_OBJECT).sealFor()) !== null;
+        (await this.env.RestoreDomain.getByName(RESTORE_OBJECT).sealFor()) !==
+        null;
     } catch (e) {
       this.starting = false;
       throw e;

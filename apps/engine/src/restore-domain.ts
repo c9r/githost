@@ -46,7 +46,11 @@ import { BACKUP_OBJECT } from "./backup-domain.ts";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import type { RestoreSeal } from "./restore-egress.ts";
-import { resumeContainer, startWatched, type StartPlan } from "./container-start.ts";
+import {
+  resumeContainer,
+  startWatched,
+  type StartPlan,
+} from "./container-start.ts";
 import { restoreStart } from "./restore-start.ts";
 import { meterRows } from "@githost/lib/row-meter";
 
@@ -177,7 +181,10 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
       RUN,
       body.ended === undefined
         ? next
-        : ({ ...next, ended: { at: Date.now(), ...body.ended } } satisfies RestoreRun),
+        : ({
+            ...next,
+            ended: { at: Date.now(), ...body.ended },
+          } satisfies RestoreRun),
     );
     if (body.ended !== undefined)
       (body.ended.ok ? console.log : console.error)(
@@ -197,7 +204,8 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
   ): Promise<RestoreStarted> {
     if (this.going() !== null || this.starting)
       return { started: false, why: "a restore is running" };
-    const backup = await this.env.BackupDomain.getByName(BACKUP_OBJECT).instance();
+    const backup =
+      await this.env.BackupDomain.getByName(BACKUP_OBJECT).instance();
     if (backup.running) return { started: false, why: "a backup is running" };
     let dir = source.dir;
     const container = this.ctx.container;
@@ -211,10 +219,13 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
         };
     } else if (dir === undefined) {
       const index = await this.env.backups.get(`${source.host}/index.json`);
-      const listed: unknown = index === null ? null : await index.json<unknown>();
+      const listed: unknown =
+        index === null ? null : await index.json<unknown>();
       const backups: unknown = Reflect.get(Object(listed), "backups");
       const newest: unknown = Array.isArray(backups)
-        ? backups.find((e: unknown) => Reflect.get(Object(e), "verified") === true)
+        ? backups.find(
+            (e: unknown) => Reflect.get(Object(e), "verified") === true,
+          )
         : undefined;
       const found: unknown = Reflect.get(Object(newest), "dir");
       if (typeof found !== "string")
@@ -223,8 +234,13 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
           why: `${source.host} has no verified backup in this instance's bucket`,
         };
       dir = found;
-    } else if ((await this.env.backups.head(`${source.host}/${dir}/files.json`)) === null)
-      return { started: false, why: `${source.host}/${dir} isn't a backup in this instance's bucket` };
+    } else if (
+      (await this.env.backups.head(`${source.host}/${dir}/files.json`)) === null
+    )
+      return {
+        started: false,
+        why: `${source.host}/${dir} isn't a backup in this instance's bucket`,
+      };
     const run: RestoreRun = {
       id: crypto.randomUUID(),
       by,
@@ -242,7 +258,9 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
     kv.put(RUN, run);
     await this.ctx.storage.setAlarm(run.startedAt + RUN_LIMIT_MS);
     if (container === undefined) {
-      console.log("restore: no Container runs here: run scripts/restore-run.ts itself");
+      console.log(
+        "restore: no Container runs here: run scripts/restore-run.ts itself",
+      );
       return { started: true, id: run.id };
     }
     const why = await this.launch(container, run);
@@ -254,14 +272,24 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
   }
 
   /** Start the Container for `run`; null once it's up, else why not. */
-  private async launch(container: Container, run: RestoreRun): Promise<string | null> {
-    const start = restoreStart(this.env, container.images["backup"], run.source);
+  private async launch(
+    container: Container,
+    run: RestoreRun,
+  ): Promise<string | null> {
+    const start = restoreStart(
+      this.env,
+      container.images["backup"],
+      run.source,
+    );
     if ("why" in start) return start.why;
     this.starting = true;
     this.held = false;
     try {
       const up = await startWatched(container, this.plan(start.options), () => {
-        this.ctx.storage.kv.put(RUN, { ...run, starts: run.starts + 1 } satisfies RestoreRun);
+        this.ctx.storage.kv.put(RUN, {
+          ...run,
+          starts: run.starts + 1,
+        } satisfies RestoreRun);
         return this.watch(container);
       });
       if (!up.up) return up.why;
@@ -279,13 +307,20 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
     if (run === null) return;
     const container = this.ctx.container;
     if (Date.now() >= run.startedAt + RUN_LIMIT_MS) {
-      this.end(false, `still running after ${String(RUN_LIMIT_MS / 3_600_000)} h: stopped`);
-      if (container?.running === true) await container.destroy("the restore's time limit");
+      this.end(
+        false,
+        `still running after ${String(RUN_LIMIT_MS / 3_600_000)} h: stopped`,
+      );
+      if (container?.running === true)
+        await container.destroy("the restore's time limit");
       return;
     }
     if (container === undefined || container.running) return;
     if (run.starts >= MAX_STARTS) {
-      this.end(false, `its Container stopped ${String(run.starts)} times without finishing`);
+      this.end(
+        false,
+        `its Container stopped ${String(run.starts)} times without finishing`,
+      );
       return;
     }
     const why = await this.launch(container, run);
@@ -299,7 +334,9 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
   private watch(container: Container): Promise<string> {
     const exited = (why: string): string => {
       if (this.going() !== null) {
-        console.error(`restore: its Container stopped (${why}) before the run ended: starting it again`);
+        console.error(
+          `restore: its Container stopped (${why}) before the run ended: starting it again`,
+        );
         void this.ctx.storage.setAlarm(Date.now() + RESTART_MS);
       }
       return why;
@@ -308,7 +345,9 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
       () => exited("exited 0"),
       (e: unknown) => {
         const code: unknown = Reflect.get(Object(e), "exitCode");
-        return exited(typeof code === "number" ? `exited ${String(code)}` : messageOf(e));
+        return exited(
+          typeof code === "number" ? `exited ${String(code)}` : messageOf(e),
+        );
       },
     );
     this.ctx.waitUntil(ended);
@@ -318,8 +357,13 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
   private end(ok: boolean, why: string): void {
     const run = this.going();
     if (run === null) return;
-    this.ctx.storage.kv.put(RUN, { ...run, ended: { at: Date.now(), ok, why } } satisfies RestoreRun);
-    (ok ? console.log : console.error)(`restore: ${ok ? "done" : "failed"} (${why})`);
+    this.ctx.storage.kv.put(RUN, {
+      ...run,
+      ended: { at: Date.now(), ok, why },
+    } satisfies RestoreRun);
+    (ok ? console.log : console.error)(
+      `restore: ${ok ? "done" : "failed"} (${why})`,
+    );
   }
 
   /** On the internet, for nothing but its calls to githost.internal: RestoreEgress. Ready once started. */
@@ -329,7 +373,10 @@ export class RestoreDomain extends DurableObject<EngineEnv> {
       out: {
         hosts: [BACKUP_EGRESS_HOST],
         egress: () => {
-          const egress: unknown = Reflect.get(this.ctx.exports, "RestoreEgress");
+          const egress: unknown = Reflect.get(
+            this.ctx.exports,
+            "RestoreEgress",
+          );
           const fetcher: unknown =
             typeof egress === "function"
               ? Reflect.apply(egress, undefined, [{ props: { restore: true } }])

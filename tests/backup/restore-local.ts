@@ -109,8 +109,15 @@ export interface RestoreSession {
 }
 
 /** The engine's claim for restore `id`, acting for `by`, as RestoreEgress signs it. */
-async function sealOf(engineKeys: string, id: string, by: number): Promise<string> {
-  const key = await importSigningKey(engineKeys, { iss: "engine", ring: "service" });
+async function sealOf(
+  engineKeys: string,
+  id: string,
+  by: number,
+): Promise<string> {
+  const key = await importSigningKey(engineKeys, {
+    iss: "engine",
+    ring: "service",
+  });
   const now = Date.now();
   return await signClaims(
     key,
@@ -154,9 +161,21 @@ export async function restoreSession({
     client: {
       base,
       req: async (method, path, opts) =>
-        await client(base, await sealOf(engineKeys, id, me.id)).req(method, path, opts),
-      json: async <T,>(method: string, path: string, opts?: Parameters<Client["json"]>[2]) =>
-        await client(base, await sealOf(engineKeys, id, me.id)).json<T>(method, path, opts),
+        await client(base, await sealOf(engineKeys, id, me.id)).req(
+          method,
+          path,
+          opts,
+        ),
+      json: async <T>(
+        method: string,
+        path: string,
+        opts?: Parameters<Client["json"]>[2],
+      ) =>
+        await client(base, await sealOf(engineKeys, id, me.id)).json<T>(
+          method,
+          path,
+          opts,
+        ),
     },
   };
 }
@@ -198,7 +217,8 @@ export async function restoreLocally({
   } finally {
     await writer.close();
   }
-  const { id, me } = session ?? (await restoreSession({ base, admin, engineKeys }));
+  const { id, me } =
+    session ?? (await restoreSession({ base, admin, engineKeys }));
   // RestoreDomain's keeping, in memory: what the process says, and where it goes on from.
   let run: RestoreRun = {
     id,
@@ -266,7 +286,9 @@ export async function restoreLocally({
     if (answer.status === 403) {
       const text = await answer.clone().text();
       if (/outside a restore's requests|restore-egress/.test(text))
-        refused.push(`${r.method} ${new URL(r.url).pathname}: ${text.slice(0, 200)}`);
+        refused.push(
+          `${r.method} ${new URL(r.url).pathname}: ${text.slice(0, 200)}`,
+        );
     }
     return answer;
   });

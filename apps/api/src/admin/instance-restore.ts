@@ -71,7 +71,12 @@ const RESTORE_CALLS: readonly (readonly [string, RegExp])[] = [
   ["POST", /^\/api\/orgs$/],
   ["PUT", new RegExp("^/api/admin/orgs/" + NAME + "/members/" + NAME + "$")],
   ["POST", new RegExp("^/api/orgs/" + NAME + "/teams$")],
-  ["PUT", new RegExp("^/api/orgs/" + NAME + "/teams/" + NAME + "/members/" + NAME + "$")],
+  [
+    "PUT",
+    new RegExp(
+      "^/api/orgs/" + NAME + "/teams/" + NAME + "/members/" + NAME + "$",
+    ),
+  ],
   ["PUT", new RegExp("^/api/v3/admin/accounts/" + NAME + "/plan$")],
   ["PATCH", new RegExp("^/api/v3/admin/users/" + NAME + "/rate_limit$")],
   ["POST", new RegExp("^/api/admin/accounts/" + NAME + "/identities$")],
@@ -87,19 +92,49 @@ const RESTORE_CALLS: readonly (readonly [string, RegExp])[] = [
   ["DELETE", new RegExp("^" + RESTORE + "/" + ID + "$")],
   ["PUT", new RegExp("^" + RESTORE + "/" + ID + "/object$")],
   ["POST", new RegExp("^" + RESTORE + "/" + ID + "/uploads$")],
-  ["PUT", new RegExp("^" + RESTORE + "/" + ID + "/uploads/" + ID + "/parts/" + ID + "$")],
-  ["POST", new RegExp("^" + RESTORE + "/" + ID + "/uploads/" + ID + "/complete$")],
+  [
+    "PUT",
+    new RegExp(
+      "^" + RESTORE + "/" + ID + "/uploads/" + ID + "/parts/" + ID + "$",
+    ),
+  ],
+  [
+    "POST",
+    new RegExp("^" + RESTORE + "/" + ID + "/uploads/" + ID + "/complete$"),
+  ],
   ["POST", new RegExp("^" + RESTORE + "/" + ID + "/tables/" + ID + "$")],
-  ["POST", new RegExp("^" + RESTORE + "/" + ID + "/keys/(keys|users|used|secrets)$")],
+  [
+    "POST",
+    new RegExp("^" + RESTORE + "/" + ID + "/keys/(keys|users|used|secrets)$"),
+  ],
   ["POST", new RegExp("^" + RESTORE + "/" + ID + "/commit$")],
   // Its grants and teams.
   ["PUT", new RegExp("^/api/admin/repos/" + REPO + "/grants/" + NAME + "$")],
   ["PUT", new RegExp("^/api/repos/" + REPO + "/teams/" + NAME + "$")],
   // Projects, after the repositories their items are issues of (scripts/backup-projects.ts).
   ["POST", /^\/api\/admin\/projects\/restore$/],
-  ["POST", new RegExp("^/api/admin/projects/" + ID + "/restore/" + ID + "/tables/" + ID + "$")],
-  ["POST", new RegExp("^/api/admin/projects/" + ID + "/restore/" + ID + "/commit$")],
-  ["POST", new RegExp("^/api/admin/projects/" + ID + "/restore/" + ID + "/repositories/" + ID + "$")],
+  [
+    "POST",
+    new RegExp(
+      "^/api/admin/projects/" + ID + "/restore/" + ID + "/tables/" + ID + "$",
+    ),
+  ],
+  [
+    "POST",
+    new RegExp("^/api/admin/projects/" + ID + "/restore/" + ID + "/commit$"),
+  ],
+  [
+    "POST",
+    new RegExp(
+      "^/api/admin/projects/" +
+        ID +
+        "/restore/" +
+        ID +
+        "/repositories/" +
+        ID +
+        "$",
+    ),
+  ],
   ["DELETE", new RegExp("^/api/admin/projects/" + ID + "/restore/" + ID + "$")],
   // The end, told to whoever started it: checked against their login below.
   ["POST", new RegExp("^/api/v3/users/(" + NAME + ")/messages$")],
@@ -189,7 +224,11 @@ async function writerOf(
     env.SERVICE_PUBLIC_KEYS,
   );
   // 401 for one that doesn't open (forged, expired).
-  const opened = await openClaims(credential, { keys, self: "api", now: Date.now() });
+  const opened = await openClaims(credential, {
+    keys,
+    self: "api",
+    now: Date.now(),
+  });
   const { claims } = opened;
   const run =
     opened.iss === "engine" && claims.kind === "service"
@@ -198,7 +237,9 @@ async function writerOf(
   if (run === undefined || claims.kind !== "service")
     throw forbidden("A restore's claim is the engine's");
   if (claims.acting.kind !== "for")
-    throw forbidden("A restore's claim acts for the administrator who started it");
+    throw forbidden(
+      "A restore's claim acts for the administrator who started it",
+    );
   const by = claims.acting.id;
   const path = new URL(request.url).pathname;
   if (!isRestoreCall(request.method, path))
@@ -235,7 +276,11 @@ async function writerOf(
     },
     { restore: run },
   );
-  const principal: Principal | undefined = await principalOf(env, seal, req.now);
+  const principal: Principal | undefined = await principalOf(
+    env,
+    seal,
+    req.now,
+  );
   if (
     principal === undefined ||
     principal.id !== by ||
@@ -245,7 +290,8 @@ async function writerOf(
     throw new HttpError({
       status: 502,
       type: "restore-seal",
-      message: "auth's seal for the restore isn't the administrator's for this run",
+      message:
+        "auth's seal for the restore isn't the administrator's for this run",
     });
   // A message only to the administrator who started it: the end, told.
   const to = messagedLogin(path);

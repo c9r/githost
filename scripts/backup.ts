@@ -1574,7 +1574,11 @@ export async function restoreSignin(
   );
   await step("join policy", () =>
     c.json("PUT", "/api/admin/signin", {
-      body: { join: s.join, domains: s.domains, verifiedEmail: s.verifiedEmail },
+      body: {
+        join: s.join,
+        domains: s.domains,
+        verifiedEmail: s.verifiedEmail,
+      },
     }),
   );
   for (const i of s.invites ?? [])
@@ -2282,7 +2286,9 @@ export async function restoreAll(
   say: (p: RestoreProgressBody) => Promise<void>,
 ): Promise<RestoreOutcome> {
   const counts = structuredClone(resumed.counts) as {
-    -readonly [K in keyof RestoreCounts]: { -readonly [L in keyof RestoreCounts[K]]: RestoreCounts[K][L] };
+    -readonly [K in keyof RestoreCounts]: {
+      -readonly [L in keyof RestoreCounts[K]]: RestoreCounts[K][L];
+    };
   } & { bytes: number };
   const failed: RestoreFailure[] = [];
   const fail = (what: string, error: string): RestoreFailure => {
@@ -2337,7 +2343,10 @@ export async function restoreAll(
   const projects = from.projects.filter((p) => !interfaceOwn(p));
   counts.projects.of = projects.length;
   // Before the rows that name them. Once only: a run started again past it has them already.
-  if (hasAccounts && resumed.counts.retired.named + resumed.counts.retired.unnamed === 0) {
+  if (
+    hasAccounts &&
+    resumed.counts.retired.named + resumed.counts.retired.unnamed === 0
+  ) {
     counts.retired = await nameRetired(c, from, order, projects);
     await say({ step: "repositories", counts });
   }
@@ -2348,7 +2357,9 @@ export async function restoreAll(
   );
   // What failed before a stop leaves its repository (a wiki's, its repository) incomplete too.
   const troubled = new Set(
-    [...states].flatMap(([n, st]) => (st.state === "failed" ? [parentOf(n) ?? n] : [])),
+    [...states].flatMap(([n, st]) =>
+      st.state === "failed" ? [parentOf(n) ?? n] : [],
+    ),
   );
   for (const name of order) {
     const was = states.get(name);
@@ -2363,9 +2374,13 @@ export async function restoreAll(
         );
       // Begun before a stop: its object never committed it, so it's empty; abandoned and begun again.
       if (was?.state === "begun" && was.id !== null) {
-        const r = await c.req("DELETE", `${api}/restore/${encodeURIComponent(was.id)}`, {
-          ok: [204, 404],
-        });
+        const r = await c.req(
+          "DELETE",
+          `${api}/restore/${encodeURIComponent(was.id)}`,
+          {
+            ok: [204, 404],
+          },
+        );
         await r.arrayBuffer();
       }
       const dir = await from.repo(name);
@@ -2377,9 +2392,12 @@ export async function restoreAll(
         // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.
         for (const f of await regrant(c, dir, name)) {
           const who = "grant" in f ? f.grant : "shutOut" in f ? f.shutOut : "";
-          if (typeof who === "string" && leftOut.has(who.toLowerCase())) continue;
+          if (typeof who === "string" && leftOut.has(who.toLowerCase()))
+            continue;
           const { error, ...what } = f;
-          failures.push(fail(`${name}: ${JSON.stringify(what)}`, String(error)));
+          failures.push(
+            fail(`${name}: ${JSON.stringify(what)}`, String(error)),
+          );
           troubled.add(name);
         }
       }
@@ -2433,7 +2451,8 @@ export async function restoreAll(
   // repository incomplete: it stays private until someone has looked.
   const wasPublicWhole: string[] = [];
   for (const name of order) {
-    if (!back.has(name) || parentOf(name) !== undefined || troubled.has(name)) continue;
+    if (!back.has(name) || parentOf(name) !== undefined || troubled.has(name))
+      continue;
     const m = await from.file(name, "manifest.json");
     if (m !== null && (JSON.parse(m) as Manifest).repo.visibility === "public")
       wasPublicWhole.push(name);

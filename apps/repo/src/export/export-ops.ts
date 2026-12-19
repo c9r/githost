@@ -217,14 +217,4 @@ function migrate(
   });
 }
 
-export {
-  admin,
-  drop,
-  expire,
-  hold,
-  restorer,
-  manifest,
-  migrate,
-  page,
-  start,
-};
+export { admin, drop, expire, hold, restorer, manifest, migrate, page, start };
