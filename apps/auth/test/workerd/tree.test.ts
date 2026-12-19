@@ -627,6 +627,12 @@ describe("retiring an agent", () => {
         await state.storage.put("work", 2);
       },
     );
+    await runInDurableObject(
+      env.RepoDomain.getByName("r22"),
+      async (_instance, state) => {
+        await state.storage.put("unreached", true);
+      },
+    );
     // A stranger is refused; the owner retires it, at once for its credentials.
     expect(
       (await call(agentStub(lead.id), "agent", "POST", "/retire", {})).status,
@@ -730,6 +736,16 @@ describe("retiring an agent", () => {
     };
     expect(await visits(21)).toEqual([handBack, handBack]);
     expect(await visits(22)).toEqual([handBack, handBack]);
+
+    // And the person heard once what came to them, and what couldn't.
+    const told = (await sentTo(env.InboxDomain, "i" + String(person)))
+      .map((sent) => JSON.stringify(sent.body))
+      .filter((body) => body.includes("was retired"));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain(
+      "mona/lead was retired: 2 open items were handed to you; 1 item in a " +
+        "repository you can't reach was left unassigned; 1 agent it made reports to you now",
+    );
 
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");

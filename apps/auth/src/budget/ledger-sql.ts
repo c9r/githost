@@ -236,23 +236,6 @@ function closeDays(context: Account.Context, until: number): void {
   kept.delete(context.storage);
 }
 
-/** What `agentId` spent on `goal` was on nothing a repository knows: it's kept as not said. */
-function forgetGoal(
-  context: Account.Context,
-  agentId: number,
-  goal: string,
-): void {
-  context.sql
-    .exec(
-      "UPDATE Ledger SET goal = NULL WHERE accountId = ? AND kind = 'spend' AND agentId = ? AND goal = ?",
-      context.entity.accountId,
-      agentId,
-      goal,
-    )
-    .toArray();
-  kept.delete(context.storage);
-}
-
 /** Whose budget this agent spends from; undefined: it isn't set up. */
 function selectFrom(sql: SqlStorage, accountId: number): number | undefined {
   return sql
@@ -319,7 +302,6 @@ export {
   booksAt,
   booksOf,
   closeDays,
-  forgetGoal,
   from,
   isSetUp,
   ledgerMigrations as migrations,
