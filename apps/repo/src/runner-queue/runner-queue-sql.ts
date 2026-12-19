@@ -8,6 +8,7 @@ import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
 import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
+import left0001 from "../../migrations/runner-queue/runner-left/0001-left.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { Migration } from "@githost/lib/migrate";
@@ -22,6 +23,9 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 6, name: "asked", sql: migration0006 },
   { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
   { aspect: "runner-queue", version: 8, name: "disk", sql: migration0008 },
+  // An aspect of its own, so no other branch's next number on `runner-queue` can be taken for it. It
+  // changes only this table.
+  { aspect: "runner-left", version: 1, name: "left", sql: left0001 },
 ];
 
 type RunnerRow = {
@@ -40,12 +44,14 @@ type RunnerRow = {
   readonly budgets: number | null;
   readonly size: AgentSize | null;
   readonly image: AgentImage | null;
+  readonly leftAt: number | null;
+  readonly leftHow: RunnerQueue.LeftHow | null;
 };
 
 const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
   "agent_id AS agentId, " +
-  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image";
+  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image, left_at AS leftAt, left_how AS leftHow";
 
 const valOf = (row: RunnerRow | undefined): RunnerQueue.Val | undefined =>
   row === undefined
@@ -152,6 +158,26 @@ function asked(sql: SqlStorage, now: number): void {
   sql.exec("UPDATE runner SET asked_at = ? WHERE k = 1", now);
 }
 
+/**
+ * The runner's socket closed with none left, at `now` and `how`: once per going offline. Its row in
+ * memory follows, so the watch and the view read it without another read.
+ */
+function left(
+  sql: SqlStorage,
+  now: number,
+  how: RunnerQueue.LeftHow,
+): RunnerQueue.Val | undefined {
+  const rows = sql
+    .exec<RunnerRow>(
+      "UPDATE runner SET left_at = ?, left_how = ? WHERE k = 1 RETURNING " +
+        COLUMNS,
+      now,
+      how,
+    )
+    .toArray();
+  return valOf(rows[0]);
+}
+
 /** The end of the container started at `start` is heard: false if it, or a later one's, was already. */
 function endedFirst(sql: SqlStorage, start: number): boolean {
   return (
@@ -184,6 +210,7 @@ export {
   runnerMigrations as migrations,
   asked,
   endedFirst,
+  left,
   selectDiskTold,
   setDiskTold,
   insertRunner as insert,

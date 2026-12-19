@@ -1813,6 +1813,13 @@ jobs:
         `its old address: ${old.status} ${old.location ?? ""}`,
       );
       const record = await b.get(`${wiki}/Trail-Notes/_history`);
+      const rename = await b.get(
+        `${wiki}/Trail-Notes/_compare/${/Trail-Notes\/_compare\/([0-9a-f]{40})/.exec(record.html)?.[1] ?? ""}`,
+      );
+      expect(
+        rename.status === 200 && rename.html.includes("<span>renamed "),
+        `the rename, at the new name: ${rename.status}`,
+      );
       expect(
         record.html.includes("Renamed from Field Notes.") &&
           (await b.get(`${wiki}/Field-Notes/_history`)).status === 200,
@@ -1848,6 +1855,20 @@ jobs:
           last.status === 200 &&
           last.html.includes("Bring this page back"),
         `its history: ${history.status}, ${last.status}`,
+      );
+      // From the whole wiki's list, and from the page's old address, as someone would come back to it.
+      const listed = await b.get(`${wiki}/_history`);
+      const opened = await b.get(`${wiki}/_compare/${gone}`);
+      const away = await b.get(`${wiki}/Trail-Notes`);
+      expect(
+        listed.html.includes(`${wiki}/_compare/${gone}"`) &&
+          opened.status === 302 &&
+          opened.location ===
+            `${wiki}/Trail-Notes/_compare/${gone}?file=Trail-Notes.md` &&
+          away.html.includes(
+            `${wiki}/Trail-Notes/_history?file=Trail-Notes.md"`,
+          ),
+        `a deletion found later: ${opened.status} ${opened.location ?? ""}, ${away.status}`,
       );
       const back = await b.post(`${wiki}/Trail-Notes/_edit`, {
         action: "undo",
@@ -5192,6 +5213,81 @@ jobs:
       page = await hb.get(path);
       const v = await audit(path, page.html);
       expect(v.length === 0, v.join("\n    "));
+      await hb.post(path, { action: "close" });
+    },
+  );
+
+  await check(
+    "a review that was asked for says it was sent: approve and request changes, each sent directly and by finishing a pending review",
+    async () => {
+      await git(w, "fetch", "-q", remote, "main");
+      await git(w, "checkout", "-q", "-B", "asked", "FETCH_HEAD");
+      writeFileSync(join(w, "ASKED.md"), "One.\n");
+      await git(w, "add", "ASKED.md");
+      await git(w, "commit", "-qm", "Add notes to review");
+      await git(
+        w,
+        "push",
+        "-q",
+        remote,
+        "HEAD:refs/for/main%topic=asked",
+        "-o",
+        "title=Notes someone is asked to review",
+      );
+      const n = (
+        await api<Pull[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/pulls?state=open",
+        )
+      ).find((p) => p.title === "Notes someone is asked to review")?.number;
+      expect(n !== undefined, "the pull request to review");
+      const path = `/acceptance/atlas/pull/${n}`;
+      for (const pending of [false, true])
+        for (const [event, done] of [
+          ["REQUEST_CHANGES", pending ? "Review sent" : "Feedback sent."],
+          ["APPROVE", "Approved"],
+        ] as const) {
+          const what = `${event}${pending ? ", pending" : ""}`;
+          await hb.post(path, { action: "request_review", reviewer: "hale" });
+          if (pending)
+            await hb.post(`${path}/files`, {
+              action: "line-comment",
+              mode: "review",
+              path: "ASKED.md",
+              line: "1",
+              side: "RIGHT",
+              body: "One what?",
+            });
+          // Everything the page's own form sends, as a browser would.
+          const form =
+            (await hb.get(path)).html
+              .split('class="rf-form"')[1]
+              ?.split("</form>")[0] ?? "";
+          const hidden = Object.fromEntries(
+            [
+              ...form.matchAll(
+                /<input type="hidden" name="([^"]+)" value="([^"]*)"/g,
+              ),
+            ].map((m) => [m[1] ?? "", m[2] ?? ""]),
+          );
+          expect(
+            hidden["action"] === "review" && "pending" in hidden === pending,
+            `${what}: the form sends ${JSON.stringify(hidden)}`,
+          );
+          const r = await hb.post(path, {
+            ...hidden,
+            event,
+            body: "Say one what.",
+          });
+          expect(
+            said(r, "failed") === "" && said(r, "done").startsWith(done),
+            `${what}: ${r.location}`,
+          );
+          const { requested_reviewers: left } = await api<{
+            requested_reviewers: unknown[];
+          }>("GET", `/api/v3/repos/acceptance/atlas/pulls/${n}`);
+          expect(left.length === 0, `${what}: hale is still asked`);
+        }
       await hb.post(path, { action: "close" });
     },
   );
@@ -12659,7 +12755,7 @@ jobs:
         op: "draft",
         back: paneAt,
         title: "Sketch the item panel",
-        body: "Notes, edited.",
+        body: "Notes, **edited**.",
       });
       expect(
         edit.status === 303 &&
@@ -12672,7 +12768,7 @@ jobs:
       );
       expect(
         shows(landed.html, "Sketch the item panel") &&
-          shows(landed.html, "Notes, edited."),
+          shows(landed.html, "Notes, **edited**."),
         "the draft wasn't edited",
       );
       const converted = await b.post(itemAt, {
@@ -12689,6 +12785,11 @@ jobs:
         shows(landed.html, "Converted to an issue as pt-tools/work#"),
         `not converted: ${converted.location}`,
       );
+      expect(
+        landed.html.includes("<strong>edited</strong>"),
+        "the issue's Markdown isn't formatted in the panel",
+      );
+      inBudget(paneAt, landed);
       const issues = await api<{ title: string }[]>(
         "GET",
         "/api/v3/repos/pt-tools/work/issues",

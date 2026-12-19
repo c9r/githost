@@ -667,6 +667,10 @@ function selectPulls(
     where.push("p.head_repo_id = ? AND p.head_ref = ?");
     values.push(query.head.repoId, query.head.ref);
   }
+  if (query.numbers !== undefined) {
+    where.push("p.number IN (SELECT value FROM json_each(?))");
+    values.push(JSON.stringify(query.numbers));
+  }
   const counts = IssuesSql.countStates(
     sql,
     "pulls p JOIN issues i ON i.number = p.number",
