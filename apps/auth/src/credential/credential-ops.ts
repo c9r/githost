@@ -1183,6 +1183,25 @@ function parseFullTokenBody(
   return { name, expires: parseExpiry(expires, now) };
 }
 
+/** GET /tokens's answer, for whoever may read it: refused otherwise. */
+async function tokensOf(
+  access: Account.ContextAccess,
+): Promise<Credential.TokenList> {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  await AccountOps.requireSelfOwnerOrAdmin(access);
+  const { context } = access;
+  const page = CredentialSql.list(
+    context.sql,
+    context.entity.accountId,
+    Date.now(),
+  );
+  return {
+    tokens: page.tokens.filter((t) => t.kind === "p").map(viewOf),
+    more: page.more,
+  };
+}
+
 /** A token as its listing shows it: never its hash. */
 function viewOf(token: Credential.Val): Credential.View {
   return {
@@ -2072,6 +2091,7 @@ export {
   sealRunner,
   mintSessionToken,
   signIn,
+  tokensOf,
   verify,
   viewOf,
 };

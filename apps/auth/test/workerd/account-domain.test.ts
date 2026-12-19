@@ -55,6 +55,40 @@ describe("construction", () => {
     expect(matched(body, ["type"])).toEqual({ type: "wrong-account" });
   });
 
+  it("serves and constructs an Account started without its name", async () => {
+    const f = ACCOUNT_FIXTURES.constructAPerson;
+    const id = env.AccountDomain.idFromName(
+      Account.objectName({ accountId: ACCOUNTS.person }),
+    );
+    // Started by its id alone, it has no name, and calls by name after that find it as it is.
+    const unnamed = () =>
+      env.AccountDomain.get(env.AccountDomain.idFromString(id.toString()));
+    await resetWorld();
+    await runInDurableObject(unnamed(), (_instance, state) => {
+      state.abort("started again without its name");
+    }).catch(() => undefined);
+    await runInDurableObject(unnamed(), (instance, state) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      expect(state.id.name).toBeUndefined();
+      expect(instance.initContext()).toBeUndefined();
+    });
+    // Another account's body is still refused, and its own is taken.
+    const other = await send({ ...f, account: "stranger" });
+    expect(other.status).toBe(400);
+    expect((await send(f)).status).toBe(201);
+    await runInDurableObject(unnamed(), async (instance, state) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      expect(state.id.name).toBeUndefined();
+      instance.context = undefined;
+      expect(instance.initContext()?.selfName).toBe(
+        Account.objectName({ accountId: ACCOUNTS.person }),
+      );
+      await instance.alarm();
+    });
+  });
+
   it("writes nothing on an Account never made", async () => {
     await resetWorld();
     const stub = env.AccountDomain.getByName(

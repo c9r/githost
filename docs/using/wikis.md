@@ -33,8 +33,9 @@ pages, lead to the page it is now, and its history says what it was called. gith
 a file of the wiki's own, `_Renamed.md`. A page renamed with git or by an agent isn't added to it, so its old
 address doesn't lead on.
 
-Deleting a page keeps its history. To bring it back, open the edit that deleted it, in **Recent
-edits**, and choose **Bring this page back**.
+Deleting a page keeps its history, and shows it to you. To bring the page back, open the edit that deleted it
+there and choose **Bring this page back**. Later, you'll find the same history at the page's old address with
+`/_history` after it. **Recent edits** lists the deletion too, but can't undo it.
 
 ## Link pages
 

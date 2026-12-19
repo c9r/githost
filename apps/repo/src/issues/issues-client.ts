@@ -70,6 +70,7 @@ async function listIssues(
   const path =
     "/issues" +
     query({
+      numbers: q.numbers?.join(",") ?? null,
       state: q.state ?? null,
       labels: q.labels === undefined ? null : q.labels.join(","),
       assignee: q.assignee ?? null,
@@ -325,7 +326,7 @@ async function getParent(
   ).json<Issues.Val>();
 }
 
-/** `GET /issues/:n/family`: its parent and sub-issues, as links show them. */
+/** `GET /issues/:n/family`: its parent, sub-issues and dependencies, as links show them. */
 async function getFamily(
   access: CollabAccess,
   repoId: number,
@@ -383,6 +384,82 @@ async function moveSubIssue(
         ...(move.after === undefined ? {} : { after_id: move.after }),
         ...(move.before === undefined ? {} : { before_id: move.before }),
       },
+    )
+  ).json<Issues.Val>();
+}
+
+// dependencies
+
+/** `GET /issues/:n/dependencies/blocked_by` or `/blocking`: those issues, `limit` of them past `skip`. */
+async function listDependencies(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  side: "blocked_by" | "blocking",
+  page: {
+    readonly limit?: number | undefined;
+    readonly skip?: number | undefined;
+  } = {},
+): Promise<Repo.Page<Issues.Val>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) + "/dependencies/" + side + pageQuery(page),
+    )
+  ).json<Repo.Page<Issues.Val>>();
+}
+
+/** `POST /issues/:n/dependencies/blocked_by`: `by` blocks it. The blocked issue after. */
+async function addBlockedBy(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  by: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      issuePath(number) + "/dependencies/blocked_by",
+      { issue_id: by },
+    )
+  ).json<Issues.Val>();
+}
+
+/** `DELETE /issues/:n/dependencies/blocked_by/:m`: `by` no longer blocks it. The issue after. */
+async function removeBlockedBy(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  by: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      issuePath(number) + "/dependencies/blocked_by/" + String(by),
+    )
+  ).json<Issues.Val>();
+}
+
+/** `PUT /issues/:n/dependencies/blocked_by`: several taken off and put on, all or none. The issue after. */
+async function changeBlockedBy(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  change: Issues.BlockedByChange,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      issuePath(number) + "/dependencies/blocked_by",
+      change,
     )
   ).json<Issues.Val>();
 }
@@ -606,14 +683,33 @@ async function unreact(
 
 // labels and milestones
 
-/** `GET /labels`: a page by name. */
+/** `GET /labels`: a page by name, or by when each was made, either way up. */
 async function listLabels(
   access: CollabAccess,
   repoId: number,
   page: Repo.PageParams = {},
+  order?: {
+    readonly sort: "name" | "created";
+    readonly direction: "asc" | "desc";
+  },
 ): Promise<Repo.Page<Issues.LabelVal>> {
+  // By name, ascending, is the Repo's own order: left off the wire.
+  const plain =
+    order === undefined || (order.sort === "name" && order.direction === "asc");
   return (
-    await callRepo(access, repoId, "GET", "/labels" + pageQuery(page))
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/labels" +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          sort: plain ? null : order.sort,
+          direction: plain ? null : order.direction,
+        }),
+    )
   ).json<Repo.Page<Issues.LabelVal>>();
 }
 
@@ -847,6 +943,10 @@ export {
   addSubIssue,
   removeSubIssue,
   moveSubIssue,
+  listDependencies,
+  addBlockedBy,
+  removeBlockedBy,
+  changeBlockedBy,
   listComments,
   listLastComments,
   commentOn,
