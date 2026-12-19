@@ -22,8 +22,11 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RepoOps from "../repo/repo-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
 import * as WikiTell from "./wiki-tell.ts";
+import * as WikiIndexSql from "./wiki-index-sql.ts";
+import { noteShare } from "./wiki-index-note.ts";
 import * as Wiki from "./wiki.ts";
 import { files, headOf } from "./wiki-files.ts";
 import { nameOfTitle, WikiIndex } from "./wiki-links.ts";
@@ -158,6 +161,7 @@ function sync(
 ): void {
   if (context.entity.wikiOf !== s.parentId)
     return refuse(422, "validation", "this isn't that repository's wiki");
+  const tenantBefore = context.entity.tenantId;
   // Whose it is, who sees it and whether it's there are audited, so a change of them needs an act in
   // force (repo/0002-audit.sql): nobody's here, since the repository's own log says who made it.
   AuditActs.byNobody(
@@ -173,6 +177,12 @@ function sync(
   );
   const after = RepoSql.select(context.sql);
   if (after !== undefined) context.entity = after;
+  // A new payer's Tenant has none of its pages: hand them all over again.
+  if (after !== undefined && after.tenantId !== tenantBefore)
+    context.storage.transactionSync(() => {
+      WikiIndexSql.markAllShared(context.sql);
+      noteShare(context.sql, now);
+    });
 }
 
 /**
@@ -542,4 +552,18 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 export type { WikiSyncMessage as SyncMessage };
-export { follow, make, pages, purge, savePage, sync, syncStep };
+/**
+ * `POST /wiki/shared` in a repository, from its wiki: the pages it changed, into the repository's stream
+ * to its Tenant, in this request's transaction. The stream is the order: a page shared after the
+ * repository was made private, transferred or removed lands after that, where the Tenant applies it
+ * against the repository as it is by then.
+ */
+function shared(context: Repo.Context, s: Wiki.Shared): void {
+  if (context.entity.wikiId !== s.wikiId)
+    return refuse(422, "validation", "this isn't that wiki's repository");
+  context.storage.transactionSync(() => {
+    ReplicationOps.recordWikiPages(context, s.pages, Date.now());
+  });
+}
+
+export { follow, make, pages, purge, savePage, shared, sync, syncStep };

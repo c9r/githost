@@ -60,7 +60,7 @@ const others = visible.flatMap((id) => {
   return f === undefined || f.dataType === "TITLE" ? [] : [f];
 });
 const columns: readonly FieldVal[] = title === undefined ? others : [title, ...others];
-const moves = can.write ? movesOf(grid, href) : undefined;
+const moves = can.write ? movesOf(grid, href, can.files === true) : undefined;
 // Rows drag in a table view, whose one column is "all"; a board shown as a table moves by its menu.
 const drags = moves !== undefined && grid.columns.length === 1 && grid.columns[0]?.key === "all";
 // The "+" column: which fields the table shows, GitHub's. Each field toggles, keeping the order.
@@ -135,7 +135,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                 return <li><a href={toggled(f.fieldId)} aria-current={on ? "true" : undefined}><Icon name={on ? "eye" : "eye-closed"} class={on ? "" : "pj-fields-off"} />{f.name}{on && <Icon name="check" class="pj-fields-on" />}</a></li>;
               })}
             </ul>
-            {can.write && <a class="pj-fields-new" href={newField}><Icon name="plus" />New field</a>}
+            {can.write && can.files !== true && <a class="pj-fields-new" href={newField}><Icon name="plus" />New field</a>}
           </div>
         </th>
       </tr>
@@ -258,7 +258,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
             </>
           );
         })}
-        {moves !== undefined && (
+        {moves !== undefined && can.files !== true && (
           <tr class="pj-add-tr" data-list-end>
             <td colspan={span}>
               <AddItem row action={moves.action} where={grouped ? g.name : undefined} presets={[...sliced, ...(moves.lane !== undefined && g.key !== "none" ? [{ fieldId: moves.lane.fieldId, key: g.key }] : [])]} field={moves.field?.fieldId} slot={`all ${g.key}`} />

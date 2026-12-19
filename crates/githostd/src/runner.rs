@@ -1427,6 +1427,7 @@ impl Runner {
         };
         // A refusal's body says why (stopped, not in the grant): ended.rs reads it.
         let git_http: ureq::Agent = ureq::Agent::config_builder()
+            .user_agent(crate::util::USER_AGENT)
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
             .build()

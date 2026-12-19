@@ -124,7 +124,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   them may answer too, and overrule an answer already given.
 - **`renew_agent`** gives it a clean context in the same folder (GitHub's re-run).
   **`cancel_session`** cancels its session, as GitHub cancels a run, and keeps its work on an ended
-  branch: the agent stays reachable, and what's next addressed to it wakes it with its memory.
+  branch: the agent stays reachable, and the next thing its owner or someone above it addresses to
+  it wakes it with its memory ([Waking](runners.md#waking)).
   **`suspend_agent`** (pages say **Stop**) is GitHub's suspension: nothing acts for it anywhere (no
   turns, wakes, schedules, CI jobs or writes) and it isn't started, until **`unsuspend_agent`**
   (pages say **Start it again**), which only whoever outranks the suspender may do; `agent` says who

@@ -728,6 +728,7 @@ const BETWEEN_WIKI: ReadonlySet<string> = new Set([
   "/wiki/state",
   "/wiki/sync",
   "/wiki/purge",
+  "/wiki/shared",
 ]);
 const RECEIVE_START = "/git/receive/start";
 const RECEIVE_COMMIT = "/git/receive/commit";

@@ -1213,9 +1213,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/wake-check",
     accepts: [service(["auth"], "inbox/wake")],
-    subrequests: 6,
+    // The budget it spends from (≤ 6). One canceled: who started it (1), whether they still may (an
+    // organization's people 1, an agent's grant 1), and the owner's runner pick (1).
+    subrequests: 10,
     summary:
-      "The wake consumer asks whether the agent wakes for what waits, whoever caused it, and where its session runs: an asleep session does, unless its budget is spent or it's asleep on its owner's Claude limit.",
+      "The wake consumer asks whether the agent wakes for what waits, whoever caused it, and where its session runs: an asleep session does, unless its budget is spent or it's asleep on its owner's Claude limit. A canceled one is started again, going on with its conversation, by what its owner or someone in its chain addressed to it since, if whoever started it still may.",
     rows: { read: 60, written: 17 },
   },
   {

@@ -58,6 +58,12 @@ interface InboundWakeFrom {
   readonly id: number;
 }
 
+/** Something addressed to an agent by its owner or someone in its chain: whose, and when it happened. */
+interface InboundWakeAsked {
+  readonly by: number;
+  readonly at: number;
+}
+
 /**
  * Something addressed to an agent waits and nothing is taking it. Whoever caused it, the agent's own
  * Account says whether that wakes a session: its state, its budget and its owner's Claude limit.
@@ -72,6 +78,11 @@ interface InboundWakeMessage {
   readonly authors: readonly number[];
   /** What its first author wrote that waits, so the session can say what woke it; absent for anything else. */
   readonly from?: InboundWakeFrom | undefined;
+  /**
+   * The newest that its owner or someone in its chain addressed to it, of what waits: the one thing that
+   * starts it again once its session was canceled. Absent when none of it is.
+   */
+  readonly asked?: InboundWakeAsked | undefined;
   /** Why it's waiting ("message", "mention", …). */
   readonly reasons: readonly string[];
   /** The Inbox's clock when it found nothing taking. */
@@ -335,6 +346,11 @@ function isWakeFrom(v: unknown): v is InboundWakeFrom {
   );
 }
 
+/** Is `v` what someone addressed to an agent, as a wake names it? */
+function isWakeAsked(v: unknown): v is InboundWakeAsked {
+  return isRecord(v) && isId(v["by"]) && isTime(v["at"]);
+}
+
 /** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
@@ -346,6 +362,7 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     v["authors"].length <= WAKE_AUTHORS &&
     v["authors"].every(isAuthor) &&
     (v["from"] === undefined || isWakeFrom(v["from"])) &&
+    (v["asked"] === undefined || isWakeAsked(v["asked"])) &&
     isStrings(v["reasons"])
   );
 }
@@ -572,6 +589,7 @@ function isCredentialLeakedMessage(
 
 export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
+  InboundWakeAsked as WakeAsked,
   InboundWakeFrom as WakeFrom,
   InboundWakeMessage as WakeMessage,
   InboundGoneMessage as GoneMessage,
@@ -606,6 +624,7 @@ export {
   WAKE_AUTHORS,
   SESSION_STATES,
   isAuthor,
+  isWakeAsked,
   isWakeFrom,
   isWakeQueueMessage,
   isRunnerDiskMessage,

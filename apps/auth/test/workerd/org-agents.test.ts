@@ -538,31 +538,32 @@ describe("a token with an end", () => {
         new Date(at).toISOString(),
       );
     }
-    // In a web session it opens with it, and in one's agents, too.
+    // In one's agents, too.
+    const child = await call(
+      ACCOUNTS.org,
+      own,
+      "POST",
+      "/agents",
+      agentBody("child"),
+    );
+    expect(child.status).toBe(201);
+    expect(endOf(child, "token")).toBe(at);
+    // A web session it opens makes no token, nor an agent with one.
     const opened = await call(id, token, "POST", "/sessions");
     const session = await sealFor(id, text(opened.body, "session"));
-    expect(
-      endOf(
-        await call(id, session, "POST", "/tokens", {
-          ...FINE,
-          expires: { kind: "default" },
-        }),
-      ),
-    ).toBe(at);
-    for (const [name, by] of [
-      ["child", own],
-      ["other", session],
-    ] as const) {
-      const child = await call(
-        ACCOUNTS.org,
-        by,
-        "POST",
-        "/agents",
-        agentBody(name),
-      );
-      expect(child.status).toBe(201);
-      expect(endOf(child, "token")).toBe(at);
-    }
+    const minted = await call(id, session, "POST", "/tokens", {
+      ...FINE,
+      expires: { kind: "default" },
+    });
+    expect(minted.status).toBe(403);
+    const other = await call(
+      ACCOUNTS.org,
+      session,
+      "POST",
+      "/agents",
+      agentBody("other"),
+    );
+    expect(other.status).toBe(403);
     // Its own rotation, last: the token goes on with the same end.
     const verified = await runInDurableObject(
       stubOfId(id),

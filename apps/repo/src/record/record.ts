@@ -697,6 +697,19 @@ interface ColumnsWritten {
 }
 
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
+/** A file board's fields' ids (record-grid.ts), fixed so a view keeps meaning the same field. A summed key's id comes from its name. */
+const FILE_FIELD = {
+  title: 1,
+  status: 2,
+  assignees: 3,
+  labels: 4,
+  project: 5,
+  parent: 6,
+  subIssues: 7,
+  start: 8,
+  due: 9,
+} as const;
+
 const COLUMN_MOVES = 50;
 /** The most cards one move writes. */
 const CARD_MOVES = 50;
@@ -1004,6 +1017,7 @@ export type {
   IssuesWritten,
 };
 export {
+  FILE_FIELD,
   COUNTS_KEYS,
   COUNTS_VALUES,
   COUNTS_VALUE_CHARS,
