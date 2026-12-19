@@ -55,7 +55,7 @@ export function readyTier(kind: ReadyKind, askedByName: boolean): number {
 export const readyOrder = (
   a: { readonly tier: number; readonly since: number },
   b: { readonly tier: number; readonly since: number },
-): number => a.tier - b.tier || a.since - b.since;
+): number => (a.tier === b.tier ? a.since - b.since : a.tier - b.tier);
 
 /**
  * An Inbox thread's kind, from its reason and subject: what Notifications lists as ready for you.
