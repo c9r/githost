@@ -8,6 +8,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as Notify from "../src/notify/notify.ts";
+import * as NotifyActor from "../src/notify/notify-actor.ts";
 import * as NotifyRecipients from "../src/notify/notify-recipients.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as NotifyTeams from "../src/notify/notify-teams.ts";
@@ -856,6 +857,78 @@ describe("a reference's line follows the text that made it", () => {
     // Named again: nothing holds the line now, and naming it anew is recorded once already.
     expect(out.back).toEqual([]);
     expect(words(out.deleted)).toEqual(["", ""]);
+  });
+
+  it("costs a page's turn at most its declared rows, past a page of subscribers", async () => {
+    const rows = await withCollab(async (access) => {
+      const { sql } = access.context;
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Cron" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesSql.subscribe(
+        sql,
+        b,
+        Array.from({ length: 40 }, (_, i) => 300_000 + i),
+        "manual",
+        T0,
+      );
+      const a = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Billing" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: a, body: "See #" + String(b) + ".", mentions: [] },
+        T0 + 1,
+      );
+      recordAll(access);
+      IssuesOps.editComment(
+        access,
+        owner,
+        { commentId, body: "Never mind.", mentions: [] },
+        T0 + 2,
+      );
+      const [row] = sql
+        .exec<{ payload: string }>(
+          "DELETE FROM actor_queue WHERE type = 'notify/named-page' RETURNING payload",
+        )
+        .toArray();
+      if (row === undefined) throw new Error("no page queued");
+      const cursors: {
+        readonly rowsRead: number;
+        readonly rowsWritten: number;
+      }[] = [];
+      const exec = sql.exec.bind(sql);
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const c = exec(query, ...bindings);
+        cursors.push(c);
+        return c;
+      }) as typeof sql.exec;
+      try {
+        await NotifyActor.receive(
+          access,
+          JSON.parse(row.payload) as NotifyActor.Message,
+        );
+      } finally {
+        sql.exec = exec;
+      }
+      return {
+        read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+        written: cursors.reduce((n, c) => n + c.rowsWritten, 0),
+      };
+    });
+    console.log(
+      `notify/named-page, a full page: ${String(rows.read)} R / ${String(rows.written)} W`,
+    );
+    const declared = NotifyActor.policies["notify/named-page"].rows;
+    expect(rows.read).toBeLessThanOrEqual(declared?.read ?? 0);
+    expect(rows.written).toBeLessThanOrEqual(declared?.written ?? 0);
   });
 
   it("keys the first naming by the comment that made it", async () => {
