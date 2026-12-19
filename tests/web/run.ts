@@ -5984,6 +5984,17 @@ jobs:
     "Create a file: from Add file, in a folder typed into its name; a name that's taken keeps the text",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the edit check before may not have made `editing`: main's will do.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(
+          w,
+          "push",
+          "-q",
+          remote,
+          "FETCH_HEAD:refs/heads/editing",
+        ).catch(() => undefined);
+      }
       const here = `${R}/edit?ref=editing&new=1`;
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(
