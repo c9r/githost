@@ -33,7 +33,7 @@ async function give(
     return { kind: "kept", readers: await keepSaid(access, repoId, def) };
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return { kind: "refused", type: error.type };
+      return { kind: "refused", type: error.type ?? "" };
     console.error("said: r" + String(repoId), error);
     return { kind: "unknown" };
   }
