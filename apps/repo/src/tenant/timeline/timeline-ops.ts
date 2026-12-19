@@ -61,10 +61,14 @@ function recordedOf(v: unknown): Timeline.Recorded {
     !isStr(v.text) ||
     new TextEncoder().encode(v.text).length > Timeline.MAX_TEXT ||
     (v.session !== null && !isStr(v.session)) ||
+    // The program a person sent it through; absent or null for one they sent themselves.
+    (v.via !== undefined &&
+      v.via !== null &&
+      (!isStr(v.via) || v.via === "")) ||
     typeof v.steering !== "boolean"
   )
     return contract(
-      "each message is {id, at, accountId, direction, fromId, fromKind, toId, toKind, text, session, steering}",
+      "each message is {id, at, accountId, direction, fromId, fromKind, toId, toKind, text, session, via?, steering}",
     );
   if ((v.direction === "sent" ? v.fromId : v.toId) !== v.accountId)
     return contract("a message is the agent's own: sent by it or to it");
@@ -79,6 +83,7 @@ function recordedOf(v: unknown): Timeline.Recorded {
     toKind: v.toKind,
     text: v.text,
     session: v.session,
+    via: v.via ?? null,
     steering: v.steering,
   };
 }
@@ -423,6 +428,7 @@ function list(
           toKind: m.toKind,
           text: m.text,
           session: m.session,
+          via: m.via,
           steering: m.steering === 1,
           heard:
             m.heardAt === null ? null : { at: m.heardAt, session: m.heardIn },

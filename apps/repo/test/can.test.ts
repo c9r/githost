@@ -312,8 +312,11 @@ async function decideCounted(
           const ctx = { context, claims, iss: "auth" as const };
           if (by === "canStill") {
             // Queued work acting as the claims' account: no seal, only the act that armed it.
-            if (c.claims === undefined || c.claims.kind !== "agent")
-              throw new Error("canStill cases are an agent's");
+            if (
+              c.claims === undefined ||
+              (c.claims.kind !== "agent" && c.claims.kind !== "user")
+            )
+              throw new Error("canStill cases are an agent's or a person's");
             const act = actOf(c.claims.id, c.claims.owner, {
               chain: c.claims.chain,
             });
@@ -323,6 +326,7 @@ async function decideCounted(
               c.action,
               c.params,
             );
+            c.tell?.(a);
             return { ok: true, role: a.role, bypass: a.bypass };
           }
           if (by === "guide") {
@@ -1238,6 +1242,39 @@ describe("can: an agent's grant", () => {
         reach: { role: "read", grantVersion: 2 },
       }),
     ).toMatchObject({ ok: true });
+  });
+
+  it("shows queued work (canStill) as done through the program it was armed through, and only then", async () => {
+    const shown = async (armed: Partial<Acts.Credential>): Promise<unknown> => {
+      const answers: Answer[] = [];
+      const counted = await decideCounted(
+        {
+          claims: person(PERSON),
+          action: "contents:read",
+          reach: { role: "write" },
+          armed,
+          tell: (answer) => answers.push(answer),
+        },
+        "canStill",
+      );
+      const answer = answers[0];
+      if (answer === undefined)
+        throw new Error("it was refused: " + JSON.stringify(counted));
+      const actor = Acts.actorOf(answer.act);
+      return [
+        answer.subject.via,
+        answer.subject.viaApp,
+        actor?.via ?? null,
+        actor?.viaApp ?? null,
+      ];
+    };
+    expect(await shown({ via: "deploys", viaApp: 4242 })).toEqual([
+      "deploys",
+      4242,
+      "deploys",
+      4242,
+    ]);
+    expect(await shown({})).toEqual([null, null, null, null]);
   });
 
   it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {

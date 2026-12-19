@@ -1255,7 +1255,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "PUT",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("main")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     {
       conditions: { ref_name: { include: ["refs/heads/rel/*"], exclude: [] } },
       rules: [{ type: "non_fast_forward" }],
@@ -1264,7 +1264,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "DELETE",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("rel/*")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     undefined,
   ],
 ];
@@ -1754,6 +1754,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
+  ["/api/v3/apps/:slug", "/api/v3/apps/agent-programs-2u-1"],
   ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
   ["/api/v3/user/repos", "/api/v3/user/repos"],
   ["/api/v3/user/orgs", "/api/v3/user/orgs"],
@@ -4432,6 +4433,7 @@ const CASES: readonly Case[] = [
               type: "User",
               avatar_url: ORIGIN + "/avatars/acceptance",
             },
+            via: "agent-programs",
             to: {
               login: "mona/scout",
               type: "Bot",
@@ -5098,6 +5100,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      // auth's app at the person's account, the person from the directory (apps-ops.ts).
+      "/api/v3/apps/:slug": 3 + 2,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborator.BOUNDS.getCollaborator,

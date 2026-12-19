@@ -11,8 +11,10 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import * as EventsSql from "../events/events-sql.ts";
 import * as Words from "../events/words.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
+import * as IssuesRefs from "../issues/issues-refs.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -299,6 +301,152 @@ function enqueueParticipantPage(
     ...message,
   };
   QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * notify/named-page: a text that named issues here (`numbers`) was edited or deleted, and whoever holds
+ * a line its naming made is told the words as they stand, a page of the first issue's subscribers a
+ * turn. A text here is read here; one from another repository comes with its words (`said`).
+ */
+interface NamedPageMessage {
+  readonly type: "notify/named-page";
+  readonly numbers: readonly number[];
+  readonly sourceRepoId: number;
+  readonly sourceNumber: number;
+  /** The text: a comment, or null for the source's body. */
+  readonly commentId: number | null;
+  /**
+   * From another repository, public when it sent them: its title and the sentence naming the issue
+   * as they stand there ("" when none does). Absent for a source here.
+   */
+  readonly said?: { readonly title: string; readonly sentence: string };
+  /** Past this account in the first issue's subscribers. */
+  readonly after: number;
+}
+
+function enqueueNamedPage(
+  sql: Repo.Context["sql"],
+  message: Omit<NamedPageMessage, "type">,
+): void {
+  if (message.numbers.length === 0) return;
+  const queued: NamedPageMessage = { type: "notify/named-page", ...message };
+  QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * One page of notify/named-page: the first issue's subscribers, ever, who may hold the line the text's
+ * naming made, each told its words as they stand under the text's own facet (NotifyState.referencedKey),
+ * "" when it names the issue no more. An issue the text never first named (another text of the source
+ * did, or it was never recorded) is passed over. Then the next page, or the next issue.
+ */
+function recordNamedPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  message: NamedPageMessage,
+  outbox: Notify.Outbox,
+  at: number,
+): void {
+  const { sql, entity } = context;
+  const [number, ...rest] = message.numbers;
+  if (number === undefined) return;
+  const next = (): void => {
+    enqueueNamedPage(sql, { ...message, numbers: rest, after: 0 });
+  };
+  const here = message.sourceRepoId === entity.repoId;
+  const row = IssuesSql.selectRow(sql, number);
+  const named =
+    row === undefined
+      ? undefined
+      : IssuesSql.selectCrossReferenceText(
+          sql,
+          number,
+          message.sourceRepoId,
+          message.sourceNumber,
+        );
+  if (
+    row === undefined ||
+    named === undefined ||
+    (here && named !== message.commentId) ||
+    (!here && message.said === undefined)
+  ) {
+    next();
+    return;
+  }
+  const page = IssuesSql.selectEverSubscribed(
+    sql,
+    number,
+    message.after,
+    Notify.PARTICIPANT_PAGE,
+  );
+  const last = page.at(-1);
+  if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
+    enqueueNamedPage(sql, { ...message, after: last });
+  else next();
+  if (page.length === 0) return;
+  const key = NotifyState.referencedKey(
+    message.sourceRepoId,
+    message.sourceNumber,
+    message.commentId,
+  );
+  // Its version: this log's newest, so it replaces what the reference's own event told.
+  const v = EventsSql.lastSeq(sql);
+  const delivery: Inbox.Delivery = {
+    ...subjectBase(
+      entity,
+      row,
+      "r" + String(entity.repoId) + ".n" + String(v) + "." + key,
+      null,
+      at,
+    ),
+    reason: null,
+    involved: null,
+    rewrite: true,
+    state: {
+      v,
+      now: { [key]: namedNow(sql, message, number) },
+      was: { [key]: "" },
+    },
+  };
+  for (const id of page)
+    outbox.put(Notify.inboxDest(id), { type: "inbox/delivery", at, delivery });
+}
+
+/** The reference's facet as its text stands: what notify-state.ts wrote at first, or "" when it names `number` no more. */
+function namedNow(
+  sql: Repo.Context["sql"],
+  message: NamedPageMessage,
+  number: number,
+): string {
+  if (message.said !== undefined)
+    return message.said.sentence === ""
+      ? ""
+      : JSON.stringify({
+          from: "public",
+          number: message.sourceNumber,
+          title: message.said.title,
+          words: message.said.sentence,
+          repoId: message.sourceRepoId,
+        } satisfies Inbox.Referenced);
+  const source = IssuesSql.selectRow(sql, message.sourceNumber);
+  const comment =
+    message.commentId === null
+      ? undefined
+      : IssuesSql.selectCommentRow(sql, message.commentId);
+  const text =
+    message.commentId === null
+      ? source?.body
+      : comment === undefined || comment.deletedAt !== null
+        ? undefined
+        : comment.body;
+  const words =
+    text === undefined ? undefined : IssuesRefs.sentenceNaming(text, number);
+  return source === undefined || words === undefined || words === ""
+    ? ""
+    : JSON.stringify({
+        from: "here",
+        number: message.sourceNumber,
+        title: source.title,
+        words,
+      } satisfies Inbox.Referenced);
 }
 
 /** A page of an issue file's commenters, by account, and the cursor past it when it's full. */
@@ -656,10 +804,29 @@ function itemBase(
   event: Events.Val,
   row: IssuesSql.IssueRow,
 ): Inbox.Delivery {
+  return subjectBase(
+    entity,
+    row,
+    "r" + String(entity.repoId) + "." + String(event.seq),
+    event.actor === null
+      ? null
+      : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    event.at,
+  );
+}
+
+/** A delivery about issue or pull request `row`, under the delivery's own id. */
+function subjectBase(
+  entity: Repo.Context["entity"],
+  row: IssuesSql.IssueRow,
+  id: string,
+  actor: Inbox.ActorRef | null,
+  at: number,
+): Inbox.Delivery {
   const { number } = row;
   const isPull = row.isPull !== 0;
   return {
-    event: "r" + String(entity.repoId) + "." + String(event.seq),
+    event: id,
     repo: {
       repoId: entity.repoId,
       tenantId: entity.tenantId,
@@ -683,16 +850,13 @@ function itemBase(
       authorId: row.authorId,
       updatedAt: row.updatedAt,
     },
-    actor:
-      event.actor === null
-        ? null
-        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    actor,
     retiredMentionId: null,
     watch: null,
     state: null,
     look: false,
     admin: false,
-    at: event.at,
+    at,
   };
 }
 
@@ -810,10 +974,12 @@ function deliver(
     });
 }
 
-export type { ParticipantPageMessage, TeamPageMessage };
+export type { NamedPageMessage, ParticipantPageMessage, TeamPageMessage };
 export {
+  enqueueNamedPage,
   enqueueTeamPage,
   record,
+  recordNamedPage,
   recordParticipantPage,
   recordTeamPage,
   rewriteTeamPage,

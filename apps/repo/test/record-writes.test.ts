@@ -262,6 +262,8 @@ function owner(): CanAnswer {
       kind: "user",
       chain: [],
       app: null,
+      via: null,
+      viaApp: null,
     },
     pushes: true,
     withheld: [],
@@ -3446,6 +3448,11 @@ describe("record: issue files by number", () => {
         (await asked(access, "GET", `/issues/link-facts?numbers=${String(n)}`))
           .json,
       ).toEqual({ issues: [{ number: n, pull: false }] });
+      // Its parent and children are its front matter's: no sub-issues here, as a page of them reads
+      // (an order too, which REST's list reads: without it, a list of a file's answered 500).
+      expect(
+        (await asked(access, "GET", `/issues/${String(n)}/sub_issues`)).json,
+      ).toEqual({ items: [], order: [], next: null });
       expect((await asked(access, "GET", "/issues/999")).status).toBe(404);
     });
   });

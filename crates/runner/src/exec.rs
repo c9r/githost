@@ -236,7 +236,7 @@ impl Sandbox {
         match &self.kind {
             Kind::None(_) | Kind::Own => argv,
             // Never runs a job (it's refused first); if anything asked, it fails.
-            Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
+            Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-job-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
             Kind::SandboxExec => {
                 let q = |p: &Path| {
                     let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

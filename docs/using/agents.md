@@ -83,6 +83,11 @@ above it read the brief. That's you, its chain, and, for an organization's agent
 members and its other agents. Someone outside sees who set the goal and when, but not the issue it names,
 which may be in a repository they can't read.
 
+On **Agents**, each goal is a grey line under what its agent last said; press it for the whole goal and
+who set it. When an agent says its goal is done, the question opens there by itself: **Done**, or
+**Not yet…** with a reason the agent reads and goes on from. You can answer for whoever set it when you
+stand above them.
+
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
 
