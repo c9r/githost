@@ -5162,6 +5162,29 @@ void describe("server rendering", () => {
       decodeURIComponent(
         (r.headers.get("location") ?? "").replaceAll("+", " "),
       );
+    // A new name takes the page with it; a refused one comes back as typed, with why.
+    assert.match(
+      await get("/ada/notes/settings"),
+      /id="repo-name"[^>]*value="notes"/,
+    );
+    const rename = (name: string) =>
+      post("/ada/notes/settings", { action: "rename", name });
+    assert.match(
+      where(await rename("field-notes")),
+      /^\/ada\/field-notes\/settings\?done=ada\/notes is now ada\/field-notes\. The old name leads here\./,
+    );
+    assert.equal(where(await rename("notes")), "/ada/notes/settings");
+    const taken = await (await rename("old-notes")).text();
+    assert.match(
+      taken,
+      /ada already has a repository named old-notes, or had one deleted/,
+    );
+    assert.match(taken, /id="repo-name"[^>]*value="old-notes"/);
+    assert.match(await (await rename("my notes")).text(), /letters, digits/);
+    assert.match(
+      await (await rename("notes.wiki")).text(),
+      /can.{1,6}t end in \.git or \.wiki/,
+    );
     // atlas is the acceptance org's: editable, never deleted or made public here.
     const atlas = await get("/acceptance/atlas/settings");
     assert.match(atlas, /value="A CSV toolkit written by agents\."/);
