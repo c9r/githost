@@ -139,6 +139,8 @@ interface Fake {
   /** By "repo:account"; null for none, and "read" when it isn't said. */
   roles: Map<string, Role | null>;
   readableThrows: boolean;
+  /** A Tenant that doesn't answer. */
+  downTenant: number | null;
   readableCalls: number;
   /** A repository's Tenant, when it isn't mona's; null: the directory hasn't the repository. */
   homes: Map<number, number | null>;
@@ -178,6 +180,7 @@ const freshFake = (): Fake => ({
   readable: new Map(),
   roles: new Map(),
   readableThrows: false,
+  downTenant: null,
   readableCalls: 0,
   homes: new Map(),
   asked: [],
@@ -309,11 +312,12 @@ const ports: Ctx.Ports = {
       fake.recorded.push({ homeId, body });
       return { recorded: body.messages.length };
     },
-    async roles(_tenantId, body) {
+    async roles(tenantId, body) {
       fake.calls.push("roles");
       fake.readableCalls++;
       fake.asked.push(body);
-      if (fake.readableThrows) throw new Error("the Tenant is down");
+      if (fake.readableThrows || tenantId === fake.downTenant)
+        throw new Error("the Tenant is down");
       return {
         roles: body.repos
           .filter((repoId) => fake.readable.get(repoId) ?? true)
@@ -715,6 +719,27 @@ async function replayAgainstDomain(
       expect(sameShape(Reflect.get(got, field), want), field).toBe(true);
 }
 
+describe("an Inbox started without its name", () => {
+  it("is constructed by its own body and no other, and runs its alarm", async () => {
+    const name = "i" + String(A.person + 700_000);
+    const id = env.InboxDomain.idFromName(name).toString();
+    const stub = env.InboxDomain.get(env.InboxDomain.idFromString(id));
+    await runInDurableObject(stub, (_d: InboxDomain, state) => {
+      expect(state.id.name).toBeUndefined();
+    });
+    const other = await call(name, "POST", "/", auth("construct"), {
+      accountId: A.person,
+    });
+    expect(other.status).toBe(400);
+    await ok(name, "POST", "/", auth("construct"), {
+      accountId: A.person + 700_000,
+    });
+    await runInDurableObject(stub, async (d: InboxDomain) => {
+      await d.alarm();
+    });
+  });
+});
+
 describe("the Inbox against its contract fixtures", () => {
   beforeEach(buildWorld);
   for (const [key, f] of Object.entries(INBOX_FIXTURES))
@@ -766,6 +791,47 @@ describe("the Inbox's edge", () => {
     expect(fake.calls).toEqual([]);
     await settle(name);
     expect(fake.calls).toContain("roles");
+  });
+
+  it("lists what's ready however many newer threads there are, with the account's notices and no messages", async () => {
+    const name = await fresh("person");
+    await deliver(
+      name,
+      delivery(501, { event: "ready-review", reason: "review_requested" }),
+    );
+    await settle(name);
+    await deliver(
+      name,
+      delivery(502, {
+        event: "ready-notice",
+        reason: "account",
+        repo: null,
+        actor: null,
+        subject: {
+          type: "AccountNotice",
+          title: "A budget is spent",
+          url: "/settings/billing",
+        },
+      }),
+    );
+    await settle(name);
+    for (const n of [503, 504, 505]) {
+      await deliver(
+        name,
+        delivery(n, { event: "ready-" + String(n), reason: "subscribed" }),
+      );
+      await settle(name);
+    }
+    const titles = async (query: string) =>
+      (await threadsOf(name, "person", query)).threads.map(
+        (t) => t.subject.title,
+      );
+    // Newest first, two to a page: what's ready isn't on the first page of the whole list.
+    expect(await titles("?limit=2")).toEqual(["Issue 505", "Issue 504"]);
+    expect(await titles("?ready=true&limit=2")).toEqual([
+      "A budget is spent",
+      "Issue 501",
+    ]);
   });
 
   it("takes a message from anyone, its own account and a stranger included, as a Message thread", async () => {
@@ -1590,6 +1656,79 @@ describe("a Repo's stream of notifications", () => {
     });
   });
 
+  it("keeps the repositories the person watches, as each Repo's stream puts and removes its own", async () => {
+    const name = await fresh("person");
+    const at = 1_700_000_000_000;
+    const listed = async () =>
+      (
+        (await ok(
+          name,
+          "GET",
+          "/subscriptions",
+          as("person"),
+        )) as Inbox.SubscriptionsAnswer
+      ).subscriptions;
+    const repoId = REPOS.personRepo;
+    expect(
+      await send(name, [
+        {
+          seq: 1,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId,
+          since: at,
+        },
+        // Another repository's: this stream can't speak for it.
+        {
+          seq: 2,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId: repoId + 1,
+          since: at,
+        },
+      ]),
+    ).toEqual({ acked: 2, refused: [2] });
+    expect(await listed()).toEqual([{ repoId, at }]);
+    // Listed only while they read it; the copy stays.
+    const role = String(repoId) + ":" + String(A.person);
+    fake.roles.set(role, null);
+    expect(await listed()).toEqual([]);
+    fake.roles.delete(role);
+    expect(await listed()).toEqual([{ repoId, at }]);
+    // A delete older than the watch leaves it, and a late put doesn't move it back.
+    expect(
+      await send(name, [
+        {
+          seq: 3,
+          at: at + 9,
+          type: "inbox/subscription-delete",
+          repoId,
+          since: at - 1,
+        },
+        {
+          seq: 4,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId,
+          since: at - 1,
+        },
+      ]),
+    ).toEqual({ acked: 4, refused: [] });
+    expect(await listed()).toEqual([{ repoId, at }]);
+    expect(
+      await send(name, [
+        {
+          seq: 5,
+          at: at + 9,
+          type: "inbox/subscription-delete",
+          repoId,
+          since: at,
+        },
+      ]),
+    ).toEqual({ acked: 5, refused: [] });
+    expect(await listed()).toEqual([]);
+  });
+
   it("keeps the person's watch copies by (repository, id), refusing odd ids and other repositories'", async () => {
     const name = await fresh("person");
     const at = 1_700_000_000_000;
@@ -1794,6 +1933,253 @@ describe("a Repo's stream of notifications", () => {
 describe("threads: settling, counts and reads", () => {
   beforeEach(() => {
     fake = freshFake();
+  });
+
+  describe("a delivery asks who reads what waited", () => {
+    const inRepo = (
+      repoId: number,
+      visibility: "public" | "private",
+    ): Pick<Inbox.Delivery, "repo" | "subject"> => ({
+      repo: { repoId, tenantId: A.person, visibility },
+      subject: {
+        type: "Issue",
+        number: 1,
+        title: "Issue in " + String(repoId),
+        url: "/repos/" + String(repoId) + "/issues/1",
+      },
+    });
+    /** An agent told of an issue in each repository, settled within `ms` of it. */
+    const told = async (
+      repos: readonly (readonly [number, "public" | "private"])[],
+      ms?: number,
+    ): Promise<string> => {
+      const name = await fresh("agent");
+      for (const [id, visibility] of repos)
+        await deliver(
+          name,
+          delivery(1, {
+            event: "e" + String(id),
+            at: now(),
+            ...inRepo(id, visibility),
+          }),
+        );
+      await settle(name, ms);
+      fake.asked = [];
+      return name;
+    };
+    const titles = async (name: string): Promise<readonly string[]> => {
+      const got = (await ok(
+        name,
+        "POST",
+        "/deliveries/take",
+        as("agent"),
+      )) as Inbox.TakeAnswer;
+      return (got.delivery?.threads ?? []).map((t) => t.subject.title);
+    };
+    const lose = (repoId: number): void => {
+      fake.roles.set(String(repoId) + ":" + String(A.agent), null);
+    };
+
+    it("asks nothing for a line that just settled, and once for one that waited", async () => {
+      const just = await told([[7401, "private"]], 10_000);
+      expect(await titles(just)).toEqual(["Issue in 7401"]);
+      expect(fake.asked).toEqual([]);
+      const waited = await told([[7401, "private"]]);
+      expect(await titles(waited)).toEqual(["Issue in 7401"]);
+      expect(fake.asked).toHaveLength(1);
+    });
+
+    it("carries only what the agent reads now, one public when it settled too, and forgets the rest", async () => {
+      const name = await told([
+        [7411, "private"],
+        [7412, "private"],
+        [7413, "public"],
+      ]);
+      lose(7412);
+      lose(7413);
+      expect(await titles(name)).toEqual(["Issue in 7411"]);
+      fake.roles.clear();
+      const { threads } = await threadsOf(name, "agent", "?all=true");
+      expect(threads.map((t) => t.subject.title)).toEqual(["Issue in 7411"]);
+    });
+
+    it("keeps back one whose Tenant doesn't answer, sends the rest, and asks again", async () => {
+      const name = await told([
+        [7421, "private"],
+        [7422, "private"],
+      ]);
+      fake.homes.set(7422, A.person + 1);
+      fake.downTenant = A.person + 1;
+      expect(await titles(name)).toEqual(["Issue in 7421"]);
+      fake.downTenant = null;
+      expect(await titles(name)).toEqual([]);
+      fake.skew += 31_000;
+      expect(await titles(name)).toEqual(["Issue in 7422"]);
+    });
+
+    it("always carries an invitation", async () => {
+      const name = await fresh("agent");
+      lose(7431);
+      await deliver(
+        name,
+        delivery(1, {
+          event: "i1",
+          repo: { repoId: 7431, tenantId: A.person, visibility: "private" },
+          reason: "invitation",
+          subject: {
+            type: "RepositoryInvitation",
+            title: "Invitation to join mona/den",
+            url: "https://githost.test/api/v3/user/repository_invitations/1",
+          },
+        }),
+      );
+      await settle(name);
+      expect(await titles(name)).toEqual(["Invitation to join mona/den"]);
+    });
+  });
+
+  describe("in repositories the reader may no longer read", () => {
+    const inRepo = (
+      repoId: number,
+    ): Pick<Inbox.Delivery, "repo" | "subject"> => ({
+      repo: { repoId, tenantId: A.person, visibility: "private" },
+      subject: {
+        type: "Issue",
+        number: 1,
+        title: "Issue in " + String(repoId),
+        url: "/repos/" + String(repoId) + "/issues/1",
+      },
+    });
+    const tell = async (name: string, repoIds: readonly number[]) => {
+      for (const id of repoIds)
+        await deliver(
+          name,
+          delivery(1, { event: "e" + String(id), ...inRepo(id) }),
+        );
+      await settle(name);
+    };
+    const lose = (repoId: number): void => {
+      fake.roles.set(String(repoId) + ":" + String(A.person), null);
+    };
+
+    it("keeps the thread and drops the repository, in the list and alone, and it can still be read and done", async () => {
+      const name = await fresh("person");
+      await tell(name, [7301, 7302]);
+      lose(7302);
+      const { threads } = await threadsOf(name, "person");
+      const lost = threads.find((t) => t.subject.title === "Issue in 7302");
+      const kept = threads.find((t) => t.subject.title === "Issue in 7301");
+      expect(kept?.repo?.repoId).toBe(7301);
+      expect(kept).not.toHaveProperty("hidden");
+      expect(lost).toMatchObject({ repo: null, hidden: "unreadable" });
+      expect(JSON.stringify(lost).replace("Issue in 7302", "")).not.toContain(
+        "7302",
+      );
+      const at = "/threads/" + String(lost?.threadId);
+      expect(await ok(name, "GET", at, as("person"))).toEqual(lost);
+      await ok(name, "POST", at + "/read", as("person"));
+      await ok(name, "POST", at + "/done", as("person"));
+      expect((await threadsOf(name, "person", "?all=true")).threads).toEqual([
+        kept,
+      ]);
+    });
+
+    it("says a repository couldn't be checked when its Tenant doesn't answer, and still lists", async () => {
+      const name = await fresh("person");
+      await tell(name, [7311]);
+      fake.readableThrows = true;
+      expect((await threadsOf(name, "person")).threads).toMatchObject([
+        { repo: null, hidden: "unchecked" },
+      ]);
+      fake.readableThrows = false;
+      expect((await threadsOf(name, "person")).threads).toMatchObject([
+        { repo: { repoId: 7311 } },
+      ]);
+    });
+
+    it("doesn't say what another repository it can't read wrote", async () => {
+      const name = await fresh("person");
+      await deliver(
+        name,
+        delivery(1, {
+          event: "r1",
+          ...inRepo(7321),
+          reason: "author",
+          state: {
+            v: 1,
+            now: {
+              referenced: JSON.stringify({
+                from: "public",
+                number: 9,
+                title: "Their plan",
+                words: "see #1",
+                repoId: 7322,
+              }),
+            },
+            was: { referenced: "" },
+          },
+        }),
+      );
+      await settle(name);
+      expect(JSON.stringify(await threadsOf(name, "person"))).toContain(
+        "Their plan",
+      );
+      lose(7322);
+      const [t] = (await threadsOf(name, "person")).threads;
+      expect(t?.repo?.repoId).toBe(7321);
+      expect(t?.change?.items).toEqual([
+        { kind: "referenced", from: "private" },
+      ]);
+      expect(JSON.stringify(t)).not.toContain("Their plan");
+    });
+
+    it("always names the repository of an invitation to it", async () => {
+      const name = await fresh("person");
+      lose(7331);
+      await deliver(
+        name,
+        delivery(1, {
+          event: "i1",
+          repo: { repoId: 7331, tenantId: A.person, visibility: "private" },
+          reason: "invitation",
+          subject: {
+            type: "RepositoryInvitation",
+            title: "Invitation to join mona/den",
+            url: "https://githost.test/api/v3/user/repository_invitations/1",
+          },
+        }),
+      );
+      await settle(name);
+      expect((await threadsOf(name, "person")).threads).toMatchObject([
+        { repo: { repoId: 7331 } },
+      ]);
+    });
+
+    it("asks at most ten Tenants a page, and the next page starts where it stopped", async () => {
+      const name = await fresh("person");
+      const ids = Array.from({ length: 12 }, (_, i) => 7340 + i);
+      await tell(name, ids);
+      for (const id of ids) fake.homes.set(id, id + 1000);
+      fake.asked = [];
+      const first = await threadsOf(name, "person");
+      expect(fake.asked).toHaveLength(10);
+      expect(first.threads).toHaveLength(10);
+      const last = first.threads.at(-1);
+      expect(first.next).toBe(
+        String(last?.updatedAt) + "." + String(last?.threadId),
+      );
+      const rest = await threadsOf(
+        name,
+        "person",
+        "?cursor=" + String(first.next),
+      );
+      expect(rest.next).toBe(null);
+      expect(
+        [...first.threads, ...rest.threads]
+          .map((t) => t.repo?.repoId ?? 0)
+          .toSorted((a, b) => a - b),
+      ).toEqual(ids);
+    });
   });
 
   it("counts unread threads, and reads and done take them out", async () => {
@@ -3118,6 +3504,64 @@ describe("the agents' channel and the wake", () => {
     await settle(name, 35_000);
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
+
+  it("wakes a session that sleeps again without listening on the backoff, never at once", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "u1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    const sleeps = async (n: number, everyMs: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        // Woken, it took a turn without taking what waits, and went to sleep again.
+        await ok(name, "POST", "/asleep", auth("asleep"), {
+          sessionId: "s-" + String(i),
+          at: 0,
+        });
+        await settle(name, everyMs);
+      }
+    };
+    // Asleep every 2 s for 50 s: before, each sleep woke it again at once.
+    await sleeps(25, 2_000);
+    expect(fake.wakes).toHaveLength(1);
+    // Then, for two hours: spaced by the backoff, at most WAKE_TRIES (6) in all.
+    await sleeps(120, 60_000);
+    const said = fake.wakes.filter((m) => m.kind === "wake");
+    expect(said.length).toBeGreaterThan(1);
+    expect(said.length).toBeLessThanOrEqual(6);
+    const at = said.map((m) => m.at);
+    for (let i = 1; i < at.length; i++)
+      expect((at[i] ?? 0) - (at[i - 1] ?? 0)).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it("wakes at once one that listened, then slept with something new waiting", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "l1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    // It listened and took it.
+    const second = await openChannel(name);
+    await until(() => second.frames.length >= 2);
+    second.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-2",
+      at: 0,
+    });
+    const before = fake.wakes.filter((m) => m.kind === "wake").length;
+    await deliver(name, delivery(2, { event: "l2" }));
+    await settle(name, 35_000);
+    expect(fake.wakes.filter((m) => m.kind === "wake")).toHaveLength(
+      before + 1,
+    );
+  });
 });
 
 describe("taking without the channel, and a narrowed token", () => {
@@ -3678,6 +4122,15 @@ describe("a retired agent", () => {
         actor: { accountId: A.person, kind: "User", ownerId: null },
       }),
     );
+    // A run of its that failed since, as its schedules' may, has nobody else to hear of it.
+    await deliver(
+      gone,
+      delivery(6, {
+        event: "r6",
+        reason: "ci_activity",
+        actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+      }),
+    );
     // Sent again: heard once.
     await deliver(gone, delivery(1, { event: "r1" }));
     await settle(heir);
@@ -3689,6 +4142,7 @@ describe("a retired agent", () => {
     ).toEqual([
       "Issue 1 mention " + String(A.agent),
       "Issue 2 assign " + String(A.agent),
+      "Issue 6 ci_activity " + String(A.agent),
     ]);
     const kept = await runInDurableObject(
       stubOf(gone),
@@ -3698,6 +4152,30 @@ describe("a retired agent", () => {
           .one().n,
     );
     expect(kept).toBe(0);
+  });
+
+  it("tells who stands in of a failed run only in a repository they read themselves", async () => {
+    const { gone, heir } = await retired();
+    const unread = { ...personRepo, repoId: 781, visibility: "private" };
+    const read = { ...personRepo, repoId: 782, visibility: "private" };
+    fake.readable.set(unread.repoId, false);
+    fake.readable.set(read.repoId, true);
+    for (const [n, repo] of [unread, read].entries())
+      await deliver(
+        gone,
+        delivery(n + 1, {
+          event: "f" + String(n + 1),
+          repo: repo as Inbox.RepoRef,
+          reason: "ci_activity",
+          // The agent administered both: that isn't passed on.
+          admin: true,
+          actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+        }),
+      );
+    await settle(heir);
+    expect(
+      (await threadsOf(heir, "person")).threads.map((t) => t.subject.title),
+    ).toEqual(["Issue 2"]);
   });
 
   /** The agent's Inbox before it's retired, and its person's. */
@@ -4001,6 +4479,8 @@ describe("who's asking", () => {
       tenantId: A.org,
       visibility: "public",
     };
+    const settled: (typeof fake.asked)[number][] = [];
+    let seen = 0;
     const from = async (n: number, repo: Inbox.RepoRef) => {
       await deliver(
         name,
@@ -4011,7 +4491,10 @@ describe("who's asking", () => {
         }),
       );
       await settle(name);
+      // What settle asked; listing asks again, for who may read what.
+      settled.push(...fake.asked.slice(seen));
       const page = await threadsOf(name, "orgAgent");
+      seen = fake.asked.length;
       return page.threads.find((t) => t.subject.number === n)?.relation;
     };
     fake.roles.set("888:" + String(A.member), "read");
@@ -4020,7 +4503,7 @@ describe("who's asking", () => {
     fake.roles.set("888:" + String(A.member), null);
     expect(await from(2, orgRepo)).not.toBe("person");
     // Asked so that being public isn't a role, or they'd still have one.
-    expect(fake.asked.every((b) => b.granted === true)).toBe(true);
+    expect(settled.every((b) => b.granted === true)).toBe(true);
     // A role in someone else's repository doesn't say they're in the organization.
     fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
     const elsewhere: Inbox.RepoRef = {
@@ -4079,6 +4562,8 @@ describe("who's asking", () => {
     for (const [i, actor] of actors.entries())
       await deliver(name, delivery(i + 1, { event: "w" + String(i), actor }));
     await settle(name);
+    // What settle asked; listing asks again, for who may read what.
+    const asked = [...fake.asked];
     const page = await threadsOf(name, "agent");
     const said = Object.fromEntries(
       page.threads.map((t) => [
@@ -4092,11 +4577,9 @@ describe("who's asking", () => {
       3: "teammate write",
       4: "reader read",
     });
-    expect(fake.asked).toHaveLength(1);
-    expect(fake.asked[0]?.repos).toEqual([REPOS.personRepo]);
-    expect(
-      [...(fake.asked[0]?.accounts ?? [])].toSorted((a, b) => a - b),
-    ).toEqual(
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.repos).toEqual([REPOS.personRepo]);
+    expect([...(asked[0]?.accounts ?? [])].toSorted((a, b) => a - b)).toEqual(
       [A.agent, A.person, A.orgAgent, A.member, A.stranger].toSorted(
         (a, b) => a - b,
       ),

@@ -16,6 +16,7 @@ import {
   ack,
   count,
   deleteMute,
+  getMute,
   markRead,
   markSubjectsRead,
   take,
@@ -56,6 +57,7 @@ export const BOUNDS = {
   markThreadDone: 1,
   markAllRead: 1,
   markRepoRead: 3,
+  getThreadSubscription: 2,
   setThreadSubscription: 2,
   deleteThreadSubscription: 2,
   countNotifications: 1,
@@ -78,6 +80,8 @@ export interface NotificationsQuery extends PageQuery {
   readonly participating?: boolean | undefined;
   /** Only threads there for this reason (ours); one the inbox doesn't have is 422. */
   readonly reason?: string | undefined;
+  /** Only what's ready for the caller and their account's notices, messages aside (ours). */
+  readonly ready?: boolean | undefined;
   /** Updated at or after. */
   readonly since?: number | undefined;
   /** Updated before. */
@@ -220,6 +224,7 @@ async function threadPage(
     repoId,
     place,
     reason: reasonOf(q.reason),
+    ready: q.ready === true ? true : undefined,
     cursor: cursor ?? null,
     limit,
     skip,
@@ -369,6 +374,23 @@ export async function markRepoRead(
     lastReadAt: body.lastReadAt ?? Date.now(),
     repoId: d.id,
   });
+}
+
+/**
+ * `GET /notifications/threads/:id/subscription`: muted (`ignored`) or not. 404 for a thread the
+ * Inbox hasn't. Calls: Inbox thread and Inbox getMute, together (2).
+ */
+export async function getThreadSubscription(
+  deps: Deps,
+  threadId: number,
+): Promise<ReturnType<typeof threadSubscriptionShape>> {
+  const ref = inboxOf(deps);
+  const id = threadIdOf(threadId);
+  const [, mute] = await Promise.all([
+    inboxThread(deps.inbox, ref, id),
+    getMute(deps.inbox, ref, "thread", String(id)),
+  ]);
+  return threadSubscriptionShape(deps.origin, id, mute ?? undefined);
 }
 
 /**

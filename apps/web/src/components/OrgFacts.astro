@@ -1,0 +1,19 @@
+---
+/**
+ * An organization's facts for its card (ProfileLayout's `facts`): when it was made, and to its
+ * members their role and what the base one gives. The same on every one of its pages.
+ *
+ * @example <ProfileLayout …><OrgFacts slot="facts" org={o} />…</ProfileLayout>
+ */
+import Time from "./Time.astro";
+import type { Org } from "../lib/orgs";
+
+interface Props {
+  org: Pick<Org, "createdAt" | "viewerRole" | "baseRole">;
+}
+const { org: o } = Astro.props;
+const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
+---
+{o.createdAt && <><dt>Created</dt><dd><Time at={o.createdAt} format="long" /></dd></>}
+{o.viewerRole && <><dt>You</dt><dd>{o.viewerRole === "owner" ? "Owner" : "Member"}</dd></>}
+{o.baseRole && <><dt>Base permissions</dt><dd>{roles[o.baseRole]}</dd></>}

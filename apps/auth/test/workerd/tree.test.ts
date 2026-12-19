@@ -2,6 +2,7 @@
 // its owner's list; a restore brings it back with a new token, that agent only; a person revoked by
 // an administrator takes their agents with them through the cascade, and the directory says so; a
 // retirement frees the name, moves the children up and hands the repositories to the owner.
+import * as AuditSql from "@githost/lib/audit-sql";
 import {
   env,
   runDurableObjectAlarm,
@@ -9,6 +10,7 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
 import * as TreeSql from "../../src/tree/tree-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import {
@@ -366,6 +368,12 @@ describe("revoking and restoring an agent", () => {
           .map((r) => r.childId),
       );
     expect(await children("person")).toContain(id);
+    // The directory says who it answers to now, before its queue has run.
+    const listed = await env.directory
+      .prepare("SELECT maker_id FROM agents WHERE id = ?")
+      .bind(id)
+      .first<{ maker_id: number }>();
+    expect(listed?.maker_id).toBe(ACCOUNTS.person);
     // Its own agents' chains follow, from its queue: the stranger is in none of them now.
     await settle(id);
     const helperTree = await call(agentStub(helper), "person", "GET", "/tree");
@@ -388,6 +396,173 @@ describe("revoking and restoring an agent", () => {
         .status,
     ).toBe(202);
     expect((await adopt("person")).status).toBe(409);
+  });
+
+  it("is read by its adopter from the adoption on: its transcripts, briefs and goals; its maker is told, and reads no more", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], []);
+    const made = await call(stubOf("org"), "stranger", "POST", "/agents", {
+      name: "deployer",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("no agent");
+    const session = async (
+      name: string,
+      by: "person" | "stranger",
+      resumes: string | null = null,
+    ) => {
+      await runInDurableObject(agentStub(id), (_i, state) => {
+        SessionSql.insert(
+          state.storage.sql,
+          {
+            accountId: id,
+            id: name,
+            runner: "r1",
+            runnerOwnerId: ACCOUNTS.org,
+            startedBy: ACCOUNTS[by],
+            goal: null,
+            message: "brief of " + name,
+            renews: null,
+            resumes,
+            metered: false,
+          },
+          Date.now(),
+        );
+      });
+      // The next thing that happens is later, and never in the same millisecond.
+      await new Promise((r) => setTimeout(r, 5));
+    };
+    const adopt = async (as: "person" | "stranger") => {
+      const adopted = await call(agentStub(id), as, "PUT", "/creator", {
+        creatorId: ACCOUNTS[as],
+      });
+      expect(adopted.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 5));
+    };
+    const goal = async (as: "person" | "stranger", body: string) => {
+      const set = await call(agentStub(id), as, "PUT", "/goal", {
+        goal: { sentence: "Ship it", body, issue: null },
+      });
+      expect(set.status, JSON.stringify(set.body)).toBe(200);
+      await new Promise((r) => setTimeout(r, 5));
+    };
+    const reads = async (as: "person" | "stranger", name: string) =>
+      await call(agentStub(id), as, "GET", `/transcripts/${name}?from=0`);
+    const bodies = async (as: "person" | "stranger") => {
+      const { body } = await call(
+        agentStub(id),
+        as,
+        "GET",
+        "/goal/history?limit=10",
+      );
+      const acts = field(body, "acts");
+      return Array.isArray(acts)
+        ? acts.map((a: unknown) => field(a, "goal", "body"))
+        : body;
+    };
+
+    await goal("stranger", "the maker's brief");
+    await session("before", "stranger");
+    expect((await reads("stranger", "before")).status).toBe(200);
+    expect((await reads("person", "before")).status).toBe(404);
+
+    await adopt("person");
+    const earlier = await reads("person", "before");
+    const none = await reads("person", "nosuch");
+    expect(earlier).toEqual(none);
+    expect(earlier.status).toBe(404);
+    expect(
+      (await call(agentStub(id), "person", "GET", "/session")).body,
+    ).toEqual(expect.objectContaining({ id: "before", message: null }));
+    expect(await bodies("person")).toEqual([null]);
+
+    await goal("person", "the adopter's brief");
+    const end = (name: string) =>
+      runInDurableObject(agentStub(id), (_i, state) => {
+        SessionSql.move(
+          state.storage.sql,
+          { accountId: id, id: name },
+          "ended",
+          Date.now(),
+          {},
+        );
+      });
+    await end("before");
+    // A session that goes on with the conversation from before may hold it, or a summary of it: its
+    // adopter doesn't read it, nor one that goes on with that. One that started afresh after all, they do.
+    const answer = (name: string, why: string) =>
+      runInDurableObject(agentStub(id), (_i, state) => {
+        SessionSql.setResumed(
+          state.storage.sql,
+          { accountId: id, id: name },
+          why,
+        );
+      });
+    await session("resumed", "person", "before");
+    expect((await reads("person", "resumed")).status).toBe(404);
+    // Its first answer stands, whatever a later running move says.
+    for (const why of [
+      "resumed",
+      "resumed outside githost",
+      "fresh: its folder was reclaimed",
+    ]) {
+      await answer("resumed", why);
+      expect((await reads("person", "resumed")).status, why).toBe(404);
+    }
+    await end("resumed");
+    await session("again", "person", "resumed");
+    expect((await reads("person", "again")).status).toBe(404);
+    await answer("again", "fresh: its folder was reclaimed");
+    expect((await reads("person", "again")).status).toBe(200);
+    await end("again");
+    await session("after", "person");
+    expect((await reads("person", "after")).status).toBe(200);
+    expect(await bodies("person")).toEqual(["the adopter's brief", null]);
+    // Its maker owns the organization still, and reads its transcripts no more: not the ones from
+    // before either. The brief they wrote stays theirs.
+    expect((await reads("stranger", "before")).status).toBe(404);
+    expect((await reads("stranger", "after")).status).toBe(404);
+    expect(await bodies("stranger")).toEqual([null, "the maker's brief"]);
+
+    // On the agent's record, by whoever adopted it.
+    const moves = await runInDurableObject(agentStub(id), (_i, state) =>
+      AuditSql.selectAfter(state.storage.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "creator"),
+    );
+    expect(moves.map((e) => [e.by?.id, e.before, e.after])).toEqual([
+      [
+        ACCOUNTS.person,
+        { creator: ACCOUNTS.stranger },
+        { creator: ACCOUNTS.person },
+      ],
+    ]);
+    await settle(id, 16);
+    const told = (
+      await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.stranger))
+    )
+      .map((s) => s.body)
+      .filter((b) => field(b, "subject", "type") === "AccountNotice");
+    expect(told).toEqual([
+      expect.objectContaining({
+        subject: {
+          type: "AccountNotice",
+          title:
+            "mona adopted octo-org/deployer: it answers to them now, and you can't read its transcripts anymore. Your own messages with it are still yours to read",
+          url: "/agents/octo-org/deployer",
+        },
+      }),
+    ]);
+
+    // Adopted back, they read from then on, as anyone would.
+    await adopt("stranger");
+    expect((await reads("stranger", "before")).status).toBe(404);
+    expect((await reads("stranger", "after")).status).toBe(404);
   });
 
   it("doesn't name an org's agent after one of its teams", async () => {
@@ -529,6 +704,24 @@ describe("a token of an agent that ended", () => {
     expect(field(ended, "message")).toMatch(
       /^This agent was retired at [\dT:-]+Z$/,
     );
+  });
+
+  it("is information to its creator when it left them nothing", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    await call(agentStub(one.id), "person", "POST", "/retire", {
+      reason: null,
+    });
+    const told = async () =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
+        .map((sent) => JSON.stringify(sent.body))
+        .filter((body) => body.includes("was retired"));
+    for (let i = 0; i < 10 && (await told()).length === 0; i++)
+      await runDurableObjectAlarm(agentStub(one.id));
+    expect(await told()).toHaveLength(1);
+    expect((await told())[0]).toContain('"title":"mona/one was retired"');
+    expect((await told())[0]).toContain('"reason":"state_change"');
+    expect((await told())[0]).toContain('"url":"/agents/mona/one"');
   });
 });
 
@@ -746,6 +939,9 @@ describe("retiring an agent", () => {
       "mona/lead was retired: 2 open items were handed to you; 1 item in a " +
         "repository you can't reach was left unassigned; 1 agent it made reports to you now",
     );
+    // Ready for them, opening the work.
+    expect(told[0]).toContain('"reason":"account"');
+    expect(told[0]).toContain('"url":"/search?type=issues&q=is%3Aopen"');
 
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");

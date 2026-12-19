@@ -205,6 +205,8 @@ export interface RepoDetail {
   archived: boolean;
   /** The repository's wiki is on (its Wiki tab shows). */
   has_wiki?: boolean;
+  /** The viewer may open its Agents page: what agents say here is shown to everyone, or they have a role here. */
+  agents_page?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;
@@ -265,6 +267,8 @@ export interface LogEntry {
     | "restore"
     | "expired";
   pull_request?: number;
+  /** The pull request whose head is or was `new`, where one is: the push has been proposed. */
+  proposed_in?: number;
   /** The kept tip this update made of its old tip (a force push or deletion), while it's kept
    *  (docs/api/archived-refs.md); null or absent otherwise. */
   archived?: string | null;
@@ -711,6 +715,8 @@ export type GitEvent = EventBase &
         merged?: boolean;
         merge_commit_sha?: string;
         merge_method?: string;
+        /** What of the base's rule the merger skipped, each as a phrase; absent when nothing. */
+        bypassed?: readonly string[];
         pull_request?: { base?: { ref: string } } | null;
       })
     | (ConversationBase & {
@@ -904,7 +910,12 @@ export interface CheckRun {
   started_at: string | null;
   completed_at: string | null;
   details_url: string | null;
-  output: { title: string | null; summary: string | null };
+  output: {
+    title: string | null;
+    summary: string | null;
+    text: string | null;
+    annotations_count: number;
+  };
   creator: CiUser;
   workflow_run_id: number | null;
 }
@@ -934,6 +945,7 @@ export interface CombinedStatus {
 export interface SearchRepo {
   name: string;
   full_name: string;
+  private: boolean;
   owner: { login: string };
   html_url: string;
   description: string | null;

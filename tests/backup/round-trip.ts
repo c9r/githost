@@ -6,7 +6,16 @@
 import { STRAY, STRAY_ROWS } from "./stray.ts";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { cpSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import {
   backupAll,
   client,
@@ -22,6 +31,7 @@ import {
   verifyExport,
 } from "../../scripts/backup.ts";
 import type { Manifest, SeedPrincipal } from "./seed.ts";
+import { makeProject, projectFacts } from "./project.ts";
 import { compare, snapshot } from "./snapshot.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { signInByLink } from "../signin/claim.ts";
@@ -165,30 +175,7 @@ async function wikiCopied(
   const text = "A page kept in a backup.\n";
   const halC = client(base, hal);
   await halC.json("POST", "/api/v3/user/repos", { body: { name: "kept" } });
-  const r = await fetch(base + "/mcp", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${hal}`,
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "save_wiki_page",
-        arguments: {
-          repo: "hal/kept",
-          page: "Home",
-          content: text,
-          base: null,
-        },
-      },
-    }),
-  });
-  const said = await r.text();
-  if (!r.ok) return [`the wiki's first page: ${String(r.status)} ${said}`];
+  await saveHome(base, hal, "kept", text);
   const dir = join(work, "export-wiki");
   const contents = await exportRepo(admin, "hal/kept.wiki", dir);
   const problems = (await verifyExport(dir)).map(
@@ -221,8 +208,64 @@ const WIKIS: Readonly<Record<string, Record<string, unknown>>> = {
   "wiki-archived": { archived: true },
 };
 const pageOf = (repo: string): string => `The page of ${repo}\n`;
-const wikiPage = (repo: string): string =>
-  `/api/v3/repos/hal/${repo}.wiki/contents/Home.md`;
+
+/** A wiki's address for git, the way to read and write one as files: REST answers for no wiki, as GitHub's. */
+const wikiGit = (base: string, repo: string): string =>
+  `${base}/hal/${repo}.wiki.git`;
+
+/** The header `token` signs git in with; none signed out. */
+const gitAuth = (token: string | undefined): Record<string, string> =>
+  token === undefined
+    ? {}
+    : {
+        authorization:
+          "Basic " + Buffer.from(`x-access-token:${token}`).toString("base64"),
+      };
+
+/** What git is answered when it first asks to read a wiki, or to write it. */
+async function gitStatus(
+  base: string,
+  repo: string,
+  service: "git-upload-pack" | "git-receive-pack",
+  token?: string,
+): Promise<number> {
+  const r = await fetch(`${wikiGit(base, repo)}/info/refs?service=${service}`, {
+    headers: gitAuth(token),
+  });
+  await r.arrayBuffer();
+  return r.status;
+}
+
+/** Home saved as the first page of `hal/<repo>`'s wiki, as an agent's tools save one. */
+async function saveHome(
+  base: string,
+  token: string,
+  repo: string,
+  content: string,
+): Promise<void> {
+  const r = await fetch(base + "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "save_wiki_page",
+        arguments: { repo: `hal/${repo}`, page: "Home", content, base: null },
+      },
+    }),
+  });
+  const said = await r.text();
+  if (!r.ok || !said.includes('"saved":true'))
+    throw new Error(
+      `the first page of ${repo}'s wiki: ${String(r.status)} ${said}`,
+    );
+}
 
 /** hal's repository deleted with its wiki before the backup, and brought back after it (deletedWiki). */
 const DELETED = "wiki-deleted";
@@ -232,6 +275,7 @@ async function makeWikis(
   base: string,
   admin: ReturnType<typeof client>,
   hal: ReturnType<typeof client>,
+  halToken: string,
 ): Promise<void> {
   for (const [name, then] of Object.entries({ ...WIKIS, [DELETED]: {} })) {
     await hal.json("POST", "/api/v3/user/repos", {
@@ -240,12 +284,7 @@ async function makeWikis(
     await admin.json("POST", "/api/admin/repos", {
       body: { owner: "hal", name: `${name}.wiki`, wiki: true },
     });
-    await hal.json("PUT", wikiPage(name), {
-      body: {
-        message: "The first page",
-        content: Buffer.from(pageOf(name)).toString("base64"),
-      },
-    });
+    await saveHome(base, halToken, name, pageOf(name));
     if (Object.keys(then).length > 0)
       await hal.json("PATCH", `/api/v3/repos/hal/${name}`, { body: then });
   }
@@ -367,23 +406,37 @@ function addNamedBefore(dir: string): void {
   writeFileSync(index, JSON.stringify(b));
 }
 
-/** A wiki's page as `token` reads it (signed out without one): the status, and its text. */
+/** A wiki's page as `token` reads it with git (signed out without one): the status, and its text. */
 async function readPage(
   base: string,
   repo: string,
   token?: string,
 ): Promise<{ status: number; text: string | undefined }> {
-  const r = await fetch(base + wikiPage(repo), {
-    headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
-  });
-  const v = (await r.json()) as { content?: string };
-  return {
-    status: r.status,
-    text:
-      v.content === undefined
-        ? undefined
-        : Buffer.from(v.content, "base64").toString("utf8"),
-  };
+  const status = await gitStatus(base, repo, "git-upload-pack", token);
+  if (status !== 200) return { status, text: undefined };
+  const dir = mkdtempSync(join(tmpdir(), "wiki-"));
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+  try {
+    const { authorization } = gitAuth(token);
+    git(
+      ...(authorization === undefined
+        ? []
+        : ["-c", `http.extraHeader=Authorization: ${authorization}`]),
+      "clone",
+      "--quiet",
+      "--bare",
+      wikiGit(base, repo),
+      "wiki",
+    );
+    return { status, text: git("-C", "wiki", "show", "HEAD:Home.md") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** readPage, asked again for up to 15 s until it answers `status`: what a wiki follows reaches it within seconds (wiki/sync). */
@@ -436,11 +489,11 @@ async function wikisBack(
     await expectPage("to someone else", repo, stranger, false);
     await expectPage("signed out", repo, undefined, false);
   }
-  const put = await halC.req("PUT", wikiPage("wiki-archived"), {
-    body: { message: "no", content: "", sha: "0".repeat(40) },
-    ok: [403],
-  });
-  await put.arrayBuffer();
+  const push = await gitStatus(base, "wiki-archived", "git-receive-pack", hal);
+  if (push !== 403)
+    problems.push(
+      `wiki-archived's wiki answers a push ${String(push)}, not 403`,
+    );
   // Each follows the repository it's named for, and no other.
   await halC.json("PATCH", "/api/v3/repos/hal/wiki-off", {
     body: { has_wiki: true },
@@ -509,16 +562,37 @@ export async function exportRestoreCheck({
     problems.push(
       `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
     );
-  const repeat = join(work, "export-upa-again");
-  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
-  const links = second.objects.filter(
-    (o) =>
-      o.path.startsWith("packs/") &&
-      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  // The repository's own upkeep (a repack, a cover, a check's swap) may replace its packs between
+  // two exports, and a pack that's new can't be linked. So export again until two exports in a row
+  // hold the same packs, and judge the links on that pair.
+  const packKeys = (export_: { objects: { path: string }[] }): string =>
+    export_.objects
+      .map((o) => o.path)
+      .filter((p) => p.startsWith("packs/"))
+      .sort()
+      .join("\n");
+  let held = dir;
+  let heldKeys = packKeys(contents);
+  let repeat = join(work, "export-upa-again-0");
+  let second = await exportRepo(c, "acceptance/upa", repeat, held);
+  for (let i = 1; packKeys(second) !== heldKeys && i < 4; i++) {
+    process.stderr.write(
+      `[export] upa: its packs changed between exports; again\n`,
+    );
+    held = repeat;
+    heldKeys = packKeys(second);
+    repeat = join(work, `export-upa-again-${String(i)}`);
+    second = await exportRepo(c, "acceptance/upa", repeat, held);
+  }
+  const repeated = second.objects.filter((o) => o.path.startsWith("packs/"));
+  const links = repeated.filter(
+    (o) => statSync(join(repeat, localPath(o.path))).nlink > 1,
   ).length;
-  if (links !== packs.length)
+  if (packKeys(second) !== heldKeys)
+    problems.push("upa's packs kept changing across four exports");
+  else if (links !== repeated.length)
     problems.push(
-      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+      `a repeat export linked ${String(links)} of ${String(repeated.length)} packs`,
     );
   for (const b of await verifyExport(repeat))
     problems.push(`the repeat export isn't whole: ${b}`);
@@ -662,13 +736,34 @@ export async function exportRestoreCheck({
     await new Promise((d) => setTimeout(d, 200));
   }
 
-  await makeWikis(base, c, halC);
+  await makeWikis(base, c, halC, hal.token);
 
-  // The instance backup: every repository, one bounded request at a time, each export whole.
+  // A Project of uporg's, private, with issues of three repositories and a draft (project.ts). One is
+  // hal/wiki-public's, which is published after the restore: that's refused once anyone has acted in a
+  // repository, so bringing its item back must record nothing there (restore-sql.ts publishable).
+  const crash = manifest.issues?.upa?.crash;
+  const port = manifest.issues?.svc?.port;
+  if (crash === undefined || port === undefined)
+    throw new Error("the manifest lacks the issues a Project is made of");
+  const shown = await halC.json<{ number: number }>(
+    "POST",
+    "/api/v3/repos/hal/wiki-public/issues",
+    { body: { title: "On a board", body: "In a public repository." } },
+  );
+  const project = await makeProject(halC, [
+    { owner: "acceptance", repo: "upa", number: crash },
+    { owner: "uporg", repo: "svc", number: port },
+    { owner: "hal", repo: "wiki-public", number: shown.number },
+  ]);
+  const projectWas = await projectFacts(halC, project);
+
+  // The instance backup: every repository and Project, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
   for (const f of b.failed)
-    problems.push(`backup: ${f.repo} failed: ${f.error}`);
+    problems.push(`backup: ${f.repo ?? f.project} failed: ${f.error}`);
+  if (b.projects?.includes(project) !== true)
+    problems.push(`backup: Project ${project} not backed up`);
   for (const name of ["acceptance/upa", "uporg/svc", "acceptance/upa-copy"]) {
     if (!b.done.includes(name))
       problems.push(
@@ -889,10 +984,25 @@ export async function exportRestoreCheck({
     problems.push(
       ...restoredKeys("restored on another instance", want, thereUpa),
     );
+    if (!r.projects.includes(project))
+      problems.push(`restore-all: Project ${project} not restored`);
+
     // An org repository's team grant came back by slug (regrant).
     // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
     const halThere = principals.hal;
     if (halThere === undefined) throw new Error("no restored principal hal");
+    // The Project, read by its owner, is as it was: fields, views, items, values and draft.
+    if (r.projects.includes(project)) {
+      const is = await projectFacts(
+        client(other.base, halThere.token),
+        project,
+      );
+      for (const [k, was] of Object.entries(projectWas))
+        if (JSON.stringify(was) !== JSON.stringify(is[k]))
+          problems.push(
+            `Project ${project}: ${k} differs:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is[k])}`,
+          );
+    }
     const adaThere = principals.ada;
     if (adaThere === undefined) throw new Error("no restored principal ada");
     for (const p of await wikisBack(

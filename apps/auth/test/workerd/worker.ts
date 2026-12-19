@@ -16,6 +16,8 @@ interface Sent {
   readonly body: unknown;
   /** Who a machine call says it's by (x-githost-by), when it says. */
   readonly by?: string;
+  /** A file's digest (RFC 9530), when a machine call carries one. */
+  readonly digest?: string;
 }
 
 class FakeRepoDomainBase extends DurableObject<Env> {
@@ -26,7 +28,16 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       method: request.method,
       path: url.pathname + url.search,
       authorization: request.headers.get("Authorization"),
-      body: text === "" ? null : JSON.parse(text),
+      // A file put in a machine is its own bytes, kept as text; every other body is JSON.
+      body:
+        text === ""
+          ? null
+          : url.pathname === "/machine/file"
+            ? text
+            : JSON.parse(text),
+      ...(request.headers.has("content-digest")
+        ? { digest: request.headers.get("content-digest") ?? "" }
+        : {}),
       ...(request.headers.has("x-githost-by")
         ? { by: request.headers.get("x-githost-by") ?? "" }
         : {}),
@@ -387,9 +398,26 @@ class FakeInboxDomain extends FakeRepoDomainBase {}
 class FakeRepoDomain extends FakeRepoDomainBase {}
 class FakeRunnerQueueDomain extends FakeRepoDomainBase {}
 
+/** An account's keys object: whether it keeps a model credential, as a test set (`kept`; none), or `down`. */
+class FakeKeysDomain extends FakeRepoDomainBase {
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname !== "/codespaces/claude/kept")
+      return super.fetch(request);
+    if ((await this.ctx.storage.get<boolean>("down")) === true)
+      return Response.json(
+        { type: "unavailable", message: "The keys object is down" },
+        { status: 503 },
+      );
+    return Response.json(
+      (await this.ctx.storage.get("kept")) ?? { kept: false },
+    );
+  }
+}
+
 export type { Sent };
 export {
   FakeInboxDomain,
+  FakeKeysDomain,
   FakeRepoDomain,
   FakeRunnerQueueDomain,
   FakeTenantDomain,

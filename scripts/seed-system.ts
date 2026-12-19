@@ -15,8 +15,9 @@
 // agent's login is `owner/name`. Nothing goes through the acceptance interface.
 //
 // Times: the story runs over the past week or so, in order, to a few minutes ago. Commit dates say so; what the
-// host records (events, reviews, comments) reads its own clock, so those times all read "just now". There is no
-// dev clock (decided: test switches don't ship).
+// host records (events, reviews, comments) reads its own clock, and there is no dev clock (decided: test
+// switches don't ship). So the seed notes its story's clock (`clock` in seed.json, from ago() below), and
+// scripts/demo-system.ts moves those times onto the story afterwards with scripts/seed-team-clock.ts.
 //
 // Not seeded yet, until the system has them: provenance sessions, check-run annotations,
 // and waiting on orbit's record summary.
@@ -75,15 +76,24 @@ async function api<T = Resp>(
   body?: unknown,
   token: string = admin.token,
 ): Promise<T> {
-  const r = await fetch(BASE + path, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: "application/vnd.github+json",
-      "content-type": "application/json",
-    },
-    body: body !== undefined ? JSON.stringify(body) : null,
-  });
+  const send = () =>
+    fetch(BASE + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+      },
+      body: body !== undefined ? JSON.stringify(body) : null,
+    });
+  // One person's writes in a burst meet the secondary rate limit, as anyone's would: wait as told, and go on.
+  let r = await send();
+  for (let tries = 0; r.status === 429 && tries < 3; tries++) {
+    await r.body?.cancel();
+    const wait = Math.min(Number(r.headers.get("retry-after") ?? "5"), 60);
+    await new Promise((done) => setTimeout(done, wait * 1000));
+    r = await send();
+  }
   const t = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
   return (t !== "" ? JSON.parse(t) : null) as T;
@@ -161,8 +171,25 @@ const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now(),
 // atlas's breadth happens before orbit's week: everything before orbit is SHIFT minutes earlier still, so
 // the newest days (the Overview, the feeds) read as the program's work. orbit's week sets it to 0.
 let SHIFT = 3 * D;
-/** `m` minutes (plus SHIFT) before the seed started, as ISO. */
-const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
+// The story's clock: what the host records reads its own clock, so scripts/demo-system.ts moves it afterwards
+// (scripts/seed-team-clock.ts) from these notes of when each dated act really ran and how many minutes before
+// the story's end it happened. Where the story steps back (an act the code reaches after a later one), the
+// time holds until the step, so nothing recorded in between is spread across the gap. Not with SEED_NOW,
+// whose runs compare times run to run.
+const seedStarted = Date.now();
+const clock: [number, number][] = [];
+function note(m: number): void {
+  const now = Date.now();
+  const last = clock.at(-1);
+  if (last !== undefined && m > last[1])
+    clock.push([Math.max(last[0], now - 1), last[1]]);
+  clock.push([now, m]);
+}
+/** `m` minutes (plus SHIFT) before the seed started, as ISO; the act after it happens then. */
+const ago = (m: number) => {
+  note(m + SHIFT);
+  return new Date(T0 - (m + SHIFT) * 60_000).toISOString();
+};
 /**
  * The instance's first site administrator, ines, who leads the story: claimed as an operator claims
  * a fresh instance (tests/signin/claim.ts), with the OIDC provider scripts/demo-system.ts serves and
@@ -1275,6 +1302,50 @@ await api(
   undefined,
   human.token,
 );
+// Its people: ines owns it; rhea, pat and sam were invited and said yes. builder-7 is ines's own agent,
+// and routing-triage the organization's.
+for (const who of [rhea, pat, sam]) {
+  await api("PUT", `/api/v3/orgs/routing/memberships/${who.name}`, {
+    role: "member",
+  });
+  await api(
+    "PATCH",
+    "/api/v3/user/memberships/orgs/routing",
+    { state: "active" },
+    who.token,
+  );
+}
+for (const name of [builder.name, "routing/routing-triage"])
+  await api(
+    "PUT",
+    `/api/v3/orgs/routing/memberships/${encodeURIComponent(name)}`,
+    { role: "member" },
+  );
+// A role from each source, for "who can reach this, and why" (/routing/dispatch/people): ines owns the
+// organization; every member reads; the backend team, an agent in it, writes; sam is given a role directly.
+await api("PATCH", "/api/v3/orgs/routing", {
+  description: "Plans the fleet's routes, and sends them out.",
+  default_repository_permission: "read",
+});
+await api("POST", "/api/v3/orgs/routing/repos", {
+  name: "dispatch",
+  private: true,
+  auto_init: true,
+  description: "Sends each van its route, and changes it on the way.",
+});
+await api("POST", "/api/v3/orgs/routing/teams", { name: "backend" });
+for (const name of [rhea.name, "routing/routing-triage"])
+  await api(
+    "PUT",
+    `/api/v3/orgs/routing/teams/backend/memberships/${encodeURIComponent(name)}`,
+    { role: "member" },
+  );
+await api("PUT", "/api/v3/orgs/routing/teams/backend/repos/routing/dispatch", {
+  permission: "push",
+});
+await api("PUT", "/api/v3/repos/routing/dispatch/collaborators/reviewer-sam", {
+  permission: "maintain",
+});
 // Compute mergeability for every open review so lists show it.
 for (const p of await api<Resp[]>("GET", AT + "/pulls?state=open&per_page=100"))
   await api("GET", `${AT}/pulls/${p.number}`);
@@ -2230,28 +2301,21 @@ await says(
   );
   git(W, "push", "-q", "--force", "origin", `HEAD:${branch}`);
   // docs-writer, through MCP as agents write: the blob it read is its base.
-  const tree = await api<{ tree: { path: string; sha: string }[] }>(
-    "GET",
-    `/api/v3/repos/${ORG}/atlas.wiki/git/trees/${branch}?recursive=1`,
-    undefined,
-    rhea.token,
-  );
   await mcp(docs, "save_wiki_page", {
     repo: `${ORG}/atlas`,
     page: "Getting-Started",
     content:
       "# Getting Started\n\natlas needs Node 24 and pnpm.\n\n```sh\npnpm install\npnpm dev\n```\n\n## Your first lookup\n\n```sh\ncurl 'http://localhost:8787/?q=Zürich'\n```\n\nThe answer is the place's name as the gazetteer spells it, and its latitude and longitude. A place it can't find answers 404, with the nearest names it knows.\n\n## Next\n\nRead [[Architecture]] before you change the parser, and [[Release Process]] before your first pull request.\n",
-    base: must(
-      tree.tree.find((t) => t.path === "Getting-Started.md"),
-      "Getting-Started.md",
-    ).sha,
+    base: git(W, "rev-parse", "HEAD:Getting-Started.md").trim(),
     message: "Say what a miss answers, and where to read next",
   });
 }
 // (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
 // gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
 // Last: ines's runners and her agents' sessions, one of them running with a live transcript
-// (scripts/seed-runners.ts), for the agent and session pages and their live views.
+// (scripts/seed-runners.ts), for the agent and session pages and their live views. The story's end is
+// here: the runners report and their sessions run on the host's own clock, as live ones do.
+note(0);
 const runners = await seedRunners({
   base: BASE,
   human: { name: human.name, token: human.token },
@@ -2285,6 +2349,9 @@ writeFileSync(
       },
       merged: { oid: merged.sha, method: "rebase" },
       runners,
+      ...(seedNow === ""
+        ? { clock: { started: seedStarted, points: clock } }
+        : {}),
     },
     null,
     2,

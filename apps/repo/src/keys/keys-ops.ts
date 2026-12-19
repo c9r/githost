@@ -84,19 +84,25 @@ const mirrorView = (
         lastUsedAt: lastUsedAt ?? null,
       };
 
+/** The latest of them, whoever it was. */
+const latestOf = (sent: KeysSql.LastSent | undefined): number | null => {
+  const times = Object.values(sent ?? {});
+  return times.length === 0 ? null : Math.max(...times);
+};
+
 const viewOf = (
   context: Keys.Context,
   key: Keys.Val,
   users: readonly Keys.UserVal[],
 ): Keys.View => {
-  const lastSent = KeysSql.selectLastSent(context.sql, key.number);
+  const sent = KeysSql.selectLastSent(context.sql, key.number).get(key.number);
   const workflows = workflowsView(
     KeysSql.selectWorkflows(context.sql, key.number).get(key.number),
-    KeysSql.selectLastSentBy(context.sql, "job", key.number).get(key.number),
+    sent?.job,
   );
   const mirror = mirrorView(
     KeysSql.selectMirror(context.sql, key.number).get(key.number),
-    KeysSql.selectLastSentBy(context.sql, "mirror", key.number).get(key.number),
+    sent?.mirror,
   );
   return {
     id: idOf(context, key.number),
@@ -110,10 +116,10 @@ const viewOf = (
     savedAt: key.savedAt,
     changedBy: key.changedBy,
     changedAt: key.changedAt,
-    lastUsedAt:
-      KeysSql.selectKeysLastSent(context.sql, key.number).get(key.number) ??
-      null,
-    users: users.map(userView(lastSent)),
+    lastUsedAt: latestOf(sent),
+    users: users.map(
+      userView(KeysSql.selectUsersLastSent(context.sql, key.number)),
+    ),
     workflows,
     mirror,
     taken: takenOf(context, key.number),
@@ -391,15 +397,14 @@ async function seal(
 function list(access: Keys.ContextAccess): Keys.Answer {
   const { context } = access;
   const users = KeysSql.selectFirstUsers(context.sql, Keys.LISTED_USERS);
-  const lastSent = KeysSql.selectKeysLastSent(context.sql);
+  const lastSent = KeysSql.selectLastSent(context.sql);
   const workflows = KeysSql.selectWorkflows(context.sql);
-  const jobsSent = KeysSql.selectLastSentBy(context.sql, "job");
   const mirror = KeysSql.selectMirror(context.sql);
-  const mirrorSent = KeysSql.selectLastSentBy(context.sql, "mirror");
   return {
     canSave: canSeal(context.env.KEYS_PUBLIC_KEYS),
     keys: KeysSql.selectKeys(context.sql).map((key) => {
       const first = users.filter((u) => u.number === key.number);
+      const sent = lastSent.get(key.number);
       return {
         id: idOf(context, key.number),
         number: key.number,
@@ -409,15 +414,12 @@ function list(access: Keys.ContextAccess): Keys.Answer {
         savedBy: key.savedBy,
         savedByKind: saverKind(key),
         version: key.version,
-        lastUsedAt: lastSent.get(key.number) ?? null,
+        lastUsedAt: latestOf(sent),
         // The list says when the key was last used, not each agent: the key's own page does.
         users: first.map(userView(new Map())),
         userCount: first[0]?.count ?? 0,
-        workflows: workflowsView(
-          workflows.get(key.number),
-          jobsSent.get(key.number),
-        ),
-        mirror: mirrorView(mirror.get(key.number), mirrorSent.get(key.number)),
+        workflows: workflowsView(workflows.get(key.number), sent?.job),
+        mirror: mirrorView(mirror.get(key.number), sent?.mirror),
       };
     }),
   };
@@ -1169,7 +1171,7 @@ function used(
   const rows = KeysSql.selectUsed(
     sql,
     ref,
-    parts === null ? null : { at: Number(parts[1]), row: Number(parts[2]) },
+    parts === null ? null : { hour: Number(parts[1]), row: Number(parts[2]) },
     Keys.USED_PAGE + 1,
   );
   const page = rows.slice(0, Keys.USED_PAGE);
@@ -1178,7 +1180,7 @@ function used(
     uses: page.map((r) => r.used),
     after:
       rows.length > Keys.USED_PAGE && end !== undefined
-        ? String(end.at) + "." + String(end.row)
+        ? String(end.hour) + "." + String(end.row)
         : null,
   };
 }

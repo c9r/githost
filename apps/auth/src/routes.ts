@@ -17,6 +17,7 @@ import {
   type Accepts,
   type Consumer,
   type Method,
+  type ObjectRows,
   type Route,
 } from "@githost/lib/route-table";
 
@@ -80,6 +81,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "The caller's own account, its current session and its budget: the account itself only. For an agent with no budget of its own, what it spent is read from each budget it spent from (GET /budget/used, at most 6).",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "account",
@@ -120,6 +122,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "auth's service scope verifying a raw token for a front: {credential, aud, rid, meter, via}, `via` the front's iss from its own claim. As /verify, and a connector token only via mcp.",
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "credential",
@@ -288,7 +291,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["api"], "instance-export")],
     subrequests: 0,
     summary:
-      "api's S(api, instance-export) acting for this account: an export its backup token (instance_export, program#375) started, `{repository}` (an id, or null for the accounts), is written to the audit log as this account's, through that token. 204; 403 acting for anyone else; 404 for a token that isn't a live backup token here.",
+      "api's S(api, instance-export) acting for this account: an export its backup token (instance_export, program#375) started, `{repository}` (an id, or null for the accounts) or `{project}` (an id), is written to the audit log as this account's, through that token. 204; 403 acting for anyone else; 404 for a token that isn't a live backup token here.",
   },
   {
     aspect: "credential",
@@ -309,6 +312,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Charge a request a front serves on a seal it holds, as verify charges the first: the rate state, refused or not. On the seal of this account, with the credential's SHA-256 (hex): 401 once that credential no longer stands (revoked, expired, its account ended), so a cached seal outlives none of them.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "ratelimit",
@@ -328,6 +332,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "{resource, want}: at an agent's owner, from the agent's Account (auth's claim `for` the agent, one of this owner's): up to `want`, at most 200, of the bucket all the owner's agents share (`requests` an hour, its caps), never more than it has left. {granted, limit, used, reset}; 403 for anyone else.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "ratelimit",
@@ -394,6 +399,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "connector",
+    method: "POST",
+    path: "/connector/revoke",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A client gives back an access or refresh token of its own (the bearer, RFC 7009): its connection ends with every token it issued. An unknown or ended token answers the same 204; another client's is refused (401 invalid_client).",
+  },
+  {
+    aspect: "connector",
     method: "GET",
     path: "/connector/grants",
     accepts: [service(["auth"], "connections")],
@@ -454,9 +468,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/creator",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 9,
+    subrequests: 10,
     summary:
-      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Or another agent of its owner with agents: write, not under it (DeputyOps, 2; #105), on its full credential, takes it as its report, its chain the adopter's, and tells it the choice a person made for the adopter, if any (1). Never a retired agent (409). The adopter's Account records the child first (1); the old creator drops it (1, best effort). Its home and owner's list hear on its own queue.",
+      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Or another agent of its owner with agents: write, not under it (DeputyOps, 2; #105), on its full credential, takes it as its report, its chain the adopter's, and tells it the choice a person made for the adopter, if any (1). Never a retired agent (409). The adopter's Account records the child first (1); the owner's list hears, and the directory through it (1, best effort); the old creator drops it (1, best effort). Its home hears on its own queue, and the list again after a failure.",
   },
   {
     aspect: "agents",
@@ -688,6 +702,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A runner credential (the bearer) to runner claims for its RunnerQueue.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "runner",
@@ -715,6 +730,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "What the container's start gets codespace secrets by, for api on the engine's claim for that container alone: the agent, its owner, and at the agent (GET /session/start-of, 1) the person it answers to, its goal's repository and Remote Control. 404 unless it's this account's own live agent with a container runner, live and not stopped.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "claude",
@@ -784,9 +800,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/runners/pick",
     accepts: [service(["auth"], "session")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Choose a runner for an owned agent's session, at the owner: the one named, resumed or renewed, or the owner's pick, and a computer only for whoever registered it or its list (`not-allowed` with whose it is).",
+      "Choose a runner for an owned agent's session, at the owner: the one named, resumed or renewed, or the owner's pick (its container when the owner's keys object, 1, keeps a Claude credential for the agent), and a computer only for whoever registered it or its list (`not-allowed` with whose it is).",
   },
   {
     aspect: "session",
@@ -917,6 +933,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "GET",
+    path: "/session/model",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "The model and effort chosen for its next session, null where nobody chose: whoever may read GET /session (2).",
+    rows: { read: 10, written: 0 },
+  },
+  {
+    aspect: "session",
+    method: "GET",
     path: "/session/runs-on",
     accepts: [service(["auth"], "session")],
     subrequests: 0,
@@ -1019,6 +1045,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "The live session's token, for the runner that holds it.",
+    rows: { read: 10, written: 7 },
   },
   {
     aspect: "session",
@@ -1028,6 +1055,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "For its owner's POST /runner/start-secrets alone: the person the agent answers to, its open session's goal repository and Remote Control (Session.StartOf). 404 when revoked, retired, stopped or with no session open.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "session",
@@ -1049,7 +1077,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     // (start: {assignee}), its chain (1).
     subrequests: 9,
     summary:
-      "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
+      "A repository's mod asked to start this agent (githost-mod-start): started as whoever put its register.ts in place, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
   },
   {
     aspect: "session",
@@ -1059,6 +1087,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep, 1); one asleep on its owner's Claude limit (`until`) also tells whoever made the agent (1), and its wakes wait till then.",
+    rows: { read: 70, written: 22 },
   },
   {
     aspect: "session",
@@ -1086,6 +1115,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "The wake consumer asks whether the agent wakes for what waits, whoever caused it, and where its session runs: an asleep session does, unless its budget is spent or it's asleep on its owner's Claude limit.",
+    rows: { read: 60, written: 17 },
   },
   {
     aspect: "session",
@@ -1103,6 +1133,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
     summary: "The agent took its inbox (a took message).",
+    rows: { read: 60, written: 19 },
   },
   {
     aspect: "session",
@@ -1121,6 +1152,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the owner: an agent's compact state, its reported usage and its budget, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
+    rows: { read: 10, written: 6 },
   },
   {
     aspect: "session",
@@ -1177,6 +1209,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "The agent itself reports its turns' usage on a session, its own or, late, one of its sessions that has ended: each turn once (a retry counts once), priced, and written to the budget it spends from: its own, or one above it (POST /budget/below/spend, 1, and 1 for each it's passed on to), 503 when that can't be reached, so the same report is sent again. Answers how that budget stands. Who hears that it's spent or running low hears it from the budget's queue. What an agent in githost's own container used is counted at its door instead (POST /usage/claude). A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
+    rows: { read: 30, written: 32 },
   },
   {
     aspect: "usage",
@@ -1245,6 +1278,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 7,
     summary:
       "Append a transcript part (R2 put): the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`, nothing put). githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
+    rows: { read: 20, written: 6 },
   },
   {
     aspect: "budget",
@@ -1754,6 +1788,15 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
   },
   {
     method: "POST",
+    path: "/oauth/revoke",
+    shed: "credential",
+    subrequests: 2,
+    redirects: [],
+    summary:
+      "RFC 7009: a client gives back its own access or refresh token, ending its connection: the account its tail names (/connector/revoke). 200 whether or not githost knew the token; 401 invalid_client for another client's.",
+  },
+  {
+    method: "POST",
     path: "/login/device/code",
     shed: "address",
     subrequests: 5,
@@ -2011,10 +2054,24 @@ export type {
   AuthShed as Shed,
   AuthPublic as Public,
 };
+/**
+ * Each Domain class's own rows (route-table's ObjectRows): what every request pays before its route's
+ * own `rows` (the schema's version row and the queue's look at what's due, both once a wake, and a
+ * row written when it moves the alarm), and an alarm's rows outside its messages.
+ * tests/system/rows.test.ts holds each use to them.
+ */
+const OBJECT_ROWS: Readonly<Record<string, ObjectRows>> = {
+  AccountDomain: {
+    request: { read: 10, written: 1 },
+    alarm: { read: 50, written: 7 },
+  },
+};
+
 export {
   ACCOUNT_ROUTES,
   CONSUMERS,
   NARROWING,
+  OBJECT_ROWS,
   PUBLIC_PATTERNS,
   PUBLIC_ROUTES,
   FRONTS,

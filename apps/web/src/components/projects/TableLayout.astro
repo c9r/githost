@@ -11,7 +11,8 @@
  * A board view shown as a table (`layout=table`) keeps its columns in the Grid: their rows follow
  * one another, column by column, each with its own Load more.
  *
- * For someone who may write (lib/projects/steer.ts): a first column with each row's Move menu;
+ * For someone who may write (lib/projects/steer.ts): a first column with each row's checkbox and
+ * Move menu; with any checked, a bar that archives them together (PickBar);
  * a single select's cell as a native `<select>` in a form posting `op=set` (on change, with
  * JavaScript; by its Set button without), its option's dot beside it (ProjectDrag keeps it with the
  * selection); an Add item row ending each group. In a table view (one
@@ -25,7 +26,7 @@ import type { FieldVal, Grid, GridRow } from "@githost/repo/projects";
 import { settable, type KeySet } from "../../lib/projects/moves";
 import { movesOf, steerOf } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
-import { colorClass, fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
+import { colorClass, fieldsById, rowRef, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
 import { paneHref } from "../../lib/projects/item-pane";
 import Icon from "../Icon.astro";
@@ -40,6 +41,7 @@ import ItemState from "./ItemState.astro";
 import AddItem from "./AddItem.astro";
 import MoveMenu from "./MoveMenu.astro";
 import OptionDot from "./OptionDot.astro";
+import PickBar from "./PickBar.astro";
 
 type Props = LayoutProps<Grid>;
 const { view, read: grid, href, gap, can, marked } = Astro.props;
@@ -97,7 +99,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
     <caption class="sr-only">{view.name}</caption>
     <thead>
       <tr>
-        {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Move</span></th>}
+        {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Select and move</span><input type="checkbox" class="pick-all" data-pick-all form="pj-picks" aria-label="Select every item shown" /></th>}
         {columns.map((f) => <th scope="col" class:list={{ "pj-t-title": f.dataType === "TITLE", "pj-t-num": f.dataType === "NUMBER" || f.dataType === "SUB_ISSUES_PROGRESS" }}>{f.name}</th>)}
         {columns.length === 0 && <th scope="col">Title</th>}
         <th scope="col" class="pj-t-plus">
@@ -127,21 +129,22 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
           return (
             <>
               {c.rows.map((r, ri) => {
-                const link = rowHref(r);
                 const ref = rowRef(r, spans);
                 return (
                   <>
                     {ri === gapAt && <tr class="pj-gap"><td colspan={span} class="small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></td></tr>}
                     <tr class:list={["pj-row", { "pj-landed": r.itemId === marked }]} data-item={r.itemId} {...(drags ? { "data-pj-item": "", "data-title": r.title, "data-expect": String(r.itemUpdatedAt) } : {})}>
-                      {moves !== undefined && <td class="pj-t-move"><MoveMenu steer={steerOf(moves, g, c, r)} /></td>}
+                      {moves !== undefined && <td class="pj-t-move"><span class="pj-t-acts"><input type="checkbox" name="item" value={r.itemId} form="pj-picks" data-pick aria-label={`Select “${r.title}”`} /><MoveMenu steer={steerOf(moves, g, c, r)} /></span></td>}
                       {columns.map((f) => {
                         if (f.dataType === "TITLE")
                           return (
                             <th scope="row" class="pj-t-title">
                               <span class="pj-t-line">
                                 <ItemState row={r} />
-                                {link !== undefined ? <a href={link}><TitleText text={r.title} /></a> : r.type === "DraftIssue" ? <a href={paneHref(href, r.itemId)}><TitleText text={r.title} /></a> : <span class="pj-t-draft"><TitleText text={r.title} /></span>}
-                                {ref !== "" && <span class="small muted pj-t-ref">{ref}</span>}
+                                <span class="pj-t-text">
+                                  <a href={paneHref(href, r.itemId)}><TitleText text={r.title} /></a>
+                                  {ref !== "" && <span class="small muted pj-t-ref">{ref}</span>}
+                                </span>
                               </span>
                             </th>
                           );
@@ -239,6 +242,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
       </tbody>
     ))}
   </table>
+  {moves !== undefined && <PickBar id="pj-picks" action={moves.action} op="archive" />}
 </div>
 <GroupPages read={grid} href={href} />
 <script>
@@ -263,9 +267,13 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-row { background: var(--bg-canvas); }
   .pj-row:hover { background: var(--bg-hover-subtle, var(--bg-subtle)); }
   .pj-t-title { min-width: 16rem; width: 40%; }
-  .pj-t-line { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
-  .pj-t-line > :global(.pj-state) { align-self: center; }
-  .pj-t-title a, .pj-t-draft { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  /* The icon sits on the first line; the number follows the title's last word, as it does on GitHub,
+     rather than standing apart at the cell's edge when the title wraps. */
+  .pj-t-line { display: inline-flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+  .pj-t-line > :global(.pj-state) { height: 1lh; }
+  .pj-t-text { min-width: 0; }
+  .pj-t-ref { margin-inline-start: var(--space-2); }
+  .pj-t-title a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
   .pj-t-title a:hover { text-decoration: underline; }
   .pj-t-ref, .pj-t-nowrap { white-space: nowrap; }
   .pj-t-num { text-align: end !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -274,7 +282,8 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-t-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .pj-gap td { border-top-style: dashed; }
   /* Writing: the Move menu's narrow first column, a single select's cell as a select, Add item. */
-  .pj-table .pj-t-move { width: 1%; padding-inline: var(--space-1) 0; }
+  .pj-table .pj-t-move { width: 1%; padding-inline: var(--space-2) 0; }
+  .pj-t-acts { display: flex; align-items: center; gap: var(--space-1); }
   .pj-t-set { padding-block: var(--space-1) !important; }
   .pj-set { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
   .pj-set-dot { display: inline-flex; padding-inline-start: var(--space-1); }

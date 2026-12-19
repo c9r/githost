@@ -40,6 +40,7 @@ import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
+import * as ChainSince from "@githost/lib/chain-since";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
 import * as Inbound from "@githost/lib/inbound";
@@ -54,6 +55,7 @@ import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
+import * as SecretNames from "@githost/lib/secret-names";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
@@ -202,8 +204,8 @@ function parseStartBody(body: unknown): Session.StartBody {
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
     ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
-    ...(typeof model === "string" ? { model } : {}),
-    ...(typeof effort === "string" ? { effort } : {}),
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
   };
 }
 
@@ -678,7 +680,8 @@ function recordNow(context: Account.Context): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream; or,
+ * home what the listing keeps of it, as it stands: its run, its spend, its chosen model and effort and
+ * any stop, on its stream; or,
  * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
@@ -699,6 +702,7 @@ function retell(access: Account.ContextAccess): void {
     relist(context);
     recordNow(context);
     BudgetToldOps.retell(context);
+    recordChoice(context, Date.now());
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -1220,8 +1224,9 @@ async function startKey(
     body.size ?? null,
     body.image ?? null,
     body.remoteControl ?? null,
-    body.model ?? null,
-    body.effort ?? null,
+    // Left out and null differ: null chooses nothing.
+    body.model === undefined ? "kept" : [body.model],
+    body.effort === undefined ? "kept" : [body.effort],
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -1757,7 +1762,44 @@ function runsOn(access: Account.ContextAccess): ModelChoice {
   return SessionSql.selectModelChoice(context.sql, accountId);
 }
 
-/** What's chosen for the agent once `body` is taken: written when it changes. In a transaction. */
+/** GET /session/model: what's chosen for its next session, for whoever may read its sessions. */
+async function chosen(access: Account.ContextAccess): Promise<ModelChoice> {
+  await requireReader(access);
+  return SessionSql.selectModelChoice(
+    access.context.sql,
+    access.context.entity.accountId,
+  );
+}
+
+/**
+ * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose
+ * (account/model): the listing row's copy. Call it in the transaction of the change.
+ */
+function recordChoice(context: Account.Context, now: number): void {
+  const { accountId } = context.entity;
+  const { model, effort } = SessionSql.selectModelChoice(
+    context.sql,
+    accountId,
+  );
+  StreamOps.record(
+    context,
+    {
+      type: "account/model",
+      accountId,
+      model,
+      effort,
+      modelsAllowed: null,
+      effortMax: null,
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * What's chosen for the agent once `body` is taken: written, and told to its home, when it changes. In
+ * a transaction.
+ */
 function choose(
   context: Account.Context,
   body: Session.ModelBody,
@@ -1780,6 +1822,7 @@ function choose(
     before: { ...before },
     after: { ...after },
   });
+  recordChoice(context, now);
   return after;
 }
 
@@ -2027,9 +2070,9 @@ async function modStart(
   if (lander === null || lander === undefined)
     throw refusedByMod(
       m.lander.login +
-        ", who landed the mod, couldn't start " +
+        ", who put the mod in place, couldn't start " +
         entity.login +
-        " by hand, and a mod starts only an agent that whoever landed it could",
+        " by hand, and a mod starts only an agent that whoever put it in place could",
     );
   if (lander.rank === "agent")
     await AgentsOps.requireStartsAgents(access, lander, now);
@@ -2283,10 +2326,14 @@ async function pickRunner(
       message:
         picked.because === "off"
           ? "This githost doesn't run agents in its own containers. Start it on a computer instead"
-          : "There's no Claude key for this agent to run on in githost's containers. " +
-            (picked.ownerType === "Organization"
-              ? "An owner of " + picked.owner + " can add one in its settings"
-              : picked.owner + " can add one in their settings"),
+          : picked.because === "not-chosen"
+            ? SecretNames.notForAgent(picked.secret)
+            : "There's no Claude credential for this agent to run on in githost's containers: " +
+              (picked.ownerType === "Organization"
+                ? "an owner of " + picked.owner
+                : picked.owner) +
+              " can set ANTHROPIC_API_KEY as a Codespaces secret of " +
+              picked.owner,
     });
   if (!picked.picked && runner !== null)
     throw new HttpError({
@@ -2299,7 +2346,7 @@ async function pickRunner(
       status: 422,
       type: "no-runner",
       message:
-        "There's nowhere to run this agent. Its owner can add a Claude API key, and githost runs it in a container, or register a computer to run it on (githostd register)",
+        "There's nowhere to run this agent. Its owner can set ANTHROPIC_API_KEY as a Codespaces secret for it, and githost runs it in a container, or register a computer to run it on (githostd register)",
     });
   return { id: picked.id, container: picked.container };
 }
@@ -3322,22 +3369,35 @@ function undoStart(
 }
 
 /**
- * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it: a
- * session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
- * read, as the transcript is, by the agent, its person owner and its chain with a full credential, and
- * by whoever wrote it. Anyone else who may see the session or the goal (an owner of its organization, a
- * deputy, a site administrator, a fine-grained token) gets it without them. Callers have settled that
- * whoever is in its chain is still a member (requireReader, requireMayRun).
+ * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it at `at`:
+ * a session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
+ * read, as the transcript is, by its person owner and its chain with a full credential, and by whoever
+ * wrote it; someone who came to be above it later reads the briefs given from then on. The agent reads
+ * it on any credential of its own, since it was said to the agent: githost's plugin hands it over as
+ * the session starts. Anyone else who may see the session or the goal (an owner of its organization,
+ * a deputy, a site administrator, someone's fine-grained token) gets it without them. Callers have
+ * settled that whoever is in its chain is still a member (requireReader, requireMayRun).
  */
-function readsBrief(access: Account.ContextAccess, by: number): boolean {
+function readsBrief(
+  access: Account.ContextAccess,
+  by: number,
+  at: number,
+): boolean {
+  // It was said to the agent: the agent reads it on any credential of its own.
+  if (AccountOps.isSelf(access)) return true;
+  const { sql, entity } = access.context;
   const principal = AccountOps.principalOf(access);
   return (
     principal !== undefined &&
     principal.token === null &&
-    (AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
+    (AccountOps.isPersonOwner(access) ||
       principal.id === by ||
-      chainOf(access.context).includes(principal.id))
+      (chainOf(access.context).includes(principal.id) &&
+        at >=
+          ChainSince.sinceOf(
+            AgentsSql.selectSince(sql, entity.accountId),
+            principal.id,
+          )))
   );
 }
 
@@ -3350,7 +3410,7 @@ function viewFor(
   session: Session.Val,
 ): Session.View {
   const view = Session.viewOf(session);
-  return readsBrief(access, session.goalSetBy)
+  return readsBrief(access, session.goalSetBy, session.goalSetAt)
     ? view
     : { ...view, message: null };
 }
@@ -3361,12 +3421,7 @@ async function getSession(
 ): Promise<Session.View> {
   await requireReader(access);
   const { context } = access;
-  const newest = SessionSql.list(
-    context.sql,
-    context.entity.accountId,
-    null,
-    1,
-  )[0];
+  const newest = currentOf(context.sql, context.entity.accountId);
   if (newest === undefined)
     throw new HttpError({
       status: 404,
@@ -3438,15 +3493,24 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
   };
 }
 
-/** The agent's current session for whoami: its newest, or null. */
+/**
+ * The agent's current session: the newest not ended, else its newest. Not simply the newest: a renewal
+ * that didn't start ended after its old session was put back to work, and that one is the agent's.
+ */
+function currentOf(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  return (
+    SessionSql.selectOpen(sql, accountId) ??
+    SessionSql.list(sql, accountId, null, 1)[0]
+  );
+}
+
+/** The agent's current session for whoami (currentOf), or null. */
 function currentSession(context: Account.Context): Session.View | null {
   if (context.entity.type !== "Bot") return null;
-  const newest = SessionSql.list(
-    context.sql,
-    context.entity.accountId,
-    null,
-    1,
-  )[0];
+  const newest = currentOf(context.sql, context.entity.accountId);
   return newest === undefined ? null : Session.viewOf(newest);
 }
 
@@ -4369,17 +4433,61 @@ async function sessionMoved(
   const ref = { accountId: context.entity.accountId, id: body.session };
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
+  const notRenewed = body.why === Inbound.NOT_RENEWED;
+  // A renewal of it still starting here: its end, which the queue sends first, hasn't been applied yet
+  // (a retry put it behind), or it was itself renewed and that one's refusal is on its way. Taken now,
+  // the revert would be skipped for good and the old session left stopping while it runs; refused,
+  // this move comes back after that end.
+  if (notRenewed && session.state === "stopping") {
+    const live = SessionSql.selectLive(context.sql, ref.accountId);
+    if (live?.state === "starting" && live.renews !== null)
+      throw new HttpError({
+        status: 503,
+        type: "renewal-unsettled",
+        message: "the renewal's new session hasn't ended here yet",
+        retryAfter: 2,
+      });
+  }
   const until = waitOf(body, now);
   let moment: Moment | undefined;
   // Set inside the write below: a property, since a closure's assignment to a `let` isn't seen here.
-  const caught = { up: false };
+  const caught = { up: false, notRenewed: false };
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
+    // A renewal that didn't start: its runner never said it ended the old session, so that one goes
+    // back from the stopping its renew put it in (`Inbound.NOT_RENEWED`). Not if the agent was
+    // stopped, revoked or retired since, or another session of its is live: that stopping stands.
+    if (
+      notRenewed &&
+      session.state === "stopping" &&
+      SessionSql.selectLive(context.sql, ref.accountId) === undefined
+    ) {
+      const agent = refreshAgent(context);
+      if (
+        StopOps.factOf(context) === null &&
+        agent.revokedAt === null &&
+        agent.retiredAt === null
+      ) {
+        SessionSql.revert(context.sql, ref, body.state, now);
+        caught.notRenewed = true;
+        // Asleep on its owner's limit: the wake at its reset may have come and gone meanwhile.
+        if (body.state === "asleep" && session.waitsUntil !== null)
+          QueueSql.enqueue(
+            context.sql,
+            { type: "session/waited", session: ref.id },
+            {
+              priority: Queue.PRIORITY_FOREGROUND,
+              scheduled: Math.max(now, session.waitsUntil),
+            },
+          );
+      }
+    }
     // A resuming session's runner says whether it resumed, as its first running move's why.
     if (
       body.state === "running" &&
       body.why !== null &&
+      !notRenewed &&
       session.resumes !== null
     )
       SessionSql.setResumed(context.sql, ref, body.why);
@@ -4397,7 +4505,16 @@ async function sessionMoved(
         ref,
         after.state === "asleep" ? until : null,
       );
-    moment = after === undefined ? undefined : momentOf(session, body, until);
+    // Put back to work: whoever made it, told its renewal didn't start, hears this one goes on. One
+    // put back to sleep did no work, so nobody's told it's back at it. The revert already moved it,
+    // so the move after it changes nothing: what it was asleep on (a wait, a refusal) stays.
+    moment = caught.notRenewed
+      ? body.state === "running"
+        ? { moment: "resumed", why: null, until: null, detail: null }
+        : undefined
+      : after === undefined
+        ? undefined
+        : momentOf(session, body, until);
     // A session its home hasn't been told of (it began before githost kept moments) is said to be at
     // work at its next move, so it isn't read as no session at all.
     if (
@@ -4424,6 +4541,9 @@ async function sessionMoved(
         },
         now,
       );
+    // What it ran on, even on a move that changed nothing else: told each time it changes.
+    if (body.ran !== undefined && body.ran !== null)
+      SessionSql.setRan(context.sql, ref, body.ran);
     // A new link, even on a move that changed nothing else: a moment for its timeline, without the
     // link, which only the login's person reads (withLink). A respawn's same link changes nothing.
     const linked =
@@ -4467,7 +4587,10 @@ async function sessionMoved(
     await tellMaker(
       access,
       context.entity,
-      context.entity.login + " is back at work",
+      context.entity.login +
+        (caught.notRenewed
+          ? " is back at work in its session: its renewal didn't start, so that one goes on"
+          : " is back at work"),
       "resumed",
       now,
     );
@@ -4490,14 +4613,15 @@ async function sessionMoved(
           }
         : undefined,
     );
-  if (moved?.state !== "asleep") return;
-  if (body.why !== null) {
+  const backAsleep = caught.notRenewed && body.state === "asleep";
+  if (moved?.state !== "asleep" && !backAsleep) return;
+  if (body.why !== null && !backAsleep) {
     if (session.wakeRefused === null)
       await tellWakeRefused(access, context.entity, body.why, now);
     return;
   }
   // Each time a wait begins: at most once a reset, since it must have run since the last.
-  if (until !== null && session.waitsUntil === null)
+  if (until !== null && session.waitsUntil === null && !backAsleep)
     await tellWaiting(access, context.entity, until, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
@@ -4916,6 +5040,9 @@ async function beginOnMachine(
       now,
     );
     SessionSql.move(sql, ref, "running", now, { nativeId: body.nativeId });
+    // A conversation of an earlier session's, resumed here, sends its transcript from its start.
+    const earlier = SessionSql.selectNativeFrom(sql, ref, body.nativeId);
+    if (earlier !== undefined) SessionSql.beganBy(sql, ref, earlier);
     recordMachineMoment(
       context,
       ref,
@@ -4962,6 +5089,7 @@ function endOnMachine(
 }
 
 export {
+  chosen,
   beginOnMachine,
   endOnMachine,
   restop,

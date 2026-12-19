@@ -11,7 +11,8 @@
  * when a page of them is capped), the ref log (1), the
  * open pull requests (1), who is added directly (1), the README (1) and the root's record summary (1), the last two not in an
  * empty repository; the people they name (1); then, where the record holds a project, together its
- * status rendered (1), the viewer's read marker (1) and their watches here (1).
+ * status rendered (1), the viewer's read marker (1) and their watches here (1). "Starts agents here"
+ * is a server island with its own (RulesHere.astro).
  */
 import Layout from "../../../layouts/Layout.astro";
 import RecordHome from "../../../components/record/RecordHome.astro";
@@ -20,6 +21,7 @@ import RepoPulls from "../../../components/repo/RepoPulls.astro";
 import RepoReadme from "../../../components/repo/RepoReadme.astro";
 import RepoSide from "../../../components/repo/RepoSide.astro";
 import RepoStart from "../../../components/repo/RepoStart.astro";
+import RulesHere from "../../../components/repo/RulesHere.astro";
 import { viewerCan } from "../../../lib/can";
 import { missingDefault, sideIds, sideOf, sideReads } from "../../../lib/code-home";
 import NoDefault from "../../../components/repo/NoDefault.astro";
@@ -82,7 +84,9 @@ const reading = !noBranch && summary !== null && summary.pending;
         {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
         {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} fold />}
       </Fragment>
-      <RepoSide slot="side" {...side} />
+      <RepoSide slot="side" {...side}>
+        {!noBranch && <RulesHere slot="about-after" server:defer repoId={found.repoId} name={name} ref={ref} />}
+      </RepoSide>
       <Fragment slot="after">
         {readme !== null && leading === null && missing === undefined && <RepoReadme name={name} ref={ref} readme={readme} fold />}
         <RepoPulls name={name} openPulls={data.openPulls} />
@@ -99,7 +103,9 @@ const reading = !noBranch && summary !== null && summary.pending;
         <RepoPulls name={name} openPulls={data.openPulls} />
       </div>
       <aside class="stack-lg" aria-label="About this repository">
-        <RepoSide {...side} />
+        <RepoSide {...side}>
+          {!noBranch && <RulesHere slot="about-after" server:defer repoId={found.repoId} name={name} ref={ref} />}
+        </RepoSide>
       </aside>
     </div>
   )}

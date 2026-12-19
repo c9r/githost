@@ -1,5 +1,6 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
+import { issueId } from "@githost/github-shapes/ids";
 import { describe, expect, it } from "vitest";
 import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
@@ -30,6 +31,7 @@ import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Overlaps from "@githost/rest/overlaps";
+import * as SecretScanning from "@githost/rest/secret-scanning";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
 import * as Push from "@githost/rest/push";
@@ -222,6 +224,8 @@ const issuesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
+/** An export or a restore of a Project, as the admin routes take its id. */
+const PROJECT_HANDLE = "00000000-0000-4000-8000-000000000002";
 const R_ = "/api/v3/repos/:owner/:repo";
 
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
@@ -346,6 +350,12 @@ const USER_INBOX_CALLS: readonly (readonly [
   ],
   ["GET", "/api/v3/user/watches", "/api/v3/user/watches", undefined],
   [
+    "GET",
+    "/api/v3/user/subscriptions",
+    "/api/v3/user/subscriptions",
+    undefined,
+  ],
+  [
     "PUT",
     "/api/v3/user/marks/*thing",
     "/api/v3/user/marks/record:501/roadmap",
@@ -422,7 +432,7 @@ const userAgentsRoute = (key: string): boolean =>
 
 /** A route of the caller's own Inbox. */
 const userInboxRoute = (path: string): boolean =>
-  /^\/api\/v3\/user\/(push|mutes|watches|marks)(\/|$)/.test(path);
+  /^\/api\/v3\/user\/(push|mutes|watches|subscriptions|marks)(\/|$)/.test(path);
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -643,6 +653,12 @@ const NOTIFICATION_CALLS: readonly (readonly [
   ["GET", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
   ["PATCH", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
   ["DELETE", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
+  [
+    "GET",
+    N_ + "/threads/:thread_id/subscription",
+    N_ + "/threads/1/subscription",
+    undefined,
+  ],
   [
     "PUT",
     N_ + "/threads/:thread_id/subscription",
@@ -1545,19 +1561,19 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/sub_issues",
     PIN_ + "/issues/1/sub_issues",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/sub_issue",
     PIN_ + "/issues/1/sub_issue",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "PATCH",
     R_ + "/issues/:number/sub_issues/priority",
     PIN_ + "/issues/1/sub_issues/priority",
-    { sub_issue_id: 2, before_id: 3 },
+    { sub_issue_id: issueId(501, 2), before_id: issueId(501, 3) },
   ],
   [
     "GET",
@@ -1575,12 +1591,12 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/dependencies/blocked_by",
     PIN_ + "/issues/1/dependencies/blocked_by",
-    { issue_id: 2 },
+    { issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/dependencies/blocked_by/:issue_id",
-    PIN_ + "/issues/1/dependencies/blocked_by/2",
+    PIN_ + "/issues/1/dependencies/blocked_by/" + String(issueId(501, 2)),
     undefined,
   ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
@@ -2601,6 +2617,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/api/admin/projects", "/api/admin/projects?limit=500"],
+      [
+        "POST",
+        "/api/admin/projects/:id/export",
+        "/api/admin/projects/7/export",
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export/tables/:table",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}/tables/fields?after=0`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      ["POST", "/api/admin/projects/restore", "/api/admin/projects/restore"],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/tables/:table",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/tables/fields`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/commit",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/commit`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/repositories/:repo",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/repositories/501`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/restore/:restore",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}`,
+      ],
+    ] as const
+  ).map(([method, route, path]): Case => ({
+    method,
+    route,
+    name: "a site administrator not yet verified, on the instance's Projects",
+    exact: false,
+    async run() {
+      // Every call to the Project or RepoService answers, so the route goes as far as it can.
+      const ok = () => ({
+        status: 200,
+        body: {
+          id: PROJECT_HANDLE,
+          tables: [],
+          restore: PROJECT_HANDLE,
+          staged: 0,
+          rows: 0,
+          repositories: [],
+          columns: [],
+          next: null,
+        },
+      });
+      const w = fakeWorld({ project: ok, service: ok });
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.admin.token,
+        ...(method === "POST"
+          ? { body: { manifest: {}, columns: [], rows: [] } }
+          : {}),
+      });
+      return w;
+    },
+  })),
   ...(["/api/admin/repos", "/api/admin/export/accounts"] as const).map(
     (route) => ({
       method: "GET",
@@ -3328,6 +3419,30 @@ const CASES: readonly Case[] = [
     },
   })),
   {
+    method: "POST",
+    route:
+      "/api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses",
+    name: "push protection's bypass, the Repo's to decide for the pusher",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "POST",
+        PIN_ + "/secret-scanning/push-protection-bypasses",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { reason: "used_in_tests", placeholder_id: "p".repeat(27) },
+        },
+      );
+      // Answered by the Repo, not by the API's own 404 for a path nothing takes.
+      expect(w.sent.map((x) => x.path)).toContain(
+        "/secret-scanning/push-protection-bypasses",
+      );
+      return w;
+    },
+  },
+  {
     method: "GET",
     route: "/api/v3/repos/:owner/:repo/overlaps",
     name: "who else is changing these files, the Repo's overlap index",
@@ -3364,7 +3479,7 @@ const CASES: readonly Case[] = [
   ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
     method,
     route: "/api/v3/repos/:owner/:repo/subscription",
-    name: "the caller's mute of a repository, the repository read first",
+    name: "the caller's watching or mute of a repository",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -3375,6 +3490,19 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/subscribers",
+    name: "who watches a repository, named by the directory",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", PIN_ + "/subscribers", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       "/api/v3/repos/:owner/:repo/collaborators/:username",
@@ -4039,6 +4167,7 @@ const CASES: readonly Case[] = [
       ).toEqual({
         text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        copies: [],
       });
       return w;
     },
@@ -4199,7 +4328,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: "mona/scout",
           text: "",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4239,7 +4368,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: { id: 2 ** 40 + 1025, login: "mona/scout" },
           text: "On the carriers",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
         },
       ]);
       const reads = () => w.sent.filter((s) => s.path === "/agents/now").length;
@@ -4476,6 +4605,12 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        undefined,
+      ],
+      [
         "PUT",
         "/api/v3/users/:agent/model",
         "/api/v3/users/mona/scout/model",
@@ -4619,6 +4754,8 @@ describe("each route's subrequest bound", () => {
       ["GET " + N_ + "/threads/:thread_id"]: 3 + B.getThread,
       ["PATCH " + N_ + "/threads/:thread_id"]: 3 + B.markThreadRead,
       ["DELETE " + N_ + "/threads/:thread_id"]: 3 + B.markThreadDone,
+      ["GET " + N_ + "/threads/:thread_id/subscription"]:
+        3 + B.getThreadSubscription,
       ["PUT " + N_ + "/threads/:thread_id/subscription"]:
         3 + B.setThreadSubscription,
       ["DELETE " + N_ + "/threads/:thread_id/subscription"]:
@@ -4688,6 +4825,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.removeDevice,
       "POST /api/v3/user/push/devices/:id/test": 3 + Push.BOUNDS.testDevice,
       "GET /api/v3/user/mutes": 3 + Watches.BOUNDS.listMutes,
+      "GET /api/v3/user/subscriptions":
+        3 + Watches.BOUNDS.listUserSubscriptions,
       "DELETE /api/v3/user/mutes": 3 + Watches.BOUNDS.deleteMute,
       "GET /api/v3/user/watches": 3 + Watches.BOUNDS.listWatches,
       "PUT /api/v3/user/marks/*thing": 3 + Push.BOUNDS.mark,
@@ -4753,9 +4892,14 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      // The path's last method, DELETE: it and PUT take one call more than GET.
       "/api/v3/repos/:owner/:repo/subscription":
-        3 + Watches.BOUNDS.getRepoSubscription,
+        3 + Watches.BOUNDS.deleteRepoSubscription,
+      "/api/v3/repos/:owner/:repo/subscribers":
+        3 + Watches.BOUNDS.listSubscribers,
       "/api/v3/repos/:owner/:repo/overlaps": 3 + Overlaps.BOUNDS.listOverlaps,
+      "/api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses":
+        3 + SecretScanning.BOUNDS.createPushProtectionBypass,
       "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
       "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,
       "/api/v3/repos/:owner/:repo/decisions":
@@ -5278,6 +5422,16 @@ describe("each route's subrequest bound", () => {
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
       "GET /api/admin/backup": 5,
+      "GET /api/admin/projects": 5,
+      "POST /api/admin/projects/:id/export": 6,
+      "GET /api/admin/projects/:id/export/:export": 5,
+      "GET /api/admin/projects/:id/export/:export/tables/:table": 5,
+      "DELETE /api/admin/projects/:id/export/:export": 5,
+      "POST /api/admin/projects/restore": 5,
+      "POST /api/admin/projects/:id/restore/:restore/tables/:table": 5,
+      "POST /api/admin/projects/:id/restore/:restore/commit": 5,
+      "POST /api/admin/projects/:id/restore/:restore/repositories/:repo": 5,
+      "DELETE /api/admin/projects/:id/restore/:restore": 5,
       "POST /api/admin/backup": 5,
       "GET /api/admin/instance": 5,
       "POST /api/admin/instance/deploy": 5,

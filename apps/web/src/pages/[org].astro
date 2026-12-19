@@ -14,13 +14,13 @@ import AccountRepos from "../components/AccountRepos.astro";
 import Box from "../components/Box.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Flash from "../components/Flash.astro";
-import Time from "../components/Time.astro";
+import OrgFacts from "../components/OrgFacts.astro";
 import ProfileLayout from "../layouts/ProfileLayout.astro";
 import { accountPath, agentPath, agentsPath, loginParam, orgAgentsPath, orgPeoplePath, orgSettingsPath, plural, profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
 import { orgMembers, orgRepos, readLogin } from "../lib/account/orgs";
 import { listOwned } from "../lib/account/agents";
-import { load } from "../lib/page";
+import { flash, load } from "../lib/page";
 import { exactly, withParam, type Paged } from "../lib/paging";
 import { readRepo } from "../lib/repo/read";
 import type { AccountRepo } from "../lib/users";
@@ -81,6 +81,8 @@ if (named.org === null) {
   return Astro.rewrite("/404");
 }
 const o = named.org;
+// Said once, as an invitation accepted: an organization's page is where that leads.
+const note = flash(Astro.url);
 const repos = found.repoPage;
 // An organization's profile is public, as on GitHub and as GET /api/v3/orgs/<org> answers anyone:
 // someone outside it who reads none of its repositories still sees its name, description and age.
@@ -88,7 +90,6 @@ const repos = found.repoPage;
 // Just made on /organizations/new, the base role asked for refused: success, one thing left to do.
 const madeBaseRead = Astro.url.searchParams.get("made") === "base-read" && o.viewerRole === "owner";
 const tabs = orgTabs(o.login, o.viewerRole).filter((t) => Astro.locals.me !== null || t.key === "overview" || t.key === "projects").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
-const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
 // The Tenant's count, where it's every repository the viewer reaches: a public count can be smaller
 // than what someone with outside grants lists.
 // The team: its people (members who aren't agents) and its agents (the ones it started, still able to
@@ -121,12 +122,9 @@ const repoPage: Paged<AccountRepo> | null =
       };
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} tabs={tabs}>
-  <Fragment slot="facts">
-    {o.createdAt && <><dt>Created</dt><dd><Time at={o.createdAt} format="long" /></dd></>}
-    {o.viewerRole && <><dt>You</dt><dd>{o.viewerRole === "owner" ? "Owner" : "Member"}</dd></>}
-    {o.baseRole && <><dt>Base permissions</dt><dd>{roles[o.baseRole]}</dd></>}
-  </Fragment>
+  <OrgFacts slot="facts" org={o} />
   {o.viewerRole === "owner" && !o.description && <p slot="aside" class="org-describe ink-links"><a href={`${orgSettingsPath(o.login)}#org-description`}>Say what {o.login} is</a></p>}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   {madeBaseRead && <Flash variant="success" title={`${o.name ?? o.login} is made.`} focus>Its base permissions are still Read; change them in <a href={`${orgSettingsPath(o.login)}/member-privileges`}>Member privileges</a>.</Flash>}
   <div class="stack-lg">
   {team !== null && (

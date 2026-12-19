@@ -15,6 +15,7 @@ import {
   shortDate,
   refName,
   relative,
+  lasting,
   relativeWords,
   shortRef,
 } from "../src/lib/format.ts";
@@ -76,6 +77,13 @@ void test("where the zone is unknown, a moment reads relative, never as UTC", ()
   assert.equal(moment(dec3 - 3 * hour, dec3), "3\u00a0hours ago");
   assert.equal(clock(dec3 + 10 * 60_000, dec3), "in\u00a010\u00a0min");
   assert.doesNotMatch(moment(dec3), /UTC/);
+});
+
+void test("a state that still holds says how long, and past a month since when", () => {
+  const hour = 3_600_000;
+  assert.equal(lasting(dec3 - 14 * hour, dec3), "for 14\u00a0h");
+  assert.equal(lasting(dec3 - 1000, dec3), "just now");
+  assert.match(lasting(dec3 - 40 * 24 * hour, dec3), /^since [A-Z]/);
 });
 
 void test("a relative time's number and unit never part at a line's end", () => {

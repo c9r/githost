@@ -41,7 +41,7 @@ import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
 import { FORKS_FIXTURES } from "./fixtures/forks.ts";
-import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
+import { OVERLAPS_FIXTURES } from "./fixtures/overlaps.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -2207,7 +2207,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
     ...Object.values(WATCHES_FIXTURES),
-    ...Object.values(OVERLAP_FIXTURES),
+    ...Object.values(OVERLAPS_FIXTURES),
     ...Object.values(FORKS_FIXTURES),
   ]) {
     it(f.name, async () => {
@@ -2888,6 +2888,60 @@ describe("what agents said, over HTTP", () => {
     for (const who of [null, OTHER, MEMBER])
       expect(await texts(stub, who, "")).toEqual([both, shown[0], ""]);
     expect(await oneOf(null)).toBe(200);
+
+    // A copy of one whose first issue is elsewhere, though its words name that only as #2.
+    const copy = async (repo: string, of: number) => {
+      id += 1;
+      return (
+        await send(stub, mine, "POST", "/statuses", {
+          ...said(id, 7),
+          text: "#2 first, then acme/web",
+          issue: null,
+          first: { repoId: of, repo, number: 2 },
+        })
+      ).body;
+    };
+    expect(await copy("acme/shut", SHUT)).toMatchObject({ shown: false });
+    expect(await oneOf(MEMBER)).toBe(404);
+    const ofShut = id;
+    expect(await copy("acme/quiet", QUIET)).toMatchObject({
+      open: true,
+      shown: true,
+    });
+    expect(
+      await call(stub, null, "GET", "/statuses/55/" + String(id)),
+    ).toMatchObject({
+      status: 200,
+      body: {
+        issue: null,
+        first: { repoId: QUIET, repo: "acme/quiet", number: 2 },
+      },
+    });
+    // The other repository stops showing its own to everyone, then goes private, with the copy here.
+    const quiet = (set: string) =>
+      runInDurableObject(tenant, (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repos SET " + set + " WHERE repo_id = ?",
+          QUIET,
+        );
+      });
+    await quiet("public_statuses = 0");
+    expect([await oneOf(null), await oneOf(MEMBER)]).toEqual([404, 200]);
+    await quiet("visibility = 'private'");
+    expect([await oneOf(null), await oneOf(MEMBER)]).toEqual([404, 404]);
+    expect(await texts(stub, MEMBER, "")).toEqual([shown[0], ""]);
+    // This repository made private, then public and shown to everyone again: the copy whose issue is in
+    // private acme/shut is still for nobody here, since its words are about acme/shut.
+    for (const visibility of ["private", "public"])
+      expect(
+        (await call(stub, OWNER, "PATCH", "/", { visibility })).status,
+      ).toBe(200);
+    expect(await show(stub, true)).toBe(200);
+    for (const who of [null, OTHER, MEMBER, OWNER])
+      expect(
+        (await call(stub, who, "GET", "/statuses/55/" + String(ofShut))).status,
+        String(who),
+      ).toBe(404);
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
@@ -3030,7 +3084,7 @@ describe("what agents said, over HTTP", () => {
     expect(all.body).toMatchObject({
       statuses: [
         { statusId: restored, text: "", removed: { by: AGENT } },
-        { statusId: 4, text: "", issue: null, removed: { by: 55 } },
+        // 4 was never here: nothing keeps its place.
         { statusId: 3, text: "", removed: { by: 55 } },
         { statusId: 2, text: "", removed: { by: MEMBER } },
         { statusId: 1, text: "", removed: { by: AGENT } },

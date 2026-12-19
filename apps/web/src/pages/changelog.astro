@@ -35,7 +35,6 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
           <h2 class="cl-day-head" id={`d-${day.date}`}>
             <span class="cl-weekday">{day.weekday}<span class="cl-comma">,</span></span>
             <span class="cl-date">{day.label}</span>
-            <span class="cl-n"><span class="sr-only">, </span>Day {day.n}</span>
           </h2>
           <div class="cl-entries">
             {day.entries.map(({ e, shot, Content }) => (
@@ -122,8 +121,7 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
     font-weight: 400;
     font-size: var(--text-sm);
   }
-  .cl-weekday,
-  .cl-n {
+  .cl-weekday {
     color: var(--fg-subtle);
     font-size: var(--text-sm);
   }
@@ -268,10 +266,6 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
     }
     .cl-comma {
       display: inline;
-    }
-    .cl-n {
-      margin-left: auto;
-      font-size: var(--text-meta);
     }
     .cl-entries {
       gap: 3.5rem;

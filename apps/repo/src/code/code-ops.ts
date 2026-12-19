@@ -65,7 +65,8 @@ const ABBREVIATED = /^[0-9a-f]{7,39}$/;
 /** Every name a ref under `prefix` can have sorts before `prefix + TOP` (refs-sql's bound). */
 /**
  * The most branch or tag tips one page sends the engine to order by date (about 0.5 MB of body).
- * Past it, the first by name are ordered and the answer says `truncated`, with the true total.
+ * Past it, the default branch and the latest pushed are ordered, and the answer says how many were
+ * `listed`, with the true total.
  */
 const MAX_TIPS = 5000;
 /**
@@ -1268,10 +1269,20 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
           limit: MAX_TIPS + 1,
         });
   const cut = heads.length > MAX_TIPS;
+  // By name costs least; only past the cut does it matter which are kept.
+  const kept =
+    cut && needle === ""
+      ? RefsSql.selectRecent(
+          sql,
+          "refs/heads/",
+          head ?? "refs/heads/" + call.context.entity.defaultBranch,
+          MAX_TIPS,
+        )
+      : heads.slice(0, MAX_TIPS);
   const out = await engine<EngineBranches>(call, "branches", {
     base,
     default: head,
-    tips: heads.slice(0, MAX_TIPS).map((r) => [r.name, r.oid]),
+    tips: kept.map((r) => [r.name, r.oid]),
     page,
     perPage,
   });
@@ -1279,7 +1290,7 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   return {
     default: head,
     total: cut && needle === "" ? RefsSql.count(sql).branches : out.total,
-    ...(cut ? { truncated: true } : {}),
+    ...(cut ? { listed: MAX_TIPS } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({
@@ -1299,17 +1310,20 @@ async function tags(call: CodeCall, p: Params): Answer<"tags"> {
     limit: MAX_TIPS + 1,
   });
   const cut = all.length > MAX_TIPS;
+  const kept = cut
+    ? RefsSql.selectRecent(call.context.sql, "refs/tags/", "", MAX_TIPS)
+    : all;
   const out = await engine<EngineBranches>(call, "branches", {
     base: null,
     default: null,
-    tips: all.slice(0, MAX_TIPS).map((r) => [r.name, r.peeled ?? r.oid]),
+    tips: kept.map((r) => [r.name, r.peeled ?? r.oid]),
     page,
     perPage,
   });
   return {
     default: null,
     total: cut ? RefsSql.count(call.context.sql).tags : out.total,
-    ...(cut ? { truncated: true } : {}),
+    ...(cut ? { listed: MAX_TIPS } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({ ...x, protected: false })),

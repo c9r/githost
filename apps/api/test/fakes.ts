@@ -65,6 +65,7 @@ import type * as Reads from "@githost/repo/reads";
 import type * as Commits from "@githost/repo/commits";
 import type * as RecordPage from "@githost/repo/record";
 import type * as Said from "@githost/repo/said";
+import type * as Subscriptions from "@githost/repo/subscriptions";
 import type * as Webhooks from "@githost/repo/webhooks";
 import { REACTIONS } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
@@ -1908,6 +1909,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     return {
       status: 200,
       body: {
+        asOf: 0,
+        unread: { names: [], ids: [] },
         found:
           (Array.isArray(ids) && ids.includes(501)) ||
           JSON.stringify(field(s.body, "names") ?? []).includes(
@@ -2842,6 +2845,7 @@ const REPO_VIEW: Repo.View = {
       hasProjects: false,
       hasWiki: false,
       archived: false,
+      secretScanningPushProtection: true,
       allowMergeCommit: true,
       allowSquashMerge: true,
       allowRebaseMerge: true,
@@ -2897,6 +2901,7 @@ function editedRepo(asked: unknown): Repo.Val {
       hasProjects: flag("hasProjects"),
       hasWiki: flag("hasWiki"),
       archived: flag("archived"),
+      secretScanningPushProtection: flag("secretScanningPushProtection"),
       allowMergeCommit: flag("allowMergeCommit"),
       allowSquashMerge: flag("allowSquashMerge"),
       allowRebaseMerge: flag("allowRebaseMerge"),
@@ -3049,6 +3054,26 @@ async function fakeRepo(
     return { status: 200, body: editedRepo(s.body) };
   if (s.method === "DELETE" && s.path === "/")
     return { status: 204, body: null };
+  // Watching it: nobody does until they ask to.
+  if (s.path === "/subscription") {
+    if (s.method === "DELETE") return { status: 204, body: null };
+    const subscribed = s.method === "PUT";
+    return {
+      status: 200,
+      body: {
+        subscribed,
+        at: subscribed ? Date.UTC(2026, 11, 3) : null,
+      } satisfies Subscriptions.Val,
+    };
+  }
+  if (s.method === "GET" && s.path.startsWith("/subscribers"))
+    return {
+      status: 200,
+      body: {
+        subscribers: [{ accountId: 101, at: Date.UTC(2026, 11, 3) }],
+        next: null,
+      } satisfies Subscriptions.Page,
+    };
   // What its agents are doing (repo-agents-ops.ts).
   if (s.method === "GET" && s.path === "/agents/now")
     return {
@@ -3062,6 +3087,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "On the carriers",
             issue: { number: 7 },
+            first: null,
             removed: null,
           },
         ],
@@ -3090,6 +3116,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "",
             issue: { number: 7 },
+            first: null,
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -4801,6 +4828,8 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
+  /** Its parent's id, for a repository's wiki. */
+  readonly wiki_of?: number | undefined;
 }
 
 function directoryRows(
@@ -4823,6 +4852,17 @@ function directoryRows(
       .map((r): RowOf<typeof repoTenantQuery> => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
+    // isWikiNamed: only whose wiki the repository of that name is.
+    if (sql.startsWith("SELECT w.wiki_of"))
+      return repos
+        .filter(
+          (r) =>
+            r.name === lc(name) &&
+            DIRECTORY.accounts.some(
+              (o) => o.id === r.owner_id && o.login === lc(owner),
+            ),
+        )
+        .map((r) => ({ wiki_of: r.wiki_of ?? null }));
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
@@ -4886,6 +4926,11 @@ function directoryRows(
     )
   )
     return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
+  // Every Project on the instance, for its backup (instanceProjects).
+  if (sql.includes("WHERE p.id > ? ORDER BY p.id LIMIT ?"))
+    return FAKE_PROJECT_ROWS.filter((p) => p.id > Number(params[0])).map(
+      (p) => ({ id: p.id, owner: p.login, number: p.number }),
+    );
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

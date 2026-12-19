@@ -39,7 +39,10 @@ const columnable = fields.filter((f) => f.dataType === "SINGLE_SELECT" || f.data
 const nameOf = (id: number | undefined) => fields.find((f) => f.fieldId === id)?.name;
 const group = nameOf(applied.groupBy[0]);
 const sort = applied.sortBy[0];
-const sortName = sort === undefined ? undefined : `${nameOf(sort.fieldId) ?? "a field"} ${sort.direction === "asc" ? "↑" : "↓"}`;
+// GitHub's secondary sort: items equal by the first are ordered by the second.
+const then = applied.sortBy[1];
+const arrowed = (x: ViewSort) => `${nameOf(x.fieldId) ?? "a field"} ${x.direction === "asc" ? "↑" : "↓"}`;
+const sortName = sort === undefined ? undefined : arrowed(sort) + (then === undefined ? "" : `, then ${arrowed(then)}`);
 const column = nameOf(applied.verticalGroupBy[0]);
 // An option equal to the saved view drops its override, so choosing it again reads as saved.
 const sameIds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -234,9 +237,11 @@ const rightOf = place >= 0 ? views[place + 1]?.number : undefined;
     <ul class="menu-list">
       {fields.map((f) => {
         const on = sort?.fieldId === f.fieldId;
+        // A first sort keeps the second, unless it's the same field.
+        const second = then === undefined || then.fieldId === f.fieldId ? [] : [then];
         return (
           <li>
-            <a href={sortHref([{ fieldId: f.fieldId, direction: on && sort?.direction === "asc" ? "desc" : "asc" }])} aria-current={on ? "true" : undefined}>
+            <a href={sortHref([{ fieldId: f.fieldId, direction: on && sort?.direction === "asc" ? "desc" : "asc" }, ...second])} aria-current={on ? "true" : undefined}>
               {f.name}{on && <span class="vt-opt-now muted">{sort?.direction === "asc" ? "Ascending" : "Descending"}</span>}{on && <Icon name="check" class="vt-check" />}
             </a>
           </li>
@@ -245,6 +250,25 @@ const rightOf = place >= 0 ? views[place + 1]?.number : undefined;
       <li class="vt-sep" role="separator"></li>
       <li><a href={sortHref([])} aria-current={sort === undefined ? "true" : undefined}>Manual: the Project's own order{sort === undefined && <Icon name="check" class="vt-check" />}</a></li>
     </ul>
+    {sort !== undefined && (
+      <>
+        <p class="vt-menu-head small"><strong>Then by</strong></p>
+        <ul class="menu-list">
+          {fields.filter((f) => f.fieldId !== sort.fieldId).map((f) => {
+            const on = then?.fieldId === f.fieldId;
+            return (
+              <li>
+                <a href={sortHref([sort, { fieldId: f.fieldId, direction: on && then?.direction === "asc" ? "desc" : "asc" }])} aria-current={on ? "true" : undefined}>
+                  {f.name}{on && <span class="vt-opt-now muted">{then?.direction === "asc" ? "Ascending" : "Descending"}</span>}{on && <Icon name="check" class="vt-check" />}
+                </a>
+              </li>
+            );
+          })}
+          <li class="vt-sep" role="separator"></li>
+          <li><a href={sortHref([sort])} aria-current={then === undefined ? "true" : undefined}>No second sort{then === undefined && <Icon name="check" class="vt-check" />}</a></li>
+        </ul>
+      </>
+    )}
   </div>
 
   {canWrite && (

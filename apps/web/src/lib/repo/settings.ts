@@ -4,7 +4,8 @@
 // viewer's permission rules out.
 //
 // Bounds, in subrequests: settingsBranches 1; editAbout 1, or 2 when the default branch changes
-// (the branch's tip first); setVisibility 1; deleteRepository 1.
+// (the branch's tip first); setVisibility 1; renameRepository 1;
+// deleteRepository 1.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as RefsClient from "@githost/repo/refs-client";
@@ -28,15 +29,14 @@ async function onRepo<T>(
   });
 }
 
-/** The first REFS_LISTED branch names, short, for the default-branch picker. */
+/** REFS_LISTED branch names, short, the default and the latest pushed first, for the default-branch picker. */
 export async function settingsBranches(
   s: Services,
   repoId: number,
 ): Promise<string[]> {
   const page = await onRepo(s, "repo branches", (a) =>
-    RefsClient.list(a, repoId, {
+    RefsClient.recent(a, repoId, {
       prefix: "refs/heads/",
-      after: "",
       limit: REFS_LISTED,
     }),
   );
@@ -51,10 +51,11 @@ export async function settingsBranches(
 export async function editAbout(
   s: Services,
   repo: { repoId: number; defaultBranch: string },
-  about: { description: string | null; defaultBranch: string | null },
+  about: { description?: string | null; defaultBranch?: string },
 ): Promise<void> {
   const branch =
-    about.defaultBranch !== null && about.defaultBranch !== repo.defaultBranch
+    about.defaultBranch !== undefined &&
+    about.defaultBranch !== repo.defaultBranch
       ? about.defaultBranch
       : undefined;
   if (branch !== undefined) {
@@ -69,10 +70,38 @@ export async function editAbout(
       });
   }
   const edit: Repo.Edit = {
-    description: about.description,
+    ...(about.description === undefined
+      ? {}
+      : { description: about.description }),
     ...(branch === undefined ? {} : { defaultBranch: branch }),
   };
   await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repo.repoId, edit));
+}
+
+/**
+ * Why `name` can't be a repository's, in words, or null when it can: the Repo object's own rule
+ * (repo-ops.ts validName), said before it refuses.
+ */
+export function nameRefused(name: string): string | null {
+  if (name === "") return "Give it a name. Nothing was changed.";
+  if (name.length > 100)
+    return "A name is at most 100 characters. Nothing was changed.";
+  if (name.startsWith("."))
+    return "A name can’t start with a dot. Nothing was changed.";
+  if (!/^[A-Za-z0-9._-]+$/.test(name))
+    return "A name is letters, digits, “.”, “-” and “_” only. Nothing was changed.";
+  if (/\.(git|wiki)$/i.test(name))
+    return "A name can’t end in .git or .wiki. Nothing was changed.";
+  return null;
+}
+
+/** Renames the repository; its old name redirects. 422 when its owner already has one by that name. */
+export async function renameRepository(
+  s: Services,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { name }));
 }
 
 /** Makes the repository public or private. */
@@ -100,19 +129,24 @@ export type MergeSettings = Pick<
 export async function setMergeSettings(
   s: Services,
   repoId: number,
-  settings: MergeSettings,
+  now: MergeSettings,
+  changed: Partial<MergeSettings>,
 ): Promise<void> {
+  const after = { ...now, ...changed };
   if (
-    !settings.allowMergeCommit &&
-    !settings.allowSquashMerge &&
-    !settings.allowRebaseMerge
+    !after.allowMergeCommit &&
+    !after.allowSquashMerge &&
+    !after.allowRebaseMerge
   )
     throw new HttpError({
       status: 422,
       type: "validation",
       message: "at least one merge method must be allowed",
     });
-  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { settings }));
+  if (Object.keys(changed).length === 0) return;
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: changed }),
+  );
 }
 
 /** Turns the repository's wiki on or off (GitHub's `has_wiki`). Off hides it; its pages are kept. */
@@ -126,6 +160,20 @@ export async function setWiki(
   );
 }
 
+/**
+ * Shows what agents say about the repository to everyone who can read it, or only to people with a
+ * role in it. Any change of who can read the repository turns it off, and a private one refuses it.
+ */
+export async function setPublicStatuses(
+  s: Services,
+  repoId: number,
+  publicStatuses: boolean,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: { publicStatuses } }),
+  );
+}
+
 /** Archives the repository (read-only for everyone, GitHub's `archived`), or unarchives it. */
 export async function setArchived(
   s: Services,
@@ -134,6 +182,22 @@ export async function setArchived(
 ): Promise<void> {
   await onRepo(s, "repo edit", (a) =>
     RepoClient.edit(a, repoId, { settings: { archived } }),
+  );
+}
+
+/**
+ * Push protection for githost tokens: GitHub's `security_and_analysis.secret_scanning_push_protection`. Off, a
+ * push holding one lands, and the token is still revoked.
+ */
+export async function setPushProtection(
+  s: Services,
+  repoId: number,
+  on: boolean,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, {
+      settings: { secretScanningPushProtection: on },
+    }),
   );
 }
 

@@ -3,7 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type { AgentImage } from "@githost/lib/agent-image";
-import type { ModelChoice, RunsOnFrom } from "@githost/lib/agent-model";
+import type { ModelChoice, RanOn, RunsOnFrom } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
@@ -189,6 +189,11 @@ interface SessionView {
   readonly modelFrom: RunsOnFrom | null;
   readonly effortFrom: RunsOnFrom | null;
   /**
+   * What its newest answer really ran on, which can differ: a harness may run a level it doesn't know
+   * as another, and another model may answer. Null until its runner has said.
+   */
+  readonly ran: RanOn | null;
+  /**
    * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
    * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
    * words and when. Null otherwise.
@@ -313,11 +318,11 @@ interface SessionStartBody {
   readonly remoteControl?: boolean | undefined;
   /**
    * The model it runs on and how hard it thinks, from this start on, in its harness's own words (lib's
-   * agent-model.ts). Left out, each keeps what was chosen for it; with nothing chosen, its role's
-   * file's, else its maker's, else githost's default.
+   * agent-model.ts). Left out, each keeps what was chosen for it; null chooses nothing, and with
+   * nothing chosen it's its role's file's, else its maker's, else githost's default.
    */
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
 }
 
 /** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
@@ -780,6 +785,8 @@ type SessionRow = {
   readonly effort: string | null;
   readonly modelFrom: string | null;
   readonly effortFrom: string | null;
+  readonly ranModel: string | null;
+  readonly ranEffort: string | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -1006,6 +1013,10 @@ function fromSessionRow(row: SessionRow): SessionVal {
     // The table's CHECK keeps these to RunsOnFrom.
     modelFrom: row.modelFrom as RunsOnFrom | null,
     effortFrom: row.effortFrom as RunsOnFrom | null,
+    ran:
+      row.ranModel === null
+        ? null
+        : { model: row.ranModel, effort: row.ranEffort },
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -1061,6 +1072,7 @@ function viewOfSession(session: SessionVal): SessionView {
     effort: session.effort,
     modelFrom: session.modelFrom,
     effortFrom: session.effortFrom,
+    ran: session.ran,
     failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,

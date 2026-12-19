@@ -8,6 +8,7 @@ import {
   isEffortName,
   isModelName,
   modelLabel,
+  ranOnOf,
 } from "../src/agent-model.ts";
 
 void test("what's suggested can be started on, the default among it", () => {
@@ -21,4 +22,21 @@ void test("a model reads as its name; one githost doesn't know reads as it is", 
   assert.equal(modelLabel("claude-opus-5"), "Opus 5");
   for (const m of ["opus", "gpt-5.2-codex", "claude-opus-4-20250514"])
     assert.equal(modelLabel(m), m);
+});
+
+void test("what ran is a model and an effort, or a model with no effort setting; anything else is dropped", () => {
+  const ran = { model: "claude-opus-5-5", effort: "high" };
+  assert.deepEqual(ranOnOf({ ...ran, extra: 1 }), ran);
+  assert.deepEqual(ranOnOf({ model: "claude-haiku-4-5" }), {
+    model: "claude-haiku-4-5",
+    effort: null,
+  });
+  for (const bad of [
+    null,
+    "x",
+    {},
+    { ...ran, model: "-p" },
+    { ...ran, effort: 3 },
+  ])
+    assert.equal(ranOnOf(bad), undefined);
 });

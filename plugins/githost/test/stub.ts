@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Host } from "../hooks/register.ts";
 
 export interface StubLine {
   thread: string;
@@ -48,6 +49,10 @@ export interface Stub {
   setSession(session: Record<string, unknown> | null): void;
   /** The budget report_usage answers with, as githost shapes it; null: none. */
   setBudget(budget: Record<string, unknown> | null): void;
+  /** What `turn_end` answers: the agent's goal and what's pending. At first, no goal and nothing. */
+  setTurnEnd(answer: Record<string, unknown>): void;
+  /** Every turn_end and turn_rest, in order, with its arguments. */
+  readonly ends: { tool: string; args: Record<string, unknown> }[];
   /** Every report_usage, in order. */
   readonly usage: { session: string; turns: unknown[] }[];
   /** Every ack_delivery, in order. */
@@ -68,6 +73,8 @@ export async function startStub(
   const usage: { session: string; turns: unknown[] }[] = [];
   let live: Record<string, unknown> | null = null;
   let budget: Record<string, unknown> | null = null;
+  let turnEnd: Record<string, unknown> = { goal: null, waiting: [] };
+  const ends: { tool: string; args: Record<string, unknown> }[] = [];
   const taken: { id: string; threads: string[] }[] = [];
   /** Each delivery's (thread, now) pairs, for its ack. */
   const deliveries = new Map<string, [string, string][]>();
@@ -164,6 +171,27 @@ export async function startStub(
       },
     },
     {
+      name: "turn_end",
+      description:
+        "For githost's plugin, at a turn's end: the agent's goal, and what it's waiting on.",
+      inputSchema: {
+        type: "object",
+        properties: { nudged: { type: "object" } },
+      },
+    },
+    {
+      name: "turn_rest",
+      description: "For githost's plugin: the agent rests, its goal not met.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          version: { type: "integer" },
+          as: { type: "string", enum: ["waiting", "idle", "stalled"] },
+        },
+        required: ["version", "as"],
+      },
+    },
+    {
       name: "ack_delivery",
       description: "For githost's plugin: the session took this delivery in.",
       inputSchema: {
@@ -207,7 +235,16 @@ export async function startStub(
           );
         if (m.params?.name === "ack_delivery" && typeof a.id === "string")
           return text(ack(a.id));
-        if (m.params?.name === "session") return text({ session: live });
+        if (m.params?.name === "session")
+          return text({ agent: true, session: live });
+        if (m.params?.name === "turn_end") {
+          ends.push({ tool: "turn_end", args: a });
+          return text(turnEnd);
+        }
+        if (m.params?.name === "turn_rest") {
+          ends.push({ tool: "turn_rest", args: a });
+          return text({ recorded: true });
+        }
         if (m.params?.name === "report_usage") {
           const turns = Array.isArray(a.turns) ? (a.turns as unknown[]) : [];
           usage.push({ session: String(a.session), turns });
@@ -285,6 +322,10 @@ export async function startStub(
     setBudget: (v) => {
       budget = v;
     },
+    setTurnEnd: (v) => {
+      turnEnd = v;
+    },
+    ends,
     acks,
     usage,
     taken,
@@ -311,4 +352,52 @@ if (import.meta.main) {
       message: "",
     });
   console.log(`githost stub ready at ${stub.url}`);
+}
+
+/** What a `$` without a transcript has: no session id, so the plugin sends none (beginHere). */
+export const NO_FILES = {
+  read: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+  stat: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+};
+export const NO_TRANSCRIPT = {
+  id: async (): Promise<never> => {
+    throw new Error("no session id here");
+  },
+  info: async () => ({}),
+  redact: async (text: string) => text,
+  waitUntil: () => undefined,
+};
+export const NO_PROCESS = {
+  run: async () => ({ exitCode: 1, stdout: "" }),
+};
+
+/** A `$` that does nothing and holds nothing, for a test to put what it reads over. */
+export function bareHost(): Host {
+  const none = async (): Promise<never> => {
+    throw new Error("not in this test");
+  };
+  return {
+    mcp: { call: none, connect: async () => ({ isConnected: false }) },
+    prompt: { submit: async () => ({}) },
+    session: { ...NO_TRANSCRIPT, messages: async () => [] },
+    env: { get: async () => undefined },
+    clock: { every: () => undefined, sleep: async () => undefined },
+    ui: { log: () => undefined },
+    store: {
+      get: async () => undefined,
+      set: async () => undefined,
+      delete: async () => undefined,
+      keys: async () => [],
+    },
+    fs: {
+      ...NO_FILES,
+      write: async () => undefined,
+      rename: async () => undefined,
+    },
+    process: NO_PROCESS,
+  };
 }

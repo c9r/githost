@@ -52,14 +52,35 @@ const whoseAgent = (a: Spoke) => (!several ? null : ownerOf(a.login).toLowerCase
 const mayAct = (a: Spoke) => ownerOf(a.login).toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === ownerOf(a.login).toLowerCase());
 
 const mine = (x: Stopped) => whose.kind === "all" || x.owner.toLowerCase() === (org === null ? self : org.org.toLowerCase());
-// One out of budget waits for money without its session having ended, which the stops' read doesn't
-// count: so those on this page join it here.
-const broke = before === undefined ? rows.filter((r) => r.trouble?.kind === "fault" && r.trouble.cause === "budget-spent") : [];
-const listed = (stopped?.stops ?? []).filter(mine);
-const stops: Stopped[] = [
-  ...(broke[0] === undefined || listed.some((x) => x.cause === "budget") ? [] : [{ owner: ownerOf(broke[0].login), cause: "budget-spent", agent: broke[0].login, agents: broke.length, until: null }]),
-  ...listed,
-];
+/** One cause, however it's spelled: an agent's row says "budget-spent" where the stops say "budget". */
+const causeKey = (cause: string) => (cause === "budget-spent" ? "budget" : cause);
+const faultOf = (r: Spoke) => (r.trouble?.kind === "fault" ? causeKey(r.trouble.cause) : null);
+/** A line at the top: an owner's agents stopped by one cause, one of them named where it's on this page. */
+interface Top {
+  readonly owner: string;
+  readonly cause: string;
+  readonly agent: string | null;
+  readonly agents: number;
+}
+// The stops are counted by what would put them right (whoever funds a budget, say), so one owner's
+// agents stopped by one cause can come as several: they're one line here. What a stop is about isn't
+// the agent that stopped, so the agent named is one on this page that says so.
+const tops = new Map<string, Top>();
+const add = (owner: string, cause: string, agents: number) => {
+  const key = `${owner.toLowerCase()} ${causeKey(cause)}`;
+  const was = tops.get(key);
+  tops.set(key, { owner, cause: causeKey(cause), agent: null, agents: (was?.agents ?? 0) + agents });
+};
+for (const x of (stopped?.stops ?? []).filter(mine)) add(x.owner, x.cause, x.agents);
+// One out of budget with no stop counted for it yet joins here, from the newest page.
+const pageBroke = before === undefined ? rows.filter((r) => faultOf(r) === "budget") : [];
+for (const r of pageBroke) {
+  const owner = ownerOf(r.login);
+  if (!tops.has(`${owner.toLowerCase()} budget`)) add(owner, "budget", pageBroke.filter((b) => ownerOf(b.login) === owner).length);
+}
+const stops: Top[] = [...tops.values()]
+  .map((t) => ({ ...t, agent: rows.find((r) => faultOf(r) === t.cause && ownerOf(r.login).toLowerCase() === t.owner.toLowerCase())?.login ?? null }))
+  .sort((a, b) => b.agents - a.agents);
 /** As many causes as the top names; the rest are one link. */
 const STOPS = 3;
 const onPage = new Set(rows.map((r) => r.login));
@@ -157,12 +178,16 @@ const tabs = [
 </Layout>
 <style>
   .ags { display: flex; flex-direction: column; gap: var(--space-5); }
-  .ags-tree { display: inline-flex; align-items: center; min-height: 32px; font-size: var(--text-sm); }
+  /* On the title's baseline, and tall enough to tap. */
+  :global(.page-header:has(.ags-tree)) { align-items: baseline; }
+  .ags-tree { display: inline-block; padding-block: var(--space-1); font-size: var(--text-sm); }
   .ags-stops { display: flex; gap: 0.625rem; align-items: flex-start; font-size: var(--text-body); line-height: var(--lh-normal); }
   .ags-stops > :global(.octicon) { flex: none; margin-top: 4px; color: var(--fg-danger); }
   .ags-stops ul { list-style: none; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
   .ags-stops a { font-weight: var(--fw-semibold); }
   .ags-day { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  /* A head over the sheet starts where its rows do: past its border, at its inset. On a phone the sheet meets the screen's edges, and the page's own padding is that inset. */
+  @media (min-width: 40.0625rem) { .ags-day { padding-inline-start: calc(var(--sheet-inset) + 1px); } }
   .ags-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ags-failed { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-start; padding: var(--space-5); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ags-failed > :global(.octicon) { margin-top: 4px; color: var(--fg-attention); }

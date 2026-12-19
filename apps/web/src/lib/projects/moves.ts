@@ -167,6 +167,46 @@ export function itemRefOf(text: string): ItemRef | undefined {
   return { owner: m[1] ?? "", repo: m[2] ?? "", number: Number(m[3]) };
 }
 
+/** Add item's `#` picker (lib/projects/pick.ts): `#name`, `#owner/name`. */
+const PICK_REPOS = new RegExp(`^#(?:(${NAME})/)?([A-Za-z0-9._-]{0,100})$`);
+/** And a repository's issues: `owner/repo#words`, or `#12`. */
+const PICK_ISSUES = new RegExp(`^(${NAME})/(${NAME})#(.{0,256})$`);
+
+/** What Add item's text asks the picker for; undefined when it's a draft's title. */
+export type PickAsk =
+  | {
+      readonly kind: "repos";
+      readonly owner: string | null;
+      readonly words: string;
+    }
+  | {
+      readonly kind: "issues";
+      readonly owner: string;
+      readonly repo: string;
+      /** Words a title holds; "" for the most recently updated. */
+      readonly words: string;
+      /** Asked for by number. */
+      readonly number: number | null;
+    };
+
+/** What `text` asks the picker for: `#name`, `#owner/name`, or `owner/repo#words` (or `#12`). */
+export function pickAskOf(text: string): PickAsk | undefined {
+  const r = PICK_REPOS.exec(text);
+  if (r !== null)
+    return { kind: "repos", owner: r[1] ?? null, words: r[2] ?? "" };
+  const i = PICK_ISSUES.exec(text);
+  if (i === null) return undefined;
+  const words = (i[3] ?? "").trim();
+  const n = /^[1-9]\d{0,9}$/.test(words) ? Number(words) : null;
+  return {
+    kind: "issues",
+    owner: i[1] ?? "",
+    repo: i[2] ?? "",
+    words: n === null ? words : "",
+    number: n,
+  };
+}
+
 /** Adding an item: an issue or pull request it names (itemRefOf), else a draft by its title. */
 export interface AddForm {
   readonly op: "add";
@@ -211,13 +251,44 @@ export type ViewForm =
       readonly after: number | null;
     };
 
-export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
+/** Items archived (`op=archive`, one `item` each), or brought back (`op=restore`), in one write. */
+export interface ArchiveForm {
+  readonly op: "archive" | "restore";
+  readonly items: readonly number[];
+}
+
+/**
+ * GitHub's "Add item from repository": several of one repository's issues and pull requests at once
+ * (the Project's POST /items/batch), with the column's or group's values the page was opened from.
+ */
+export interface AddBatchForm {
+  readonly op: "add-batch";
+  readonly owner: string;
+  readonly repo: string;
+  /** Each once, at most MAX_ADD_BATCH. */
+  readonly numbers: readonly number[];
+  readonly values: readonly KeySet[];
+}
+
+/** The most one "Add selected items" adds: the Project's batch (projects.ts MAX_BATCH_ADD). */
+export const MAX_ADD_BATCH = 50;
+
+export type WriteForm =
+  | MoveForm
+  | SetForm
+  | AddForm
+  | AddBatchForm
+  | FieldForm
+  | ArchiveForm
+  | ViewForm;
 
 export const isViewForm = (f: WriteForm): f is ViewForm =>
   f.op.startsWith("view-");
 
 /** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
 const MAX_VALUES = 8;
+/** The most items one write archives or brings back (projects.ts MAX_PAGE; this file imports types only). */
+const MAX_ARCHIVED = 100;
 /** The longest view name, the Project's own (projects.ts MAX_VIEW_NAME; this file imports types only). */
 const MAX_VIEW_NAME = 256;
 /** The longest field name a form gives. */
@@ -291,6 +362,18 @@ function viewFormOf(
   return { bad: "the form names no write" };
 }
 
+/** The items a form names, each once; a reason when it names none, or more than one write takes. */
+export function archiveFormOf(
+  op: ArchiveForm["op"],
+  named: readonly string[],
+): ArchiveForm | { readonly bad: string } {
+  const items = [...new Set(named.map(id))].filter((n) => n !== undefined);
+  if (items.length === 0) return { bad: "choose an item first" };
+  if (items.length > MAX_ARCHIVED)
+    return { bad: `choose at most ${MAX_ARCHIVED} items at a time` };
+  return { op, items };
+}
+
 /** A posted write, or a reason it can't be read (a form this page never draws). */
 export function writeFormOf(
   form: FormData,
@@ -320,6 +403,25 @@ export function writeFormOf(
       return { bad: "the two fields need different names" };
     return { op, names };
   }
+  if (op === "add-batch") {
+    const m = new RegExp(`^(${NAME})/(${NAME})$`).exec(get("repo").trim());
+    if (m === null) return { bad: "name the repository as owner/name" };
+    const raw = all("n");
+    if (raw.length === 0)
+      return { bad: "choose an issue or pull request to add" };
+    const numbers = [...new Set(raw.map((n) => id(n)))];
+    if (numbers.some((n) => n === undefined))
+      return { bad: "the form's issues aren't numbers" };
+    if (numbers.length > MAX_ADD_BATCH)
+      return { bad: `add at most ${MAX_ADD_BATCH} at a time` };
+    return {
+      op,
+      owner: m[1] ?? "",
+      repo: m[2] ?? "",
+      numbers: numbers.filter((n): n is number => n !== undefined),
+      values,
+    };
+  }
   if (op === "add") {
     const title = get("title").trim();
     if (title === "") return { bad: "a draft needs a title" };
@@ -333,6 +435,8 @@ export function writeFormOf(
       field,
     };
   }
+  if (op === "archive" || op === "restore")
+    return archiveFormOf(op, all("item"));
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
   const expectRaw = get("expect");
@@ -409,6 +513,8 @@ export type OutcomeKind =
   | "moved"
   | "set"
   | "added"
+  | "archived"
+  | "restored"
   | "view"
   | "conflict"
   | "stood"
@@ -421,6 +527,8 @@ export interface Outcome {
   /** What happened, in a sentence. */
   readonly said: string;
   readonly undo: UndoState | undefined;
+  /** The items it archived, which its own Undo brings back. */
+  readonly archived?: readonly number[];
 }
 
 /**
@@ -433,6 +541,8 @@ const KINDS: readonly OutcomeKind[] = [
   "moved",
   "set",
   "added",
+  "archived",
+  "restored",
   "view",
   "conflict",
   "stood",
@@ -444,6 +554,7 @@ const MAX_SAID = 400;
 export function outcomeParam(o: Outcome): string {
   const p = new URLSearchParams({ k: o.kind, said: o.said.slice(0, MAX_SAID) });
   if (o.item !== undefined) p.set("item", String(o.item));
+  if (o.archived !== undefined) p.set("ar", o.archived.join("."));
   if (o.undo !== undefined) {
     p.set("ua", o.undo.after === null ? "" : String(o.undo.after));
     p.set("ue", String(o.undo.expect));
@@ -475,5 +586,8 @@ export function outcomeOf(url: URLSearchParams): Outcome | undefined {
     values.every((v) => v !== undefined)
       ? { after, expect, values }
       : undefined;
-  return { kind, item, said, undo };
+  const named = archiveFormOf("restore", (q.get("ar") ?? "").split("."));
+  return kind === "archived" && !("bad" in named)
+    ? { kind, item, said, undo, archived: named.items }
+    : { kind, item, said, undo };
 }

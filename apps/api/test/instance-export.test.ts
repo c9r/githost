@@ -159,6 +159,7 @@ describe("the scheduled backup's reads", () => {
       `${at}/keys`,
       `${at}/users?after=`,
       `${at}/used?after=k1`,
+      `${at}/secrets?after=DEPLOY_TOKEN`,
     ]) {
       const r = await call(fakeWorld(), "GET", path, { auth });
       // Past the reader: whatever the route answers, it isn't refused as outside a backup's reads.
@@ -198,6 +199,10 @@ describe("the scheduled backup's reads", () => {
       ["POST", "/api/instance"],
       ["GET", "/api/v3/admin/accounts/mona/caps"],
       ["POST", "/api/admin/repos"],
+      ["GET", "/api/v3/users/mona/projectsV2/1/items"],
+      ["POST", "/api/admin/projects/restore"],
+      ["POST", `/api/admin/projects/7/restore/${ID}/commit`],
+      ["GET", "/api/admin/projects/7%2F8/export/x"],
       ["PUT", "/api/admin/signin"],
       ["POST", "/api/orgs/acceptance/teams"],
       ["GET", "/api/repos?limit=500"],

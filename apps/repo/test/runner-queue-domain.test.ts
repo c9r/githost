@@ -21,6 +21,7 @@ import * as LinkActor from "../src/runner-queue/link/link-actor.ts";
 import * as LinkOps from "../src/runner-queue/link/link-ops.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
+import { portsFromEnv } from "../src/runner-queue/runner-queue-ports.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
 import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
 import * as Queue from "@githost/lib/queue";
@@ -931,6 +932,139 @@ describe("jobs", () => {
     ]);
   });
 
+  /** Ann's a-1 running, and a renewal of it (a-2) taken: its job. */
+  const renewing = async (): Promise<RunnerQueue.Job | null> => {
+    await register(RN1, 2);
+    await send(start("a-1", 901, "ann"));
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
+    const renewal = await take();
+    // take() reads a renewal as a wake: its session is what matters here.
+    expect(renewal).toMatchObject({ session: "a-2" });
+    return renewal;
+  };
+
+  it("ends a renewed session as renewed once its runner says it ended it, even when the new one failed", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "claude didn't start",
+      ended: { ok: true, kept: [] },
+    });
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-1", state: "ended", why: "renewed" },
+      { session: "a-2", state: "ended", why: "failed: claude didn't start" },
+    ]);
+  });
+
+  it("leaves a session running when its renewal failed before its runner ended it", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "githostd failed on this job",
+    });
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+    ]);
+  });
+
+  it("leaves a session running when its renewal was never answered, for the reconcile to settle", async () => {
+    const f = await fresh(RN1);
+    await renewing();
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET lease_until = ? WHERE kind = 'fresh' RETURNING seq",
+            Date.now() - JobsSql.SILENT_MS - 1,
+          )
+          .toArray();
+      },
+    );
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+    ]);
+    expect(f.sent.at(-2)?.why).toContain("never answered");
+    // The runner no longer holds it: asleep, to be woken, rather than renewed and gone.
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: [],
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "asleep" });
+  });
+
+  it("puts a session that was asleep back to sleep when its renewal is refused, never to work", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await send(start("a-1", 901, "ann"));
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    await ok(RN1, "PUT", "/sessions/a-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
+    const renewal = await take();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "ann's budget can't be kept here",
+    });
+    await drain();
+    expect(f.sent.slice(-2)).toMatchObject([
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "asleep", why: Inbound.NOT_RENEWED },
+    ]);
+    // Its computer says it holds it running after all: running here too, so a wake can't start a second.
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [{ session: "a-1", agent: "ann", state: "running" }],
+      folders: [],
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "running" });
+  });
+
+  it("refuses a renewal of a renewal not answered yet, so the first still settles the session under it", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    const again = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      ofAnn({ kind: "fresh", session: "a-3", ends: "a-2" }),
+    );
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ type: "no-session" });
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "no room",
+    });
+    await drain();
+    expect(f.sent.slice(-2)).toMatchObject([
+      { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+    ]);
+  });
+
   it("answers a retried ack as the first, and 404 for a job that isn't this runner's", async () => {
     await buildWorld();
     await take();
@@ -1029,6 +1163,7 @@ describe("the outbox", () => {
             nativeId: null,
             workdir: null,
             remoteControlUrl: null,
+            ran: null,
             incident: null,
             kept: kept(n),
             until: null,
@@ -1102,6 +1237,43 @@ describe("a session's Remote Control link", () => {
       ["a-1", "running", null],
       ["a-1", "running", first],
       ["a-1", "running", second],
+    ]);
+  });
+});
+
+describe("what a session really ran on", () => {
+  it("tells each change a report says, once, and drops what isn't one", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+    });
+    const report = (ran: unknown): Promise<unknown> =>
+      ok(RN1, "POST", "/report", runnerSeal, {
+        sessions: [{ session: "a-1", agent: "ann", state: "running", ran }],
+        folders: [],
+      });
+    const opus = { model: "claude-opus-5-5", effort: "medium" };
+    const haiku = { model: "claude-haiku-4-5", effort: null };
+    await report(undefined);
+    await report(opus);
+    await report(opus);
+    await report({ model: "--print", effort: "high" });
+    await report(haiku);
+    await drain();
+    expect(f.sent.map((m) => [m.session, m.state, m.ran])).toEqual([
+      ["a-1", "running", null],
+      ["a-1", "running", opus],
+      ["a-1", "running", haiku],
     ]);
   });
 });
@@ -2624,6 +2796,30 @@ describe("a container runner", () => {
     expect(f.boots).toHaveLength(1);
   });
 
+  it("puts a renewed session to sleep, not to work, when no container comes up to renew it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    await ok(CN, "POST", "/jobs/" + idOf(await takeAs()) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    // Renewed while it runs; then its container is gone, and its owner's minutes with it.
+    const first = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...first,
+      spec: { ...first.spec, kind: "fresh", session: "c-2", ends: "c-1" },
+    });
+    await ok(CN, "POST", "/ended", seal, {});
+    f.minutesRefused = "ann has used 2,100 minutes in December";
+    await later(0);
+    // With no container there's no report, so nothing would ever correct a "running".
+    expect(f.sent.slice(-2)).toMatchObject([
+      { session: "c-2", state: "ended" },
+      { session: "c-1", state: "asleep", why: Inbound.NOT_RENEWED },
+    ]);
+  });
+
   it("waits for a place among its owner's agents running at once, renews it, and gives it back", async () => {
     const f = await fresh(CN);
     f.placesFull = true;
@@ -3571,6 +3767,37 @@ describe("a container runner", () => {
       [409, "own-computer"],
       [401, "unauthenticated"],
     ]);
+  });
+
+  it("carries a file's digest to the container, and the container's answer back as it came", async () => {
+    const digest = "sha-256=:EUvRUfj7DFhkLSFw2krn18V5dyYKwsyJBTBsq2sqyrw=:";
+    const sent: (string | null)[] = [];
+    const ContainerDomain = {
+      getByName: () => ({
+        fetch: async (_url: string, init: RequestInit) => {
+          sent.push(new Headers(init.headers).get("content-digest"));
+          return Response.json(
+            { type: "damaged" },
+            { status: 422, headers: { "content-digest": digest } },
+          );
+        },
+      }),
+    };
+    // Only the container's binding is a stand-in: the port and its seal are the Worker's own.
+    const ports = portsFromEnv(Object.assign({}, env, { ContainerDomain }));
+    const res = await ports.machine(
+      { runnerId: "c0ffee", agentId: 901 },
+      "file",
+      new Request("https://queue.local/machine/file?path=x", {
+        method: "PUT",
+        body: "2x4",
+        headers: { "content-digest": digest },
+      }),
+    );
+    expect(sent).toEqual([digest]);
+    expect(res.status).toBe(422);
+    expect(res.headers.get("content-digest")).toBe(digest);
+    expect(await res.json()).toEqual({ type: "damaged" });
   });
 
   it("never boots for a registered computer", async () => {

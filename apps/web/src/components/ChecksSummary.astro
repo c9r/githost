@@ -20,7 +20,7 @@ import type { CheckRun, CommitCheckState, CommitStatus } from "../lib/api";
 import { exactly, type Tally } from "../lib/paging";
 import MoreRow from "./MoreRow.astro";
 import { RUNNER_APP_ID, type RequiredCheck } from "../lib/collab";
-import { ciState, ciWord, DIDNT_START, jobPath, runPath, took as tookOf } from "../lib/format";
+import { checkHref, ciState, ciWord, DIDNT_START, runPath, took as tookOf } from "../lib/format";
 import Button from "./Button.astro";
 import Box from "./Box.astro";
 import Icon from "./Icon.astro";
@@ -76,7 +76,7 @@ type Row = { state: string; name: string; href: string | null; by: { login: stri
 const checkRow = (c: CheckRun): Row => ({
     state: ciState(c.status, c.conclusion),
     name: c.name,
-    href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url,
+    href: checkHref(repo, c),
     by: c.creator,
     run: !!c.workflow_run_id,
     // A job canceled before it began says "didn't start" beside it; its "Not started" title would say it twice.

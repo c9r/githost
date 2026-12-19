@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as Projects from "./projects.ts";
+import * as ProjectsFilter from "./projects-filter.ts";
 import * as ProjectsGrid from "./projects-grid.ts";
 import * as ProjectsSql from "./projects-sql.ts";
 import type {
@@ -61,6 +62,15 @@ interface ProjectPorts {
     projectId: number,
     path: string,
   ) => Promise<void>;
+  /**
+   * A repository told the Project adds from it by itself, judged as the caller reads it, or no
+   * longer does (PUT or DELETE /project-items/auto/:id).
+   */
+  readonly autoAdd: (
+    repoId: number,
+    projectId: number,
+    on: boolean,
+  ) => Promise<void>;
   /** The folder's repository judging a write to this folder-Project's items (the path rule). */
   readonly folderWrites: (repoId: number, projectId: number) => Promise<void>;
   /** A repository told the Project is no longer a folder's board there. */
@@ -81,6 +91,14 @@ interface ProjectPorts {
     number: number,
     projectId: number,
   ) => Promise<void>;
+  /**
+   * Up to MAX_BATCH_ADD of one repository's issues read as the caller reads them, and joined, each
+   * with its Status, in one call (POST /project-items/batch).
+   */
+  readonly joinMany: (
+    repoId: number,
+    b: Projects.BatchJoin,
+  ) => Promise<Projects.BatchJoinAnswer>;
   /** Accounts by id, as the directory names them; one not there is left out. */
   readonly people: (
     ids: readonly number[],
@@ -489,6 +507,8 @@ function fromTemplate(
       status.some((o) => o.id === w.optionId) ? w.optionId : null,
       now,
     );
+  if (t.autoArchive !== null)
+    ProjectsSql.setAutoArchive(sql, t.autoArchive, now);
   const byId = new Map(fields.map((f) => [f.fieldId, f]));
   for (const d of t.drafts.slice(0, Projects.MAX_COPIED_DRAFTS)) {
     const itemId = ProjectsSql.insertItem(
@@ -593,6 +613,7 @@ function templateOf(
       description: o.description,
     }));
   const changed = ProjectsSql.selectWorkflows(ctx.sql);
+  const archive = ProjectsSql.selectAutoArchive(ctx.sql);
   return {
     shortDescription: project.shortDescription,
     readme: project.readme,
@@ -641,6 +662,10 @@ function templateOf(
       enabled: w.enabled,
       optionId: w.optionId,
     })),
+    autoArchive:
+      archive === undefined
+        ? null
+        : { enabled: archive.enabled, filter: archive.filter },
     drafts: includeDrafts
       ? ProjectsSql.selectDrafts(ctx.sql, Projects.MAX_COPIED_DRAFTS).map(
           (d) => ({
@@ -1101,6 +1126,80 @@ async function texts(
   return { texts: read.flat() };
 }
 
+/** The cursor of an archived item: when it was archived, then its id. */
+const archivedCursorOf = (i: Projects.ItemVal): string =>
+  cursorOf({ ...i, position: i.archivedAt ?? 0 });
+
+/**
+ * GET /archive: the archived items, the latest archived first, for anyone who reads the Project. A
+ * search asks which repositories the caller reads first, so it matches only what they can; without
+ * one, only the page's own are asked about (≤ MAX_PAGE), however many the archive holds.
+ */
+async function archive(
+  ctx: ProjectContext,
+  q: Projects.ArchiveQuery,
+): Promise<Projects.FramedArchive> {
+  const read = (readable: readonly number[]) =>
+    ProjectsSql.selectArchived(ctx.sql, {
+      words: q.words,
+      readable,
+      first: Math.min(Math.max(q.first, 0), Projects.MAX_PAGE),
+      after: q.after === undefined ? undefined : parseCursor(q.after),
+    });
+  const whole = q.words.length === 0 ? read([]) : undefined;
+  const { role, readable } = await allowed(
+    ctx,
+    "read",
+    whole === undefined
+      ? ProjectsSql.selectArchivedRepos(ctx.sql)
+      : reposOf(whole.items),
+  );
+  const page = whole ?? read([...readable]);
+  const last = page.items.at(-1);
+  return {
+    ...framed(ctx),
+    role,
+    page: {
+      rows: page.items.map((i) => seen(readable, i)),
+      total: page.total,
+      after: page.more && last !== undefined ? archivedCursorOf(last) : null,
+    },
+  };
+}
+
+/**
+ * POST /archive: items archived, or brought back, in one write. One that's gone, or is already as
+ * asked, is left as it is and out of the answer, so what it says changed did.
+ */
+async function setArchived(
+  ctx: ProjectContext,
+  p: Projects.ArchiveSet,
+): Promise<Projects.FramedArchived> {
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOf(ProjectsSql.selectItemsById(ctx.sql, p.items)),
+  );
+  await mayWriteItems(ctx, project);
+  // Read again after the waits: another write may have come between.
+  const ids: number[] = [];
+  for (const had of ProjectsSql.selectItemsById(ctx.sql, p.items)) {
+    if ((had.archivedAt !== null) === p.archived) continue;
+    archiveByHand(ctx, had, p.archived);
+    ids.push(had.itemId);
+  }
+  if (ids.length > 0) {
+    ProjectsSql.touchProject(ctx.sql, ctx.now);
+    await recount(ctx);
+  }
+  return {
+    ...framed(ctx),
+    items: ProjectsSql.selectItemsById(ctx.sql, ids).map((i) =>
+      seen(readable, i),
+    ),
+  };
+}
+
 async function item(ctx: ProjectContext, itemId: number): Promise<WithItem> {
   const { readable } = await allowed(ctx, "read", reposOfItem(ctx, itemId));
   return withItem(ctx, itemId, readable);
@@ -1118,7 +1217,16 @@ async function factsOf(
     ...(issue.author.accountId > 0 ? [issue.author.accountId] : []),
   ];
   const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
-  const named = new Map(people.map((p) => [p.id, p]));
+  return factsNamed(add, issue, extras, new Map(people.map((p) => [p.id, p])));
+}
+
+/** The facts an item copies, its people named from `named` (factsOf's, or a batch's one read). */
+function factsNamed(
+  add: Projects.ItemAdd,
+  issue: Issues.Val,
+  extras: Projects.ContentExtras,
+  named: ReadonlyMap<number, Projects.ProjectPerson>,
+): Projects.ContentFacts {
   return {
     repoId: add.repoId,
     owner: add.owner,
@@ -1207,6 +1315,124 @@ async function addItem(
   if (runWorkflow(ctx, itemId, "item_added"))
     await tellStatus(ctx, facts, itemId);
   return withItem(ctx, itemId, reads);
+}
+
+/**
+ * GitHub's Add item from repository: up to MAX_BATCH_ADD of one repository's issues and pull
+ * requests the caller reads, each added as Add item adds one, and each taking `values` (a view's
+ * column or group). One already here stays as it is; one that isn't there, or the caller can't read,
+ * is left out, the two together. A value that doesn't fit its field, or more items than the Project
+ * holds, refuses the whole batch before anything is written. Subrequests, whatever the batch: the
+ * Tenant (1), the Repo once (1), the directory's logins (1), its counts (1).
+ */
+async function addItems(
+  ctx: ProjectContext,
+  add: Projects.ItemsAdd,
+): Promise<Projects.FramedItemsAdded> {
+  const { project } = await allowed(ctx, "write");
+  const creator = callerOf(ctx);
+  const numbers = [...new Set(add.numbers)];
+  const fieldsById = new Map(
+    ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
+  );
+  // Each value read before anything is written: one that doesn't fit refuses them all.
+  const values = add.values.flatMap((v) => {
+    if (v.value === null) return [];
+    const field =
+      fieldsById.get(v.fieldId) ??
+      invalid(`no field ${String(v.fieldId)} here`);
+    return [{ fieldId: field.fieldId, stored: storedOf(field, v.value) }];
+  });
+  const had = new Map(
+    numbers.flatMap((n) => {
+      const id = ProjectsSql.itemOfContent(ctx.sql, add.repoId, n);
+      return id === undefined ? [] : [[n, id] as const];
+    }),
+  );
+  const fresh = numbers.filter((n) => !had.has(n));
+  if (ProjectsSql.countItems(ctx.sql) + fresh.length > Projects.MAX_ITEMS)
+    invalid(`a Project holds at most ${String(Projects.MAX_ITEMS)} items`);
+  // The Status each new one will have, so its Repo records it as it joins: what `values` gives, else
+  // what the Item added workflow sets.
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  const added = workflowsOf(ctx).find((w) => w.kind === "item_added");
+  const chosen =
+    values.find((v) => v.fieldId === statusId)?.stored ??
+    (added?.enabled === true && added.optionId !== null
+      ? { kind: "option" as const, text: added.optionId }
+      : undefined);
+  const option =
+    statusId === undefined || chosen?.kind !== "option"
+      ? undefined
+      : fieldsById.get(statusId)?.options.find((o) => o.id === chosen.text);
+  const status: Projects.ItemStatus =
+    option === undefined ? null : { optionId: option.id, name: option.name };
+  // One already here is asked too, as the item and Status it is, so its Repo says whether the
+  // caller reads it: only then is it said to be here.
+  const asked = numbers.map((number) => {
+    const itemId = had.get(number);
+    return itemId === undefined
+      ? { number, itemId: ProjectsSql.takeItemId(ctx.sql), status }
+      : { number, itemId, status: statusOf(ctx, itemId) };
+  });
+  const got = await ctx.ports.joinMany(add.repoId, {
+    projectId: project.id,
+    items: asked,
+  });
+  const joining = got.joined.filter((j) => !had.has(j.issue.number));
+  const ids = joining.flatMap((j) => [
+    ...j.issue.assignees,
+    ...(j.issue.author.accountId > 0 ? [j.issue.author.accountId] : []),
+  ]);
+  const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
+  const named = new Map(people.map((p) => [p.id, p]));
+  const made: number[] = [];
+  const already = new Set(
+    got.joined
+      .filter((j) => had.has(j.issue.number))
+      .map((j) => j.issue.number),
+  );
+  for (const j of joining) {
+    const facts = factsNamed(
+      { ...add, number: j.issue.number },
+      j.issue,
+      j.extras,
+      named,
+    );
+    // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
+    if (
+      ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !==
+      undefined
+    ) {
+      already.add(j.issue.number);
+      continue;
+    }
+    ProjectsSql.insertItem(
+      ctx.sql,
+      j.itemId,
+      { type: j.issue.isPull ? "PullRequest" : "Issue", facts },
+      creator,
+      ctx.now,
+    );
+    runWorkflow(ctx, j.itemId, "item_added");
+    for (const v of values)
+      ProjectsSql.setValue(ctx.sql, j.itemId, v.fieldId, v.stored, ctx.now);
+    made.push(j.itemId);
+  }
+  if (made.length > 0) {
+    ProjectsSql.touchProject(ctx.sql, ctx.now);
+    await recount(ctx);
+  }
+  const unreadable = new Set(got.unreadable);
+  const reads: Readable = new Set([add.repoId]);
+  return {
+    ...framed(ctx),
+    added: made.map((id) =>
+      seen(reads, ProjectsSql.selectItem(ctx.sql, id) ?? notFound()),
+    ),
+    already: numbers.filter((n) => already.has(n)),
+    unreadable: numbers.filter((n) => unreadable.has(n)),
+  };
 }
 
 /**
@@ -1316,8 +1542,314 @@ function runWorkflow(
 async function workflows(
   ctx: ProjectContext,
 ): Promise<Projects.FramedWorkflows> {
-  const { role } = await allowed(ctx, "read");
-  return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
+  const { role, readable } = await allowed(ctx, "read", autoAddRepos(ctx));
+  return framedWorkflows(ctx, role, readable);
+}
+
+const autoAddRepos = (ctx: ProjectContext): number[] => [
+  ...new Set(ProjectsSql.selectAutoAdds(ctx.sql).map((a) => a.repoId)),
+];
+
+function framedWorkflows(
+  ctx: ProjectContext,
+  role: Projects.ProjectRole,
+  readable: Readable,
+): Projects.FramedWorkflows {
+  const archive = ProjectsSql.selectAutoArchive(ctx.sql);
+  return {
+    ...framed(ctx),
+    role,
+    workflows: workflowsOf(ctx),
+    autoArchive:
+      archive === undefined
+        ? Projects.AUTO_ARCHIVE_DEFAULT
+        : {
+            enabled: archive.enabled,
+            filter: archive.filter,
+            updatedAt: archive.updatedAt,
+          },
+    // A repository's name is its readers' to see.
+    autoAdds: ProjectsSql.selectAutoAdds(ctx.sql).filter((a) =>
+      readable.has(a.repoId),
+    ),
+  };
+}
+
+/**
+ * A filter a workflow runs by itself: 422 for a part that doesn't apply (a view leaves one out and
+ * shows more, but a workflow would archive or add more) and for @me, since nobody is asking.
+ */
+function checkRunFilter(ctx: ProjectContext, filter: string): string {
+  if (filter.length > Projects.MAX_FILTER)
+    invalid(`filter is longer than ${String(Projects.MAX_FILTER)} characters`);
+  if (/@me\b/i.test(filter))
+    invalid(
+      "a workflow's filter names people by login: it runs for nobody, so @me is no one",
+    );
+  const [error] = ProjectsFilter.compile(filter, {
+    fields: ProjectsSql.selectFields(ctx.sql),
+    callerLogin: undefined,
+    now: ctx.now,
+  }).errors;
+  if (error !== undefined) invalid(`${error.qualifier}: ${error.message}`);
+  return filter;
+}
+
+/** PUT /workflows/auto-archive: an admin's. Turned on, it looks at once (the alarm: archiveDue). */
+async function setAutoArchive(
+  ctx: ProjectContext,
+  save: Projects.AutoArchiveSave,
+): Promise<Projects.FramedWorkflows> {
+  const { role, readable } = await allowed(ctx, "admin", autoAddRepos(ctx));
+  if (save.filter === "")
+    invalid(
+      "auto-archive needs a filter: an empty one would archive everything",
+    );
+  checkRunFilter(ctx, save.filter);
+  ProjectsSql.setAutoArchive(ctx.sql, save, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return framedWorkflows(ctx, role, readable);
+}
+
+/** When auto-archive next looks; null when it's off or the Project is closed. */
+function archiveNext(sql: SqlStorage): number | null {
+  const a = ProjectsSql.selectAutoArchive(sql);
+  return a?.enabled === true &&
+    ProjectsSql.selectProject(sql)?.closedAt === null
+    ? (a.nextAt ?? 0)
+    : null;
+}
+
+/**
+ * Auto-archive, when it's due (the object's alarm): every live item the filter matches is archived,
+ * MAX_ARCHIVE_PASS at a time, then it's due again in ARCHIVE_EVERY, or at once with more to archive.
+ * An item someone restored stays until the filter stops matching it; matched again after that, it goes.
+ * A filter that no longer applies whole (its field deleted since) archives nothing. The directory's
+ * counts: 1 subrequest, when it archived any.
+ */
+async function archiveDue(
+  sql: SqlStorage,
+  indexCounts: ProjectPorts["indexCounts"],
+  now: number,
+): Promise<void> {
+  const due = archiveNext(sql);
+  const archive = ProjectsSql.selectAutoArchive(sql);
+  const project = ProjectsSql.selectProject(sql);
+  if (
+    due === null ||
+    due > now ||
+    archive === undefined ||
+    project === undefined
+  )
+    return;
+  const { match, errors } = ProjectsFilter.compile(archive.filter, {
+    fields: ProjectsSql.selectFields(sql),
+    callerLogin: undefined,
+    now,
+  });
+  const matched =
+    errors.length > 0 ? [] : ProjectsSql.selectLiveItems(sql).filter(match);
+  const kept = ProjectsSql.selectArchiveKept(sql);
+  const found = matched.filter((i) => !kept.has(i.itemId));
+  if (errors.length === 0) {
+    const still = new Set(matched.map((i) => i.itemId));
+    for (const id of kept)
+      if (!still.has(id)) ProjectsSql.dropArchiveKept(sql, id);
+  }
+  const pass = found.slice(0, Projects.MAX_ARCHIVE_PASS);
+  for (const i of pass) ProjectsSql.setArchived(sql, i.itemId, now, now);
+  ProjectsSql.setArchiveNext(
+    sql,
+    found.length > pass.length ? now : now + Projects.ARCHIVE_EVERY,
+  );
+  if (pass.length === 0) return;
+  ProjectsSql.touchProject(sql, now);
+  await indexCounts(project.id, {
+    items: ProjectsSql.countOpenItems(sql),
+    fields: ProjectsSql.countFields(sql),
+  });
+}
+
+/**
+ * POST /workflows/auto-add: an admin's who reads the repository's issues and pull requests (the
+ * repository says). It's told first, so nothing opened after the answer is missed. The Tenant (1),
+ * the repository (1).
+ */
+async function createAutoAdd(
+  ctx: ProjectContext,
+  save: Projects.AutoAddSave,
+): Promise<Projects.FramedWorkflows> {
+  const { project, role, readable } = await allowed(ctx, "admin", [
+    ...new Set([...autoAddRepos(ctx), save.repoId]),
+  ]);
+  const by = callerOf(ctx);
+  checkRunFilter(ctx, save.filter);
+  const room = (): number => {
+    const all = ProjectsSql.selectAutoAdds(ctx.sql);
+    if (all.length >= Projects.MAX_AUTO_ADDS)
+      invalid(
+        `a Project keeps ${String(Projects.MAX_AUTO_ADDS)} auto-add workflows at most`,
+      );
+    return Math.max(0, ...all.map((a) => a.number)) + 1;
+  };
+  room();
+  await listen(ctx, project.id, save.repoId, save.enabled);
+  ProjectsSql.putAutoAdd(ctx.sql, { number: room(), ...save, by }, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return framedWorkflows(ctx, role, readable);
+}
+
+/**
+ * A repository told whether the Project adds from it. Made or kept on, it's judged as the caller
+ * reads it; made off, still judged, since the row names the repository.
+ */
+async function listen(
+  ctx: ProjectContext,
+  projectId: number,
+  repoId: number,
+  on: boolean,
+  but?: number,
+): Promise<void> {
+  await ctx.ports.autoAdd(repoId, projectId, true);
+  if (!on) await unlisten(ctx, projectId, repoId, but);
+}
+
+/** A repository told it needn't offer, unless another auto-add (than `but`) still takes from it. */
+async function unlisten(
+  ctx: ProjectContext,
+  projectId: number,
+  repoId: number,
+  but?: number,
+): Promise<void> {
+  const others = ProjectsSql.selectAutoAdds(ctx.sql).some(
+    (a) => a.repoId === repoId && a.enabled && a.number !== but,
+  );
+  if (!others) await ctx.ports.autoAdd(repoId, projectId, false);
+}
+
+/**
+ * PATCH /workflows/auto-add/:n: an admin's. Left on, or turned on, it's judged by the repository as
+ * the caller reads it, and what it adds is theirs from then on; turning one off needs no more than
+ * the Project. The Tenant (1), the repository (1).
+ */
+async function patchAutoAdd(
+  ctx: ProjectContext,
+  number: number,
+  p: Projects.AutoAddPatch,
+): Promise<Projects.FramedWorkflows> {
+  const { project, role, readable } = await allowed(
+    ctx,
+    "admin",
+    autoAddRepos(ctx),
+  );
+  const by = callerOf(ctx);
+  const find = (): Projects.AutoAddVal =>
+    ProjectsSql.selectAutoAdds(ctx.sql).find((a) => a.number === number) ??
+    notFound();
+  const was = find();
+  const next = {
+    ...was,
+    by,
+    filter: p.filter === null ? was.filter : checkRunFilter(ctx, p.filter),
+    enabled: p.enabled ?? was.enabled,
+  };
+  if (next.enabled) await ctx.ports.autoAdd(was.repoId, project.id, true);
+  else await unlisten(ctx, project.id, was.repoId, number);
+  find();
+  ProjectsSql.putAutoAdd(ctx.sql, next, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return framedWorkflows(ctx, role, readable);
+}
+
+/** DELETE /workflows/auto-add/:n: an admin's. The Tenant (1), the repository (1). */
+async function deleteAutoAdd(
+  ctx: ProjectContext,
+  number: number,
+): Promise<Projects.FramedWorkflows> {
+  const { project, role, readable } = await allowed(
+    ctx,
+    "admin",
+    autoAddRepos(ctx),
+  );
+  const was =
+    ProjectsSql.selectAutoAdds(ctx.sql).find((a) => a.number === number) ??
+    notFound();
+  await unlisten(ctx, project.id, was.repoId, number);
+  ProjectsSql.deleteAutoAdd(ctx.sql, number);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return framedWorkflows(ctx, role, readable);
+}
+
+/**
+ * PUT /items/offer, from a repository this Project adds from: the issue or pull request is added
+ * when an auto-add's filter takes it, as that workflow's person, and "Item added to project" runs
+ * on it. Already an item (archived too), it's that item; no filter taking it, a closed Project or a
+ * full one, null. 404 when the Project is gone. The directory's logins (1) and counts (1).
+ */
+async function offered(
+  ctx: ProjectContext,
+  told: Projects.FactsTold,
+): Promise<Projects.OfferAnswer> {
+  const none: Projects.OfferAnswer = { itemId: null, status: null };
+  const project = projectOf(ctx);
+  const { number } = told.issue;
+  const answer = (itemId: number): Projects.OfferAnswer => ({
+    itemId,
+    status: statusOf(ctx, itemId),
+  });
+  const had = ProjectsSql.itemOfContent(ctx.sql, told.repoId, number);
+  if (had !== undefined) return answer(had);
+  const rows = (): Projects.AutoAddVal[] =>
+    ProjectsSql.selectAutoAdds(ctx.sql).filter(
+      (a) => a.enabled && a.repoId === told.repoId,
+    );
+  const [first] = rows();
+  if (first === undefined || project.closedAt !== null) return none;
+  const facts = await factsOf(
+    ctx,
+    { repoId: told.repoId, owner: first.owner, repo: told.repo, number },
+    told.issue,
+    told.extras,
+  );
+  // As it is after the read: added by another call, or the workflow changed, meanwhile.
+  const raced = ProjectsSql.itemOfContent(ctx.sql, told.repoId, number);
+  if (raced !== undefined) return answer(raced);
+  const content: Projects.ItemContent = {
+    type: told.issue.isPull ? "PullRequest" : "Issue",
+    facts,
+  };
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const taken = rows().find((a) => {
+    const { match, errors } = ProjectsFilter.compile(a.filter, {
+      fields,
+      callerLogin: undefined,
+      now: ctx.now,
+    });
+    return (
+      errors.length === 0 &&
+      match({
+        itemId: 0,
+        content,
+        creator: a.by,
+        position: 0,
+        archivedAt: null,
+        createdAt: ctx.now,
+        updatedAt: ctx.now,
+        values: [],
+      })
+    );
+  });
+  if (
+    taken === undefined ||
+    ProjectsSql.countItems(ctx.sql) >= Projects.MAX_ITEMS
+  )
+    return none;
+  const itemId = ProjectsSql.takeItemId(ctx.sql);
+  ProjectsSql.insertItem(ctx.sql, itemId, content, taken.by, ctx.now);
+  runWorkflow(ctx, itemId, "item_added");
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
+  return answer(itemId);
 }
 
 /**
@@ -1329,7 +1861,7 @@ async function patchWorkflow(
   number: number,
   p: Projects.WorkflowPatch,
 ): Promise<Projects.FramedWorkflows> {
-  const { role } = await allowed(ctx, "admin");
+  const { role, readable } = await allowed(ctx, "admin", autoAddRepos(ctx));
   const now = workflowsOf(ctx).find((w) => w.number === number) ?? notFound();
   if (p.optionId !== null) {
     const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
@@ -1348,7 +1880,7 @@ async function patchWorkflow(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
+  return framedWorkflows(ctx, role, readable);
 }
 
 function checkBody(body: string): string {
@@ -1555,17 +2087,62 @@ class ItemConflict extends Error {
   }
 }
 
+/**
+ * An item archived or restored by someone, as it was (`had`). One restored while auto-archive is on is
+ * kept from it, so it doesn't go straight back (archiveDue). Every write a person makes goes through here.
+ */
+function archiveByHand(
+  ctx: ProjectContext,
+  had: Pick<Projects.ItemVal, "itemId" | "archivedAt">,
+  archived: boolean,
+): void {
+  ProjectsSql.setArchived(
+    ctx.sql,
+    had.itemId,
+    archived ? (had.archivedAt ?? ctx.now) : null,
+    ctx.now,
+  );
+  if (archived) ProjectsSql.dropArchiveKept(ctx.sql, had.itemId);
+  else if (
+    had.archivedAt !== null &&
+    ProjectsSql.selectAutoArchive(ctx.sql)?.enabled === true
+  )
+    ProjectsSql.keepFromArchive(ctx.sql, had.itemId);
+}
+
 /** The item, or 404; with `expect` given and not its updatedAt, ItemConflict. */
 function itemExpected(
   ctx: ProjectContext,
-  itemId: number,
+  found: Projects.ItemVal | undefined,
   expect: number | null,
   readable: Readable,
 ): Projects.ItemVal {
-  const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  const had = found ?? notFound();
   if (expect !== null && expect !== had.updatedAt)
-    throw new ItemConflict(withItem(ctx, itemId, readable));
+    throw new ItemConflict({ ...framed(ctx), item: seen(readable, had) });
   return had;
+}
+
+/**
+ * The item after a write that changed its row and set `sets`, built from what was read before it
+ * (`had`) and its row read again: one row, where reading the item whole reads every value it holds
+ * (up to MAX_FIELDS), which is what its answer carries.
+ */
+function itemAfter(
+  ctx: ProjectContext,
+  had: Projects.ItemVal,
+  sets: readonly {
+    readonly fieldId: number;
+    readonly stored: Stored | undefined;
+  }[],
+): Projects.ItemVal {
+  const row = ProjectsSql.selectItemRow(ctx.sql, had.itemId) ?? notFound();
+  const set = new Map(sets.map((x) => [x.fieldId, x.stored]));
+  const values = had.values.filter((v) => !set.has(v.fieldId));
+  for (const [fieldId, stored] of set)
+    if (stored !== undefined)
+      values.push(ProjectsSql.storedValue(fieldId, stored));
+  return { ...row, values: values.sort((a, b) => a.fieldId - b.fieldId) };
 }
 
 /** A stored value as the ValueSet that puts it back. */
@@ -1620,13 +2197,14 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, p.expect, readable);
+  const had = itemExpected(ctx, found, p.expect, readable);
   const fields = ProjectsSql.selectFields(ctx.sql);
   const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
@@ -1647,13 +2225,7 @@ async function patchItem(
   });
   for (const s of sets)
     ProjectsSql.setValue(ctx.sql, itemId, s.fieldId, s.stored, ctx.now);
-  if (p.archived !== null)
-    ProjectsSql.setArchived(
-      ctx.sql,
-      itemId,
-      p.archived ? (had.archivedAt ?? ctx.now) : null,
-      ctx.now,
-    );
+  if (p.archived !== null) archiveByHand(ctx, had, p.archived);
   if (p.draft !== null) {
     if (had.content.type !== "DraftIssue")
       invalid("only a draft's title and body are the Project's to change");
@@ -1680,21 +2252,29 @@ async function patchItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
+  const now = itemAfter(ctx, had, sets);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId !== undefined && sets.some((x) => x.fieldId === statusId)) {
     const facts = Projects.contentFacts(had.content);
-    if (facts !== undefined) await tellStatus(ctx, facts, itemId);
+    if (facts !== undefined)
+      await tellStatus(ctx, facts, itemId, statusIn(ctx, now.values));
   }
-  return { ...withItem(ctx, itemId, readable), before };
+  return { ...framed(ctx), item: seen(readable, now), before };
 }
 
 /** The item's Status option now, by its id and name; null for none. */
 function statusOf(ctx: ProjectContext, itemId: number): Projects.ItemStatus {
+  return statusIn(ctx, ProjectsSql.selectItem(ctx.sql, itemId)?.values ?? []);
+}
+
+/** The Status option among `values`, by its id and name; null for none. */
+function statusIn(
+  ctx: ProjectContext,
+  values: readonly Projects.ItemValue[],
+): Projects.ItemStatus {
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId === undefined) return null;
-  const v = ProjectsSql.selectItem(ctx.sql, itemId)?.values.find(
-    (x) => x.fieldId === statusId,
-  );
+  const v = values.find((x) => x.fieldId === statusId);
   if (v?.kind !== "option") return null;
   const o = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
     (x) => x.id === v.optionId,
@@ -1710,12 +2290,13 @@ async function tellStatus(
   ctx: ProjectContext,
   facts: Projects.ContentFacts,
   itemId: number,
+  status: Projects.ItemStatus = statusOf(ctx, itemId),
 ): Promise<void> {
   await ctx.ports
     .status(facts.repoId, facts.number, {
       projectId: projectOf(ctx).id,
       itemId,
-      status: statusOf(ctx, itemId),
+      status,
     })
     .catch((error: unknown) => {
       console.error(
@@ -1731,18 +2312,23 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, move.expect, readable);
+  const had = itemExpected(ctx, found, move.expect, readable);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...withItem(ctx, itemId, readable), before };
+  return {
+    ...framed(ctx),
+    item: seen(readable, itemAfter(ctx, had, [])),
+    before,
+  };
 }
 
 /**
@@ -2156,6 +2742,41 @@ async function updateCollaborators(
   };
 }
 
+/** GET /access: an admin's, as GitHub's Manage access is. The Tenant (1). */
+async function access(ctx: ProjectContext): Promise<Projects.FramedAccess> {
+  const { role } = await allowed(ctx, "admin");
+  return {
+    ...framed(ctx),
+    role,
+    collaborators: ProjectsSql.selectCollaborators(ctx.sql),
+  };
+}
+
+/**
+ * PUT /base-role: an admin's, on an organization's Project (422 else: a person has no members).
+ * What every member may do here; a collaborator's own role holds when it's higher. The Tenant (1).
+ */
+async function setBaseRole(
+  ctx: ProjectContext,
+  base: Projects.ProjectRole | "none",
+): Promise<Projects.FramedAccess> {
+  const { project, role } = await allowed(ctx, "admin");
+  if (project.ownerType !== "Organization")
+    invalid("only an organization's Project has a base role");
+  ProjectsAudit.act(
+    ctx.storage,
+    { actor: ctx.actor, ownerId: project.ownerId, now: ctx.now },
+    () => {
+      ProjectsSql.setBaseRole(ctx.sql, base, ctx.now);
+    },
+  );
+  return {
+    ...framed(ctx),
+    role,
+    collaborators: ProjectsSql.selectCollaborators(ctx.sql),
+  };
+}
+
 /** deleteProjectV2View: a writer's; the view as it was. A Project keeps at least one. */
 async function deleteView(
   ctx: ProjectContext,
@@ -2304,6 +2925,165 @@ async function viewItems(
   };
 }
 
+// ---- insights ----
+
+/** The chart a Project shows before any is saved: its items by Status, a column each. */
+function defaultChart(fields: readonly Projects.FieldVal[]): Projects.ChartVal {
+  const status = fields.find(
+    (f) => f.name === "Status" && f.dataType === "SINGLE_SELECT",
+  );
+  return {
+    number: 0,
+    name: "Status",
+    layout: "column",
+    xField:
+      (status ?? fields.find((f) => !UNGROUPABLE.has(f.dataType)))?.fieldId ??
+      0,
+    groupField: null,
+    sumField: null,
+    filter: null,
+  };
+}
+
+/** A saved chart as read: a field since deleted falls back (X to the default's, the rest to none). */
+function resolveChart(
+  fields: readonly Projects.FieldVal[],
+  c: Projects.ChartVal,
+): Projects.ChartVal {
+  const has = (id: number | null): boolean =>
+    id !== null && fields.some((f) => f.fieldId === id);
+  return {
+    ...c,
+    xField: has(c.xField) ? c.xField : defaultChart(fields).xField,
+    groupField: has(c.groupField) ? c.groupField : null,
+    sumField: has(c.sumField) ? c.sumField : null,
+  };
+}
+
+/** 422 unless X and the grouping are groupable fields here (not the same one) and the sum a number field. */
+function checkChart(
+  fields: readonly Projects.FieldVal[],
+  c: Projects.ChartSave,
+): Projects.ChartSave {
+  const groupable = (id: number, what: string): void => {
+    const f = fields.find((x) => x.fieldId === id);
+    if (f === undefined) invalid(`${what} is not a field of this Project`);
+    else if (UNGROUPABLE.has(f.dataType))
+      invalid(`a chart can't put ${f.name} on ${what}`);
+  };
+  groupable(c.xField, "the X axis");
+  if (c.groupField !== null) {
+    groupable(c.groupField, "its grouping");
+    if (c.groupField === c.xField)
+      invalid("a chart groups by a field other than its X axis");
+  }
+  if (c.sumField !== null) {
+    const f = fields.find((x) => x.fieldId === c.sumField);
+    if (f?.dataType !== "NUMBER") invalid("a chart sums a number field");
+  }
+  if (c.name.trim() === "") invalid("a chart has a name");
+  if (c.name.length > Projects.MAX_VIEW_NAME)
+    invalid("the chart's name is too long");
+  return { ...c, name: c.name.trim() };
+}
+
+/**
+ * GitHub's Insights (current charts): one chart drawn from this object's items (the saved chart
+ * `q.chart`, the default when none is saved, the query's unsaved changes applied), and every saved
+ * chart for the list. Redacted before filtering, as a view's read is. The Tenant (1), whatever the items.
+ */
+async function insights(
+  ctx: ProjectContext,
+  q: Projects.InsightsQuery,
+): Promise<Projects.Insights> {
+  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const charts = ProjectsSql.selectCharts(ctx.sql).map((c) =>
+    resolveChart(fields, c),
+  );
+  const saved =
+    q.chart === null || q.chart === 0
+      ? (charts[0] ?? defaultChart(fields))
+      : (charts.find((c) => c.number === q.chart) ?? notFound());
+  const drawn: Projects.ChartVal = {
+    ...saved,
+    layout: q.layout ?? saved.layout,
+    xField: q.xField ?? saved.xField,
+    groupField: q.groupField === null ? saved.groupField : q.groupField.field,
+    sumField: q.sumField === null ? saved.sumField : q.sumField.field,
+    filter:
+      q.filter === null ? saved.filter : q.filter === "" ? null : q.filter,
+  };
+  const { number: _n, ...save } = drawn;
+  checkChart(fields, save);
+  // One the caller can't read has no values to them: counted, it would stand under "No Status".
+  const items = live
+    .map((i) => seen(readable, i))
+    .filter((i) => i.content.type !== "Redacted");
+  return {
+    project,
+    fields,
+    role,
+    charts,
+    chart: drawn,
+    ...ProjectsGrid.chart({
+      fields,
+      chart: drawn,
+      items,
+      callerLogin: ctx.caller?.login,
+      now: ctx.now,
+    }),
+    unread: live.length - items.length,
+  };
+}
+
+/** POST /charts: a writer's, as GitHub's charts are (MAX_CHARTS at most). Returns its number. */
+async function createChart(
+  ctx: ProjectContext,
+  c: Projects.ChartSave,
+): Promise<number> {
+  await allowed(ctx, "write");
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const save = checkChart(fields, c);
+  if (ProjectsSql.countCharts(ctx.sql) >= Projects.MAX_CHARTS)
+    invalid(`a Project keeps ${String(Projects.MAX_CHARTS)} charts at most`);
+  const number = ProjectsSql.insertChart(ctx.sql, save, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return number;
+}
+
+/** PATCH /charts/:n: a writer's; what's left out stays. */
+async function patchChart(
+  ctx: ProjectContext,
+  number: number,
+  p: Partial<Projects.ChartSave>,
+): Promise<number> {
+  await allowed(ctx, "write");
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const now =
+    ProjectsSql.selectCharts(ctx.sql).find((c) => c.number === number) ??
+    notFound();
+  const { number: _n, ...was } = resolveChart(fields, now);
+  ProjectsSql.updateChart(
+    ctx.sql,
+    number,
+    checkChart(fields, { ...was, ...p }),
+    ctx.now,
+  );
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return number;
+}
+
+/** DELETE /charts/:n: a writer's. */
+async function deleteChart(ctx: ProjectContext, number: number): Promise<void> {
+  await allowed(ctx, "write");
+  if (!ProjectsSql.selectCharts(ctx.sql).some((c) => c.number === number))
+    notFound();
+  ProjectsSql.deleteChart(ctx.sql, number);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+}
+
 export type {
   ProjectCaller,
   ProjectContext,
@@ -2313,6 +3093,8 @@ export type {
 };
 export {
   grid,
+  access,
+  setBaseRole,
   updateCollaborators,
   page,
   roadmap,
@@ -2331,7 +3113,20 @@ export {
   texts,
   workflows,
   patchWorkflow,
+  setAutoArchive,
+  archiveNext,
+  archiveDue,
+  createAutoAdd,
+  patchAutoAdd,
+  deleteAutoAdd,
+  offered,
+  insights,
+  createChart,
+  patchChart,
+  deleteChart,
   addItem,
+  addItems,
+  archive,
   contentChanged,
   create,
   createField,
@@ -2347,6 +3142,7 @@ export {
   patchField,
   patchItem,
   remove,
+  setArchived,
   setFolder,
   roleOf,
   view,

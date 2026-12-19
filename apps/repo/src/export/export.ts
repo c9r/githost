@@ -90,17 +90,10 @@ interface ExportPack {
   readonly objects: number;
 }
 
-/** An export's manifest: everything a restore checks before it stages a row. */
-interface ExportManifest {
+/** An open snapshot's manifest, whichever kind of object it's of: everything a restore checks before it stages a row. */
+interface ExportSnapshot {
   readonly format: number;
   readonly id: string;
-  /** The repository as exported: its id tells its own references from another repository's. */
-  readonly repo: {
-    readonly id: number;
-    readonly full_name: string;
-    readonly visibility: string;
-    readonly default_branch: string;
-  };
   readonly exported_at: string;
   /** Every migration the exported state had applied, "aspect/version", sorted. */
   readonly migrations: readonly string[];
@@ -114,6 +107,22 @@ interface ExportManifest {
   readonly not_exported: Readonly<Record<string, string>>;
   /** The tables export-tables.ts names neither way that this export left out, each with its rows. */
   readonly unlisted: Readonly<Record<string, number>>;
+}
+
+/** A repository's export. */
+interface ExportManifest extends ExportSnapshot {
+  /** The repository as exported: its id tells its own references from another repository's. */
+  readonly repo: {
+    readonly id: number;
+    readonly full_name: string;
+    readonly visibility: string;
+    readonly default_branch: string;
+  };
+}
+
+/** Whether a snapshot's manifest is a repository's. */
+function isRepositoryManifest(m: ExportSnapshot): m is ExportManifest {
+  return "repo" in m;
 }
 
 /** A page of a table: `next` is the `after` of the next page, or null at the end. */
@@ -166,6 +175,7 @@ export type {
   ExportManifest as Manifest,
   ExportPack as Pack,
   ExportPage as Page,
+  ExportSnapshot as Snapshot,
   ExportTable as Table,
   IdKind,
   ObjectsPage,
@@ -184,5 +194,6 @@ export {
   PEOPLE_PAGE,
   SEQUENCES,
   fillPath,
+  isRepositoryManifest,
   objectKey,
 };

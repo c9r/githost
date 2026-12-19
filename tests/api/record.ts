@@ -144,6 +144,8 @@ interface Said {
   kind: string;
   file?: string;
   author: string | null;
+  /** Whom its commit names, where that isn't who pushed it (`author`). */
+  claimed_author?: string;
   body: string;
 }
 interface Conversation {
@@ -341,6 +343,7 @@ export async function run(t: Helpers) {
           kind: string;
           file?: string;
           author: string | null;
+          claimed_author?: string;
           body: string;
         }[];
       };
@@ -1498,12 +1501,22 @@ export async function run(t: Helpers) {
         "the issue",
       );
       eq(
-        v.comments.map((c) => [c.file, c.body, c.author]),
+        v.comments.map((c) => [c.file, c.body, c.author, c.claimed_author]),
         [
-          ["issues/root-2/2026-12-01-pat.md", "Which palette?", "Pat Doe"],
-          ["issues/root-2/2026-12-02-bot.md", "The warm one.", botLogin],
+          [
+            "issues/root-2/2026-12-01-pat.md",
+            "Which palette?",
+            sync.name,
+            "Pat Doe",
+          ],
+          [
+            "issues/root-2/2026-12-02-bot.md",
+            "The warm one.",
+            sync.name,
+            "Bot",
+          ],
         ],
-        "comments in file-name order; each by the commit's author, an agent's commit mapped to its login",
+        "comments in file-name order; each by the account that pushed it, with whom its commit names",
       );
       // The issue's history (each commit, its comment, who pushed it, the front matter's old and new
       // values) and a card's last_comment and `activity` are the web page's: MCP's `issue` carries the

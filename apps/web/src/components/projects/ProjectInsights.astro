@@ -1,0 +1,263 @@
+---
+/**
+ * A Project's Insights (GitHub's Insights, current charts): the saved charts on the side, one chart
+ * drawn from the Project's items with its configuration above it (layout, X axis, grouping, what's
+ * counted, filter), and its data as a table under it. Changing the configuration redraws the chart
+ * as an unsaved change in the URL, as GitHub's does; a writer saves it to the chart or to a new one,
+ * renames or deletes it (lib/projects/project-insights.ts). The chart follows the dataviz skill
+ * (InsightsChart.astro).
+ *
+ * @example <ProjectInsights page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Blankslate from "../Blankslate.astro";
+import Button from "../Button.astro";
+import Confirm from "../Confirm.astro";
+import Flash from "../Flash.astro";
+import PageHeader from "../PageHeader.astro";
+import InsightsChart from "./InsightsChart.astro";
+import type { ChartLayout, FieldType } from "@githost/repo/projects";
+import type { InsightsPage } from "../../lib/projects/project-insights";
+import { chartModel, numberText } from "../../lib/projects/insights-chart";
+import { flash } from "../../lib/page";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: InsightsPage;
+  url: URL;
+}
+const { page, url } = Astro.props;
+const { read, base, here, changed } = page;
+const { project, role, charts, chart, fields } = read;
+const writer = role !== "read";
+const owner = project.ownerLogin;
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const note = flash(url);
+const confirm = url.searchParams.get("confirm");
+const renaming = url.searchParams.get("rename") === "1";
+const saved = chart.number > 0;
+const LAYOUTS: readonly [ChartLayout, string][] = [
+  ["column", "Column"],
+  ["bar", "Bar"],
+  ["stacked_column", "Stacked column"],
+  ["stacked_bar", "Stacked bar"],
+  ["line", "Line"],
+];
+const UNGROUPABLE: ReadonlySet<FieldType> = new Set<FieldType>(["TITLE", "REVIEWERS", "LINKED_PULL_REQUESTS", "SUB_ISSUES_PROGRESS"]);
+const groupable = fields.filter((f) => !UNGROUPABLE.has(f.dataType));
+const numbers = fields.filter((f) => f.dataType === "NUMBER");
+const nameOf = (id: number | null) => fields.find((f) => f.fieldId === id)?.name;
+const sumName = nameOf(chart.sumField);
+const unit = sumName ?? "items";
+const xName = nameOf(chart.xField) ?? "";
+const model = chartModel(read);
+const chartHref = (n: number) => (n > 0 ? `${here}?chart=${String(n)}` : here);
+const status = fields.find((f) => f.name === "Status" && f.dataType === "SINGLE_SELECT") ?? groupable[0];
+const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${xName}${chart.groupField === null ? "" : `, grouped by ${nameOf(chart.groupField) ?? ""}`}${chart.filter === null ? "" : ` · ${chart.filter}`}`;
+---
+<Layout title={`Insights · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Insights" }]}>
+  <div class="pji">
+    <PageHeader title="Insights" description={`Charts of ${project.title}'s items, as they stand now.`} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="pji-flash">{note.text}</Flash>}
+    <div class="pji-grid">
+      <nav class="pji-side" aria-labelledby="pji-charts">
+        <h2 id="pji-charts" class="pji-side-title">Charts</h2>
+        <ul class="pji-list">
+          {charts.length === 0 && <li><a href={here} aria-current="page">Status</a></li>}
+          {charts.map((c) => <li><a href={chartHref(c.number)} aria-current={c.number === chart.number ? "page" : undefined}>{c.name}</a></li>)}
+        </ul>
+        {writer && status !== undefined && (
+          <form method="post" action={here} class="pji-new">
+            <input type="hidden" name="action" value="new" />
+            <input type="hidden" name="layout" value="column" />
+            <input type="hidden" name="xField" value={String(status.fieldId)} />
+            <Button type="submit" icon="plus" size="sm">New chart</Button>
+          </form>
+        )}
+      </nav>
+
+      <section class="pji-main" aria-labelledby="ic-title">
+        <div class="pji-head">
+          <div class="pji-titles">
+            <h2 id="ic-title" class="pji-title">{chart.name}</h2>
+            <p class="pji-sub small muted">{subtitle}</p>
+          </div>
+          {writer && saved && !renaming && confirm !== "delete" && (
+            <div class="pji-acts">
+              <Button size="sm" href={`${chartHref(chart.number)}&rename=1`}>Rename</Button>
+              <Button size="sm" variant="outline-danger" href={`${chartHref(chart.number)}&confirm=delete`}>Delete chart…</Button>
+            </div>
+          )}
+        </div>
+
+        {writer && saved && renaming && (
+          <form method="post" action={here} class="pji-rename">
+            <input type="hidden" name="action" value="rename" />
+            <input type="hidden" name="chart" value={String(chart.number)} />
+            <label for="pji-name">Chart name</label>
+            <input id="pji-name" name="name" type="text" value={chart.name} required maxlength="256" autofocus />
+            <Button type="submit" variant="primary" size="sm">Rename</Button>
+            <Button size="sm" variant="invisible" href={chartHref(chart.number)}>Cancel</Button>
+          </form>
+        )}
+
+        {writer && saved && confirm === "delete" && (
+          <Confirm id="delete" title={`Delete ${chart.name}?`} action={here} value="delete" confirm="Delete this chart" cancel={chartHref(chart.number)}>
+            The chart goes for everyone. The items it counts stay as they are.
+            <input slot="fields" type="hidden" name="chart" value={String(chart.number)} />
+          </Confirm>
+        )}
+
+        <form method="get" action={here} class="pji-config" aria-label="Configure the chart">
+          {saved && <input type="hidden" name="chart" value={String(chart.number)} />}
+          <div class="pji-filter">
+            <label for="pji-filter" class="pji-label">Filter</label>
+            <input id="pji-filter" name="filter" type="search" value={chart.filter ?? ""} placeholder="Filter by keyword or by field" />
+          </div>
+          <div class="pji-sets">
+            <div class="pji-set">
+              <label for="pji-layout" class="pji-label">Layout</label>
+              <select id="pji-layout" name="layout">
+                {LAYOUTS.map(([v, l]) => <option value={v} selected={v === chart.layout}>{l}</option>)}
+              </select>
+            </div>
+            <div class="pji-set">
+              <label for="pji-x" class="pji-label">X-axis</label>
+              <select id="pji-x" name="xField">
+                {groupable.map((f) => <option value={String(f.fieldId)} selected={f.fieldId === chart.xField}>{f.name}</option>)}
+              </select>
+            </div>
+            <div class="pji-set">
+              <label for="pji-group" class="pji-label">Group by</label>
+              <select id="pji-group" name="groupField">
+                <option value="none" selected={chart.groupField === null}>None</option>
+                {groupable.filter((f) => f.fieldId !== chart.xField).map((f) => <option value={String(f.fieldId)} selected={f.fieldId === chart.groupField}>{f.name}</option>)}
+              </select>
+            </div>
+            <div class="pji-set">
+              <label for="pji-y" class="pji-label">Y-axis</label>
+              <select id="pji-y" name="sumField">
+                <option value="none" selected={chart.sumField === null}>Count of items</option>
+                {numbers.map((f) => <option value={String(f.fieldId)} selected={f.fieldId === chart.sumField}>Sum of {f.name}</option>)}
+              </select>
+            </div>
+            <div class="pji-apply"><Button type="submit">Apply</Button></div>
+          </div>
+        </form>
+
+        {changed && (
+          <div class="pji-unsaved" role="status">
+            <span class="small">{saved ? "This chart has changes that aren't saved." : "This chart isn't saved yet."}</span>
+            {writer && (
+              <div class="pji-save">
+                {saved && (
+                  <form method="post" action={here}>
+                    <input type="hidden" name="action" value="save" />
+                    <input type="hidden" name="chart" value={String(chart.number)} />
+                    <input type="hidden" name="layout" value={chart.layout} />
+                    <input type="hidden" name="xField" value={String(chart.xField)} />
+                    <input type="hidden" name="groupField" value={chart.groupField === null ? "" : String(chart.groupField)} />
+                    <input type="hidden" name="sumField" value={chart.sumField === null ? "" : String(chart.sumField)} />
+                    <input type="hidden" name="filter" value={chart.filter ?? ""} />
+                    <Button type="submit" variant="primary" size="sm">Save changes</Button>
+                  </form>
+                )}
+                <form method="post" action={here}>
+                  <input type="hidden" name="action" value="new" />
+                  <input type="hidden" name="name" value={saved ? `${chart.name} (copy)` : chart.name} />
+                  <input type="hidden" name="layout" value={chart.layout} />
+                  <input type="hidden" name="xField" value={String(chart.xField)} />
+                  <input type="hidden" name="groupField" value={chart.groupField === null ? "" : String(chart.groupField)} />
+                  <input type="hidden" name="sumField" value={chart.sumField === null ? "" : String(chart.sumField)} />
+                  <input type="hidden" name="filter" value={chart.filter ?? ""} />
+                  <Button type="submit" variant={saved ? "default" : "primary"} size="sm">{saved ? "Save to new chart" : "Save chart"}</Button>
+                </form>
+                <Button size="sm" variant="invisible" href={chartHref(chart.number)}>Discard changes</Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {read.filterErrors.length > 0 && (
+          <p class="small muted pji-note">Left out of the filter: {read.filterErrors.map((e) => `${e.qualifier} (${e.message})`).join("; ")}.</p>
+        )}
+
+        <div class="pji-sheet">
+          {read.total === 0 && model.series.every((s) => s.values.every((v) => v === 0)) ? (
+            <Blankslate icon="pulse" title="Nothing to chart" bare>
+              {chart.filter === null ? (read.unread > 0 ? "None of this Project's items are in repositories you can read." : "This Project has no items yet. Add some to its views and they're counted here.") : "No item matches the filter."}
+            </Blankslate>
+          ) : (
+            <InsightsChart model={model} unit={unit} labelledby="ic-title" />
+          )}
+          {read.more.x > 0 && <p class="small muted pji-note">{read.more.x} more {xName} values aren't drawn.</p>}
+          {read.unread > 0 && <p class="small muted pji-note">{read.unread === 1 ? "1 item isn't" : `${read.unread} items aren't`} counted: {read.unread === 1 ? "it's" : "they're"} in repositories you can't read.</p>}
+        </div>
+
+        {model.x.length > 0 && (
+          <details class="pji-table">
+            <summary>Show the data as a table</summary>
+            <div class="table-wrap pji-scroll">
+              <table class="data">
+                <caption class="sr-only">{chart.name}: {subtitle}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{xName}</th>
+                    {model.series.length > 1 && model.series.map((s) => <th scope="col" class="num">{s.name}</th>)}
+                    <th scope="col" class="num">{sumName === undefined ? "Items" : `Sum of ${sumName}`}{model.series.length > 1 ? ", in all" : ""}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {model.x.map((h, xi) => (
+                    <tr>
+                      <th scope="row">{h.name}</th>
+                      {model.series.length > 1 && model.series.map((s) => <td class="num">{numberText(s.values[xi] ?? 0)}</td>)}
+                      <td class="num">{numberText(model.totals[xi] ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+      </section>
+    </div>
+  </div>
+</Layout>
+<style>
+  :global(.pji-flash) { margin-bottom: var(--space-4); }
+  .pji-grid { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .pji-side-title { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); font-weight: var(--fw-semibold); }
+  .pji-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: 2px; }
+  .pji-list a { display: block; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); color: var(--fg-default); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pji-list a:hover { background: var(--bg-hover); }
+  .pji-list a[aria-current="page"] { background: var(--bg-selected); font-weight: var(--fw-semibold); }
+  .pji-new { margin: 0; }
+  .pji-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+  .pji-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .pji-title { margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+  .pji-sub { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+  .pji-acts { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+  .pji-rename { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin: 0; }
+  .pji-rename label { font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .pji-rename input[type="text"] { flex: 1 1 14rem; }
+  .pji-config { display: grid; gap: var(--space-3); margin: 0; }
+  .pji-filter { display: grid; gap: var(--space-1); }
+  .pji-sets { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+  .pji-set { display: grid; gap: var(--space-1); flex: 1 1 9rem; min-width: 0; }
+  .pji-set select { width: 100%; }
+  .pji-label { font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .pji-unsaved { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-subtle); }
+  .pji-save { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+  .pji-save form { margin: 0; }
+  .pji-note { margin: 0; }
+  .pji-sheet { padding: var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .pji-table summary { cursor: pointer; font-size: var(--text-sm); color: var(--fg-accent); }
+  .pji-scroll { margin-top: var(--space-2); }
+  .pji-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  @media (max-width: 47.99rem) {
+    .pji-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+    .pji-list { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+    .pji-sheet { padding: var(--space-3); }
+  }
+</style>

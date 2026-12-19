@@ -97,6 +97,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
   ...SessionSql.causesMigrations,
+  ...SessionSql.fromMigrations,
   ...StopSql.migrations,
   ...GoalSql.migrations,
   ...TranscriptSql.migrations,
@@ -465,6 +466,8 @@ class AccountDomain extends DurableObject<Env> {
         return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
+      case "GET /session/model":
+        return await SessionDomain.getModel(access);
       case "PUT /session/model":
         return await SessionDomain.putModel(access, request);
       case "GET /session/runs-on":
@@ -593,6 +596,8 @@ class AccountDomain extends DurableObject<Env> {
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":
         return await ConnectorDomain.postToken(access, request);
+      case "POST /connector/revoke":
+        return await ConnectorDomain.postRevoke(access, request);
       case "GET /connector/grants":
         return ConnectorDomain.getGrants(access);
       case "DELETE /connector/grants/:id":

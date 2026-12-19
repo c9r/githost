@@ -12,7 +12,11 @@ import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { keyShapeOf } from "@githost/lib/known-keys";
-import { nameAt, personDefaults, secretName } from "@githost/lib/secret-names";
+import {
+  nameAt,
+  newSecretDefaults,
+  secretName,
+} from "@githost/lib/secret-names";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -180,9 +184,28 @@ const tooManyAgents = (): never =>
   );
 
 /**
+ * A held-back secret's place, changed without its value: only to the same or less. A new host, header or call, or
+ * no place at all (the value goes into machines), takes the value again, as a saved key's does (keys-ops.ts change).
+ */
+function requireNarrower(
+  held: KeyPlace.Place | null,
+  next: KeyPlace.Place | null,
+): void {
+  if (held === null || (next !== null && KeyPlace.isWithin(held, next))) return;
+  throw new HttpError({
+    status: 422,
+    type: "value-needed",
+    message:
+      next === null
+        ? "This secret is held back: to let its value into machines, set the value again with this change"
+        : "This sends a held-back secret somewhere new: set its value again with this change",
+  });
+}
+
+/**
  * PUT secrets/:name: the value sealed to the engine and kept, with its visibility, selections and place.
  * `personal`: the claim is for a person's own account (auth's `codespaces-user`), the one level where a secret
- * says which of its person's agents use it; a new one starts as lib's personDefaults say (access.md §5).
+ * says which of its person's agents use it. A new secret starts as lib's newSecretDefaults say (access.md §5).
  */
 async function putSecret(
   context: Context,
@@ -221,7 +244,7 @@ async function putSecret(
     shape = keyShapeOf(clear, [
       ...(body.place?.hosts ?? []),
       ...(CodespacesSql.selectSecret(sql, name)?.place?.hosts ?? []),
-      ...(personal ? (personDefaults(name).place?.hosts ?? []) : []),
+      ...(newSecretDefaults(name, personal).place?.hosts ?? []),
     ]);
     if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
       invalid(
@@ -249,6 +272,8 @@ async function putSecret(
   return context.storage.transactionSync(() => {
     const had = CodespacesSql.selectSecret(sql, name);
     if (had === undefined && box === undefined) notFound("secret");
+    if (box === undefined && had !== undefined && body.place !== undefined)
+      requireNarrower(had.place, body.place);
     if (
       had === undefined &&
       CodespacesSql.countSecrets(sql) >= Codespaces.MAX_SECRETS
@@ -263,7 +288,7 @@ async function putSecret(
           (body.selected !== undefined ? "selected" : had?.visibility) ??
           "all");
     const defaults =
-      had === undefined && personal ? personDefaults(name) : undefined;
+      had === undefined ? newSecretDefaults(name, personal) : undefined;
     const agents: Codespaces.Agents = !personal
       ? "all"
       : (body.agents ??
@@ -435,7 +460,12 @@ function useFor(
         name +
         " isn't held back any more: it reaches a machine as its value, from the machine's next start",
     };
-  return { may: true, box: found.box, place: found.place };
+  return {
+    may: true,
+    box: found.box,
+    place: found.place,
+    ...(found.sealedAs === null ? {} : { sealedAs: found.sealedAs }),
+  };
 }
 
 /** The secrets at this level an agent uses (access.md §5's sentence; "never more than it has" at making). */

@@ -12,6 +12,9 @@
 //   the repository first), else a draft by its title; then its column's and lane's values (a second PATCH, without
 //   `expect`: nobody else has seen it yet).
 // - `op=field`: a date field by its name, as a roadmap with none offers it.
+// - `op=add-batch`: GitHub's "Add item from repository", several of one repository's at once: the
+//   repository from the directory (1), then the Project's batch (1), whatever the count.
+// - `op=archive` and `op=restore`: the items it names, in one write; Undo of an archive is a restore.
 // - `op=view-*`: the view's own writes (viewWrite), through the Project's views (GitHub's
 //   createProjectV2View and updateProjectV2View): New view, Save, Save as a new view and Duplicate,
 //   Rename, Delete. Each lands on the view it made or kept, as saved, so a reload shows it.
@@ -21,7 +24,7 @@
 //
 // Bounds, in subrequests, beside the shell's: the directory's number (1), then one write (1); for
 // `op=set` the fields and the write (2); for `op=add` the draft and its values (2), or the repository, the item and its values (3); for `op=field`
-// the field (1); for a view's write at most 3 (the view, then a create and its settings, or a delete
+// the field (1); for `op=archive` and `op=restore` the write (1), whatever the count; for a view's write at most 3 (the view, then a create and its settings, or a delete
 // and the views left). The page the redirect lands on is a request of its own.
 
 import { HttpError } from "@githost/lib/http-error";
@@ -49,7 +52,9 @@ import {
   isViewForm,
   valueOfKey,
   writeFormOf,
+  type AddBatchForm,
   type AddForm,
+  type ArchiveForm,
   type FieldForm,
   type KeySet,
   type MoveForm,
@@ -421,6 +426,107 @@ async function newFields(
   };
 }
 
+/** What an archive or a restore did, by the items it changed: the one by its title, several by count. */
+export function archivedSaid(
+  op: ArchiveForm["op"],
+  items: readonly ItemVal[],
+): string {
+  const [one] = items;
+  const what =
+    items.length === 1 && one !== undefined
+      ? `“${itemTitle(one)}”`
+      : `${items.length} items`;
+  return `${op === "archive" ? "Archived" : "Restored"} ${what}.`;
+}
+
+/** Said when an archive or a restore changed nothing: each item was so already, or is gone. */
+export const archivedNone = (form: ArchiveForm): string => {
+  const one = form.items.length === 1;
+  const it = one ? "that item is" : "those items are";
+  return `Nothing changed: ${it} ${form.op === "archive" ? "archived" : "restored"} already, or gone.`;
+};
+
+async function archive(
+  s: Services,
+  projectId: number,
+  form: ArchiveForm,
+): Promise<Outcome> {
+  const { items } = await onProject(s, "project archive", (a) =>
+    ProjectsClient.setArchived(a, projectId, {
+      items: form.items,
+      archived: form.op === "archive",
+    }),
+  );
+  if (items.length === 0) return refused(archivedNone(form));
+  const said = archivedSaid(form.op, items);
+  return form.op === "archive"
+    ? {
+        kind: "archived",
+        item: undefined,
+        said,
+        undo: undefined,
+        archived: items.map((i) => i.itemId),
+      }
+    : {
+        kind: "restored",
+        item: items.length === 1 ? items[0]?.itemId : undefined,
+        said,
+        undo: undefined,
+      };
+}
+
+/** "3 items", "1 item". */
+const items = (n: number): string =>
+  `${String(n)} ${n === 1 ? "item" : "items"}`;
+
+/**
+ * GitHub's "Add selected items": the repository from the directory, then the Project adds them all
+ * in one write (POST /items/batch), each with the column's or group's values it was opened from.
+ */
+async function addBatch(
+  s: Services,
+  projectId: number,
+  form: AddBatchForm,
+): Promise<Outcome> {
+  const v = valueSets(form.values);
+  if ("bad" in v) return refused(`Nothing was added: ${v.bad}.`);
+  s.budget.spend("directory repo by name");
+  const found = await repoByName(await s.directory(), form.owner, form.repo);
+  if (found === undefined)
+    return refused(
+      `Nothing was added: there's no repository ${form.owner}/${form.repo} you can see.`,
+    );
+  const done = await onProject(s, "project items add", (a) =>
+    ProjectsClient.addItems(a, projectId, {
+      repoId: found.id,
+      owner: found.owner,
+      repo: found.name,
+      numbers: form.numbers,
+      values: v.sets,
+    }),
+  );
+  const parts = [
+    done.added.length > 0 ? `Added ${items(done.added.length)}.` : "",
+    done.already.length > 0
+      ? `${items(done.already.length)} ${done.already.length === 1 ? "was" : "were"} here already.`
+      : "",
+    done.unreadable.length > 0
+      ? `${items(done.unreadable.length)} couldn't be found, or you can't read ${done.unreadable.length === 1 ? "it" : "them"}.`
+      : "",
+  ].filter((x) => x !== "");
+  return {
+    kind: done.added.length > 0 ? "added" : "refused",
+    // The first one added is marked, and the view brings it into sight: on a long board the
+    // column it went to may be far from where the page opens.
+    item: done.added[0]?.itemId,
+    said:
+      done.added.length > 0
+        ? parts.join(" ")
+        : `Nothing was added: ${parts.join(" ")}`,
+    undo: undefined,
+  };
+}
+
 const refused = (said: string): Outcome => ({
   kind: "refused",
   item: undefined,
@@ -674,7 +780,11 @@ export async function projectWrite(
               ? await newFields(s, found.id, form)
               : form.op === "add"
                 ? await add(s, found.id, form)
-                : refused("Nothing changed: the form names no view.");
+                : form.op === "add-batch"
+                  ? await addBatch(s, found.id, form)
+                  : form.op === "archive" || form.op === "restore"
+                    ? await archive(s, found.id, form)
+                    : refused("Nothing changed: the form names no view.");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     outcome = refusedBy(e);
