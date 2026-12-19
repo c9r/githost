@@ -120,6 +120,8 @@ export interface QueueEntry {
   /** The merge group head's required checks (null before it's built). */
   checks?: {
     state: "success" | "failure" | "pending";
+    /** A job for one of them waits for a runner: its timeout hasn't begun. */
+    waiting?: boolean;
     contexts: GroupCheck[];
   } | null;
 }

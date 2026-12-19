@@ -2068,7 +2068,20 @@ function ciAnswer(url: URL): Response | undefined {
             Number(url.searchParams.get("attempt") ?? r.attempt) <= r.attempt
               ? ciJobs
               : [];
-          return json({ items, next: null, total: items.length });
+          const failed = items.filter((j) => j.conclusion === "failure");
+          return json({
+            items,
+            next: null,
+            total: items.length,
+            states: {
+              failed: failed.length,
+              canceled: items.filter((j) => j.conclusion === "cancelled")
+                .length,
+              running: items.filter((j) => j.status === "in_progress").length,
+              waiting: items.filter((j) => j.status === "queued").length,
+            },
+            failing: failed.map(({ checkId, name }) => ({ checkId, name })),
+          });
         })();
   }
   // The checks at main's tip: the build and test jobs, and lint, which someone reported.

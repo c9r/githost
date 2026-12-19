@@ -1013,6 +1013,7 @@ export function queueEntryOf(
         ? null
         : {
             state: e.checks.state,
+            waiting: e.checks.waiting,
             contexts: e.checks.contexts.map(groupCheckOf),
           },
   };
