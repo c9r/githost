@@ -479,15 +479,14 @@ async function ownAgentsOnly(
     senders.length === 0
       ? new Set<number>()
       : new Set(
-          (await primary(deps.directory, [answeringToQuery(person, senders)]))[0].map(
-            (r) => r.id,
-          ),
+          (
+            await primary(deps.directory, [answeringToQuery(person, senders)])
+          )[0].map((r) => r.id),
         );
   // The person's own words beside their agents' are theirs too; anyone else's drop the line.
   own.add(person);
   const kept = d.threads.filter(
-    (t) =>
-      t.actor !== null && authorsOf(t).every((id) => own.has(id)),
+    (t) => t.actor !== null && authorsOf(t).every((id) => own.has(id)),
   );
   return {
     taken: {

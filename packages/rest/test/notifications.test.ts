@@ -326,8 +326,9 @@ void describe("takeDelivery", () => {
       answer.delivery?.lines.map((l) => l.thread),
       [String(MESSAGE_THREAD.threadId)],
     );
-    // Commits pushed by another person are counted, not shown.
-    assert.deepEqual(answer.elsewhere, { count: 2, id: DELIVERY });
+    // Commits pushed by another person are counted, not shown, and a watch's line, and one whose
+    // repository is gone.
+    assert.deepEqual(answer.elsewhere, { count: 3, id: DELIVERY });
   });
 
   void it("keeps a message's words from anyone but the person's own agents, whatever it says of itself", async () => {
@@ -387,6 +388,7 @@ void describe("takeDelivery", () => {
                 url: "/hubber/web/issues/12",
               },
               reason: "comment",
+              actor: { accountId: AGENT, kind: "Bot", ownerId: MONA },
               watch: null,
               change: {
                 by: [AGENT],
@@ -435,6 +437,7 @@ void describe("takeDelivery", () => {
     const { deps } = world(mona);
     const ours = {
       ...THREAD,
+      actor: { accountId: AGENT, kind: "Bot", ownerId: MONA },
       change: {
         by: [AGENT],
         items: [{ kind: "head", from: "a", to: "b" }],
@@ -453,7 +456,8 @@ void describe("takeDelivery", () => {
       },
       MONA,
     );
-    // hubber's repository: no path anywhere.
+    // hubber's repository: the line comes, with no path anywhere.
+    assert.equal(answer.delivery?.lines.length, 1);
     assert.ok(!JSON.stringify(answer).includes("src/a.ts"));
   });
 
