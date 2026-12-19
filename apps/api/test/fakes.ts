@@ -2274,6 +2274,24 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  if (s.method === "PUT" && s.path === "/reach/teams/7")
+    return field(s.body, "slug") === "scout"
+      ? {
+          status: 409,
+          body: {
+            type: "slug-taken",
+            message: "One of the organization's agents has that name",
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            teamId: 7,
+            slug: textOf(field(s.body, "slug")),
+            name: textOf(field(s.body, "name")),
+            members: 1,
+          } satisfies Reach.Team,
+        };
   if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
@@ -4783,6 +4801,8 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
+  /** Its parent's id, for a repository's wiki. */
+  readonly wiki_of?: number | undefined;
 }
 
 function directoryRows(
@@ -4805,6 +4825,17 @@ function directoryRows(
       .map((r): RowOf<typeof repoTenantQuery> => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
+    // isWikiNamed: only whose wiki the repository of that name is.
+    if (sql.startsWith("SELECT w.wiki_of"))
+      return repos
+        .filter(
+          (r) =>
+            r.name === lc(name) &&
+            DIRECTORY.accounts.some(
+              (o) => o.id === r.owner_id && o.login === lc(owner),
+            ),
+        )
+        .map((r) => ({ wiki_of: r.wiki_of ?? null }));
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)

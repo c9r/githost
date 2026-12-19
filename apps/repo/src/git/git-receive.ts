@@ -33,7 +33,7 @@ import type {
 import { requireService } from "@githost/lib/claims";
 import { HttpError, type RefusalCode } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
@@ -1000,9 +1000,9 @@ function applyReceive(
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    // Other work on the paths this push changed, its branches' and its pull requests', for the
-    // pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(
+    // The other open work on the files its branches and proposals change, for the pusher now
+    // (overlaps, §5): one page of rows, local SQL, nothing written, ≤ 5 lines.
+    const told = OverlapsOps.pushLines(
       context,
       [...applied, ...proposed.heads],
       actor,
@@ -1089,7 +1089,7 @@ function keptLinks(
 /**
  * What a push's refs/for refs did: each ref's report, a link per pull, and how many took. `heads`:
  * each pull's own ref (refs/pull/<n>/head) at the pushed commit, with the paths the engine found
- * for its refs/for ref, so the push's overlap lines (OverlapOps.pushLines) tell of the proposal too.
+ * for its refs/for ref, so the push's overlap lines (OverlapsOps.pushLines) tell of the proposal too.
  */
 interface ProposedAll {
   readonly refs: readonly RefReport[];

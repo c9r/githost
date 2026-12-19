@@ -9,6 +9,7 @@
 
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
+import type { JobDevcontainer } from "@githost/lib/devcontainer";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -160,11 +161,23 @@ interface Job {
   readonly cut?: string | undefined;
   /** A start's, renew's or resume's in a role whose program gives one. */
   readonly kit?: JobKit | undefined;
+  /**
+   * A start's, renew's or resume's whose goal's repository has a devcontainer.json (lib's
+   * devcontainer.ts), read as it was asked: githostd applies it in the container, and keeps it with the
+   * agent's folder for the wakes after.
+   */
+  readonly devcontainer?: JobDevcontainer | undefined;
+  /**
+   * A start's, renew's, resume's or wake's: the machine's idle timeout as githost sets it, in minutes
+   * (jobs/idle-timeout.ts), set as the job is taken and never stored: 0, never shut down for idleness;
+   * absent, githostd's own default. GitHub's codespace field.
+   */
+  readonly idle_timeout_minutes?: number | undefined;
   readonly lease_until: number;
 }
 
 /** What a job asks, before it is queued. */
-type JobSpec = Omit<Job, "id" | "lease_until">;
+type JobSpec = Omit<Job, "id" | "lease_until" | "idle_timeout_minutes">;
 
 /** `POST /jobs`: a job, and the ids githost keys it by. The row's owner must be `ownerId`. */
 interface EnqueueBody {
@@ -187,6 +200,11 @@ interface ContainerDef extends RunnerQueueRef {
   readonly size?: AgentSize | undefined;
   /** The image its start asked for, kept from then on; absent keeps what it has. */
   readonly image?: AgentImage | undefined;
+  /**
+   * The least size its start needs (a devcontainer's hostRequirements): the size it has, or `size`, is
+   * raised to it, and never lowered by it.
+   */
+  readonly sizeAtLeast?: AgentSize | undefined;
 }
 
 type EnqueueRefusal =

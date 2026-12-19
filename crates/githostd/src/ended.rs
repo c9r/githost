@@ -180,6 +180,12 @@ pub fn find_repos(workdir: &Path) -> Vec<PathBuf> {
             .filter_map(|x| x.ok())
             .filter(|x| x.file_type().map(|t| t.is_dir()).unwrap_or(false))
             .filter(|x| x.file_name() != "node_modules" && x.file_name() != "target")
+            // A clone coming back from the saved memory, not whole yet.
+            .filter(|x| {
+                !x.file_name()
+                    .to_string_lossy()
+                    .ends_with(crate::memory::RESTORING)
+            })
             .map(|x| x.path())
             .collect();
         dirs.sort();
