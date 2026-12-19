@@ -192,7 +192,7 @@ const overlaps = data.overlaps.groups.map((g) => overlapOf(g, who, name));
 const heldEntries = windowEntries(win);
 const comments = heldEntries.filter(isCommented);
 const eventOf = (e: (typeof heldEntries)[number]): e is IssueEvent => !isCommented(e) && !isReviewed(e);
-const can = abilities(me, repo, pull, reviews.items);
+const can = abilities(me, repo, pull);
 // Who can be assigned (1, lib/repo/assignable.ts), only for someone who may assign: the menu's
 // first 100 by login, or those starting with what was typed in its filter.
 const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
@@ -210,7 +210,7 @@ const lineChange = { may: mayChange, here, editing: Astro.url.searchParams.get("
 const note = flash(Astro.url);
 // Said in the merge box when it was pressed there, at the top otherwise.
 const inBox = note !== null && Astro.url.searchParams.get("at") === "merge";
-const asked = askedToRebase(pull, comments, me?.name);
+const askedRebase = askedToRebase(pull, comments, me?.name);
 const head = pull.head.sha ?? "";
 // Provenance (GET pull's sessions): whom each agent that pushed acts for, and the sessions of the
 // pushes to this branch, which say why.
@@ -278,12 +278,14 @@ const verb = (r: PullReview) =>
 // On a merge queue base: ready to queue, or its entry ready to land, is the green; a failing group the red.
 const qe = pull.merge_queue_entry;
 const queueReady = !!pull.merge_queue_required && !pull.draft && pull.mergeable !== false && !(pull.merge_blockers ?? []).some((b) => b.scope === "pull" && b.rule !== "strict");
-const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : pull.draft ? "draft" : counting.some((r) => r.state === "CHANGES_REQUESTED") || pull.mergeable === false || checksFailing(pull) || qe?.checks?.state === "failure" ? "danger" : can.can_merge.ok || (qe ? qe.state === "MERGEABLE" || qe.state === "LOCKED" : queueReady && !pull.auto_merge) ? "success" : "attention";
+// Merging now would skip some of the base's rule: the viewer may, but nothing here calls it ready.
+const met = can.can_merge.ok && (pull.merge_bypass ?? []).length === 0;
+const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : pull.draft ? "draft" : counting.some((r) => r.state === "CHANGES_REQUESTED") || pull.mergeable === false || checksFailing(pull) || qe?.checks?.state === "failure" ? "danger" : met || (qe ? qe.state === "MERGEABLE" || qe.state === "LOCKED" : queueReady && !pull.auto_merge) ? "success" : "attention";
 // The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
 // Someone who only reads can be asked for a review, but repo refuses their verdict (pulls:review), so
 // the decision they hold offers none here: they comment.
 const deciding = viewerCan(repo, "pulls:review") ? held : null;
-const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (deciding?.viewer ? deciding.viewer.approve.allowed || deciding.viewer.feedback.allowed : can.can_review.ok);
+const reviewAct = !!me && pull.state === "open" && !pull.merged && !met && (deciding?.viewer ? deciding.viewer.approve.allowed || deciding.viewer.feedback.allowed : can.can_review.ok);
 // Everyone who has spoken here, agents and people, in order of first appearance.
 // Locked to the viewer: the Locked line says why, and there's nothing to compose.
 const composes = !(pull.locked && !can.can_comment.ok);
@@ -355,7 +357,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} note={inBox ? note : null} asked={asked === null ? null : { at: asked.at, href: `#issuecomment-${asked.id}` }} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct && held?.viewer?.approve.counts !== false} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} canUpdate={mayUpdate} code={data.box.gate.code}>
+            <MergeBox repo={name} pull={pull} bypass={heldEntries.filter(eventOf).findLast((e) => e.event === "merged")?.bypass} reviews={counting} can={can.can_merge} note={inBox ? note : null} asked={askedRebase === null ? null : { at: askedRebase.at, href: `#issuecomment-${askedRebase.id}` }} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct && held?.viewer?.approve.counts !== false} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} canUpdate={mayUpdate} code={data.box.gate.code}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}

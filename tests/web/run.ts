@@ -6334,9 +6334,11 @@ jobs:
       // `notes` merges cleanly with what main gets next; `clash` changes the same line.
       await git(uw, "checkout", "-q", "-b", "notes");
       await commit("NOTES.md", "Notes.\n", "Add notes");
+      await git(uw, "checkout", "-q", "-b", "late", "main");
+      await commit("LATE.md", "Late.\n", "Add late");
       await git(uw, "checkout", "-q", "-b", "clash", "main");
       await commit("README.md", "# clash\n", "Rename it");
-      await git(uw, "push", "-q", uremote, "main", "notes", "clash");
+      await git(uw, "push", "-q", uremote, "main", "notes", "late", "clash");
       await git(uw, "checkout", "-q", "main");
       await commit("README.md", "# ahead\n", "Move main on");
       await git(uw, "push", "-q", uremote, "main");
@@ -6497,6 +6499,64 @@ jobs:
       expect(
         asks.test(box((await b.get(clashPath)).html)),
         "after a push that still conflicts, they can't ask again",
+      );
+
+      // Its author, held to a rule that asks for no approval, isn't told that someone else approves.
+      const late = await api<Pull>("POST", `${U}/pulls`, {
+        body: { title: "Take late", head: "late", base: "main" },
+      });
+      const latePath = `/acceptance/behind/pull/${late.number}`;
+      await settled(late.number);
+      const held = box((await b.get(latePath)).html);
+      expect(
+        held.includes('data-blocker="strict"') &&
+          !held.includes("someone other than") &&
+          !held.includes('name="bypass"'),
+        `held to the rule: ${held.replace(/<[^>]+>/g, " ").slice(0, 400)}`,
+      );
+      // An administrator the rule leaves out reads the same, and may merge past it only on purpose.
+      await api("PUT", `${U}/branches/main/protection`, {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: false,
+          restrictions: null,
+        },
+      });
+      page = await b.get(latePath);
+      const may = box(page.html);
+      expect(
+        may.includes('data-blocker="strict"') &&
+          may.includes('data-blocker="required_status_checks"') &&
+          may.includes(offers) &&
+          !may.includes("Ready to merge") &&
+          !may.includes("All requirements are met") &&
+          may.includes('name="bypass"') &&
+          may.includes("Bypass the rule and merge") &&
+          !may.includes("Merge into "),
+        `let past the rule: ${may.replace(/<[^>]+>/g, " ").slice(0, 600)}`,
+      );
+      const skips = await audit(latePath, page.html);
+      expect(skips.length === 0, skips.join("\n    "));
+      const merge = { action: "merge", method: "merge", head: late.head.sha };
+      r = await b.post(latePath, merge);
+      expect(
+        said(r, "failed") !== "" &&
+          (await settled(late.number)).merged === false,
+        `a plain merge skipped the rule: ${r.location}`,
+      );
+      r = await b.post(latePath, { ...merge, bypass: "1" });
+      expect(said(r, "done").startsWith("Merged"), `bypass: ${r.location}`);
+      const words =
+        /bypassing the rule[\s\S]{0,200}pending check[\s\S]{0,60}ci/;
+      expect(
+        words.test(box((await b.get(latePath)).html)),
+        "the merged box doesn't say the rule was bypassed",
+      );
+      await until(
+        () => b.get("/activity"),
+        (p) => /bypassing its rule[\s\S]{0,80}pending check ci/.test(p.html),
+        "Activity to say the rule was bypassed",
       );
     },
   );

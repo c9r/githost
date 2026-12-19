@@ -1023,6 +1023,15 @@ describe("MergePath", () => {
         credential: { kind: "signed-in" },
         session: null,
       };
+      // Asked not to skip it, the same person is refused, and nothing lands.
+      const kept = await MergePath.merge(
+        { ...w.access, claims: caller },
+        { ...asOwner, bypass: true },
+        n,
+        { method: "merge", bypass: false },
+      );
+      expect(kept).toMatchObject({ ok: false, status: 405 });
+      expect(mergedEvents(w.access, n)).toEqual([]);
       const done = await MergePath.merge(
         { ...w.access, claims: caller },
         { ...asOwner, bypass: true },
@@ -1033,6 +1042,12 @@ describe("MergePath", () => {
         done,
         skips: skips(w.access),
         events: mergedEvents(w.access, n),
+        fed: w.access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'pulls.merged'",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { bypass?: unknown }).bypass),
       };
     });
     const bypass = {
@@ -1042,6 +1057,7 @@ describe("MergePath", () => {
     };
     expect(out.done).toMatchObject({ ok: true, oid: C, bypass });
     expect(out.events).toEqual([{ event: "merged", commitOid: C, bypass }]);
+    expect(out.fed).toEqual([bypass]);
     expect(
       out.skips.map((e) => [e.by?.id, e.who, e.on, e.before, e.after]),
     ).toEqual([

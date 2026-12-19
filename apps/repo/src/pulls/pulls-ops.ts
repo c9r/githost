@@ -972,6 +972,7 @@ function recordMerged(
       baseRef: row.baseRef.startsWith("refs/")
         ? row.baseRef
         : "refs/heads/" + row.baseRef,
+      ...(bypass === null ? {} : { bypass }),
     },
     merged.at,
   );

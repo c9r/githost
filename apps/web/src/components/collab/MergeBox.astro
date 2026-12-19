@@ -16,6 +16,8 @@ import { ordinal } from "../../lib/collab-forms";
 import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import Flash from "../Flash.astro";
+import Bypassed from "./Bypassed.astro";
+import type * as Issues from "@githost/repo/issues";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
@@ -28,6 +30,8 @@ interface Props {
   can: Can;
   /** What a form of this box just did, or why it didn't: said here, where it was pressed. */
   note?: { kind: "ok" | "bad"; text: string } | null;
+  /** Merged: what of the base's rule its merger skipped, when they did. */
+  bypass?: Issues.Bypass | undefined;
   /** Offer "Ask the author to rebase" on a conflict. */
   canComment?: boolean;
   /** The viewer asked for a rebase of this very head (lib/collab.ts askedToRebase): said in the button's place. */
@@ -50,7 +54,7 @@ interface Props {
   /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
   code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, note = null, canComment = false, asked = null, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, canUpdate = false, code = null } = Astro.props;
+const { repo, pull, reviews, can, note = null, canComment = false, asked = null, bypass, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, canUpdate = false, code = null } = Astro.props;
 // The base branch inside a sentence built as a string (headlines, sublines, a row's tail): REF marks
 // where it goes, and the template sets it there as code (parts), so a branch called `next` reads as a name.
 const REF = "\u0000";
@@ -118,6 +122,9 @@ const shortOf = (b: Blocker): string =>
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
+// What of the rule merging now would skip: the viewer may, so it's offered, as an act of its own.
+const skips = can.ok ? (pull.merge_bypass ?? []) : [];
+const met = can.ok && skips.length === 0;
 // "Other branches changing these files" (V3 overlap): at most 3 groups, then "and N more"; 3 paths each, then "+N".
 const alsoShown = overlaps.slice(0, 3);
 const alsoRest = overlaps.length - alsoShown.length;
@@ -150,10 +157,10 @@ const failing = !conflict && checksFailing(pull);
 // Mergeable, but not all well: a check that didn't succeed, or changes asked for, where no rule here
 // requires otherwise. GitHub says which, rather than "Ready to merge" in green over a red row.
 const notSuccessful = checks.some((c) => c.conclusion === "failure" || c.conclusion === "timed_out" || c.conclusion === "cancelled" || c.conclusion === "action_required") || statuses.some((x) => x.state === "failure" || x.state === "error");
-const caveat = !can.ok || pull.draft || conflict ? null : notSuccessful ? { headline: "Some checks were not successful", sub: "None of them is required here, so it can still merge." } : changes.length ? { headline: "Changes requested", sub: "No rule here requires an approving review, so it can still merge." } : null;
-const headline = caveat !== null ? caveat.headline : can.ok ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${REF}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
-const tone = caveat !== null ? "wait" : can.ok ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
-const sub = caveat !== null ? caveat.sub : can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : others.length > 0 ? `${others.map(shortOf).join("; ")}.` : "You can't merge this pull request.";
+const caveat = !met || pull.draft || conflict ? null : notSuccessful ? { headline: "Some checks were not successful", sub: "None of them is required here, so it can still merge." } : changes.length ? { headline: "Changes requested", sub: "No rule here requires an approving review, so it can still merge." } : null;
+const headline = caveat !== null ? caveat.headline : met ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${REF}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
+const tone = caveat !== null ? "wait" : met ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
+const sub = caveat !== null ? caveat.sub : met ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : others.length > 0 ? `${others.map(shortOf).join("; ")}.` : "You can't merge this pull request.";
 const branch = headBranch(pull);
 // "Update branch", on the row that says it's behind: a branch of this repository that merges cleanly.
 // A fork's head is updated in the fork, and one from refs/for has no branch. A conflict has its own
@@ -190,16 +197,18 @@ const q = entry
     : qa && ready
       ? { tone: "ok", headline: "Ready for the merge queue", sub: `${REF} requires a merge queue: each pull request is tested on top of those ahead of it, then merged in order.` }
       : null;
+// Merging directly: the plain form when the rule is met, the bypass when the viewer may skip it.
+const direct = can.ok && !conflict && (met ? qa === null : entry === null && !waiting);
 const hd = q ?? { tone, headline, sub };
 // "Your approval would count" only where reviews are what stands in the way: under a draft, a
 // conflict or failing checks it's beside the point.
-const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing && (changes.length > 0 || needMore !== undefined || reviewBlock.length > 0);
+const reviewHead = q === null && !met && !pull.draft && !conflict && !failing && (changes.length > 0 || needMore !== undefined || reviewBlock.length > 0);
 ---
 {note && <div class="mb-note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash></div>}
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h" id="merge">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
-    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
+    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}{bypass && <Bypassed bypass={bypass} />}.</p>
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h" id="merge">
@@ -361,7 +370,8 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
         ? <p class="mb-why ink-links"><Icon name="info" /> <span>Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in <a href={`${repoSettingsPath(repo)}#pulls-h`}>Settings › General</a>, under Pull requests.</span></p>
         : <p class="mb-why"><Icon name="info" /> <span>{named(qa.enqueue.why).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></p>)
-    ) : can.ok ? (
+    ) : !can.ok && !repeats && Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> <span>{named(can.why).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></p>}
+    {direct && (
       <form method="post" class="stack mb-form">
         <input type="hidden" name="action" value="merge" />
         <input type="hidden" name="head" value={pull.head.sha} />
@@ -379,10 +389,15 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
             <div class="field"><label for="commit-message">Message</label><textarea id="commit-message" name="commit_message" rows="3"></textarea></div>
           </div>
         </details>
-        <div><button type="submit" class="btn btn-merge"><Icon name="git-merge" />Merge into {pull.base.ref}</button></div>
+        {skips.length > 0 && (
+          <label class="choice mb-bypass"><input type="checkbox" name="bypass" value="1" required /><span class="mb-choice-t">Merge without meeting the rule on <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> <span class="hint">You may, as someone it lets through. It skips what isn't met: {parts(skips.map(shortOf).join("; ")).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}. The timeline and the audit log will say you bypassed the rule.</span></span></label>
+        )}
+        <div>{skips.length > 0
+          ? <button type="submit" class="btn btn-danger"><Icon name="git-merge" />Bypass the rule and merge</button>
+          : <button type="submit" class="btn btn-merge"><Icon name="git-merge" />Merge into {pull.base.ref}</button>}</div>
         <p class="hint">The update to <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> is attributed to you.</p>
       </form>
-    ) : !repeats && Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> <span>{named(can.why).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></p>}
+    )}
   </section>
 )}
 <style>

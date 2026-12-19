@@ -117,6 +117,8 @@ export interface PullWrites {
     title?: string | undefined;
     message?: string | undefined;
     sha?: string | undefined;
+    /** Skip what the viewer may of the base's rule. Otherwise it's refused if anything isn't met. */
+    bypass: boolean;
   }): Promise<{ sha: string }>;
   /** The base branch's name, to say where a merge went. */
   baseRef(): Promise<string>;
@@ -435,6 +437,7 @@ export async function pullAction(
         ...(title !== "" ? { title } : {}),
         ...(message !== "" ? { message } : {}),
         sha: formText(form, "head"),
+        bypass: formText(form, "bypass") === "1",
       });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
       const base = formText(form, "base");

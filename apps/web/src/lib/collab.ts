@@ -396,6 +396,8 @@ export interface Pull {
   code_owners?: { file: string | null; error?: string };
   /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
   merge_blockers?: Blocker[];
+  /** Those of `merge_blockers` the viewer may skip, when nothing else is in their way: merging now bypasses the rule. */
+  merge_bypass?: Blocker[];
   merged_at: string | null;
   merged_by: User | null;
   merge_commit_sha: string | null;
@@ -1090,11 +1092,10 @@ export function abilities(
     archived?: boolean | undefined;
   },
   item: Issue | Pull,
-  reviews: PullReview[] = [],
 ): Abilities {
   if (me === null) return SIGNED_OUT;
   if (repo.archived === true) return ARCHIVED;
-  const rules = roleRules(me, repo, item, reviews);
+  const rules = roleRules(me, repo, item);
   const v = item.viewer;
   if (v === undefined) return rules;
   const out = {} as Abilities;
@@ -1158,7 +1159,6 @@ function roleRules(
   me: Me | null,
   repo: Pick<RepoDetail, "role" | "protected">,
   item: Issue | Pull,
-  reviews: PullReview[],
 ): Abilities {
   const pull = "review_state" in item ? item : null;
   const admin =
@@ -1201,17 +1201,9 @@ function roleRules(
     review = no(
       "Only people with write access to the base branch can approve or request changes.",
     );
+  // What the base's rule asks for is repo's to say (its reasons, in `viewer`), never guessed here.
   let merge: Can = yes;
   if (pull !== null) {
-    const iApproved =
-      me !== null &&
-      reviews.some(
-        (r) =>
-          r.user.login === me.name &&
-          r.state === "APPROVED" &&
-          r.revision === pull.revision,
-      );
-    const isProtected = branchProtected(repo, pull.base.ref);
     if (merged) merge = no("It's merged.");
     else if (closed) merge = no("It's closed. Reopen it to merge.");
     else if (pull.draft)
@@ -1223,14 +1215,6 @@ function roleRules(
     else if (pull.mergeable === false)
       merge = no(
         `It has conflicts with ${pull.base.ref}; the branch needs a rebase onto it.`,
-      );
-    else if (isProtected && author)
-      merge = no(
-        `${pull.base.ref} is protected: someone other than the author approves and merges.`,
-      );
-    else if (isProtected && !iApproved)
-      merge = no(
-        `${pull.base.ref} is protected: merging takes your approval of the current head.`,
       );
   } else merge = no("Not a pull request.");
   const base = () => ({

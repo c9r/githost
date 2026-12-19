@@ -1314,6 +1314,14 @@ export function withMergeBox(
 ): Pull {
   const g = box.gate;
   const m = g.methods;
+  // What isn't met is said to everyone alike, whoever may skip it.
+  const unmet = [...g.blockers, ...g.bypassed];
+  const blockerOf = ({ rule, reason, hint, scope }: Merge.Blocker) => ({
+    rule,
+    reason,
+    hint,
+    scope,
+  });
   const method = (x: Merge.MethodState) => ({
     state: x.state,
     conflicts: x.conflicts.length === 0 ? null : [...x.conflicts],
@@ -1342,7 +1350,7 @@ export function withMergeBox(
   const waiting = box.autoMerge !== null;
   // Nothing the pull request itself still needs (reviews, its checks, behind its base: a queue builds
   // on the base as it is), so it can join the queue now (MergeBox's `ready`).
-  const queueReady = !g.blockers.some(
+  const queueReady = !unmet.some(
     (b) => b.scope === "pull" && b.rule !== "strict",
   );
   const enqueue =
@@ -1396,12 +1404,10 @@ export function withMergeBox(
   if (dequeue !== null) reasons.can_dequeue = dequeue;
   return {
     ...pull,
-    merge_blockers: g.blockers.map((b) => ({
-      rule: b.rule,
-      reason: b.reason,
-      hint: b.hint,
-      scope: b.scope,
-    })),
+    merge_blockers: unmet.map(blockerOf),
+    ...(box.canMerge && g.bypassed.length > 0
+      ? { merge_bypass: g.bypassed.map(blockerOf) }
+      : {}),
     ...(m === null
       ? {}
       : {
@@ -1412,7 +1418,7 @@ export function withMergeBox(
           },
         }),
     conflicts: conflicted === undefined ? null : [...conflicted.conflicts],
-    merge_queue_required: g.blockers.some((b) => b.rule === "merge_queue"),
+    merge_queue_required: unmet.some((b) => b.rule === "merge_queue"),
     auto_merge:
       box.autoMerge === null
         ? null

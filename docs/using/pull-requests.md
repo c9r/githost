@@ -84,6 +84,12 @@ Choose **Merge into main** (or the base's name) once the merge panel says it's r
 commit, a squash or a rebase. On a protected branch, the default rule asks for one approval of the
 current head, by someone other than the author. Then anyone who can write to the repository can
 merge it, the author included, as on GitHub.
+
+If the branch's rule lets you through (you're an administrator and it doesn't include administrators,
+or you're on its bypass list), the panel still lists what isn't met. To merge anyway, tick **Merge
+without meeting the rule** and choose **Bypass the rule and merge**. The timeline, Activity and the
+audit log say that you did, and what it skipped.
+
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 A comment or a change to an issue in the branch, written through githost, isn't new code, so approvals
