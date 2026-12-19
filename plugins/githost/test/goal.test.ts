@@ -15,6 +15,7 @@ import {
   wakesAt,
 } from "../hooks/register.ts";
 import type * as Plugin from "../hooks/register.ts";
+import { NO_FILES, NO_PROCESS, NO_TRANSCRIPT } from "./stub.ts";
 
 /**
  * 34 real endings, by number: what was pending when the agent stopped, and whether a person reading
@@ -284,7 +285,8 @@ async function started(agent: boolean) {
       connect: async () => ({ isConnected: true }),
     },
     prompt: { submit: async () => ({}) },
-    session: { messages: async () => [] },
+    process: NO_PROCESS,
+    session: { messages: async () => [], ...NO_TRANSCRIPT },
     env: { get: async () => undefined },
     clock: {
       every: () => undefined,
@@ -297,7 +299,11 @@ async function started(agent: boolean) {
       delete: async () => undefined,
       keys: async () => [],
     },
-    fs: { write: async () => undefined, rename: async () => undefined },
+    fs: {
+      write: async () => undefined,
+      rename: async () => undefined,
+      ...NO_FILES,
+    },
   };
   const stop = hooks.get("classic.Stop");
   assert.ok(stop !== undefined);

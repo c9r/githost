@@ -342,3 +342,24 @@ if (import.meta.main) {
   const stub = await startStub({ port });
   console.log(`githost stub ready at ${stub.url}`);
 }
+
+/** What a `$` without a transcript has: no session id, so the plugin sends none (beginHere). */
+export const NO_FILES = {
+  read: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+  stat: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+};
+export const NO_TRANSCRIPT = {
+  id: async (): Promise<never> => {
+    throw new Error("no session id here");
+  },
+  info: async () => ({}),
+  redact: async (text: string) => text,
+  waitUntil: () => undefined,
+};
+export const NO_PROCESS = {
+  run: async () => ({ exitCode: 1, stdout: "" }),
+};

@@ -39,6 +39,9 @@ export const HIDDEN = [
   SESSION,
   USAGE,
   SINCE,
+  "begin_session",
+  "append_transcript",
+  "end_session",
   TURN_END,
   TURN_REST,
 ].map((t) => `mcp__${SERVER}__${t}`);
@@ -2138,6 +2141,16 @@ export interface Host {
   };
   session: {
     messages(): Promise<readonly { text: string }[]>;
+    /** Claude Code's session id (its transcript file's name). */
+    id(): Promise<string>;
+    info(): Promise<{
+      transcriptPath?: string | undefined;
+      dataRules?: readonly string[] | undefined;
+    }>;
+    /** The engine's credential masking; at most 100,000 characters. */
+    redact(text: string): Promise<string>;
+    /** A headless run waits at its exit for this work. */
+    waitUntil(work: PromiseLike<unknown>, options?: { label?: string }): void;
   };
   env: { get(name: string): Promise<string | undefined> };
   clock: {
@@ -2149,6 +2162,16 @@ export interface Host {
   fs: {
     write(path: string, data: string): Promise<unknown>;
     rename(from: string, to: string): Promise<unknown>;
+    read(
+      path: string,
+      options: { as: "bytes"; offset?: number; length?: number },
+    ): Promise<string | { base64: string }>;
+    stat(path: string): Promise<{ size: number }>;
+  };
+  process: {
+    run(
+      argv: readonly string[],
+    ): Promise<{ exitCode: number | null; stdout: string }>;
   };
 }
 
@@ -2264,7 +2287,7 @@ export function reportsOf(turns: readonly Turn[]): Turn[][] {
  * One write at a time; notes made meanwhile are taken together, as the newest says it all.
  */
 export const journaler = (
-  $: Pick<Host, "fs">,
+  $: { fs: Pick<Host["fs"], "write" | "rename"> },
   path: string,
   now: () => Date = () => new Date(),
 ): { journal: Journal; settled: () => Promise<void> } => {
@@ -2352,7 +2375,951 @@ export async function resend(
   return sent;
 }
 
+// ---- the transcript: an agent's session on a person's own machine (requirements §7) ----
+//
+// An agent run on a person's own machine, with no runner (githostd), has its run on githost and its
+// transcript there only through this plugin. At the start it begins its run (`begin_session`, the
+// same Claude Code session is the same run); at each turn's end what's new of the transcript goes up
+// (`append_transcript`), whole JSON lines at a time, scrubbed here first. Nothing leaves until the
+// person has said, on githost, that this machine's transcripts go there: githost is asked first, with
+// no text, and until it says yes the transcript stays on the machine, where it already is. (Beginning
+// the run does tell githost this computer's name and an id made for it, which is how it can ask.)
+// Nothing of a session that was ever under a data rule (zdr, hipaa, …) leaves either, and where the
+// plugin can't tell that text is clear to send, it isn't sent: each session vouches for its own file
+// as far as it had been written when it last read that no rule applies, and only that much ever goes,
+// whoever sends it. What a session wrote after its last reading (it died mid-turn), or a conversation
+// that came with lines no session here vouched for (a fork, one begun before the plugin), is held.
+// What a session
+// couldn't send (githost unreachable, the person not yet asked, the session ended before its last
+// turn went) waits in the store for the same agent's next session here, which sends it once it may.
+// A session githostd started (GITHOST_SESSION) is githostd's to upload; the plugin sends none of it.
+
+const BEGIN = "begin_session";
+const APPEND = "append_transcript";
+
+/** Bytes read from the transcript for one piece: scrubbed, it stays under githost's 1 MiB. */
+export const READ_BYTES = 512 << 10;
+/** githost's most for one piece, in bytes. */
+export const PIECE_BYTES = 1 << 20;
+/**
+ * A line longer than this is never read whole (one read is 4 MiB at most): it, and any line whose
+ * scrubbed text is over PIECE_BYTES, goes up as a note saying so, its content kept on the machine.
+ */
+export const MAX_LINE = 2 << 20;
+/** The engine's `redact` takes this many characters at most. */
+const REDACT_CHARS = 100_000;
+/** A session's own record (Own), by shipId: that session alone writes it. */
+const SHIP = "transcript/";
+/** How far its transcript has gone (Sent), by the same id: whoever sends it writes it. */
+const SENT = "transcript-sent/";
+/** A transcript here: Claude Code's conversation, and whose run it was (the same one can be two agents'). */
+export const shipId = (nativeId: string, who: string): string =>
+  nativeId + " " + who;
+/** This machine's id and name, kept for every session on it. */
+const MACHINE = "machine";
+/** How long a transcript waits here for the person's answer before the plugin stops trying it. */
+const SHIP_DAYS = 30;
+/** Another live session may still be sending one touched this recently: left to it. */
+const BUSY_MS = 120_000;
+
+/**
+ * Whether data rules keep a session's text on this machine: `held` by one, `clear` of all, or
+ * `unknown`, which is treated as held, as Claude Code says to take it.
+ */
+export type Rules = "held" | "clear" | "unknown";
+
+/**
+ * What a session says of its own transcript. Another session that sends it reads this fresh before
+ * each piece and never writes it, so a rule that comes into force here is never written over there.
+ */
+export interface Own {
+  /** githost's session id. */
+  session: string;
+  /** Whose run it is, and on which githost: every agent on this machine shares the store. */
+  who: string;
+  path: string;
+  /** The data rules it read last: only `clear` is ever sent, and `held` stays held. */
+  rules: Rules;
+  /** Why it's held: a data rule, or text in the file from before that nothing here vouched for. */
+  why?: "rule" | "before";
+  /** Bytes of the file written by the time it last read that no data rule applies: no more goes. */
+  clear: number;
+  /** The Claude Code session ended: once all of it is up, its last piece closes it. */
+  ended: boolean;
+  at: string;
+}
+
+/** How far a session's transcript has gone. Two senders may both write it: githost checks offsets. */
+export interface Sent {
+  /** The githost session it went to: another one starts from nothing. */
+  session: string;
+  /** Bytes of the file sent (whole lines). */
+  local: number;
+  /** Bytes githost holds: the scrubbed text of `local`'s lines. */
+  remote: number;
+  /** githost has all of it, or won't take more (closed, or the run is gone): nothing more is tried. */
+  done: boolean;
+  at: string;
+}
+
+/** Where a conversation stood as its session started, before this session wrote anything. */
+export interface Start {
+  nativeId: string;
+  path: string;
+  /** Bytes already in its file. */
+  size: number;
+}
+
+/**
+ * Lines Claude Code writes about a session that carry nothing said in it. Any other line already in
+ * the file as a session starts is somebody's text, which that session can't vouch for.
+ */
+const BOOKKEEPING: readonly unknown[] = ["mode", "permission-mode"];
+
+/** What `append_transcript` answered. */
+type Appended =
+  | { bytes: number; final: boolean }
+  | { have: number }
+  | { refused: string };
+
+function parseAppended(x: unknown): Appended | undefined {
+  if (!isObj(x)) return undefined;
+  if (typeof x.bytes === "number")
+    return { bytes: x.bytes, final: x.final === true };
+  if (typeof x.have === "number") return { have: x.have };
+  if (typeof x.refused === "string") return { refused: x.refused };
+  return undefined;
+}
+
+// What's masked here before anything leaves, always (requirements §7). Written over with `*`, so a
+// line keeps its shape; the engine's own credential masking (`$.session.redact`) runs after.
+
+/**
+ * Where a known key may begin: not inside a longer word, but right after a terminal's color code or an
+ * escaped newline, whose last letter would otherwise hide it.
+ */
+const STARTS =
+  "(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt])|(?<=(?:\\u001b|\\\\u001b|\\\\x1b|\\\\e)\\[[0-9;]*m))";
+
+/**
+ * githost's own tokens, wherever their shape appears: packages/lib/src/leaked.ts LEAK, whose secret
+ * (43 characters after `gh<kind>_`) is masked. Copied, as the module imports nothing;
+ * test/transcript.test.ts fails if the two ever find different tokens.
+ */
+export const GITHOST_TOKEN =
+  /gh[pourcan]_[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,5}\.([1-9][0-9]{0,15})(?![0-9])/g;
+/**
+ * How known keys begin (packages/lib/src/known-keys.ts, each prefix; test/transcript.test.ts fails
+ * if one is missing here), and Anthropic's, which a Claude Code session is most likely to meet.
+ */
+export const KEY_PREFIXES = [
+  "cfut_",
+  "cfat_",
+  "npm_",
+  "github_pat_",
+  "ghp_",
+  "cio",
+  "pypi-",
+  "sk-ant-api03-",
+  "sk-ant-oat01-",
+  "sk-ant-",
+];
+const escapeRe = (s: string): string =>
+  s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+const KNOWN_KEY = new RegExp(
+  STARTS + "(" + KEY_PREFIXES.map(escapeRe).join("|") + ")([A-Za-z0-9_-]{20,})",
+  "g",
+);
+/** A held-back secret's stand-in, where it says what it is (apps/engine/src/stand-in.ts). */
+const STAND_IN = /githostStandIn[A-Za-z0-9_-]{20,}/g;
+
+const stars = (n: number): string => "*".repeat(n);
+
+/** githost's token formats, known keys and stand-ins in `text`, masked in place. */
+export function maskKnown(text: string): string {
+  return text
+    .replace(GITHOST_TOKEN, (m) => m.slice(0, 4) + stars(43) + m.slice(47))
+    .replace(
+      KNOWN_KEY,
+      (_m, prefix: string, rest: string) => prefix + stars(rest.length),
+    )
+    .replace(STAND_IN, (m) => stars(m.length));
+}
+
+/** Engine masking, many strings in few calls: joined where no credential can span the seam. */
+const SEAM = "\n\u241e\n";
+
+async function redactAll(
+  texts: readonly string[],
+  redact: (t: string) => Promise<string>,
+): Promise<string[]> {
+  const out = [...texts];
+  let batch: number[] = [];
+  let size = 0;
+  const flush = async (): Promise<void> => {
+    if (batch.length === 0) return;
+    const joined = batch.map((i) => out[i]).join(SEAM);
+    const masked = await redact(joined);
+    const parts = masked.split(SEAM);
+    if (parts.length === batch.length)
+      batch.forEach((i, k) => (out[i] = parts[k] ?? ""));
+    else for (const i of batch) out[i] = await redact(out[i] ?? "");
+    batch = [];
+    size = 0;
+  };
+  for (let i = 0; i < out.length; i++) {
+    const t = out[i] ?? "";
+    if (t.length > REDACT_CHARS - SEAM.length) {
+      // Too long for one call: masked in slices, each cut at white space, else at a character no
+      // credential holds, so one isn't split between two of them and missed in both.
+      await flush();
+      let whole = "";
+      for (let at = 0; at < t.length;) {
+        let end = Math.min(at + REDACT_CHARS, t.length);
+        if (end < t.length) {
+          const slice = t.slice(at, end);
+          const space = slice.search(/\s\S*$/);
+          const cut =
+            space > 0 ? space : slice.search(/[^\w+/=.~-][\w+/=.~-]*$/);
+          if (cut > 0) end = at + cut + 1;
+        }
+        whole += await redact(t.slice(at, end));
+        at = end;
+      }
+      out[i] = whole;
+      continue;
+    }
+    if (size + t.length + SEAM.length > REDACT_CHARS) await flush();
+    batch.push(i);
+    size += t.length + SEAM.length;
+  }
+  await flush();
+  return out;
+}
+
+/** A string in a parsed JSON value: the key it's under, and a way to put its masked text back. */
+interface Found {
+  readonly key: string | undefined;
+  readonly text: string;
+  set(masked: string): void;
+}
+
+function strings(value: unknown, found: Found[]): void {
+  if (Array.isArray(value))
+    value.forEach((v: unknown, i) => {
+      if (typeof v === "string")
+        found.push({ key: undefined, text: v, set: (m) => (value[i] = m) });
+      else strings(v, found);
+    });
+  else if (isObj(value))
+    for (const key of Object.keys(value)) {
+      const v = value[key];
+      if (typeof v === "string")
+        found.push({ key, text: v, set: (m) => (value[key] = m) });
+      else strings(v, found);
+    }
+}
+
+/** A line's JSON object or list, or undefined. */
+function parsedLine(line: string): object | undefined {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value === "object" && value !== null ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whole JSON lines, scrubbed (maskKnown, then the engine's `redact`), twice: each line as it's
+ * written, so a secret its key gives away is seen beside it; then each string in it on its own,
+ * unescaped, as `key=value`. Where masking the line would break its JSON, the second pass does it
+ * alone. A line that isn't JSON is masked as text. The same text always scrubs to the same bytes, so
+ * where githost's copy ends can be found again.
+ */
+export async function scrub(
+  text: string,
+  redact: (t: string) => Promise<string>,
+): Promise<string> {
+  const lines = text.split("\n");
+  const tail = lines.pop() ?? "";
+  const whole = await redactAll(lines.map(maskKnown), redact);
+  const found: Found[] = [];
+  const values = lines.map((line, i) => {
+    const was = parsedLine(line);
+    if (was === undefined) return undefined;
+    const value = parsedLine(whole[i] ?? "") ?? was;
+    strings(value, found);
+    return value;
+  });
+  const said = found.map((f) => (f.key === undefined ? "" : f.key + "="));
+  const masked = await redactAll(
+    found.map((f, i) => (said[i] ?? "") + maskKnown(f.text)),
+    redact,
+  );
+  found.forEach((f, i) => {
+    const out = masked[i] ?? "";
+    const key = said[i] ?? "";
+    // The key masked along with it: what's left of the two stands for the value.
+    f.set(out.startsWith(key) ? out.slice(key.length) : out);
+  });
+  return (
+    values
+      .map((v, i) =>
+        v === undefined
+          ? // Masked text stays one line, so githost's lines and the file's match.
+            (whole[i] ?? "").replaceAll("\n", " ")
+          : JSON.stringify(v),
+      )
+      .map((l) => l + "\n")
+      .join("") + tail
+  );
+}
+
+/** UTF-8 bytes of a text. */
+const byteLength = (s: string): number =>
+  new TextEncoder().encode(s).byteLength;
+
+/** What the shipper needs from the session; register() makes it from Claude Code's `$`. */
+export interface Dock {
+  append(
+    session: string,
+    offset: number,
+    text: string,
+    last: boolean,
+  ): Promise<Appended | undefined>;
+  size(path: string): Promise<number>;
+  read(path: string, offset: number, length: number): Promise<Uint8Array>;
+  redact(text: string): Promise<string>;
+  /** The data rules the session running now is under (hipaa, zdr, …). */
+  rules(): Promise<Rules>;
+  /** Claude Code's id of the conversation open now, which its person can change. */
+  current(): Promise<string>;
+  store: Pick<Store, "get" | "set" | "delete" | "keys">;
+  log(text: string): void;
+  now(): number;
+}
+
+const NOTE_TOO_LONG =
+  '{"type":"githost","note":"a line too long to send was kept on the machine"}\n';
+
+/** The newline-ended lines at the start of `bytes`: their length, or 0 for none whole yet. */
+function wholeLines(bytes: Uint8Array): number {
+  for (let i = bytes.length - 1; i >= 0; i--)
+    if (bytes[i] === 0x0a) return i + 1;
+  return 0;
+}
+
+/**
+ * Sends sessions' transcripts to githost, one piece at a time, each piece whole lines scrubbed.
+ * One shipment at a time per process, so a turn's end and a catch-up never race; githost's offset
+ * check keeps two processes (two sessions on one machine) from ever writing twice.
+ */
+export class Shipper {
+  private running: Promise<void> = Promise.resolve();
+  private told = new Set<string>();
+  /** The session running now, the only one whose data rules can be read, and its record. */
+  private own: string | undefined;
+  private native: string | undefined;
+  private mine: Own | undefined;
+
+  private readonly dock: Dock;
+
+  constructor(dock: Dock) {
+    this.dock = dock;
+  }
+
+  /** A session's own record as it stands in the store now, which may be another process's doing. */
+  async kept(id: string): Promise<Own | undefined> {
+    const v: unknown = await this.dock.store.get(SHIP + id);
+    const mine = id === this.own ? this.mine : undefined;
+    if (
+      !isObj(v) ||
+      typeof v.session !== "string" ||
+      typeof v.who !== "string" ||
+      typeof v.path !== "string" ||
+      typeof v.rules !== "string" ||
+      typeof v.clear !== "number"
+    )
+      return mine;
+    const own = v as unknown as Own;
+    // The same conversation open twice: a rule either of them read holds it.
+    return mine?.rules === "held" && own.rules !== "held"
+      ? { ...own, rules: "held", why: mine.why ?? "rule" }
+      : own;
+  }
+
+  private async keepOwn(id: string, own: Own): Promise<void> {
+    this.mine = own;
+    await this.dock.store.set(SHIP + id, own);
+  }
+
+  /** How far `own`'s transcript has gone. */
+  async sent(id: string, own: Own): Promise<Sent> {
+    const v: unknown = await this.dock.store.get(SENT + id);
+    return isObj(v) && v.session === own.session && typeof v.local === "number"
+      ? (v as unknown as Sent)
+      : { session: own.session, local: 0, remote: 0, done: false, at: "" };
+  }
+
+  private async keepSent(
+    id: string,
+    was: Sent,
+    change: Partial<Sent>,
+  ): Promise<void> {
+    await this.dock.store.set(SENT + id, {
+      ...was,
+      ...change,
+      at: new Date(this.dock.now()).toISOString(),
+    });
+  }
+
+  /**
+   * The session's run began: its own record, carried on where this agent had the conversation open
+   * here before. Another agent's record of it is that agent's: what was said as one is never sent as
+   * another, whose chain would read it, so here it's text from before, and the other's stays as it was.
+   * What its file already held past what was vouched for then holds it for good.
+   */
+  async begun(
+    start: Start,
+    run: Pick<Own, "session" | "who">,
+  ): Promise<string> {
+    const { nativeId, path, size } = start;
+    const id = shipId(nativeId, run.who);
+    this.native = nativeId;
+    this.own = id;
+    this.mine = undefined;
+    const was = await this.kept(id);
+    const clear =
+      was !== undefined && was.path === path && was.clear <= size
+        ? was.clear
+        : 0;
+    const why =
+      was?.rules === "held"
+        ? (was.why ?? "rule")
+        : (await this.saysNothing(path, clear, size))
+          ? undefined
+          : "before";
+    const own: Own = {
+      session: run.session,
+      who: run.who,
+      path,
+      rules: why === undefined ? "unknown" : "held",
+      ...(why === undefined ? {} : { why }),
+      clear,
+      ended: false,
+      at: new Date(this.dock.now()).toISOString(),
+    };
+    await this.keepOwn(id, own);
+    const sent = await this.sent(id, own);
+    await this.keepSent(
+      id,
+      was?.path === path ? sent : { ...sent, local: 0, remote: 0 },
+      { done: false },
+    );
+    await this.note(id, {});
+    return id;
+  }
+
+  /** Whether the file's bytes from `from` to `to` are only Claude Code's own bookkeeping. */
+  private async saysNothing(
+    path: string,
+    from: number,
+    to: number,
+  ): Promise<boolean> {
+    if (from >= to) return true;
+    if (to - from > READ_BYTES) return false;
+    const bytes = await this.dock
+      .read(path, from, to - from)
+      .catch(() => undefined);
+    if (bytes === undefined) return false;
+    return new TextDecoder()
+      .decode(bytes)
+      .split("\n")
+      .filter((l) => l !== "")
+      .every((l) => {
+        const line = parsedLine(l);
+        return isObj(line) && BOOKKEEPING.includes(line.type);
+      });
+  }
+
+  /**
+   * What the running session reads of its data rules now, kept in its own record: held once, held for
+   * good; clear, and all its file held just before the reading may go.
+   */
+  private async note(
+    id: string,
+    change: Partial<Pick<Own, "ended">>,
+  ): Promise<void> {
+    if (id !== this.own) return;
+    const path = this.mine?.path ?? "";
+    // The size first: a rule in force by the reading holds all that was written before it too.
+    const size = await this.dock.size(path).catch(() => 0);
+    // A person can open another conversation in this session: its rules say nothing of this file.
+    const open = await this.dock.current().catch(() => undefined);
+    const rules =
+      open === this.native
+        ? await this.dock.rules().catch((): Rules => "unknown")
+        : undefined;
+    const was = await this.kept(id);
+    if (was === undefined) return;
+    const stored: unknown = await this.dock.store.get(SHIP + id);
+    const next: Own = { ...was, ...change };
+    if (was.rules !== "held" && rules !== undefined) {
+      next.rules = rules;
+      if (rules === "held") next.why = "rule";
+      if (rules === "clear") next.clear = size;
+    }
+    if (
+      next.rules === was.rules &&
+      next.clear === was.clear &&
+      next.ended === was.ended &&
+      // Open in two processes, the other's reading may have been written over this one's hold.
+      isObj(stored) &&
+      stored.rules === next.rules
+    )
+      return;
+    next.at = new Date(this.dock.now()).toISOString();
+    await this.keepOwn(id, next);
+  }
+
+  /** Send what's new of one session's transcript, after whatever is already being sent. */
+  ship(id: string): Promise<void> {
+    // Read now, not after what's being sent: the turn that just ended is vouched for at its end.
+    const noted = this.note(id, {});
+    const next = this.running
+      .then(() => noted)
+      .then(() => this.shipNow(id))
+      .catch((e: unknown) => {
+        this.dock.log("githost: transcript: " + String(e));
+      });
+    this.running = next;
+    return next;
+  }
+
+  /** The session ended: marked, so the last of it goes, now or from the next session here. */
+  async ended(id: string): Promise<void> {
+    await this.note(id, { ended: true });
+  }
+
+  /**
+   * At a session's start: what `who`'s earlier sessions on this machine left. Each is sent as far as
+   * it vouched for and githost takes it, and one that ended is closed once that's up. One that never
+   * said it ended stays open (its run was ended as this one began, renewed, or another process still
+   * has it). Another agent's is left to that agent, and one past SHIP_DAYS is let be. The records stay
+   * as long as the file does, so a conversation opened again is known for what it was.
+   */
+  async catchUp(current: string, who: string): Promise<void> {
+    for (const key of await this.dock.store.keys()) {
+      if (!key.startsWith(SHIP)) continue;
+      const id = key.slice(SHIP.length);
+      if (id === current) continue;
+      const own = await this.kept(id);
+      const there =
+        own !== undefined &&
+        (await this.dock.size(own.path).then(
+          () => true,
+          () => false,
+        ));
+      if (!there) {
+        await this.dock.store.delete(key);
+        await this.dock.store.delete(SENT + id);
+        continue;
+      }
+      if (own.who !== who || own.rules !== "clear") continue;
+      const sent = await this.sent(id, own);
+      const idle = this.dock.now() - Date.parse(own.at);
+      if (sent.done || !(idle < SHIP_DAYS * 86_400_000)) continue;
+      // Another live session here may be sending it now.
+      if (idle < BUSY_MS || this.dock.now() - Date.parse(sent.at) < BUSY_MS)
+        continue;
+      await this.ship(id);
+    }
+  }
+
+  private async shipNow(id: string): Promise<void> {
+    // githost said yes to more of this one, as of its last answer.
+    let welcome = false;
+    for (;;) {
+      // Before each piece: this session's rules as they are now, or what the session it belongs to
+      // says now. Only what it vouched for goes, whatever the file has grown to since.
+      await this.note(id, {});
+      const own = await this.kept(id);
+      if (own === undefined) return;
+      if (own.rules !== "clear") {
+        this.sayHeld(own);
+        return;
+      }
+      const s = await this.sent(id, own);
+      if (s.done) return;
+      const size = await this.dock.size(own.path).catch(() => -1);
+      if (size < 0) return;
+      if (size < s.local) {
+        // The file is shorter than what was sent: not the one it was. Nothing more from it.
+        await this.keepSent(id, s, { done: true });
+        return;
+      }
+      const upTo = Math.min(size, own.clear);
+      if (upTo <= s.local && !own.ended) return;
+      let r: Appended | undefined;
+      let read = 0;
+      if (!welcome)
+        r = await this.dock.append(own.session, s.remote, "", false);
+      else {
+        const piece =
+          upTo > s.local
+            ? await this.piece(own.path, s.local, upTo)
+            : undefined;
+        if (piece === undefined) {
+          // All of it is up. An ended session's last piece closes it.
+          if ((await this.kept(id))?.ended !== true) return;
+          const end = await this.dock.append(own.session, s.remote, "", true);
+          if (end === undefined) return;
+          if ("have" in end) await this.realign(id, s, end.have);
+          else if ("bytes" in end || end.refused !== "not-chosen")
+            await this.keepSent(id, s, { done: true });
+          return;
+        }
+        read = piece.read;
+        r = await this.dock.append(own.session, s.remote, piece.text, false);
+      }
+      if (r === undefined) return;
+      if ("bytes" in r) {
+        welcome = true;
+        if (read > 0)
+          await this.keepSent(id, s, {
+            local: s.local + read,
+            remote: r.bytes,
+          });
+        continue;
+      }
+      if ("have" in r) {
+        if (!(await this.realign(id, s, r.have))) return;
+        // Asked again before anything goes: `have` says where, not whether.
+        welcome = false;
+        continue;
+      }
+      if (r.refused === "not-chosen") {
+        this.once(
+          "not-chosen",
+          "githost: transcript kept on this machine until you choose on githost (Ready for you)",
+        );
+        return;
+      }
+      // closed, too-big, no-session: githost won't take more of it.
+      await this.keepSent(id, s, { done: true });
+      return;
+    }
+  }
+
+  private sayHeld(own: Own): void {
+    const why =
+      own.rules === "unknown"
+        ? "Claude Code doesn't know yet whether a data rule applies to this session"
+        : own.why === "before"
+          ? "it holds text from before this session that this agent's plugin didn't see written, so it can't tell whose it was, or whether a data rule applied to it"
+          : "a data rule applies to this session, or did";
+    this.once(why, "githost: transcript kept on this machine: " + why);
+  }
+
+  /** The next piece from `from`: whole lines, scrubbed, under PIECE_BYTES; undefined: none whole yet. */
+  private async piece(
+    path: string,
+    from: number,
+    size: number,
+  ): Promise<{ text: string; read: number } | undefined> {
+    let want = Math.min(READ_BYTES, size - from);
+    for (;;) {
+      const bytes = await this.dock.read(path, from, want);
+      const whole = wholeLines(bytes);
+      if (whole > 0) {
+        const text = await scrub(
+          new TextDecoder().decode(bytes.subarray(0, whole)),
+          (t) => this.dock.redact(t),
+        );
+        if (byteLength(text) <= PIECE_BYTES) return { text, read: whole };
+        // Over githost's piece: fewer lines, down to one, which goes as a note if it alone is.
+        const first = bytes.indexOf(0x0a) + 1;
+        if (first === whole) return { text: NOTE_TOO_LONG, read: whole };
+        want = Math.max(first, Math.floor(whole / 2));
+        continue;
+      }
+      // No line ends in what was read: one still being written, or one longer than a read.
+      if (from + want >= size) return undefined;
+      if (want >= MAX_LINE) {
+        // A line too long to send whole: it stays here, and githost's copy says so.
+        const rest = await this.skipLine(path, from, size);
+        return rest === undefined
+          ? undefined
+          : { text: NOTE_TOO_LONG, read: rest };
+      }
+      want = Math.min(want * 2, MAX_LINE, size - from);
+    }
+  }
+
+  /** How long the over-long line at `from` is, to its newline; undefined while it isn't whole. */
+  private async skipLine(
+    path: string,
+    from: number,
+    size: number,
+  ): Promise<number | undefined> {
+    for (let at = from; at < size; at += READ_BYTES) {
+      const bytes = await this.dock.read(
+        path,
+        at,
+        Math.min(READ_BYTES, size - at),
+      );
+      const nl = bytes.indexOf(0x0a);
+      if (nl >= 0) return at + nl + 1 - from;
+    }
+    return undefined;
+  }
+
+  /**
+   * githost holds `have` bytes, not what was kept here (the store lost, or another session sent
+   * some): the lines whose scrubbed text ends exactly there are found by scrubbing again from the
+   * start, which gives the same bytes. Where none ends there, it's left as it is (done). False when
+   * there's no going on.
+   */
+  private async realign(id: string, s: Sent, have: number): Promise<boolean> {
+    // Read again: the session it belongs to may have vouched for, and sent, more since.
+    const own = await this.kept(id);
+    if (own?.rules !== "clear" || own.session !== s.session) return false;
+    let local = 0;
+    let remote = 0;
+    const size = Math.min(await this.dock.size(own.path), own.clear);
+    while (remote < have && local < size) {
+      const p = await this.piece(own.path, local, size);
+      if (p === undefined) break;
+      const n = byteLength(p.text);
+      if (remote + n > have) {
+        // githost's end falls inside this piece: line by line.
+        const lines = p.text.split("\n");
+        lines.pop();
+        const raw = new TextDecoder()
+          .decode(await this.dock.read(own.path, local, p.read))
+          .split("\n");
+        for (let i = 0; i < lines.length && remote < have; i++) {
+          remote += byteLength((lines[i] ?? "") + "\n");
+          local += byteLength((raw[i] ?? "") + "\n");
+        }
+        break;
+      }
+      remote += n;
+      local += p.read;
+    }
+    if (remote !== have)
+      this.dock.log(
+        "githost: transcript: githost's copy doesn't end on a line sent from here; left as it is",
+      );
+    await this.keepSent(
+      id,
+      s,
+      remote === have ? { local, remote } : { done: true },
+    );
+    return remote === have;
+  }
+
+  private once(key: string, text: string): void {
+    if (this.told.has(key)) return;
+    this.told.add(key);
+    this.dock.log(text);
+  }
+}
+
+/** This machine, as githost knows it: an id kept in the plugin's store, and its name. */
+async function machineOf($: Host): Promise<{ id: string; name: string }> {
+  const kept: unknown = await $.store.get(MACHINE);
+  if (
+    isObj(kept) &&
+    typeof kept.id === "string" &&
+    typeof kept.name === "string"
+  )
+    return { id: kept.id, name: kept.name };
+  let name = "";
+  for (const argv of [["scutil", "--get", "ComputerName"], ["hostname"]]) {
+    try {
+      const r = await $.process.run(argv);
+      if (r.exitCode === 0 && r.stdout.trim() !== "") {
+        name = r.stdout.trim().slice(0, 100);
+        break;
+      }
+    } catch {
+      // The next way of asking.
+    }
+  }
+  const machine = {
+    id: crypto.randomUUID(),
+    name: name === "" ? "this computer" : name,
+  };
+  await $.store.set(MACHINE, machine);
+  return machine;
+}
+
+/**
+ * The shipper's dock, from Claude Code's `$`. Claude Code loads a hooks module only where `$` is
+ * spelled `$.noun.method(...)` at each call, so each is made here, never a noun handed on.
+ */
+export function dock($: Host): Dock {
+  return {
+    append: async (s, offset, text, last) =>
+      parseAppended(
+        await callWithin($, ANSWER_MS, APPEND, {
+          session: s,
+          offset,
+          text,
+          ...(last ? { last: true } : {}),
+        }),
+      ),
+    size: async (path) => (await $.fs.stat(path)).size,
+    read: async (path, offset, length) => {
+      const r = await $.fs.read(path, { as: "bytes", offset, length });
+      const b64 = typeof r === "string" ? r : r.base64;
+      return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    },
+    redact: (t) => $.session.redact(t),
+    rules: async () => {
+      // Absent is unknown, never clear: what leaves this machine can't be called back.
+      const rules = (await $.session.info()).dataRules;
+      if (rules === undefined) return "unknown";
+      return rules.length > 0 ? "held" : "clear";
+    },
+    current: () => $.session.id(),
+    store: {
+      get: (key) => $.store.get(key),
+      set: (key, value) => $.store.set(key, value),
+      delete: (key) => $.store.delete(key),
+      keys: () => $.store.keys(),
+    },
+    log: (text) => void $.ui.log(text),
+    now: () => Date.now(),
+  };
+}
+
+/** What begin_session answered: the run, and whose it is on which githost. */
+function parseBegun(x: unknown): { session: string; who: string } | undefined {
+  return isObj(x) &&
+    typeof x.session === "string" &&
+    typeof x.agent_id === "number" &&
+    typeof x.origin === "string"
+    ? { session: x.session, who: x.origin + " " + String(x.agent_id) }
+    : undefined;
+}
+
+/** This session's transcript on its way to githost, and whose it is. */
+interface Shipping {
+  readonly shipper: Shipper;
+  /** The transcript's, as the shipper knows it (shipId). */
+  readonly id: string;
+  readonly who: string;
+}
+
+/**
+ * Where this session's conversation stands before it writes anything: read first thing, so what's
+ * there is from before. Undefined where there's no transcript to send from here.
+ */
+export async function startHere($: Host): Promise<Start | undefined> {
+  if (((await $.env.get("GITHOST_SESSION")) ?? "") !== "") return undefined;
+  let nativeId: string;
+  let path: string | undefined;
+  try {
+    nativeId = await $.session.id();
+    path = (await $.session.info()).transcriptPath;
+  } catch {
+    // An older Claude Code: nothing here to send from.
+    return undefined;
+  }
+  if (typeof path !== "string" || path === "") return undefined;
+  // A conversation nothing was said in yet has no file.
+  const size = await $.fs.stat(path).then(
+    (f) => f.size,
+    () => 0,
+  );
+  return { nativeId, path, size };
+}
+
+/**
+ * At a session's start with no runner: its run begun on githost, and its transcript tracked. The
+ * shipper comes back with whose run it is, for what that agent's earlier sessions here left.
+ * Undefined where nothing is to go from here: githostd's session (GITHOST_SESSION), or githost said
+ * no (not an agent's connection, a runner's session live). Throws where githost couldn't be reached.
+ */
+export async function beginHere(
+  $: Host,
+  start: Start | undefined,
+): Promise<Shipping | undefined> {
+  if (start === undefined) return undefined;
+  const { nativeId } = start;
+  const shipper = new Shipper(dock($));
+  const machine = await machineOf($);
+  let begun: { session: string; who: string } | undefined;
+  try {
+    begun = parseBegun(
+      await callWithin($, ANSWER_MS, BEGIN, {
+        native_id: nativeId,
+        machine_id: machine.id,
+        machine_name: machine.name,
+      }),
+    );
+  } catch (error) {
+    if (error instanceof Refused) return undefined;
+    throw error;
+  }
+  if (begun === undefined) return undefined;
+  const id = await shipper.begun(start, begun);
+  return { shipper, id, who: begun.who };
+}
+
+/** Begin a conversation's run, and send its transcript from here on, unless another is open by then. */
+function shipFrom($: Host, start: Start | undefined): Promise<void> {
+  open = start;
+  shipping = undefined;
+  unreached = false;
+  beginning = (async () => {
+    const s = await beginHere($, start);
+    if (open !== start) return;
+    shipping = s;
+    if (s !== undefined)
+      void s.shipper.catchUp(s.id, s.who).catch(() => undefined);
+  })().catch((error: unknown) => {
+    if (open !== start) return;
+    unreached = true;
+    $.ui.log(
+      "githost: transcript not being sent: its run couldn't begin on githost, which is tried again at each turn's end: " +
+        String(error),
+    );
+  });
+  return beginning;
+}
+
+/**
+ * After /clear, /resume or /branch the same process goes on in another conversation, with no
+ * session.start: at its first prompt, before anything of that prompt is written, its own run begins.
+ * The one before was marked ended as it was left (session.end).
+ */
+async function follow($: Host): Promise<void> {
+  if (open === undefined || (await $.session.id()) === open.nativeId) return;
+  const start = await startHere($);
+  // Not waited for: the prompt goes on, and the turn's end sends what there is.
+  if (start !== undefined) void shipFrom($, start);
+}
+
+/** At a turn's end: what's new of the open conversation, its run begun first where it isn't yet. */
+async function shipTurn($: Host): Promise<void> {
+  await beginning;
+  // Only where githost couldn't be reached: what it refused, it would refuse again.
+  if (unreached) await shipFrom($, open);
+  await shipping?.shipper.ship(shipping.id);
+}
+
 let courier: Courier | undefined;
+/** This session's transcript, sent to githost where no runner does (beginHere). */
+let shipping: Shipping | undefined;
+/** Where the conversation open now stood as it was opened: `shipping` is its, once its run began. */
+let open: Start | undefined;
+/** Its run being begun, and whether githost couldn't be reached for it, so a turn's end tries again. */
+let beginning: Promise<void> = Promise.resolve();
+let unreached = false;
 let purse: Purse | undefined;
 let nudge: Nudge | undefined;
 let goalCheck: GoalCheck | undefined;
@@ -2367,6 +3334,12 @@ let runs: boolean | undefined;
  * for a first price. Claude Code gives a hook 10 seconds, and past that the request would go.
  */
 const HOLD_MS = 7_000;
+
+/**
+ * The longest a session's start waits for its run to begin on githost (beginHere), where no runner
+ * started it: the session read after it then finds the run. It goes on in the background past this.
+ */
+const BEGIN_MS = 3_000;
 
 /** The longest a session's end waits for its last use to be reported. */
 const END_MS = 1_000;
@@ -2395,6 +3368,7 @@ export function register(on: On): void {
     if (courier === undefined) {
       const c = new Courier(port($));
       courier = c;
+      const start = await startHere($).catch(() => undefined);
       // Where the runner reads what githost hasn't counted once the session is gone: set only by
       // a runner (githostd) that reads it.
       const uncounted = (await $.env.get("GITHOST_UNCOUNTED")) ?? "";
@@ -2415,6 +3389,10 @@ export function register(on: On): void {
         () => undefined,
       );
       await Promise.race([connected, $.clock.sleep(CONNECT_MS)]);
+      // With no runner, this session's run begins on githost here, so the session read below finds
+      // it; its transcript is sent at each turn's end, and what earlier sessions left goes after.
+      const begun = shipFrom($, start);
+      await Promise.race([begun, $.clock.sleep(BEGIN_MS)]);
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
@@ -2484,7 +3462,8 @@ export function register(on: On): void {
 
   // A prompt starting a turn anyway (the person's, an agent's message, a task returning, a schedule),
   // or entering the running one: what piled up goes in beside it, as one summary the model reads.
-  on("prompt.submit", async (_$, e, next) => {
+  on("prompt.submit", async ($, e, next) => {
+    await follow($).catch(() => undefined);
     const p = await courier?.beside();
     if (p === undefined || !isObj(e)) return next(e);
     const context: readonly unknown[] = Array.isArray(e.context)
@@ -2530,8 +3509,17 @@ export function register(on: On): void {
       : { ...(isObj(below) ? below : {}), block: words };
   });
 
-  on("turn.complete", async (_$, e, next) => {
+  on("turn.complete", async ($, e, next) => {
     if (isMain(e)) {
+      // What's new of the transcript, in the background; a headless run waits for it at its exit.
+      if (open !== undefined) {
+        const sent = shipTurn($).catch(() => undefined);
+        try {
+          $.session.waitUntil(sent, { label: "githost transcript" });
+        } catch {
+          // An older Claude Code: it goes on in the background.
+        }
+      }
       void purse?.meter.completed();
       void nudge?.check();
       if (courier !== undefined) void courier.retry();
@@ -2540,7 +3528,25 @@ export function register(on: On): void {
   });
 
   on("session.end", async ($, e, next) => {
-    await Promise.race([purse?.meter.over(), $.clock.sleep(END_MS)]);
+    // The run ended; its transcript's last piece closes it, now if githost is still connected,
+    // else from the next session on this machine.
+    const s = shipping;
+    const closed =
+      s === undefined
+        ? undefined
+        : (async () => {
+            await s.shipper.ended(s.id);
+            const kept = await s.shipper.kept(s.id);
+            if (kept !== undefined)
+              await callWithin($, END_MS, "end_session", {
+                session: kept.session,
+                how: "ended",
+              });
+          })().catch(() => undefined);
+    await Promise.race([
+      Promise.all([purse?.meter.over(), closed]),
+      $.clock.sleep(END_MS),
+    ]);
     return next(e);
   });
 
