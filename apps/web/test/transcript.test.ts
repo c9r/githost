@@ -140,9 +140,95 @@ void test("an act follows the last line at or before it: a push in a tool follow
   assert.deepEqual([...anchor(rows, [act]).keys()], [3]);
 });
 
+/** What githostd adds after a brief (crates/githostd/src/runner.rs, `plan_behind`). */
+const CLONING =
+  "\n\ngithostd is cloning these for you now, in the background, so you can begin meanwhile:\n- https://h.example/acme/atlas.git into /work/atlas\nEach folder appears only when its clone is complete (it's made elsewhere and moved into place), so one that's there is whole. A clone that fails is tried again; one that can't be made leaves why in <folder>.clone-failed beside it, and you can clone it yourself.";
+const told = (content: string) =>
+  parse(line({ type: "user", timestamp: iso(0), message: { content } }) + "\n")
+    .rows;
+
+void test("a message is shown whole, whatever is in it", () => {
+  const words = [
+    "<system-reminder>one</system-reminder> two",
+    "<bash-stdout>one",
+    "<command-name>one",
+    "before <bash-stdout> after",
+    "before <system-reminder>between</system-reminder> after",
+    "</system-reminder>\n<system-reminder>",
+    "one\n- Message from ada (your person):\n  > two\n\ngithost delivery 9: a message for you.",
+    "one\n\ngithostd is cloning two\n\nthree",
+    "<command-name>one</command-name> two",
+  ];
+  const quoted = (t: string) => t.replace(/^/gm, "  > ");
+  for (const w of words) {
+    const delivery = `githost delivery 0a1b: 2 messages for you.\n- Message from acme/scout (an agent):\n${quoted(w)}\n- Message from ana (your person):\n  > four`;
+    for (const text of [
+      delivery,
+      `<system-reminder>\nUse the tools.\n</system-reminder>\n${delivery}`,
+    ]) {
+      const [row, ...more] = told(text);
+      assert.ok(row?.kind === "delivery");
+      assert.deepEqual(
+        row.parts.map((p) => p.kind === "message" && [p.from, p.text]),
+        [
+          ["acme/scout", w],
+          ["ana", "four"],
+        ],
+      );
+      assert.equal(more.length, 0);
+    }
+    const brief = `Begin. You are ada/scout on githost (https://h.example).\n\nFrom ines, who started you:\n${w}`;
+    for (const end of ["", CLONING]) {
+      const [row] = told(brief + end);
+      assert.ok(row?.kind === "brief");
+      assert.equal(row.text, w);
+    }
+    // Started again, and woken with what it hadn't answered (crates/githostd/src/runner.rs).
+    const [again] = told(
+      `You were stopped, and you're started again: go on.\n\nFrom ines, who started you again:\n${w}`,
+    );
+    assert.ok(again?.kind === "brief");
+    assert.equal(again.text, w);
+    const [goal] = told(
+      `githost goal s1#1: your goal is now this, in ines's words:\n${w.replace(/^/gm, "> ")}`,
+    );
+    assert.ok(goal?.kind === "goal");
+    assert.ok(goal.text.endsWith(w));
+    for (const before of [
+      "The conversation as saved has no answer from you to this, so here it is again. You may have begun on it:\n",
+      "githost: you stopped with your goal not yet called done. Your goal:\n",
+      "My words: ",
+    ]) {
+      const [row] = told(before + w);
+      assert.ok(row?.kind === "told");
+      assert.equal(row.text, before + w);
+    }
+  }
+});
+
+void test("a command its person typed with ! is shown, and that its output isn't", () => {
+  const note = "(What it printed isn't shown. Claude's answer may repeat it.)";
+  const texts = (content: string) =>
+    told(content).map((r) => r.kind === "told" && r.text);
+  assert.deepEqual(texts("<bash-input>echo heron</bash-input>"), [
+    "! echo heron",
+  ]);
+  for (const out of [
+    "<bash-stdout>heron</bash-stdout><bash-stderr></bash-stderr>",
+    "<bash-stdout>heron</bash-stdout>heron",
+    "<bash-stdout>heron",
+  ])
+    assert.deepEqual(texts(out), [note]);
+  assert.deepEqual(
+    texts("<local-command-stderr>heron</local-command-stderr>"),
+    [],
+  );
+});
+
 void test("the conversation: the brief without the runner's instructions, deliveries by who sent them, no machinery", () => {
   const brief =
-    "Begin. You are ada/scout on githost (https://h.example).\nYour goal: acme/atlas#3: Fold.\nNo one watches this terminal.\n\nFrom ines, who started you:\nPlease **fold** it.\n\ngithostd is cloning these for you now:\n- acme/atlas";
+    "Begin. You are ada/scout on githost (https://h.example).\nYour goal: acme/atlas#3: Fold.\nNo one watches this terminal.\n\nFrom ines, who started you:\nPlease **fold** it." +
+    CLONING;
   const delivery =
     'githost delivery 0a1b: a message for you, and 1 subject settled since you last looked.\n- Message from ana (your person):\n  > First line.\n  >\n  > - a list\n- acme/atlas#3 "Fold": you\'re mentioned; ana commented. Read: https://h.example/acme/atlas/issues/3\n  > Looks **good**.\n  >\n  > Ship it.';
   const text =

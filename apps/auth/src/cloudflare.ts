@@ -18,6 +18,8 @@ interface AuthEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** repo's too: an account's secrets, asked only whether a model credential is kept for an agent. */
+  readonly KeysDomain: DurableObjectNamespace;
   /** D1: sign-in's identities, settings and invites (auth's own), and the directory (accounts' writer). */
   readonly signin: D1Database;
   readonly directory: D1Database;

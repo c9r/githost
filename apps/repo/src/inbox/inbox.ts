@@ -318,6 +318,11 @@ interface ThreadsQuery {
   readonly place?: ThreadPlace | undefined;
   /** Only threads there for this reason. */
   readonly reason?: Reason | undefined;
+  /**
+   * Only what's ready for the reader (READY_FOR_YOU) and the account's own notices, messages aside:
+   * a page that puts these first reads them whole, however many newer threads there are.
+   */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;

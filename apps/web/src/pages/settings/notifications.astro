@@ -259,7 +259,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
           <div class="set-who">
             <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
             <div class="set-row-main">
-              <p class="set-row-h">{watches.n === 0 ? "You aren't watching any paths" : <Count n={watches} one="watch" many="watches" />}</p>
+              <p class="set-row-h">{watches.n === 0 ? "You aren't watching anything" : <Count n={watches} one="watch" many="watches" />}</p>
               <p class="set-row-d">Paths you hear about when someone else changes them.</p>
             </div>
           </div>

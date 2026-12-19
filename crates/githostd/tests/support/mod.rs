@@ -87,6 +87,10 @@ pub struct State {
     pub close: usize,
     /// Where it says it serves MCP, when something does; else [`MCP_URL`].
     pub mcp_url: Option<String>,
+    /// What an agent's containers saved (`/disk`), each object with its version.
+    pub disk: BTreeMap<String, (Vec<u8>, u64)>,
+    /// While this folder is there, a pack's read waits: a clone half way back (`hold_disk`).
+    pub disk_hold: Option<PathBuf>,
 }
 
 /// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
@@ -217,6 +221,13 @@ impl Fake {
     /// Git requests waiting on a hold now.
     pub fn held(&self) -> usize {
         self.state.0.lock().unwrap().held
+    }
+
+    /// Hold every read of a saved pack made while `folder` is there, until `None`.
+    pub fn hold_disk(&self, folder: Option<PathBuf>) {
+        let (m, cv) = &*self.state;
+        m.lock().unwrap_or_else(|e| e.into_inner()).disk_hold = folder;
+        cv.notify_all();
     }
 
     /// Wait until a git request is waiting on a hold.
@@ -536,6 +547,58 @@ fn handle(
             return json(rq, 200, serde_json::json!({"stop": [], "unknown": []}));
         }
         return json(rq, 200, serde_json::json!({}));
+    }
+
+    // An agent's saved memory, as the gateway answers it for its container: R2's conditional writes.
+    if let Some(name) = path.strip_prefix("/disk/") {
+        if bearer(&rq).as_deref() != Some(runner_token) {
+            return json(rq, 401, serde_json::json!({"error": "runner token"}));
+        }
+        let header = |k: &str| {
+            let h = rq.headers().iter().find(|h| h.field.to_string().eq_ignore_ascii_case(k));
+            h.map(|h| h.value.to_string())
+        };
+        let (m, cv) = &**st;
+        let mut g = m.lock().unwrap();
+        let version = g.disk.get(name).map(|(_, v)| *v);
+        match method.as_str() {
+            "GET" if name.is_empty() => {
+                let names: Vec<String> = g.disk.keys().cloned().collect();
+                drop(g);
+                return json(rq, 200, serde_json::json!({"names": names, "cursor": null}));
+            }
+            "GET" => {
+                while name.starts_with("pack-") && g.disk_hold.as_ref().is_some_and(|p| p.exists()) {
+                    g = cv.wait(g).unwrap();
+                }
+                let Some((b, v)) = g.disk.get(name).cloned() else {
+                    drop(g);
+                    return respond(rq, 404, "text/plain", vec![]);
+                };
+                drop(g);
+                let tag = tiny_http::Header::from_bytes("ETag", v.to_string()).unwrap();
+                let _ = rq.respond(tiny_http::Response::from_data(b).with_header(tag));
+            }
+            "PUT" => {
+                let lost = (header("if-none-match").is_some() && version.is_some())
+                    || header("if-match").is_some_and(|t| Some(t) != version.map(|v| v.to_string()));
+                if lost {
+                    drop(g);
+                    return respond(rq, 412, "text/plain", vec![]);
+                }
+                let v = version.unwrap_or(0) + 1;
+                g.disk.insert(name.to_string(), (body, v));
+                drop(g);
+                let tag = tiny_http::Header::from_bytes("ETag", v.to_string()).unwrap();
+                let _ = rq.respond(tiny_http::Response::empty(200).with_header(tag));
+            }
+            _ => {
+                g.disk.remove(name);
+                drop(g);
+                respond(rq, 204, "text/plain", vec![]);
+            }
+        }
+        return;
     }
 
     // A session's usage, on that session's own token (`tok-<session>-<n>`), as auth's

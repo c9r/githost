@@ -1205,6 +1205,7 @@ class TenantDomain extends DurableObject<Env> {
           "people",
           "granted",
           "limits",
+          "judged",
         ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
@@ -1217,6 +1218,7 @@ class TenantDomain extends DurableObject<Env> {
           people: body.people === true,
           granted: body.granted === true,
           limits: body.limits === true,
+          judged: body.judged === true,
           chains,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).

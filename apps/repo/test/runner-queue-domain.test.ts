@@ -7,6 +7,7 @@
 // The ports are fakes, so each send and each Tenant read is visible. The world is built through the
 // routes, except the fixtures' running session and queued wake, which only a runner's answers and a
 // generated id could make: those two rows are written directly.
+import { devcontainerStart } from "@githost/lib/devcontainer";
 import * as Inbound from "@githost/lib/inbound";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -534,6 +535,36 @@ describe("jobs", () => {
       email: "bob@x.test",
       budget: false,
     });
+  });
+
+  it("sets the machine's idle timeout as a job is taken: 0 under Remote Control, githostd's own otherwise", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: {
+        ...ann.spec,
+        agent: { ...ann.spec.agent, remote_control: true },
+        // A caller's own value is never taken: githost decides it from one rule (jobs/idle-timeout.ts).
+        idle_timeout_minutes: 30,
+      },
+    });
+    const bob = start("b-1", 902, "bob");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...bob,
+      spec: { ...bob.spec, idle_timeout_minutes: 0 },
+    });
+    const takeJob = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(RN1, "POST", "/jobs/take", runnerSeal)),
+        "job",
+      );
+    expect(await takeJob()).toMatchObject({
+      agent: { login: "ann" },
+      idle_timeout_minutes: 0,
+    });
+    expect(await takeJob()).not.toHaveProperty("idle_timeout_minutes");
   });
 
   it("queues a wake asked for many times once", async () => {
@@ -1602,6 +1633,26 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await settle();
   });
 
+  it("a job says its idle timeout each time it's handed: pushed, and again to a new socket", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    const first = await connect();
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: { ...ann.spec, agent: { ...ann.spec.agent, remote_control: true } },
+    });
+    await settle();
+    const second = await connect();
+    for (const { frames } of [first, second])
+      expect(frames.at(-1)).toMatchObject({
+        kind: "job",
+        job: { session: "a-1", idle_timeout_minutes: 0 },
+      });
+    second.ws.close(1000, "shutdown");
+    await settle();
+  });
+
   it("an answer hands the next job, once there's room", async () => {
     await fresh(RN1);
     await register(RN1, 1);
@@ -2379,6 +2430,79 @@ describe("a container runner", () => {
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
     await later(0);
     expect(f.boots[0]).not.toHaveProperty("size");
+  });
+
+  it("raises its size to what a devcontainer needs at least, and never lowers it", async () => {
+    await fresh(CN);
+    const needs = (
+      sessionId: string,
+      container: {
+        sizeAtLeast: "standard-2" | "standard-3";
+        size?: "standard-4";
+      },
+    ): RunnerQueue.EnqueueBody => {
+      const job = firstJob(sessionId);
+      return job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, ...container } };
+    };
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-1", { sizeAtLeast: "standard-2" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-2" },
+    });
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-2", { sizeAtLeast: "standard-3" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-3" },
+    });
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-3", { sizeAtLeast: "standard-2", size: "standard-4" }),
+    );
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-4", { sizeAtLeast: "standard-2" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-4" },
+    });
+  });
+
+  it("carries a start's devcontainer to the runner as it was made, and refuses one that isn't", async () => {
+    await fresh(CN);
+    const { devcontainer } = await devcontainerStart(
+      ".devcontainer.json",
+      "d".repeat(40),
+      '{"containerEnv": {"A": "1"}, "postStartCommand": ["serve"]}',
+    );
+    const job = firstJob("c-1");
+    const bad = await call(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { ...job.spec, devcontainer: { ...devcontainer, waitFor: "x" } },
+    });
+    expect(bad.status).toBe(400);
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { ...job.spec, devcontainer },
+    });
+    expect(await takeAs()).toMatchObject({ devcontainer });
   });
 
   it("takes an agent with a budget whatever its last container said of its plugin", async () => {

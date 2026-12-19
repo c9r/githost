@@ -4,6 +4,7 @@
 import { service, type Route } from "@githost/lib/route-table";
 
 const API = [service(["api"], "codespaces-claude")];
+const AUTH = [service(["auth"], "codespaces-claude")];
 
 const CODESPACES_CLAUDE_ROUTES: readonly Route[] = [
   {
@@ -14,6 +15,15 @@ const CODESPACES_CLAUDE_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "CodespacesClaude.RuntimeAsk: this level's CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, of those chosen for that agent, as its box: CodespacesClaude.Runtime.",
+  },
+  {
+    aspect: "codespaces-claude",
+    method: "POST",
+    path: "/codespaces/claude/kept",
+    accepts: AUTH,
+    subrequests: 0,
+    summary:
+      "CodespacesClaude.RuntimeAsk: whether /runtime would answer that agent a credential, for auth's pick of where its session starts: CodespacesClaude.RuntimeKept, never a box.",
   },
   {
     aspect: "codespaces-claude",
