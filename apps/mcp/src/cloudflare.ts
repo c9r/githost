@@ -26,6 +26,8 @@ interface McpEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** A database Project's object (projects-tools.ts). */
+  readonly ProjectDomain: DurableObjectNamespace;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -77,6 +79,7 @@ interface McpBindings {
   readonly RepoDomain: { getByName(name: string): DomainStub };
   readonly TenantDomain: { getByName(name: string): DomainStub };
   readonly InboxDomain: InboxAccess["InboxDomain"];
+  readonly ProjectDomain: { getByName(name: string): DomainStub };
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
