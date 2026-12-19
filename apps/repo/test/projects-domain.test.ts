@@ -1829,9 +1829,15 @@ describe("its items follow their issues", () => {
       numbers.push(
         (
           await ok(
-            call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
-              title,
-            }),
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title,
+              },
+            ),
           )
         ).number,
       );
@@ -1860,6 +1866,17 @@ describe("its items follow their issues", () => {
       status: 200,
       body: { numbers: [one, three] },
     });
+    // A number asked twice is answered once.
+    expect(
+      (
+        await ok(
+          contains(
+            owner,
+            `repoId=${String(repo.id)}&numbers=${String(one)},${String(one)}`,
+          ),
+        )
+      ).numbers,
+    ).toEqual([one]);
     expect(
       (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers=")))
         .numbers,

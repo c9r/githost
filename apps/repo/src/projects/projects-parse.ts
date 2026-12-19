@@ -287,7 +287,7 @@ function parseContains(url: URL): {
     return contract(
       `numbers takes at most ${String(Projects.MAX_BATCH_ADD)} issue numbers`,
     );
-  return { repoId, numbers };
+  return { repoId, numbers: [...new Set(numbers)] };
 }
 
 /** The most words an archive's search holds, as many as a title of them could need. */
