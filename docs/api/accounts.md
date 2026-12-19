@@ -436,7 +436,7 @@ administrator may retire it (a session or a full-access token; anyone else: `403
   decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
   any retired or revoked ones, to the person it starts from. The reason stays what it was, and
   `retired_mention: {"login"}` on the thread says whom it was meant for. The ancestor is told only
-  what it can read itself. What the agent merely followed, its watches included, ends with it. A
+  what it can read itself. A CI run of the agent's that fails later is told to it too (`ci_activity`). What the agent merely followed, its watches included, ends with it. A
   message's sender is told who has it (`retired` in the answer); a comment or an issue that mentions
   a retired agent says so to whoever wrote it through MCP.
 - **What's addressed to it and not yet heard** when it's retired goes the same way, with

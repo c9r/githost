@@ -694,6 +694,8 @@ function selectJob(
  * the dispatch was made, which may have waited long before its run was.
  */
 interface LiveJob {
+  /** What started its run, in GitHub's names: `schedule` goes on after its agent retires. */
+  readonly event: string;
   readonly triggeringActor: Repo.Actor;
   readonly setGoingAt: number;
 }
@@ -711,8 +713,13 @@ function jobLive(
   attempt: number,
 ): LiveJob | undefined {
   const row = sql
-    .exec<{ id: number; ownerId: number | null; setGoingAt: number }>(
-      "SELECT r.triggering_actor_id AS id, r.triggering_actor_owner_id AS ownerId, " +
+    .exec<{
+      event: string;
+      id: number;
+      ownerId: number | null;
+      setGoingAt: number;
+    }>(
+      "SELECT r.event AS event, r.triggering_actor_id AS id, r.triggering_actor_owner_id AS ownerId, " +
         "COALESCE((SELECT d.created_at FROM ci_registrations g JOIN ci_dispatches d " +
         "ON d.dispatch_id = g.dispatch_id WHERE g.run_id = r.run_id AND g.attempt = r.attempt), " +
         "r.started_at) AS setGoingAt FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
@@ -727,6 +734,7 @@ function jobLive(
   return row === undefined
     ? undefined
     : {
+        event: row.event,
         triggeringActor: { accountId: row.id, ownerId: row.ownerId },
         setGoingAt: row.setGoingAt,
       };
