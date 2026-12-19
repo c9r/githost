@@ -1032,14 +1032,6 @@ function qs(q: Query = {}): string {
   return s !== "" ? `?${s}` : "";
 }
 
-/** An open issue file whose title is like another's (docs/api/record.md, `similar`). */
-export type SimilarIssue = {
-  path: string;
-  title: string;
-  state: "open";
-  project: string;
-};
-
 const seg = encodeURIComponent;
 const repoSeg = (r: string) => r.split("/").map(seg).join("/");
 
@@ -1738,7 +1730,7 @@ export function api(
     /**
      * Open an issue as the caller (docs/api/record.md): an issue file committed in `project`'s
      * issue folder where the repository has `issues:`, else a database issue (`issue:<n>`). Its
-     * `similar` lists open issue files like it: a hint, filed either way.
+     * `similar` is always empty (docs/api/issues.md).
      */
     openIssue: (
       r: string,
@@ -1753,7 +1745,7 @@ export function api(
       call<{
         subject: string;
         commit: string | null;
-        similar: SimilarIssue[];
+        similar: readonly never[];
       }>("POST", `${repo(r)}/conversations`, undefined, body),
     /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md); `path` is that status file's. */
     newProject: (r: string, body: { name: string; parent?: string }) =>

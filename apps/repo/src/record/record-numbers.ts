@@ -1250,7 +1250,8 @@ async function list(
 
 /**
  * `GET /issues/similar`: the open issues, pull requests and numbered issue files most like `title` but
- * `except`, from the repository's newest SIMILAR_READ. The files only for a caller who may read the
+ * `except`, from the newest SIMILAR_READ, a file's number being among the repository's newest
+ * SIMILAR_AMONG. The files only for a caller who may read the
  * repository's contents: neither they nor how common their words are show in another's answer.
  * No subrequests past can()'s.
  */
@@ -1266,8 +1267,11 @@ async function similar(
   const files = reads
     ? RecordSql.selectOpenNumberedTitles(
         sql,
-        closedBy(sql, RecordSql.selectIssueProjects(sql)),
-        Issues.SIMILAR_READ,
+        closedBy(
+          sql,
+          RecordSql.selectNewestProjects(sql, Issues.SIMILAR_AMONG),
+        ),
+        Issues.SIMILAR_AMONG,
       ).map((f) => ({ ...f, isPull: false }))
     : [];
   const newest = [

@@ -29,6 +29,8 @@ const MAX_TITLE = 1024;
 const MAX_BODY = 65_536;
 /** Possible duplicates: how many open issues, newest first, are looked through, and how many answered. */
 const SIMILAR_READ = 500;
+/** The newest numbers looked through for open issue files: bounds what the read costs. */
+const SIMILAR_AMONG = 1000;
 const SIMILAR_MAX = 5;
 /**
  * GitHub's sub-issue caps: sub-issues under one parent, and levels of nesting (a parent with no parent
@@ -998,6 +1000,7 @@ export {
   REACTIONS,
   SIMILAR_MAX,
   SIMILAR_READ,
+  SIMILAR_AMONG,
   TIMELINE_BYTES,
   parseTimelineCursor,
   TIMELINE_HEAD,
