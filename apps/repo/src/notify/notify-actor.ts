@@ -16,7 +16,27 @@ const MAX_TRIES = 20;
 
 type NotifyMessage =
   | NotifyRecord.TeamPageMessage
-  | NotifyRecord.ParticipantPageMessage;
+  | NotifyRecord.ParticipantPageMessage
+  | NotifyRecord.NamedPageMessage;
+
+/** notify/named-page: tell one page of a named issue's subscribers what its naming text says now. */
+function receiveNamedPage(
+  context: Repo.Context,
+  message: NotifyRecord.NamedPageMessage,
+): void {
+  const { sql } = context;
+  context.storage.transactionSync(() => {
+    const repo = RepoSql.select(sql);
+    if (repo === undefined) return;
+    const now = Date.now();
+    NotifyRecord.recordNamedPage(
+      { sql, entity: repo },
+      message,
+      ReplicationOps.inboxOutbox(context, repo, now),
+      now,
+    );
+  });
+}
 
 /** notify/participant-page: tell one page of an event's earlier commenters, and queue the next. */
 function receiveParticipantPage(
@@ -123,6 +143,9 @@ async function receiveNotifyMessage(
     case "notify/participant-page":
       receiveParticipantPage(access.context, message);
       return;
+    case "notify/named-page":
+      receiveNamedPage(access.context, message);
+      return;
     default:
       return Queue.unknownMessage(message);
   }
@@ -138,6 +161,15 @@ const notifyPolicies: Queue.Policies<NotifyMessage> = {
     kind: "must-not-be-lost",
     why: "A page of an item's earlier commenters, queued so a thread's length never grows the write that tells them. Lost, everyone past the pages told so far never hears. It reads DO SQL only and calls nothing, so it has nothing to retry.",
     cost: 0,
+  },
+  "notify/named-page": {
+    kind: "must-not-be-lost",
+    why: "A page of a named issue's subscribers, told what the text that named it says now, queued so neither the issues one text names nor their subscribers grow its edit. Lost, those past the pages told so far keep the words as they were. It reads DO SQL only and calls nothing.",
+    cost: 0,
+    // A page of 25: the issue, which text named it (one index row), the subscribers, the source's
+    // text, and a stream row and a delivery mark for each told; then the next page queued. Measured
+    // at 134 R / 77 W (notify.test.ts "costs a page's turn at most its declared rows").
+    rows: { read: 160, written: 100 },
   },
 };
 

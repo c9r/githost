@@ -1005,6 +1005,18 @@ function applyIssueEdit(
         body,
         now,
       );
+      IssuesXref.rewritten(
+        context,
+        acting,
+        {
+          number: row.number,
+          title: title ?? row.title,
+          isPull: row.isPull !== 0,
+        },
+        row.body,
+        body,
+        now,
+      );
       // The version it kept, never the words: anyone who reads here reads the event.
       changes.body = { version };
     }
@@ -1315,19 +1327,16 @@ function editComment(
       );
       IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       const issue = IssuesSql.selectRow(context.sql, row.number);
-      if (issue !== undefined)
-        IssuesXref.outgoing(
-          context,
-          acting,
-          {
-            number: issue.number,
-            title: issue.title,
-            isPull: issue.isPull !== 0,
-            commentId: row.commentId,
-          },
-          body,
-          now,
-        );
+      if (issue !== undefined) {
+        const source = {
+          number: issue.number,
+          title: issue.title,
+          isPull: issue.isPull !== 0,
+          commentId: row.commentId,
+        };
+        IssuesXref.outgoing(context, acting, source, body, now);
+        IssuesXref.rewritten(context, acting, source, row.body, body, now);
+      }
       IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
       emit(
         access,
@@ -1378,6 +1387,21 @@ function deleteComment(
       now,
       acting.actor.accountId,
     );
+    const issue = IssuesSql.selectRow(context.sql, row.number);
+    if (issue !== undefined)
+      IssuesXref.rewritten(
+        context,
+        acting,
+        {
+          number: issue.number,
+          title: issue.title,
+          isPull: issue.isPull !== 0,
+          commentId,
+        },
+        row.body,
+        "",
+        now,
+      );
     IssuesSql.update(context.sql, {
       number: row.number,
       commentsDelta: -1,

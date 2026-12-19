@@ -1,0 +1,100 @@
+---
+/**
+ * GitHub's "Create a new fork", at its address: an owner (you, or an organization you own), a name
+ * (the parent's, unless you change it) and whether to copy the default branch only. The fork is made
+ * by the code REST's POST /repos/{owner}/{repo}/forks runs (lib/repo/forks.ts makeFork), keeps its
+ * parent's visibility, and opens on success. A refusal is said on the form, with what was typed kept.
+ *
+ * Subrequests: the repository (2) and the owners you may fork into (2); creating it, rest's
+ * createFork (7).
+ */
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import { owners as ownersOf } from "../../../lib/account/new-repo";
+import { forkPath, refName, repoParam, repoPath } from "../../../lib/format";
+import { makeFork } from "../../../lib/repo/forks";
+import { repoPage } from "../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const { services, me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(forkPath(name))}`, 303);
+if (me.kind === "admin") return Astro.rewrite("/404");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const short = name.includes("/") ? name.slice(name.indexOf("/") + 1) : name;
+const owners = await ownersOf(services, me.name);
+const parentOwner = found.detail.owner ?? null;
+// Your own account first, unless the repository is already yours: there, the fork's name has to differ.
+let into = owners.find((o) => o.toLowerCase() !== parentOwner?.toLowerCase()) ?? me.name;
+let forkName = short;
+let defaultOnly = true;
+let formError: string | null = null;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  into = String(form.get("owner") ?? me.name);
+  forkName = String(form.get("name") ?? "").trim();
+  defaultOnly = form.get("default_branch_only") === "on";
+  if (forkName === "") formError = "Give the fork a name.";
+  else if (!/^[A-Za-z0-9._-]+$/.test(forkName)) formError = "A name is letters, digits, “.”, “-” and “_” only.";
+  else if (!owners.includes(into)) formError = "You can fork only into your own account or an organization you own.";
+  else {
+    try {
+      const full = await makeFork(services, me.name, name, { into, name: forkName, defaultBranchOnly: defaultOnly });
+      return Astro.redirect(repoPath(full), 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      const why = (e.errors?.[0]?.message ?? e.message).replace(/\.$/, "");
+      formError =
+        e.status === 422 ? `${into}/${forkName} can't be made: ${why}.`
+        : e.status === 409 ? "The repository is busy for a moment. Try again shortly."
+        : `That wasn't allowed: ${why}.`;
+    }
+  }
+}
+if (!owners.includes(into)) into = me.name;
+const branch = found.detail.defaultBranch === null ? null : refName(found.detail.defaultBranch);
+---
+<Layout title={`Fork · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
+  <PageHeader title="Create a new fork">
+    <Fragment slot="description">A fork is a copy of {name} under an account of yours, to change and offer back with a pull request. It's {found.detail.visibility === "public" ? "public" : "private"}, as {name} is.</Fragment>
+  </PageHeader>
+  <form method="post" action={forkPath(name)} class="fk-sheet">
+    {formError && <Flash variant="danger" title="Couldn't fork it." focus>{formError}</Flash>}
+    <div class="fk-name">
+      <div class="field">
+        <label for="fork-owner">Owner</label>
+        <select id="fork-owner" name="owner">
+          {owners.map((o) => <option value={o} selected={o === into}>{o}</option>)}
+        </select>
+      </div>
+      <span class="fk-slash" aria-hidden="true">/</span>
+      <div class="field">
+        <label for="fork-name">Repository name</label>
+        <input id="fork-name" name="name" type="text" required maxlength="100" autocomplete="off" spellcheck="false" value={forkName} pattern="[A-Za-z0-9._\-]+" aria-describedby="fork-name-hint" class="mono" />
+      </div>
+    </div>
+    <span class="hint" id="fork-name-hint">Letters, digits, “.”, “-” and “_”. It's part of the clone URL.</span>
+    {branch !== null && (
+      <label class="fk-check">
+        <input type="checkbox" name="default_branch_only" checked={defaultOnly} />
+        <span>Copy the <code>{branch}</code> branch only<span class="hint fk-check-d">Leave it off to copy every branch.</span></span>
+      </label>
+    )}
+    <div><Button type="submit" variant="primary">Create fork</Button></div>
+  </form>
+</Layout>
+<style>
+  .fk-sheet { display: flex; flex-direction: column; gap: var(--space-3); max-width: 42rem; }
+  .fk-name { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
+  .fk-name > .field { flex: 1 1 12rem; min-width: 0; }
+  .fk-name select, .fk-name input { width: 100%; }
+  .fk-slash { padding-bottom: var(--space-2); color: var(--fg-muted); font-size: var(--text-lg); }
+  /* Stacked on a phone, the two fields read top to bottom: no slash left hanging at a line's end. */
+  @media (max-width: 30rem) { .fk-slash { display: none; } }
+  .fk-check { display: flex; gap: var(--space-2); align-items: baseline; }
+  .fk-check-d { display: block; }
+</style>
