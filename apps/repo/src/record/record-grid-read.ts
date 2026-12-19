@@ -302,6 +302,7 @@ async function fileGrid(
             kind: "grid",
             grid: ProjectsGrid.grid({ ...drawn, query: ask.query }),
           },
+    slugs: views.views.length > 0 ? views.views.map((v) => v.slug) : ["board"],
     warnings: [...read.schema.warnings, ...views.warnings],
     viewsFile: views.own,
     pending:

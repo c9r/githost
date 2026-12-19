@@ -924,6 +924,8 @@ const COUNTS_VALUE_CHARS = 100;
 interface FileGrid {
   /** The view's page: its Grid, or its roadmap, by the layout applied (the query's, else the view's). */
   readonly page: Projects.ViewPage;
+  /** Each view's slug, in the views' order (a view's number is its place here, from 1): its address. */
+  readonly slugs: readonly string[];
   /** views.yaml's warnings, and the schema's. */
   readonly warnings: readonly string[];
   /** Where a saved view goes: this project's own views.yaml. */
