@@ -266,6 +266,9 @@ describe("what a person does to an agent or their computers, never in a browser 
     [ACCOUNTS.agent, "POST", "/budget/fund"],
     [ACCOUNTS.agent, "PUT", "/budget"],
     [ACCOUNTS.agent, "PUT", "/goal"],
+    [ACCOUNTS.agent, "PUT", "/session/goal"],
+    [ACCOUNTS.agent, "PUT", "/session/role"],
+    [ACCOUNTS.person, "POST", "/agents"],
     [ACCOUNTS.person, "POST", "/runners"],
     [ACCOUNTS.person, "PUT", "/runners/r1/allowed/" + String(ACCOUNTS.agent)],
   ];
