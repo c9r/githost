@@ -128,6 +128,8 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         { tenantId: ownerId },
         make,
       ),
+    joinMany: async (repoId, b) =>
+      ProjectItemsClient.joinMany(await membershipAccess(env, seal), repoId, b),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -466,6 +468,14 @@ class ProjectDomain extends DurableObject<Env> {
           await ProjectsOps.addItem(
             ctx,
             ProjectsParse.parseItemAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "POST /items/batch":
+        return json(
+          await ProjectsOps.addItems(
+            ctx,
+            ProjectsParse.parseItemsAdd(await readObject(request)),
           ),
           201,
         );

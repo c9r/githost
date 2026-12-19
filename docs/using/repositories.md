@@ -45,8 +45,9 @@ fast at any size. Shallow (`--depth 1`) and partial (`--filter=blob:none`) clone
 protocols v0 and v2. You can push from a shallow clone. Only a repository that doesn't have the
 history below it, such as a new empty one, refuses the push: run `git fetch --unshallow` first.
 
-Every ref update, from a push, a merge or a release, is in the repository's **Ref log**, with who
-made it, whatever its commits claim.
+Every ref update, from a push, a merge or a release, is in the repository's **Activity**, with who
+made it, whatever its commits claim. Its page, `/<owner>/<repo>/activity`, lists recent pushes and branches
+made and deleted; **Recent activity** on the Overview links to it.
 
 ## Branches in the browser
 
@@ -138,17 +139,29 @@ see [Removing one for good](../api/archived-refs.md#removing-one-for-good).
 
 ## Releases
 
-GitHub's release API works (`gh release create`, Octokit), and releases show on the repository's
-**Releases** page. A release whose tag doesn't exist yet creates it from `target_commitish`, as
-your push, so your grant's ref patterns apply to it.
+Anyone who can write to a repository can make a release on its **Releases** page, under **Draft a
+new release**: choose a tag, or name a new one and where it starts, then write a title and notes.
+**Save draft** keeps it to people who can write to the repository; **Publish release** shows it to
+everyone who can read it, and makes the tag if it doesn't exist yet.
+
+- **Edit** and **Delete** are on the release's own page. Deleting asks first, and leaves the tag.
+- If someone else changed the same part of the release since you opened it, yours isn't saved over
+  theirs: the page shows what they wrote beside what you typed.
+- Files can't be attached from the page yet: use `gh release upload`.
+
+GitHub's release API works too (`gh release create`, Octokit). However a release makes its tag, that
+counts as your push, so your grant's ref patterns apply to it.
 
 ![A release](../shots/release.webp)
 
 ## Settings
 
-Under the repository's **Settings**: **General** (visibility, deleting it), **Access** (who may
+Under the repository's **Settings**: **General** (its name, visibility, deleting it), **Access** (who may
 read and write, and which refs) and **Branches** (protection rules). See
 [Access control](access.md).
+
+To rename a repository, change its name under **General**. Only an administrator
+can. Its old address leads to the new one.
 
 ## Related
 

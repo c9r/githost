@@ -42,7 +42,7 @@ const { nodes, owner, landed = new Map<number, number>(), full = false, teams = 
 
 type Mark = "working" | "idle" | "unheard" | "stopped" | "chosen" | "revoked";
 /** The mark's shape and the state in words, where it isn't simply working. */
-/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (hasn't heard you). */
+/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (not getting messages). */
 function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean | "attention" } {
   if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
   const s = a.condition;
@@ -101,7 +101,7 @@ const teamHref = (login: string) => `/agents/tree?${new URLSearchParams({ under:
               // Not working: its words are its last, said with their age, so they don't read as now.
               <span class="at-old"><span class="at-age">Last said <Time at={a.said.at} format="words" />:</span> {full ? <StatusText text={a.said.text} home={a.said.issue?.repo} /> : a.said.text}</span>
             ) : (
-              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : "No status yet"}</span>
+              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : full ? "It hasn't said anything yet." : "No status yet"}</span>
             )}
             {full && a.said !== null && live(a) && why(a) === null && <span class="at-old"> · <Time at={a.said.at} /></span>}
             {issue !== null && (

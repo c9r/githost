@@ -28,7 +28,7 @@ const extra = Math.max(0, p.authors.length - 2);
   <div class="p-head">
     <a class="p-name" href={recordPath(repo, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.title ?? p.name}</a>
     <span class="people" title={p.authors.map(whoName).join(", ")}>
-      {p.authors.map((a, i) => <span class:list={["person", { later: i >= 2 }]}><Who name={whoName(a)} kind={a.kind === "unknown" ? undefined : a.kind} forWhom={a.owner ?? undefined} link={false} /></span>)}
+      {p.authors.map((a, i) => <span class:list={["person", { later: i >= 2 }]}><Who name={whoName(a)} kind={a.kind} forWhom={a.owner ?? undefined} link={false} /></span>)}
       {extra > 0 && <span class="small muted extra" aria-hidden="true">+{extra}</span>}
     </span>
   </div>

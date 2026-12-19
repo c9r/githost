@@ -561,16 +561,37 @@ export async function exportRestoreCheck({
     problems.push(
       `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
     );
-  const repeat = join(work, "export-upa-again");
-  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
-  const links = second.objects.filter(
-    (o) =>
-      o.path.startsWith("packs/") &&
-      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  // The repository's own upkeep (a repack, a cover, a check's swap) may replace its packs between
+  // two exports, and a pack that's new can't be linked. So export again until two exports in a row
+  // hold the same packs, and judge the links on that pair.
+  const packKeys = (export_: { objects: { path: string }[] }): string =>
+    export_.objects
+      .map((o) => o.path)
+      .filter((p) => p.startsWith("packs/"))
+      .sort()
+      .join("\n");
+  let held = dir;
+  let heldKeys = packKeys(contents);
+  let repeat = join(work, "export-upa-again-0");
+  let second = await exportRepo(c, "acceptance/upa", repeat, held);
+  for (let i = 1; packKeys(second) !== heldKeys && i < 4; i++) {
+    process.stderr.write(
+      `[export] upa: its packs changed between exports; again\n`,
+    );
+    held = repeat;
+    heldKeys = packKeys(second);
+    repeat = join(work, `export-upa-again-${String(i)}`);
+    second = await exportRepo(c, "acceptance/upa", repeat, held);
+  }
+  const repeated = second.objects.filter((o) => o.path.startsWith("packs/"));
+  const links = repeated.filter(
+    (o) => statSync(join(repeat, localPath(o.path))).nlink > 1,
   ).length;
-  if (links !== packs.length)
+  if (packKeys(second) !== heldKeys)
+    problems.push("upa's packs kept changing across four exports");
+  else if (links !== repeated.length)
     problems.push(
-      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+      `a repeat export linked ${String(links)} of ${String(repeated.length)} packs`,
     );
   for (const b of await verifyExport(repeat))
     problems.push(`the repeat export isn't whole: ${b}`);

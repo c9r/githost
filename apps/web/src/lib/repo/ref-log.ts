@@ -88,6 +88,7 @@ export function logEntryOf(u: Repo.RefUpdate, who: People): LogEntry {
     at: u.at,
     reason: number === undefined ? reasonOf(u.reason) : "pull_request",
     ...(number === undefined ? {} : { pull_request: number }),
+    ...(u.pull === undefined ? {} : { proposed_in: u.pull }),
     // The tip a force push or deletion replaced, while repo keeps it (lib/repo/kept.ts).
     archived: u.kept && u.ref.startsWith("refs/") ? keptName(u) : null,
     on_behalf_of:
@@ -99,9 +100,8 @@ export function logEntryOf(u: Repo.RefUpdate, who: People): LogEntry {
 
 /**
  * The refs as the prompt reads them (recentPushes' `refs`): each ref's tip, marked `pull` where a
- * pull request's own ref in the log points at it, so a branch already proposed (its pull open or
- * merged) isn't offered again. The gateway's refs listing marked these; repo's doesn't, and the log
- * the page read holds the pull refs pushed beside the branches it offers.
+ * pull request proposed it (repo's log says which), so a branch already proposed, its pull open,
+ * merged or closed, isn't offered again.
  */
 export function proposedTips(
   refs: readonly { name: string; oid: string }[],
@@ -109,8 +109,8 @@ export function proposedTips(
 ): { name: string; oid: string; pull?: number }[] {
   const heads = new Map<string, number>();
   for (const l of log)
-    if (l.pull_request !== undefined && l.new !== null && !heads.has(l.new))
-      heads.set(l.new, l.pull_request);
+    if (l.proposed_in !== undefined && l.new !== null)
+      heads.set(l.new, l.proposed_in);
   return refs.map((r) => {
     const pull = heads.get(r.oid);
     return pull === undefined

@@ -1,6 +1,7 @@
 // The directory aspect's contract: the Tenant's copies of its repositories and accounts, built
 // only from the owners' streams (ingest), and the listings and search over them. Principals are
 // account ids; a login is display only, and lives here, updated by Account's rename.
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Reach from "../reach/reach.ts";
 
 type Visibility = "public" | "private" | "internal";
@@ -132,8 +133,18 @@ interface ByNameBody {
   readonly names: readonly string[];
 }
 
+/** A repository read by name. */
+interface NamedEntry extends RepoEntry {
+  /**
+   * Whether its default branch passes its checks, as its Repo last said. Null: not known yet, which
+   * isn't "no checks" (`state: "none"`). Absent: the reader's token or grant may not read its
+   * checks, issues and pull requests.
+   */
+  readonly checks?: DefaultChecks.Val | null;
+}
+
 interface ByNameAnswer {
-  readonly repos: readonly RepoEntry[];
+  readonly repos: readonly NamedEntry[];
 }
 
 /** `GET /directory/repos/:repoId/agents`: those of the ids asked that have a role there. */
@@ -217,6 +228,7 @@ export type {
   Reader,
   ByNameBody,
   ByNameAnswer,
+  NamedEntry,
   ShownAnswer,
   WithRoleAnswer,
   SearchQuery,

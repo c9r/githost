@@ -277,9 +277,14 @@ interface Page {
   html: string;
 }
 
+/** How many browsers this run has made: each is a visitor at an address of its own. */
+let visitors = 0;
 /** A browser-ish client for the UI: keeps the session and bookmark cookies (and sends `also`, a
- * cookie of the caller's), posts forms with an Origin. */
+ * cookie of the caller's), posts forms with an Origin. Each is its own visitor, at an address of its
+ * own (a /64 of the documentation range, as Cloudflare would name it): one machine runs the whole suite,
+ * so one shared address would spend a stranger's 60 page views a minute for all of them. */
 function browser(session = "", also = "") {
+  const address = `2001:db8:${(0xa000 + ++visitors).toString(16)}::1`;
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
@@ -312,7 +317,10 @@ function browser(session = "", also = "") {
     },
     async get(path: string): Promise<Page> {
       const res = await fetch(BASE + path, {
-        headers: jar() !== "" ? { cookie: jar() } : {},
+        headers: {
+          "cf-connecting-ip": address,
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
         redirect: "manual",
       });
       budget.record("GET", path, res);
@@ -340,6 +348,7 @@ function browser(session = "", also = "") {
         body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
+          "cf-connecting-ip": address,
           // FormData's own names its boundary, so fetch sets it.
           ...(fields instanceof FormData
             ? {}
@@ -1252,7 +1261,7 @@ jobs:
         "History of main",
       ],
     ],
-    ["/acceptance/atlas/log", ["builder"]],
+    ["/acceptance/atlas/activity", ["builder"]],
     [
       "/acceptance/atlas/settings",
       ["General", "Default branch", "Repository settings"],
@@ -2016,10 +2025,11 @@ jobs:
       const empty = await b.get(
         "/notifications?view=participating&repo=acceptance%2Fatlas",
       );
+      // Narrowed to one repository, the empty list names it and leads back to all.
       expect(
-        (empty.status === 200 &&
-          empty.html.includes("No conversations you&#39;re in")) ||
-          empty.html.includes("No conversations you're in"),
+        empty.status === 200 &&
+          /Nothing in atlas you(?:&#39;|')re part of/.test(empty.html) &&
+          empty.html.includes("Show every repository"),
         `blankslate: ${empty.status}`,
       );
       await api(
@@ -3533,7 +3543,7 @@ jobs:
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "No commits yet"],
-        ["/acceptance/blank/log", "No branch or tag updates"],
+        ["/acceptance/blank/activity", "No branch or tag updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         // Projects lists the linked Projects: none yet, and how one is linked.
@@ -3685,7 +3695,7 @@ jobs:
       const r = await b.get("/acceptance/atlas/settings/branches/main");
       expect(r.status === 200, `rule page: status ${r.status}`);
       for (const t of [
-        "How a change lands",
+        "How a change gets in",
         "A pull request with 1 approval",
         "Required checks",
         "githost runs it",
@@ -4429,7 +4439,7 @@ jobs:
         "gone's kept tip",
       );
 
-      const history = "/acceptance/keep/log?ref=refs%2Fheads%2Ftips";
+      const history = "/acceptance/keep/activity?ref=refs%2Fheads%2Ftips";
       const h = await b.get(history);
       expect(
         h.status === 200 &&
@@ -4502,7 +4512,10 @@ jobs:
       );
 
       // Remove a commit: asking only starts a look, so the repository is left as it was.
-      const removals = "/acceptance/keep/log/removals";
+      const removals = "/acceptance/keep/activity/removals";
+      // Where it used to be, which pushes' messages and comments link to: sent on.
+      const was = await b.get("/acceptance/keep/log/removals");
+      expect(was.status === 301, `the old address: ${was.status}`);
       const form = await b.get(removals);
       expect(
         form.status === 200 && form.html.includes("First, change the secret"),
@@ -5587,6 +5600,131 @@ jobs:
   );
 
   await check(
+    "Releases: drafted, edited, published and deleted from the pages; two people editing one lose neither's notes",
+    async () => {
+      const R = "/acceptance/atlas/releases";
+      const list = await b.get(R);
+      expect(
+        list.html.includes(`${R}/new`),
+        "the list doesn't offer a new release",
+      );
+      const fresh = await b.get(`${R}/new?tag=v9.0.0`);
+      expect(
+        fresh.status === 200 && fresh.html.includes('value="v9.0.0"'),
+        `new: ${fresh.status}`,
+      );
+      const unescaped = (v: string) =>
+        v.replace(
+          /&(?:#39|#x27|quot|#34|amp);/g,
+          (e) => ({ "&quot;": '"', "&#34;": '"', "&amp;": "&" })[e] ?? "'",
+        );
+      // What the form carries of the release it opened.
+      const held = (html: string) =>
+        Object.fromEntries([
+          ...[...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
+            .filter(([, k]) => /_was$|^id$|^draft$/.test(k ?? ""))
+            .map(([, k, v]) => [k ?? "", unescaped(v ?? "")]),
+          [
+            "body_was",
+            unescaped(/name="body_was"[^>]*>([^<]*)</.exec(html)?.[1] ?? ""),
+          ],
+        ]) as Record<string, string>;
+      const typed = {
+        tag: "v9.0.0",
+        target: "main",
+        name: "Nine",
+        body: "First notes.",
+        latest: "on",
+      };
+      // Refused, the form comes back with what was typed.
+      let r = await b.post(`${R}/new`, { ...typed, tag: "v 9", do: "draft" });
+      expect(
+        r.status === 200 &&
+          unescaped(r.html).includes("can't be a tag") &&
+          r.html.includes("First notes."),
+        `a bad tag: ${r.status} ${r.location}`,
+      );
+      r = await b.post(`${R}/new`, { ...typed, do: "draft" });
+      expect(
+        said(r, "done").startsWith("Draft saved."),
+        `draft: ${r.status} ${r.location}`,
+      );
+      const at = `${R}/tag/v9.0.0`;
+      const anyone = await browser().get(at);
+      expect(anyone.status !== 200, "a draft is shown signed out");
+
+      const edit = `${R}/edit/v9.0.0`;
+      const ada = await b.get(edit);
+      const hale = await hb.get(edit);
+      expect(
+        ada.status === 200 && ada.html.includes("First notes."),
+        `edit: ${ada.status}`,
+      );
+      r = await hb.post(edit, {
+        ...typed,
+        ...held(hale.html),
+        body: "Hale's notes.",
+        do: "draft",
+      });
+      expect(r.status === 303, `hale's save: ${r.status}`);
+      r = await b.post(edit, {
+        ...typed,
+        ...held(ada.html),
+        body: "Ada's notes.",
+        do: "draft",
+      });
+      expect(
+        r.status === 409 &&
+          unescaped(r.html).includes("Someone changed this release") &&
+          unescaped(r.html).split("Hale's notes.").length === 3 &&
+          unescaped(r.html).includes("Ada's notes."),
+        `both edits: ${r.status} ${r.location}`,
+      );
+      r = await b.post(edit, {
+        ...typed,
+        ...held(r.html),
+        body: "Both notes.",
+        do: "publish",
+      });
+      expect(
+        said(r, "done") === "v9.0.0 is published.",
+        `publish: ${r.status} ${r.location}`,
+      );
+      const shown = await b.get(at);
+      expect(shown.html.includes("Both notes."), "the notes aren't shown");
+      await git(w, "fetch", "-q", remote, "refs/tags/v9.0.0");
+
+      const ask = await b.get(`${at}?confirm=delete`);
+      const { id = "" } = held(ask.html);
+      expect(
+        id !== "" && ask.html.includes("and its commit stay"),
+        "no confirmation",
+      );
+      r = await b.post(at, { action: "delete", id });
+      expect(
+        said(r, "done") === "Deleted the release v9.0.0.",
+        `delete: ${r.status} ${r.location}`,
+      );
+      expect((await b.get(at)).status === 404, "it's still there");
+      // Its tag stays.
+      await git(w, "fetch", "-q", remote, "refs/tags/v9.0.0");
+      // Deleted under an open editor, the text comes back, and saving makes the release again.
+      r = await b.post(edit, {
+        ...typed,
+        ...held(hale.html),
+        body: "Late notes.",
+        do: "draft",
+      });
+      expect(
+        r.status === 409 &&
+          r.html.includes("deleted this release") &&
+          r.html.includes("Late notes."),
+        `gone: ${r.status} ${r.location}`,
+      );
+    },
+  );
+
+  await check(
     "retiring an agent: the issue's timeline reads its work as handed back from it, not as the retirer assigning themselves",
     async () => {
       const A = "/api/v3/repos/acceptance/handback";
@@ -6589,7 +6727,13 @@ jobs:
         at: "merge",
         body: ask.replaceAll("&#96;", "`"),
       });
-      await saidInBox(r.location, "Comment posted");
+      await saidInBox(r.location, "You asked");
+      expect(
+        !(await b.get((r.location ?? "").replace(/#.*/, ""))).html.includes(
+          "Comment posted",
+        ),
+        "asking for a rebase is said twice: Comment posted, then You asked",
+      );
       page = await b.get(clashPath);
       expect(
         /You asked [^<]* to rebase/.test(box(page.html)) &&
@@ -7571,9 +7715,7 @@ jobs:
         worked > rec.html.indexOf(">Status<") &&
           rec.html.indexOf("Fix the nav", worked) > worked &&
           />Next</.test(rec.html.slice(worked)) &&
-          rec.html.includes(
-            'aria-label="Move or archive “Write the launch copy”"',
-          ),
+          rec.html.includes('aria-label="Move “Write the launch copy”"'),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
       const none = await b.get("/acceptance/brd/projects/nowhere");
@@ -7582,21 +7724,19 @@ jobs:
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
       // commits the card's rank (and column) as them, and the page drawn after shows it there.
       expect(
-        /aria-label="Move or archive “Write the launch copy”"/.test(r.html) &&
+        /aria-label="Move “Write the launch copy”"/.test(r.html) &&
           /name="to" value="top"(?![^>]*disabled)[^>]*>Move to top/.test(
-            r.html.slice(
-              r.html.indexOf("Move or archive “Write the launch copy”"),
-            ),
+            r.html.slice(r.html.indexOf("Move “Write the launch copy”")),
           ) &&
           /name="to" value="up" disabled[^>]*>Move up/.test(
-            r.html.slice(r.html.indexOf("Move or archive “Fix the nav”")),
+            r.html.slice(r.html.indexOf("Move “Fix the nav”")),
           ) &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
       const outsider = await browser().get(page);
       expect(
-        !outsider.html.includes('aria-label="Move or archive “'),
+        !outsider.html.includes('aria-label="Move “'),
         "someone signed out gets no Move menu",
       );
       const moved = await b.post(page, {
@@ -7726,7 +7866,7 @@ jobs:
         `lanes by name, nobody's last, done folded, said in the summary: ${lanes.status}`,
       );
       const menu = lanes.html.slice(
-        lanes.html.indexOf("Move or archive “Write the launch copy”"),
+        lanes.html.indexOf("Move “Write the launch copy”"),
       );
       expect(
         !/name="to" value="top"/.test(menu.slice(0, menu.indexOf("</form>"))) &&
@@ -11231,7 +11371,7 @@ jobs:
       for (const path of [
         "/activity",
         "/repos",
-        "/acceptance/atlas/log",
+        "/acceptance/atlas/activity",
         "/agents/acceptance-agents/builder",
       ]) {
         const r = await b.get(path);
@@ -11300,7 +11440,7 @@ jobs:
         [`${R}/commit/${oid}`, ["Add a note"]],
         [`${R}/branches`, ["feature"]],
         [`${R}/tags`, []],
-        [`${R}/log`, ["ada"]],
+        [`${R}/activity`, ["ada"]],
         [`${R}/issues`, ["A public question"]],
         [
           `${R}/issues/${issue.number}`,
@@ -11483,21 +11623,34 @@ jobs:
         `a stranger's post: ${post.status} ${post.location ?? ""}`,
       );
 
-      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429. The
-      // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
-      // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
+      // 600 page views a minute per client address (PageLimiter; an IPv6 /64 is one client), then
+      // 429. The limiter counts in fixed one-minute windows, so 1,200 views can straddle a boundary
+      // unlimited (600 and 600); 1,300 put at least 650 in one window, as long as they take under a
+      // minute. A repository that isn't there is charged as any repository's page, and is quick.
       let limited: Response | null = null;
-      for (let i = 0; i < 130 && limited === null; i++) {
-        const res = await fetch(BASE + R, {
-          headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
+      const began = Date.now();
+      let views = 0;
+      let refusal = "";
+      for (; views < 1300 && limited === null; views++) {
+        const res = await fetch(`${BASE}/nobody-here/nothing-here`, {
+          headers: {
+            "cf-connecting-ip": `2001:db8:1:2::${views.toString(16)}`,
+          },
           redirect: "manual",
         });
-        await res.text();
-        if (res.status === 429) limited = res;
+        const body = await res.text();
+        if (res.status === 429) {
+          limited = res;
+          refusal = body;
+        }
       }
       expect(
         limited !== null,
-        "130 views from one /64 in a minute weren't limited",
+        `${views} views from one /64 in ${Math.round((Date.now() - began) / 1000)} s weren't limited`,
+      );
+      expect(
+        refusal.includes("Signed in, you have a limit of your own"),
+        "the 429 page doesn't say signing in gives a limit of one's own",
       );
       expect(
         limited.headers.get("retry-after") === "60",
@@ -11577,6 +11730,9 @@ jobs:
       const agent = await b.post("/settings/agents", {
         action: "create",
         login: "ada-runs",
+        // Chosen as it is made; the effort is left as it is.
+        model: "claude-sonnet-5-5",
+        effort: "",
       });
       expect(agent.status === 200, `create ada-runs: ${agent.status}`);
       const tab = "/agents/ada/ada-runs?tab=sessions";
@@ -11594,6 +11750,12 @@ jobs:
       expect(
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
+      );
+      expect(
+        (await b.get(`${tab}&start=1`)).html.includes(
+          "Model: Sonnet 5.5, medium effort",
+        ),
+        "the Start form doesn't say the model chosen for it",
       );
       // A refusal is said beside its field, with what was written kept. Words are a goal; one word with
       // a # is an issue mistyped.
@@ -12848,14 +13010,16 @@ jobs:
       );
       const n = made.createProjectV2.projectV2.number;
       const rest = `/api/v3/orgs/pt-tools/projectsV2/${n}`;
-      await api("POST", `${rest}/items`, {
-        body: {
-          type: "Issue",
-          owner: "pt-tools",
-          repo: "work",
-          number: issue.number,
-        },
-      });
+      const issueItem = (
+        await api<{ id: number }>("POST", `${rest}/items`, {
+          body: {
+            type: "Issue",
+            owner: "pt-tools",
+            repo: "work",
+            number: issue.number,
+          },
+        })
+      ).id;
       const draft = (
         await api<{ id: number }>("POST", `${rest}/drafts`, {
           body: { title: "Sketch the panel", body: "First notes." },
@@ -13044,6 +13208,22 @@ jobs:
       inBudget(paneAt, pane);
       v = await audit(paneAt, pane.html);
       expect(v.length === 0, v.join("\n    "));
+      // An issue's title opens it in the panel too, as on GitHub, and the panel links out to its page.
+      const issuePage = `/pt-tools/work/issues/${String(issue.number)}`;
+      expect(
+        view.html.includes(`pane=issue&amp;itemId=${String(issueItem)}`) &&
+          !view.html.includes(`href="${issuePage}"`),
+        "an issue's title doesn't open the panel",
+      );
+      const issuePaneAt = `${base}/views/1?pane=issue&itemId=${String(issueItem)}`;
+      const issuePane = await b.get(issuePaneAt);
+      expect(
+        issuePane.status === 200 &&
+          shows(issuePane.html, "Wire the importer") &&
+          issuePane.html.includes(`href="${issuePage}"`),
+        `the issue's panel: ${issuePane.status}`,
+      );
+      inBudget(issuePaneAt, issuePane);
       const itemAt = `${base}/items/${draft}`;
       const edit = await b.post(itemAt, {
         op: "draft",
@@ -13175,7 +13355,7 @@ jobs:
         `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`,
       );
 
-      // Auto-add from a repository: set, refused, changed, deleted.
+      // Auto-archive, and auto-add from a repository: set, refused, changed, deleted.
       const flow = async (fields: Record<string, string>): Promise<string> => {
         const r = await b.post(flows, fields);
         expect(r.status === 303, `${fields.op}: ${r.status}`);
@@ -13185,6 +13365,26 @@ jobs:
         ).html;
       };
       let flowPage = await flow({
+        op: "archive",
+        filter: "nosuch:thing",
+        enabled: "on",
+      });
+      expect(
+        shows(flowPage, "Not done.") &&
+          flowPage.includes('value="nosuch:thing"'),
+        "a filter that doesn't apply was taken, or lost",
+      );
+      flowPage = await flow({
+        op: "archive",
+        filter: "is:closed updated:<@today-4w",
+        enabled: "on",
+      });
+      expect(
+        shows(flowPage, "Auto-archive items is on.") &&
+          flowPage.includes("@today-4w"),
+        "auto-archive wasn't turned on",
+      );
+      flowPage = await flow({
         op: "add-new",
         repo: "pt-tools/nowhere",
         filter: "is:pr draft",
@@ -14259,6 +14459,8 @@ jobs:
         200,
       );
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      // Add item's # picker at its most: a repository's issues by words (the repository, then them).
+      await asked("/-/read/pick?text=acceptance%2Fatlas%23fix", 200);
       // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
       await asked("/agents/ada/ada-runs/codespace", 200);
       // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
@@ -14381,6 +14583,83 @@ jobs:
       expect(
         !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
         "the words are in the server's log",
+      );
+    },
+  );
+
+  await check(
+    "issue dependencies: marked on one issue, shown on both, gone from the list when the blocker closes",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const open = async (title: string) => {
+        const r = await b.post(`${issues}/new`, { title, body: "" });
+        const n = /\/issues\/(\d+)/.exec(r.location ?? "")?.[1];
+        expect(n !== undefined, `opening ${title}: ${r.status} ${r.location}`);
+        return n;
+      };
+      const first = await open("Choose the index's format");
+      const then = await open("Publish the index");
+      const at = (n: string) => `${issues}/${n}`;
+      const side = async (n: string, as = b) =>
+        (await as.get(at(n))).html
+          .split('id="side-parent"')[1]
+          ?.split("</section>")[0] ?? "";
+      const row = async () =>
+        (await b.get(issues)).html
+          .split('class="lr ')
+          .find((x) => x.includes("Publish the index")) ?? "";
+      const mark = (n: string, fields: Record<string, string>) =>
+        b.post(at(n), { action: "dependency", ...fields });
+      const r = await mark(then, { side: "blocked_by", issue: `#${first}` });
+      expect(
+        r.status === 303 && (r.location ?? "").includes("done="),
+        `marking it: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await side(then)).includes("Choose the index") &&
+          (await side(first)).includes("Publish the index"),
+        "both issues say so",
+      );
+      const page = await b.get(at(then));
+      expect(
+        page.html.includes("marked this as blocked by"),
+        "its conversation says who marked it",
+      );
+      const v = await audit(at(then), page.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect((await row()).includes(">Blocked<"), "the list says Blocked");
+      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
+      for (const bad of [then, "999999", "abc"]) {
+        const no = await mark(then, { side: "blocked_by", issue: bad });
+        expect(
+          (no.location ?? "").includes("failed="),
+          `blocked by ${bad}: ${no.status} ${no.location}`,
+        );
+      }
+      const reader = browser();
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const read = await side(then, reader);
+      expect(
+        read.includes("Choose the index") && !read.includes("Mark as blocked"),
+        "a reader sees it and can't change it",
+      );
+      // The blocker closes: still linked, and no longer Blocked.
+      await b.post(at(first), { action: "close" });
+      expect(!(await row()).includes(">Blocked<"), "closed: still Blocked");
+      expect((await side(then)).includes("Closed:"), "closed: still linked");
+      // Taken off from the other end.
+      const off = await mark(first, {
+        side: "blocking",
+        issue: then,
+        off: "1",
+      });
+      expect(
+        (off.location ?? "").includes("done=") &&
+          !(await side(then)).includes("Choose the index"),
+        `taken off: ${off.status} ${off.location}`,
       );
     },
   );
