@@ -443,6 +443,7 @@ export async function putRoute(
   const key: unknown = Reflect.get(Object(head), "key");
   const bytes: unknown = Reflect.get(Object(head), "bytes");
   const index: unknown = Reflect.get(Object(head), "index");
+  const after = Reflect.get(Object(head), "indexAfter") === true;
   const roots = typeof key === "string" && validRootsKey(key);
   if (typeof key !== "string" || !(roots || PACK_KEY.test(key)))
     throw bad("Not a pack's key, or a job's roots");
@@ -473,30 +474,49 @@ export async function putRoute(
     throw outside(`A ${v.claim.purpose} grant doesn't store ${key}`);
   if (v.claim.write === null || prefixOf(key) !== v.claim.write)
     throw outside(`${key} isn't under the grant's write prefix`);
+  if (after && typeof index !== "number")
+    throw bad("Only an index can follow its pack");
   const split =
-    typeof index === "number"
+    typeof index === "number" && !after
       ? await splitAt(rest, index).catch(() => {
           throw bad("The body ended inside the pack's index");
         })
       : undefined;
   if (split !== undefined && !(await wholeIndex(split.first)))
     throw bad("Not a version 2 pack index, or not whole");
+  // An index that follows its pack: the body's last `index` bytes, kept as the pack's pass.
+  const trailing =
+    after && typeof index === "number" ? new Uint8Array(index) : undefined;
+  let took = 0;
+  let had = 0;
+  let over = false;
   // The pack's last 20 bytes, its checksum, kept as it streams: the index must name it.
   let trailer = new Uint8Array(0);
-  const source =
-    split === undefined
-      ? rest
-      : split.rest.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, c) {
-              const joined = new Uint8Array(trailer.length + chunk.length);
-              joined.set(trailer, 0);
-              joined.set(chunk, trailer.length);
-              trailer = joined.slice(Math.max(0, joined.length - 20));
-              c.enqueue(chunk);
-            },
-          }),
-        );
+  const source = (split?.rest ?? rest).pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(input, c) {
+        let chunk = input;
+        if (trailing !== undefined) {
+          const pack = Math.max(0, Math.min(chunk.length, bytes - took));
+          const tail = chunk.subarray(pack);
+          const fits = tail.subarray(0, trailing.length - had);
+          over ||= fits.length < tail.length;
+          trailing.set(fits, had);
+          had += fits.length;
+          took += pack;
+          chunk = chunk.subarray(0, pack);
+          if (chunk.length === 0) return;
+        }
+        if (split === undefined && trailing === undefined)
+          return c.enqueue(chunk);
+        const joined = new Uint8Array(trailer.length + chunk.length);
+        joined.set(trailer, 0);
+        joined.set(chunk, trailer.length);
+        trailer = joined.slice(Math.max(0, joined.length - 20));
+        c.enqueue(chunk);
+      },
+    }),
+  );
   const sized = new FixedLengthStream(bytes);
   // Together: a body of the wrong length fails the pipe and the put at once, and neither failure
   // is left unhandled.
@@ -513,16 +533,19 @@ export async function putRoute(
       message: `${key} is already stored`,
     });
   const at = indexKey(key);
-  if (split !== undefined && at !== undefined) {
+  if (
+    trailing !== undefined &&
+    (over || had !== trailing.length || !(await wholeIndex(trailing)))
+  )
+    throw bad("Not a version 2 pack index after the pack, or not whole");
+  const idx = split?.first ?? trailing;
+  if (idx !== undefined && at !== undefined) {
     // Another pack's index would fail every read of this one (main.rs fetch_stored checks the
     // pair): refused, and the pack, stored, is the caller's to collect as a failed try's.
-    const named = split.first.subarray(
-      split.first.length - 40,
-      split.first.length - 20,
-    );
+    const named = idx.subarray(idx.length - 40, idx.length - 20);
     if (!sameBytes(named, trailer))
       throw bad("The index names another pack's checksum");
-    await ctx.packs.put(packKey(at), split.first);
+    await ctx.packs.put(packKey(at), idx);
   }
   return Response.json({ key, bytes: stored.size });
 }
