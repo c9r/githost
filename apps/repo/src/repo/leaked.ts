@@ -195,13 +195,5 @@ async function refusal(
   return refusedFor(found, await send(access, found.tokens, what), what);
 }
 
-export {
-  foundIn,
-  inFiles,
-  places,
-  refusal,
-  refusedFor,
-  send,
-  WHAT_ENDS,
-};
+export { foundIn, inFiles, places, refusal, refusedFor, send, WHAT_ENDS };
 export type { Found };
