@@ -483,7 +483,7 @@ told at the first refusal since it last ran, and githost asks again on the same 
 owner's Claude limit, or refused a wake), `ending` says why as a person reads it:
 `{cause, why, until, detail, next}`. Otherwise it's null.
 
-- `why` is a short sentence: "stopped by maya", "lost contact with its machine", "couldn't fetch its
+- `why` is a short sentence: "ended by maya", "lost contact with its machine", "couldn't fetch its
   repository", "out of Claude usage" (until `until`, the same instant as the session's `waiting_until`), "no machine was free to run it". It never
   carries runner ids, session ids or the runner's own text.
 - `detail` is the runner's own text, for whoever asks.

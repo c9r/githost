@@ -93,9 +93,9 @@ function sentence(
 ): string {
   switch (cause) {
     case "stopped":
-      return "stopped" + by(who);
+      return "ended" + by(who);
     case "stop-unconfirmed":
-      return "stopped" + by(who) + "; its machine didn't confirm it";
+      return "ended" + by(who) + "; its machine didn't confirm it";
     case "retired":
       return "retired" + by(who);
     case "revoked":

@@ -35,29 +35,29 @@ const asleep = (f: Partial<EndingFacts>): EndingFacts => ({
 
 /** [endedWhy as githost or githostd writes it today, cause, sentence, next]. */
 const ENDS: readonly (readonly [string, string, string, string])[] = [
-  ["stopped", "stopped", "stopped by lead", "none"],
+  ["stopped", "stopped", "ended by lead", "none"],
   [
     "stopped, not confirmed: its runner didn't answer within 25 minutes",
     "stop-unconfirmed",
-    "stopped by lead; its machine didn't confirm it",
+    "ended by lead; its machine didn't confirm it",
     "none",
   ],
   [
     "stopped; its runner didn't finish stopping within the hour",
     "stop-unconfirmed",
-    "stopped by lead; its machine didn't confirm it",
+    "ended by lead; its machine didn't confirm it",
     "none",
   ],
   [
     "stopped; the runner had nothing to stop (ended)",
     "stopped",
-    "stopped by lead",
+    "ended by lead",
     "none",
   ],
   [
     "stopped, not confirmed: session 1 of 2 is still running: claude stop failed",
     "stop-unconfirmed",
-    "stopped by lead; its machine didn't confirm it",
+    "ended by lead; its machine didn't confirm it",
     "none",
   ],
   ["renewed", "renewed", "ended for a fresh session by lead", "none"],
@@ -179,7 +179,7 @@ void describe("ending: a session that ended", () => {
   });
 
   void it("says no one when nobody asked", () => {
-    assert.equal(endingOf(ended("stopped"))?.why, "stopped");
+    assert.equal(endingOf(ended("stopped"))?.why, "ended");
   });
 });
 
@@ -256,7 +256,7 @@ void describe("ending: from a session moment", () => {
   void it("reads the fixed word, and the runner's text for what it can't say", () => {
     const m = (moment: string, why: string | null, detail: string | null) =>
       momentEnding({ moment, why, until: null, detail, by: "lead" });
-    assert.equal(m("ended", "stopped", null)?.why, "stopped by lead");
+    assert.equal(m("ended", "stopped", null)?.why, "ended by lead");
     assert.equal(m("ended", "budget", null)?.next, "fund");
     assert.equal(
       m(
@@ -293,7 +293,7 @@ void describe("ending: one cause over many agents", () => {
 
 void describe("ending: who ended it", () => {
   void it("a stop names who stopped it, never the next session's starter; a renewal names its starter", () => {
-    assert.equal(endedOf("stopped", "ada", "ines")?.why, "stopped by ada");
+    assert.equal(endedOf("stopped", "ada", "ines")?.why, "ended by ada");
     assert.equal(
       endedOf("renewed", "ada", "ines")?.why,
       "ended for a fresh session by ines",
