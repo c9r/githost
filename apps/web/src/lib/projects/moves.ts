@@ -273,6 +273,12 @@ export interface AddBatchForm {
 /** The most one "Add selected items" adds: the Project's batch (projects.ts MAX_BATCH_ADD). */
 export const MAX_ADD_BATCH = 50;
 
+/** One item deleted from the Project: an issue or a pull request stays in its repository, a draft is gone. */
+export interface DeleteForm {
+  readonly op: "delete";
+  readonly item: number;
+}
+
 export type WriteForm =
   | MoveForm
   | SetForm
@@ -280,6 +286,7 @@ export type WriteForm =
   | AddBatchForm
   | FieldForm
   | ArchiveForm
+  | DeleteForm
   | ViewForm;
 
 export const isViewForm = (f: WriteForm): f is ViewForm =>
@@ -439,6 +446,7 @@ export function writeFormOf(
     return archiveFormOf(op, all("item"));
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
+  if (op === "delete") return { op, item };
   const expectRaw = get("expect");
   const expect = expectRaw === "" ? undefined : id(expectRaw);
   if (expectRaw !== "" && expect === undefined)
@@ -515,6 +523,7 @@ export type OutcomeKind =
   | "added"
   | "archived"
   | "restored"
+  | "deleted"
   | "view"
   | "conflict"
   | "stood"
@@ -543,6 +552,7 @@ const KINDS: readonly OutcomeKind[] = [
   "added",
   "archived",
   "restored",
+  "deleted",
   "view",
   "conflict",
   "stood",

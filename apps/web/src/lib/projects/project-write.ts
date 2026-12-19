@@ -529,6 +529,31 @@ async function addBatch(
   };
 }
 
+/** What a delete took, and what it left: an issue is where it was, a draft is nowhere. */
+export function deletedSaid(item: ItemVal): string {
+  const c = item.content;
+  if (c.type === "DraftIssue") return `Deleted the draft “${itemTitle(item)}”.`;
+  if (c.type === "Redacted")
+    return "Deleted a redacted item from this project. It’s still in its repository.";
+  const what = c.type === "PullRequest" ? "pull request" : "issue";
+  return `Deleted “${itemTitle(item)}” from this project. The ${what} is still in ${c.facts.owner}/${c.facts.repo}.`;
+}
+
+/** One item deleted, read first so the outcome can say what it was (2 subrequests). */
+export async function deleteFromProject(
+  s: Services,
+  projectId: number,
+  itemId: number,
+): Promise<string> {
+  const { item } = await onProject(s, "project item", (a) =>
+    ProjectsClient.item(a, projectId, itemId),
+  );
+  await onProject(s, "project item delete", (a) =>
+    ProjectsClient.deleteItem(a, projectId, itemId),
+  );
+  return deletedSaid(item);
+}
+
 const refused = (said: string): Outcome => ({
   kind: "refused",
   item: undefined,
@@ -786,6 +811,13 @@ export async function projectWrite(
                   ? await addBatch(s, found.id, form)
                   : form.op === "archive" || form.op === "restore"
                     ? await archive(s, found.id, form)
+                    : form.op === "delete"
+                      ? {
+                          kind: "deleted",
+                          item: undefined,
+                          said: await deleteFromProject(s, found.id, form.item),
+                          undo: undefined,
+                        }
                     : refused("Nothing changed: the form names no view.");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
