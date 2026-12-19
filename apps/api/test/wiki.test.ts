@@ -39,9 +39,12 @@ describe("a wiki over REST", () => {
           const repo = w.sent.filter((s) => s.to === "repo");
           return {
             status: r.status,
-            // The fake's code service answers any name, and its URLs say the name it was asked, so
-            // the name a wiki goes on under shows there. A real missing repository says no name:
-            // githost.ai's answers for a name none can have were byte for byte a missing one's.
+            // The fake's code service answers any name, and its URLs and etag say the name it was
+            // asked, so the name a wiki goes on under shows there. The real system's don't: on
+            // githost.ai (2026-12-19, signed out), a name no repository can have and a missing one
+            // answered the repository, contents, readme, commits, issues, collaborators and branches
+            // with equal bodies and equal headers, none of them an etag (all but date, cf-ray,
+            // report-to and the rate limit's reset and remaining, which change every request).
             headers: [...r.headers].filter(
               ([k]) => k !== "date" && k !== "etag",
             ),
