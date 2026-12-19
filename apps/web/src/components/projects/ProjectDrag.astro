@@ -489,12 +489,12 @@ import Flash from "../Flash.astro";
     place.scrollIntoView({ block: "nearest" });
   }
 
-  /** The view, and the outcome above it, as the answer drew them; focus where the person was. */
+  /** The view, its count of items, and the outcome above it, as the answer drew them; focus where the person was. */
   function swap(doc: Document, url: string, focus: (() => void) | null) {
     // Each box stays where it was scrolled to: on a phone, the column that was dropped on.
     const boxes = () => [...document.querySelectorAll<HTMLElement>(".pj-cols, .pj-lanes, .pj-table-wrap")];
     const at = boxes().map((b) => [b.scrollLeft, b.scrollTop] as const);
-    for (const sel of ["[data-pj-board]", "[data-pj-flash]"]) {
+    for (const sel of ["[data-pj-board]", "[data-pj-flash]", ".pj-shown"]) {
       const now = document.querySelector(sel);
       const next = doc.querySelector(sel);
       if (now !== null && next !== null) now.replaceWith(document.adoptNode(next));

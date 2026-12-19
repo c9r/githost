@@ -1,0 +1,40 @@
+---
+/**
+ * The colors a single select's option can have, as a row of radios: each a swatch with its name for
+ * a screen reader and as a tooltip, the chosen one ringed and checked.
+ *
+ * @example <FieldColors id="opt-new" color="BLUE" />
+ */
+import { COLOR_NAMES } from "../../lib/projects/project-fields";
+import OptionDot from "./OptionDot.astro";
+
+interface Props {
+  /** The group's id, unique on the page. */
+  id: string;
+  color: string;
+}
+const { id, color } = Astro.props;
+---
+<fieldset class="fc">
+  <legend>Color</legend>
+  <div class="fc-row">
+    {COLOR_NAMES.map((c) => (
+      <label title={c.name}>
+        <input type="radio" name="color" value={c.color} checked={c.color === color} class="sr-only" id={`${id}-${c.color.toLowerCase()}`} />
+        <OptionDot color={c.color} /><span class="sr-only">{c.name}</span>
+      </label>
+    ))}
+  </div>
+</fieldset>
+<style>
+  .fc { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .fc legend { padding: 0; margin-bottom: var(--space-1); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .fc-row { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .fc label { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: var(--radius-control); cursor: pointer; }
+  .fc label:hover { background: var(--bg-hover); }
+  .fc label:has(:checked) { border-color: var(--border-control); background: var(--bg-selected); }
+  .fc label:has(:focus-visible) { outline: 2px solid var(--focus-ring, var(--fg-accent)); outline-offset: 1px; }
+  .fc :global(.pj-dot) { width: 14px; height: 14px; }
+  @media (pointer: coarse) { .fc label { width: 2.75rem; height: 2.75rem; } }
+  @media (forced-colors: active) { .fc :global(.pj-dot) { forced-color-adjust: none; } }
+</style>

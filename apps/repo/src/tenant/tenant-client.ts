@@ -419,6 +419,22 @@ async function tenantAgentKeyUses(
   ).json<Reach.AgentKeyUses>();
 }
 
+/** `GET /reach/compare` (auth `role-compare`): one page of the two rules compared. */
+async function compareTenantRoles(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  from: Reach.ComparedTo,
+): Promise<Reach.RoleComparison> {
+  const path =
+    "/reach/compare?agentId=" +
+    String(from.agentId) +
+    "&repoId=" +
+    String(from.repoId);
+  return (
+    await callTenant(access, ref, "GET", path)
+  ).json<Reach.RoleComparison>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -578,6 +594,34 @@ async function restoreTenantMember(
       body,
     )
   ).json<Reach.Member>();
+}
+
+/**
+ * `PUT /reach/owners/:accountId` (S(api, admin)): an owner named for an organization nobody can run.
+ * 409 `has-owner`, 422 `not-a-user`.
+ */
+async function nameTenantOwner(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.Member> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/owners/" + seg(accountId),
+      null,
+    )
+  ).json<Reach.Member>();
+}
+
+/** `POST /reach/owners/tell` (S(api, admin)): its owners written to the directory now. */
+async function tellTenantOwners(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/reach/owners/tell", null);
 }
 
 /** `DELETE /reach/members/:accountId` (an org owner, or the member leaving). 409 `last-owner`. */
@@ -1845,6 +1889,8 @@ export {
   restoreTenantAccess as restoreAccess,
   restoreTenantBase as restoreBase,
   restoreTenantMember as restoreMember,
+  nameTenantOwner as nameOwner,
+  tellTenantOwners as tellOwners,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,
@@ -1873,6 +1919,7 @@ export {
   tenantKeySaver as keySaver,
   tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
+  compareTenantRoles as compareRoles,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
   tenantAssignable as assignable,

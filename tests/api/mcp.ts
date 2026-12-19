@@ -87,6 +87,7 @@ const TOOLS = [
   "notifications",
   "read_notification",
   "take_delivery",
+  "waiting_delivery",
   "ack_delivery",
   "send",
   "receipts",

@@ -261,6 +261,25 @@ interface AgentKeyUses {
   readonly next: number | null;
 }
 
+/** Where a comparison goes on from: an agent, and the repository it got to for it (0: from the first). */
+interface ComparedTo {
+  readonly agentId: number;
+  readonly repoId: number;
+}
+
+/**
+ * `GET /reach/compare`: of a page of agents and repositories here, how many pairs differ between the
+ * rule that decides and the one that replaces it (role-compare-ops.ts): in role, in whose review it
+ * counts as, in whether its branch and path limits hold. `next` is null past the last.
+ */
+interface RoleComparison {
+  readonly pairs: number;
+  readonly roles: number;
+  readonly reviews: number;
+  readonly limits: number;
+  readonly next: ComparedTo | null;
+}
+
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
   /** At most MAX_WHICH; more is refused with 422, never truncated. */
@@ -536,6 +555,11 @@ interface Person {
    * for a person, and on a trimmed page, which hides the org's roles and so the owner's.
    */
   readonly limitedBy: LimitedBy | null;
+  /**
+   * For an organization's agent: the team it's in with the highest role here, where that's above
+   * the agent's own. A team's role doesn't reach an agent, so the page can say why it has less.
+   */
+  readonly teamAbove?: { readonly team: string; readonly role: Role };
 }
 
 /** Who caps an agent's role on a repository, and to what (null: no role). */
@@ -581,6 +605,8 @@ interface PeopleAnswer {
 /** The refusals reach's writes make, as HttpError `type`s. */
 type Refusal =
   | "last-owner"
+  | "has-owner"
+  | "owners-changed"
   | "not-a-user"
   | "not-a-member"
   | "not-the-invitee"
@@ -826,6 +852,8 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  ComparedTo,
+  RoleComparison,
   AgentKey,
   AgentKeyUses,
   AgentKeyRepo,

@@ -692,6 +692,11 @@ void describe("server rendering", () => {
       page,
       /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./,
     );
+    // What its grant lets it start agents on (#236), beside what it may use.
+    assert.match(
+      page,
+      /class="ah-uses"[^>]*>Can start agents on Sonnet 5\.5 and Haiku 5\.5, up to high effort\./,
+    );
     assert.match(
       page,
       /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas"[^>]*>Change<\/a>/,
@@ -5087,6 +5092,34 @@ void describe("server rendering", () => {
     assert.match(page, /acceptance\/scout|scout/);
     assert.match(page, /limited to/);
     assert.match(page, /via team/);
+    // Each role its own group, in GitHub's order; the row doesn't repeat it at its side.
+    const heads = [...page.matchAll(/id="people-(\w+)"/g)].map((m) => m[1]);
+    assert.deepEqual(
+      heads.filter((h) => h !== "none"),
+      ["admin", "write", "read"],
+    );
+    assert.doesNotMatch(page, /pp-role/);
+    // An agent's row says it's one, as the issue timeline does; a person's doesn't.
+    const rowOf = (login: string) =>
+      new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(page)?.[0] ?? "";
+    assert.match(
+      rowOf("acceptance/triage"),
+      /class="[^"]*kind-label[^"]*"[^>]*>agent</,
+    );
+    assert.doesNotMatch(rowOf("ada"), /kind-label/);
+    // An org's agent whose grant holds it below the role it was added with says both, and which won.
+    const triage =
+      /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
+    assert.match(
+      triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach agents/,
+    );
+    assert.ok(
+      page.indexOf('id="people-read"') <
+        page.indexOf('data-login="acceptance/triage"'),
+    );
+    // A second source names its role as the headings spell it.
+    assert.match(page, /also Read as a member of acceptance/);
     // ada is an owner of acceptance: admin through the org, said as an owner.
     assert.match(page, /as an owner of acceptance/);
     // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and
@@ -5331,6 +5364,74 @@ void describe("server rendering", () => {
       /builder-1<[\s\S]*I asked for more budget for ledger-bot\./,
     );
     assert.match(part("ledger-bot"), /Add to its budget…/);
+    // Each goal is a line under the words. builder-1 says its goal, which ada set, is done: the
+    // question is open, with her two answers. ledger-bot's, set by builder-1, is shut, with her last
+    // answer inside, and nothing for her to answer.
+    assert.match(
+      part("builder-1"),
+      /<details class="gl gl-asks[^"]*"[^>]*open/,
+    );
+    assert.match(
+      part("builder-1"),
+      /Says it&#39;s done: Atlas&#39;s index loads|Says it's done: Atlas's index loads/,
+    );
+    assert.match(
+      part("builder-1"),
+      /name="verdict" value="done"[\s\S]*Not yet…/,
+    );
+    assert.match(
+      part("builder-1"),
+      /<input type="hidden" name="agent" value="1099511627777"/,
+    );
+    assert.doesNotMatch(
+      part("builder-1"),
+      /hasn&#39;t answered yet|hasn't answered yet/,
+    );
+    assert.match(part("ledger-bot"), /<details class="gl"[^>]*>/);
+    assert.doesNotMatch(
+      part("ledger-bot"),
+      /<details class="gl[^"]*"[^>]*open/,
+    );
+    assert.match(part("ledger-bot"), /Two refunds are still missing\./);
+    assert.doesNotMatch(part("ledger-bot"), /name="verdict"/);
+    assert.doesNotMatch(part("quiet"), /class="gl/);
+    // "Done" goes to auth and back to the row, opened; "Not yet" with no reason asks for one; an
+    // answer auth refuses says so on the row.
+    const answer = (fields: Record<string, string>) =>
+      fetch(`${base}/agents`, {
+        method: "POST",
+        redirect: "manual",
+        body: new URLSearchParams({ action: "goal-call", ...fields }),
+        headers: { cookie: `githost_session=${SESSION}`, origin: base },
+      });
+    const done = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "done",
+    });
+    assert.equal(done.status, 303);
+    assert.equal(
+      done.headers.get("location"),
+      "/agents?answered=ada%2Fbuilder-1#a-builder-1",
+    );
+    const bare = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "not_yet",
+      reason: " ",
+    });
+    assert.equal(bare.status, 200);
+    assert.match(
+      await bare.text(),
+      /<details class="gl-not" open[\s\S]*Say what&#39;s missing|<details class="gl-not" open[\s\S]*Say what's missing/,
+    );
+    const refused = await answer({
+      agent: String(2 ** 40 + 5),
+      login: "ada/ledger-bot",
+      verdict: "done",
+    });
+    assert.equal(refused.status, 200);
+    assert.match(await refused.text(), /That answer didn(&#39;|')t go through/);
     // A stop ada chose is said as hers, and nothing went wrong.
     assert.match(
       part("quiet"),
