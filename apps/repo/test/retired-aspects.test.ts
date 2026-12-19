@@ -60,10 +60,12 @@ const EVER = [
   "said-names",
   "said-visibility",
   "search",
+  "secret-scanning",
   "stored",
   "watches",
   "webhooks",
   "wiki",
+  "wiki-index",
 ];
 
 const creates = (sql: string): string[] =>

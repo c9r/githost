@@ -80,7 +80,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
                   {again && <Button size="sm" href={again}><span>Restore…<span class="sr-only"> {refName(l.ref)} to {l.old?.slice(0, 8) ?? ""}</span></span></Button>}
                   {off && <Button size="sm" href={off}><span>Remove tip…<span class="sr-only"> {l.old?.slice(0, 8) ?? ""}, once {refName(l.ref)}, for good</span></span></Button>}
                 </span>
-              ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
+              ) : <span class="sr-only">nothing kept</span>}
             </td>
           )}
         </tr>

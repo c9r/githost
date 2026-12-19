@@ -13,6 +13,7 @@
 //   agent wakes it;
 // - a turn that ended on a usage limit sleeps at once, and githost wakes it when the limit resets,
 //   or a minute later if that has already passed;
+// - a renewal its computer refuses (its Claude Code is too old) leaves the old session running;
 // - a renewal githostd hasn't answered doesn't end the old session; once answered, the old one has
 //   ended and the new one runs.
 // Prints rows per use. Exit 0 iff every check passes.
@@ -722,7 +723,7 @@ async function main(): Promise<void> {
   );
 
   await check(
-    "a renewal githostd hasn't answered doesn't end the old session; answered, the new one runs",
+    "a renewal its computer refuses leaves the old session running, and githost says so",
     async () => {
       setScript({ stayAlive: true });
       const w = await call(
@@ -731,6 +732,58 @@ async function main(): Promise<void> {
         person.token,
       );
       must(w.status === 202, `wake → ${w.status} ${w.text}`);
+      await until("running", 60, async () =>
+        mine(await state())?.state === "running" ? true : undefined,
+      );
+      // A Claude Code too old to keep an agent to its own files: no agent starts with it.
+      const version = join(home, "claude", "fake", "version");
+      mkdirSync(dirname(version), { recursive: true });
+      writeFileSync(version, "2.1.0");
+      const t0 = await traceNow(BASE);
+      try {
+        const r = await ok<{ id: string }>(
+          "POST",
+          `${sessionsPath}/${session}/renew`,
+          person.token,
+          { message: "Start over." },
+        );
+        const next = await until("the new session refused", 60, async () => {
+          const x = (await state()).sessions.find((s) => s.id === r.id);
+          return x?.state === "ended" ? x : undefined;
+        });
+        must(
+          next.ended_why?.includes("2.1.0") === true,
+          `the new session ended for ${String(next.ended_why)}`,
+        );
+        await until("the old one running again", 60, async () =>
+          mine(await state())?.state === "running" ? true : undefined,
+        );
+        measure("renewal refused: the old one goes on", await usesSince(t0));
+        // Past githostd's next look at its sessions, it still is.
+        await sleep(10_000);
+        const old = mine(await state());
+        must(
+          old?.state === "running",
+          `the old session is ${String(old?.state)} (${String(old?.ended_why)})`,
+        );
+      } finally {
+        rmSync(version, { force: true });
+      }
+    },
+  );
+
+  await check(
+    "a renewal githostd hasn't answered doesn't end the old session; answered, the new one runs",
+    async () => {
+      setScript({ stayAlive: true });
+      if (mine(await state())?.state !== "running") {
+        const w = await call(
+          "POST",
+          `${sessionsPath}/${session}/wake`,
+          person.token,
+        );
+        must(w.status === 202, `wake → ${w.status} ${w.text}`);
+      }
       await until("running", 60, async () =>
         mine(await state())?.state === "running" ? true : undefined,
       );

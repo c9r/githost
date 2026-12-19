@@ -294,10 +294,11 @@ interface Thread {
   readonly threadId: number;
   readonly repo: RepoRef | null;
   /**
-   * Why a thread in a repository doesn't say which (`repo` is null): its reader can't read it now,
-   * or its Tenant couldn't be asked. Absent on every other thread, an account's own included.
+   * A thread in a repository whose Tenant couldn't be asked just now: it shows its type and times
+   * alone (`repo`, its title, words and actor are left out) until a later read can ask. One its reader
+   * can't read now isn't shown at all. Absent on every other thread.
    */
-  readonly hidden?: Hidden | undefined;
+  readonly hidden?: "unchecked" | undefined;
   readonly subject: Subject;
   readonly reason: string;
   readonly unread: boolean;

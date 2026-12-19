@@ -206,8 +206,10 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                 </span>
               </td>
               <td class:list={["nowrap small", { nil: b.default || b.ahead === null || b.behind === null || (b.ahead === 0 && b.behind === 0) }]} data-label={base ? `Against ${base}` : "Against the default"}>
-                {b.default || b.ahead === null || b.behind === null ? (
-                  <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">{b.default ? "the default branch" : "no default branch"}</span></span>
+                {b.default ? (
+                  <span class="sr-only">the default branch</span>
+                ) : b.ahead === null || b.behind === null ? (
+                  <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">no default branch</span></span>
                 ) : b.ahead === 0 && b.behind === 0 ? (
                   <span class="sr-only">level with {base}</span>
                 ) : (

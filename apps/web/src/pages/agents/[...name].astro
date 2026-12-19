@@ -334,6 +334,8 @@ const tail = feed?.tail ?? "";
 const activityOlder = feed !== null && feed.older !== null ? withParam(Astro.url, "cursor", feed.older) : undefined;
 // An agent's person, whose it is ("for ada" under its name): the root of its chain.
 const agentPerson = a === null ? null : (a.chain.at(-1) ?? a.creator ?? null);
+// Whether the viewer answers for it: someone in its chain, the person at its root included.
+const answersFor = a !== null && me.name !== null && (a.chain.includes(me.name) || agentPerson === me.name);
 // An agent goes by its short name in sentences; its heading and handle keep the full one.
 const who = short;
 // Someone stopped it: the stop panel, at the top of every tab, with its computer's last call.
@@ -483,7 +485,7 @@ const haltRunner = live === undefined ? null : (() => {
   {tab === "overview" && a !== null && (
     <div class="pf">
       <SinceLooked agent={login} />
-      {a.goal !== null && <GoalLine goal={a.goal} viewer={me.name} links={a.links} />}
+      {a.goal !== null && <GoalLine goal={a.goal} viewer={me.name} links={a.links} short={short} />}
       {confirm === "revoke" && !isSelf && !gone && (
         <Confirm id="revoke" level={2} title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
@@ -495,9 +497,10 @@ const haltRunner = live === undefined ? null : (() => {
           {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waitsSaid} inCard />}
         </OnCard>
       )}
-      {/* Its stream is shown whole to the people it answers to, who read its sessions too: refused to
-          them, it's a read that failed, never an agent with nothing to say. */}
-      {on === null && sess !== null && <CouldntRead what={`what ${short} is on`} />}
+      {/* Its stream is its chain's alone. Refused to someone in it (its person included), it's a read
+          that failed, never an agent with nothing to say (githost#135); refused to anyone else, they
+          aren't one of those who read it, and nothing is said where its status would be. */}
+      {on === null && answersFor && <CouldntRead what={`what ${short} is on`} />}
       {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} waits={waitsSaid} />}
       {asks.length > 0 && (
         <section aria-labelledby="asks-h" class="pf-sec">
