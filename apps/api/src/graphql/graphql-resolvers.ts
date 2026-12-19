@@ -3574,13 +3574,20 @@ const rootValue = {
     const before = given(i.beforeId);
     if ((after === undefined) === (before === undefined))
       throw new GqlFail("UNPROCESSABLE", "give one of afterId and beforeId");
-    const at = (id: string | undefined): number | undefined =>
-      id === undefined ? undefined : besideOf(ctx, s, id).number;
+    const at = (
+      id: string | undefined,
+    ): { repoId: null; number: number } | undefined =>
+      id === undefined
+        ? undefined
+        : { repoId: null, number: besideOf(ctx, s, id).number };
     const j = await ctx.data
       .changeSubIssues(s.scope, s.number, {
         how: "move",
         move: {
-          subIssue: besideOf(ctx, s, i.subIssueId).number,
+          subIssue: {
+            repoId: null,
+            number: besideOf(ctx, s, i.subIssueId).number,
+          },
           after: at(after),
           before: at(before),
         },
