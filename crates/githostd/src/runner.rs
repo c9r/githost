@@ -521,6 +521,8 @@ pub struct Runner {
     last_report: Mutex<i64>,
     /// Held while answers are given, so the loop never asks for a job past one on its way.
     answering: Mutex<()>,
+    /// Jobs whose answers are owed, and not to be given until a save has them (`owe`).
+    unsaved_answers: Mutex<BTreeSet<String>>,
     /// The last report's body as sent: the next is sent only when it differs (MECHANISMS.md rule
     /// 3), or when a keepalive is due.
     last_sent: Mutex<Option<serde_json::Value>>,
@@ -1290,6 +1292,7 @@ impl Runner {
             git_http,
             last_report: Mutex::new(0),
             answering: Mutex::new(()),
+            unsaved_answers: Mutex::default(),
             last_sent: Mutex::new(None),
             watched: Mutex::new(None),
             machine: Mutex::new(("Starting", now())),
@@ -2599,6 +2602,17 @@ impl Runner {
 
     // ---- jobs ----
 
+    /// Owe githost a job's answer before the save that comes first, so what's saved has it: a
+    /// container that dies with its answer unheard leaves the next one to give it, and not to be
+    /// handed a job whose session is gone. `give_answer` gives it, once the save is done.
+    fn owe(&self, job: &str, v: &serde_json::Value) {
+        self.unsaved_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(job.to_string());
+        self.with_state(|st| st.owed.insert(job.to_string(), v.clone()));
+    }
+
     /// Give githost a job's answer, owed until it has it. Lost (a connection dropped as a renewal
     /// was answered), githost would take the job as never answered: it would put back the session
     /// that ended here, and have the new one stopped.
@@ -2608,6 +2622,10 @@ impl Runner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         self.with_state(|st| st.owed.insert(job.to_string(), v.clone()));
+        self.unsaved_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(job);
         self.say_answer(job, v);
     }
 
@@ -2616,9 +2634,9 @@ impl Runner {
         !st.owed.is_empty()
     }
 
-    /// Give every answer owed, and what became of the worst of them. `Unheard`, githost couldn't be
-    /// reached: nothing is asked of it until it has heard them, since asking is when it gives up on a
-    /// job long unanswered.
+    /// Give every answer owed but those waiting on a save, and what became of the worst of them.
+    /// `Unheard`, githost couldn't be reached: nothing is asked of it until it has heard them, since
+    /// asking is when it gives up on a job long unanswered.
     fn give_owed(&self) -> Given {
         let _g = self
             .answering
@@ -2630,8 +2648,13 @@ impl Runner {
             .unwrap_or_else(PoisonError::into_inner)
             .owed
             .clone();
+        let unsaved = self
+            .unsaved_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut worst = Given::Settled;
-        for (job, v) in &owed {
+        for (job, v) in owed.iter().filter(|(job, _)| !unsaved.contains(*job)) {
             worst = worst.max(self.say_answer(job, v));
             if worst == Given::Unheard {
                 break;
@@ -4969,6 +4992,7 @@ impl Runner {
                         }
                         let first = me.saves_before_answering(&job);
                         if first {
+                            me.owe(&job.id, &v);
                             // Bounded: an answer that waits on a save never ending (a full disk, a
                             // save of gigabytes under way) isn't heard, and the job comes again.
                             let saved = me.save_within(Some(SAVE_BEFORE_ANSWER));
@@ -5903,6 +5927,34 @@ mod tests {
         assert!(r.saves_before_answering(&job("stop", Some("down"))));
         assert!(r.saves_before_answering(&job("start", Some("gone"))));
         assert!(r.saves_before_answering(&job("retire", None)));
+        let _ = std::fs::remove_dir_all(&r.home);
+    }
+
+    #[test]
+    fn an_answer_is_owed_in_the_save_before_it_and_given_only_after() {
+        let r = Runner::new(
+            std::env::temp_dir().join(format!("githostd-owe-{}", std::process::id())),
+            // Nothing listens there, so an answer given is one unheard.
+            Config {
+                host: "http://127.0.0.1:9".into(),
+                ..Config::default()
+            },
+            "t",
+            None,
+        );
+        std::fs::create_dir_all(&r.home).unwrap();
+        r.owe("j", &json!({ "ok": true }));
+        // What a save takes has it, so the next container gives it.
+        let kept: State =
+            serde_json::from_slice(&std::fs::read(r.home.join("state.json")).unwrap()).unwrap();
+        assert_eq!(kept.owed["j"]["ok"], true);
+        assert_eq!(r.give_owed(), Given::Settled, "given before its save");
+        assert!(r.owes_answers());
+        // Saved: said with what became of the save, and owed until it's heard.
+        r.give_answer("j", &json!({ "ok": true, "saved": false }));
+        assert_eq!(r.give_owed(), Given::Unheard);
+        let st = r.state.lock().unwrap().owed.clone();
+        assert_eq!(st["j"]["saved"], false);
         let _ = std::fs::remove_dir_all(&r.home);
     }
 
