@@ -4830,7 +4830,7 @@ jobs:
       await git(w, "add", ".");
       await git(w, "commit", "-qm", "Zero");
       await git(w, "push", "-q", r, "main", "main:work");
-      await git(w, "switch", "-q", "work");
+      await git(w, "switch", "-q", "-c", "work");
       writeFileSync(join(w, "a.txt"), "one\n");
       await git(w, "commit", "-qam", "One");
       await git(w, "push", "-q", r, "work");
