@@ -2617,6 +2617,11 @@ jobs:
         `status ${r.status}`,
       );
       expect(!r.html.includes("Re-run"), "re-run offered to a reader");
+      // It's over, so the open page doesn't ask for itself: the attribute is gone, not "false".
+      expect(
+        r.html.includes("data-live-page") && !/ data-live[\s=>]/.test(r.html),
+        "a finished run's page still asks for itself",
+      );
       const p = await c.post(
         `/acceptance/atlas/actions/runs/${ci.done.runId}`,
         { action: "rerun" },
