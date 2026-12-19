@@ -12,6 +12,7 @@
 import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
 import { codeClient } from "@githost/repo/code-client";
 import * as PullsClient from "@githost/repo/pulls-client";
+import * as WikiLinks from "@githost/repo/wiki-links";
 import type {
   CodeAnswered,
   CodeBytes,
@@ -52,6 +53,9 @@ const MAX_FILE = 1 << 20;
 const MATCHES_PER_FILE = 5;
 const MAX_MATCHES = 100;
 const MAX_FRAGMENT = 300;
+/** search's wiki pages, beside the repository's files: the best few, with a few lines of each. */
+const WIKI_PAGES = 5;
+const MAX_WIKI_MATCHES = 15;
 
 const P = {
   path: { type: "string", description: "A path in the repository." },
@@ -707,11 +711,56 @@ function matchesOf(
   return out;
 }
 
+/**
+ * The pages of `r`'s wiki that match, for search's first page: the wiki is the repository
+ * `owner/name.wiki`, read as the caller, so whoever can't read it gets none of it. Undefined with no
+ * wiki, or none that matches. It never fails the search it's beside.
+ */
+async function wikiMatches(
+  ctx: ToolContext,
+  r: RepoArg,
+  q: string,
+): Promise<Readonly<Record<string, unknown>> | undefined> {
+  const repo = r.owner + "/" + r.name + ".wiki";
+  const found = await readCode(
+    ctx,
+    { owner: r.owner, name: r.name + ".wiki" },
+    "search",
+    { q: WikiLinks.pagesOnly(q), page: 1, per_page: WIKI_PAGES },
+    "search",
+  ).catch((e: unknown) => {
+    console.warn("search: the wiki wasn't read", e);
+    return null;
+  });
+  if (found === null) return { repo, unread: true };
+  if (isError(found))
+    return found.structuredContent.status === 404
+      ? undefined
+      : { repo, unread: true };
+  if (found.total_count === 0 && !found.behind) return undefined;
+  const budget = { left: MAX_WIKI_MATCHES, cut: false };
+  const at = repoPage(ctx, r) + "/wiki/";
+  return {
+    repo,
+    total_count: found.total_count,
+    ...(found.behind ? { index_behind: true } : {}),
+    pages: found.items.map((i) => {
+      const name = WikiLinks.nameOfFile(i.path) ?? i.path;
+      return {
+        name,
+        path: i.path,
+        matches: matchesOf(i, budget),
+        page: at + encodeURIComponent(name),
+      };
+    }),
+  };
+}
+
 const search: Tool = {
   name: "search",
-  title: "Search code",
+  title: "Search code and wiki",
   description:
-    "Search a repository's files, with each match's line and text (at most 5 a file, 100 in all; matches_truncated says when more matched): words match anywhere (case-insensitive), \"an exact phrase\", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.",
+    "Search a repository's files, and its wiki's pages with them, with each match's line and text (at most 5 a file, 100 in all; matches_truncated says when more matched): words match anywhere (case-insensitive), \"an exact phrase\", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md. The first page's `wiki` has the best 5 wiki pages that match, beside the files in `items`: read one with read_file on `wiki.repo` at its `path`. For more of them, search \"owner/name.wiki\".",
   inputSchema: object(
     {
       repo: S.repo,
@@ -721,9 +770,10 @@ const search: Tool = {
     },
     ["repo", "query"],
   ),
-  annotations: { title: "Search code", ...READ },
+  annotations: { title: "Search code and wiki", ...READ },
   purpose: CODE_PURPOSE,
-  bound: 1,
+  // The repository's search, its wiki's.
+  bound: 2,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -737,13 +787,18 @@ const search: Tool = {
     if (typeof page === "string") return badArguments(page);
     const per = int(a, "per_page", 1, 100);
     if (typeof per === "string") return badArguments(per);
-    const found = await readCode(
-      ctx,
-      r,
-      "search",
-      { q, page: page ?? 1, per_page: per ?? 30 },
-      "search",
-    );
+    const [found, wiki] = await Promise.all([
+      readCode(
+        ctx,
+        r,
+        "search",
+        { q, page: page ?? 1, per_page: per ?? 30 },
+        "search",
+      ),
+      (page ?? 1) > 1 || /\.wiki$/i.test(r.name)
+        ? undefined
+        : wikiMatches(ctx, r, q),
+    ]);
     if (isError(found)) return found;
     const budget = { left: MAX_MATCHES, cut: false };
     const items = found.items.map((i) => ({
@@ -760,6 +815,7 @@ const search: Tool = {
         ? {}
         : { path_only_files: found.path_only }),
       ...(found.behind ? { index_behind: true, indexed: found.indexed } : {}),
+      ...(wiki === undefined ? {} : { wiki }),
       items,
       ...(budget.cut ? { matches_truncated: true } : {}),
       page: repoPage(ctx, r) + "/search" + qs({ q }),

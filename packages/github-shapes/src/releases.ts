@@ -39,6 +39,10 @@ export interface ReleaseFacts {
 const restNode = (prefix: "RE" | "RA", id: number): string =>
   btoa(prefix + "_" + id);
 
+/** A release's node id, REST's and GraphQL's alike. */
+export const releaseNodeId = (releaseId: number): string =>
+  restNode("RE", releaseId);
+
 const apiOf = (s: Shaping): string =>
   s.origin + "/api/v3/repos/" + s.repo.owner + "/" + s.repo.name;
 const htmlOf = (s: Shaping): string =>

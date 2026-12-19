@@ -1,0 +1,206 @@
+// What an agent's page reads of its Account in one call (GET /page): for each kind of caller, every
+// part is exactly what its own route answers them, or the status it refuses them with, and one part
+// refused leaves the others. Who the caller is to the agent is asked of the organization's Tenant once.
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import type * as Agents from "../../src/agents/agents.ts";
+import type * as Page from "../../src/page/page.ts";
+import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  sentTo,
+  setMembers,
+} from "./replay.ts";
+
+const GRANT: Agents.Grant = {
+  scopes: { contents: "write" },
+  repos: [501],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: false,
+};
+const DEPUTY: Agents.Grant = {
+  ...GRANT,
+  scopes: { contents: "write", agents: "write" },
+};
+
+/** Each part, and the route whose answer it is. */
+const PARTS = {
+  account: "/",
+  tree: "/tree",
+  grant: "/grant",
+  goal: "/goal",
+  sessions: "/session/list?limit=10",
+  budget: "/budget?limit=1",
+  tokens: "/tokens",
+} as const satisfies Record<keyof Page.View, string>;
+
+interface Agent {
+  readonly id: number;
+  readonly token: string;
+}
+
+async function send(
+  id: number,
+  bearer: string,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<Response> {
+  return await env.AccountDomain.getByName(
+    Account.objectName({ accountId: id }),
+  ).fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + bearer,
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+/** The organization's person makes an agent of it. */
+async function ofOrg(name: string, grant: Agents.Grant): Promise<Agent> {
+  const response = await send(
+    ACCOUNTS.org,
+    await principalSeal("person", "session"),
+    "POST",
+    "/agents",
+    { name, displayName: null, budget: null, grant },
+  );
+  expect(response.status).toBe(201);
+  const made = await response.json<Agents.Created>();
+  return { id: made.agent.accountId, token: made.token.token };
+}
+
+async function sealOf(agent: Agent): Promise<string> {
+  const response = await send(agent.id, agent.token, "POST", "/verify", {
+    aud: ["auth"],
+    rid: "t",
+    meter: null,
+  });
+  return (await response.json<{ readonly seal: string }>()).seal;
+}
+
+async function pageOf(
+  id: number,
+  seal: string,
+  query = "?sessions=10&ledger=1&tokens=1",
+): Promise<Page.View> {
+  const response = await send(id, seal, "GET", "/page" + query);
+  expect(response.status).toBe(200);
+  return response.json<Page.View>();
+}
+
+/** The same parts, each from its own route. */
+async function apart(
+  id: number,
+  seal: string,
+): Promise<Record<string, unknown>> {
+  const parts: Record<string, unknown> = {};
+  for (const [name, path] of Object.entries(PARTS)) {
+    const response = await send(id, seal, "GET", path);
+    const body = await response.json();
+    parts[name] = response.ok ? { value: body } : { refused: response.status };
+  }
+  return parts;
+}
+
+const refusedOf = (page: Page.View): string[] =>
+  Object.entries(page).flatMap(([name, part]: [string, unknown]) =>
+    typeof part === "object" && part !== null && "refused" in part
+      ? [name]
+      : [],
+  );
+
+beforeEach(async () => {
+  await makeWorld(AGENTS_FIXTURES.create);
+  expect((await construct("org")).status).toBe(201);
+  await setMembers("org", ["person"], ["person"]);
+});
+
+describe("GET /page", () => {
+  it("answers each part as its own route does, to everyone who may ask", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const deputy = await ofOrg("deputy", DEPUTY);
+    const sibling = await ofOrg("sibling", GRANT);
+    // Whether someone is an administrator is asked of their own account.
+    expect((await construct("stranger")).status).toBe(201);
+    const callers: readonly (readonly [string, string, readonly string[]])[] = [
+      [
+        "its organization's owner",
+        await principalSeal("person", "session"),
+        [],
+      ],
+      ["itself", await sealOf(agent), []],
+      ["a deputy", await sealOf(deputy), ["tokens"]],
+      [
+        "an agent beside it",
+        await sealOf(sibling),
+        ["grant", "goal", "sessions", "budget", "tokens"],
+      ],
+      [
+        "an administrator",
+        await principalSeal("admin", "session"),
+        ["goal", "sessions", "budget"],
+      ],
+      [
+        "a stranger",
+        await principalSeal("stranger", "session"),
+        ["grant", "goal", "sessions", "budget", "tokens"],
+      ],
+    ];
+    for (const [who, seal, refused] of callers) {
+      const page = await pageOf(agent.id, seal);
+      expect(page, who).toEqual(await apart(agent.id, seal));
+      expect(refusedOf(page), who).toEqual(refused);
+    }
+  });
+
+  it("asks the organization who the caller is once, not once a part", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const asks = async () =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.org))).filter(
+        (s) => s.path === "/reach/members/which",
+      ).length;
+    const seal = await principalSeal("person", "session");
+    const before = await asks();
+    await pageOf(agent.id, seal);
+    const once = await asks();
+    // Who they are, and whether who made the agent is still there.
+    expect(once - before).toBe(2);
+    await apart(agent.id, seal);
+    expect((await asks()) - once).toBeGreaterThan(2);
+  });
+
+  it("asks again at the next read: someone who left reads nothing more", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const seal = await principalSeal("person", "session");
+    expect(refusedOf(await pageOf(agent.id, seal))).toEqual([]);
+    await setMembers("org", [], []);
+    expect(refusedOf(await pageOf(agent.id, seal))).toEqual([
+      "grant",
+      "goal",
+      "sessions",
+      "budget",
+      "tokens",
+    ]);
+  });
+
+  it("leaves the tokens out unless asked, and is refused whole for a person's account or a page past its limit", async () => {
+    expect((await construct("agent")).status).toBe(201);
+    const seal = await principalSeal("person", "session");
+    expect((await pageOf(ACCOUNTS.agent, seal, "")).tokens).toBeNull();
+    expect((await send(ACCOUNTS.person, seal, "GET", "/page")).status).toBe(
+      404,
+    );
+    expect(
+      (await send(ACCOUNTS.agent, seal, "GET", "/page?sessions=100000")).status,
+    ).toBe(422);
+  });
+});

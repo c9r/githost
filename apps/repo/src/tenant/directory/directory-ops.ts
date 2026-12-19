@@ -124,6 +124,14 @@ function entryWithin(
 }
 
 /** `visible`, or a public repository where `open` (seesPublic). */
+/** Whether a row passes the list's own filters: its privacy and whether it's a fork. */
+function kept(q: Directory.ListReposQuery, r: DirectorySql.ListedRow): boolean {
+  if (q.privacy === "public" && r.visibility !== "public") return false;
+  if (q.privacy === "private" && r.visibility === "public") return false;
+  if (q.fork !== undefined && (r.parentId !== null) !== q.fork) return false;
+  return true;
+}
+
 function listable(
   r: DirectorySql.ListedRow,
   granted: readonly number[] | null,
@@ -208,8 +216,8 @@ function bindingOf(
 }
 
 /**
- * `GET /directory/repos`: the reader's repositories in the list's order, a page of at most `limit`,
- * scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
+ * `GET /directory/repos`: the reader's repositories in the list's order (only those `privacy` and
+ * `fork` keep, when given), a page of at most `limit`, scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
  * is one the reader can't see (directory-cursor.ts).
  */
 async function listRepos(
@@ -254,7 +262,7 @@ async function listRepos(
     for (const r of rows) {
       last = r;
       scanned++;
-      if (listable(r, granted, open)) {
+      if (listable(r, granted, open) && kept(q, r)) {
         if (passed < skip) passed++;
         else repos.push(entryWithin(reader, r, granted));
       }
@@ -273,9 +281,10 @@ async function listRepos(
   const next = cursorOf(q.sort, direction, last);
   return {
     repos,
-    next: listable(last, granted, open)
-      ? next
-      : await DirectoryCursor.sealCursor(keys, binding, next),
+    next:
+      listable(last, granted, open) && kept(q, last)
+        ? next
+        : await DirectoryCursor.sealCursor(keys, binding, next),
     count,
   };
 }

@@ -1794,7 +1794,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole). The command signs in as you (`$GITHOST_TOKEN`, or else git's credential for githost), and githost checks you may read it as it's downloaded: there's no link that opens it to anyone else.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1810,7 +1810,7 @@ const transcript: Tool = {
       save: {
         type: "boolean",
         description:
-          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
+          "Save the whole transcript to a file instead: answers the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -1851,33 +1851,35 @@ const transcript: Tool = {
     }
     const id = session;
     if (a.save === true) {
-      const link = await ctx.call("auth", (token) =>
-        SessionClient.linkWholeTranscript(
-          at(ctx, token),
-          { accountId: report.id },
-          id,
-        ),
-      );
+      // No link or key: the download is the caller's own request, checked as it's made
+      // (requirements.md, "Every mechanism": a transcript is its agent's, its owner's and its
+      // chain's only, so a pasted URL reads nothing and losing access ends it at once).
       const url =
         ctx.links +
         "/api/v3/users/" +
         report.login +
         "/sessions/" +
         id +
-        "/transcript.jsonl?key=" +
-        encodeURIComponent(link.key);
+        "/transcript.jsonl";
       const file = id + ".jsonl";
+      // The caller's token never appears here: GITHOST_TOKEN when it's set, else git's credential
+      // for githost (a githostd session's helper, which hands out the session's own token).
+      const credential =
+        "t=${GITHOST_TOKEN:-$(printf 'url=" +
+        ctx.links +
+        "\\n\\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')}; ";
       return toolResult(
         false,
         {
           agent: report.login,
           session: id,
           url,
-          expires_at: iso(link.until),
           file,
           // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
           command:
-            "for i in $(seq 60); do c=$(curl -sS -o " +
+            credential +
+            // On curl's stdin: its arguments are any process's on that machine to read.
+            `for i in $(seq 60); do c=$(printf 'header = "Authorization: Bearer %s"' "$t" | curl -sS -K - -o ` +
             file +
             " -w '%{http_code}' '" +
             url +
@@ -1889,9 +1891,7 @@ const transcript: Tool = {
           id +
           " to " +
           file +
-          ". The link opens it until " +
-          (iso(link.until) ?? "") +
-          ".",
+          ", downloaded as you.",
       );
     }
     const page = await ctx.call("auth", (token) =>
