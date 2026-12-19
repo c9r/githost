@@ -26,9 +26,9 @@
 //! GITHOST_RUNNER_STUCK_SECS (how long the runner's own work may make no progress before its job ends
 //! failed, cause machine-stuck; default 1200).
 
-use githost_runner::exec::{Fallback, Limits, Sandbox};
-use githost_runner::job::Config;
-use githost_runner::one::{self, JobReq, Shared, Slots};
+use githost_job_runner::exec::{Fallback, Limits, Sandbox};
+use githost_job_runner::job::Config;
+use githost_job_runner::one::{self, JobReq, Shared, Slots};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ use std::time::Duration;
 fn main() {
     let mut listen = "127.0.0.1:0".to_string();
     // Default: under $TMPDIR (a private temporary directory per user or agent).
-    let mut data = std::env::temp_dir().join(format!("githost-runner-{}", std::process::id()));
+    let mut data = std::env::temp_dir().join(format!("githost-job-runner-{}", std::process::id()));
     let mut gateway = std::env::var("GITHOST_GATEWAY").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
     // GITHOST_RUNNER_JOBS (or --jobs): how many jobs run at once. 1 on a machine that should run
     // one heavy job at a time: jobs then wait for the slot, and none is cancelled for it.
@@ -63,7 +63,7 @@ fn main() {
             "--gateway" => gateway = v,
             "--jobs" => jobs = v.parse().expect("--jobs takes a number"),
             _ => {
-                eprintln!("unknown argument {a}; usage: githost-runner [--listen addr] [--data dir] [--gateway url] [--jobs n]");
+                eprintln!("unknown argument {a}; usage: githost-job-runner [--listen addr] [--data dir] [--gateway url] [--jobs n]");
                 std::process::exit(2);
             }
         }
@@ -96,12 +96,12 @@ fn main() {
         _ if std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1") => Fallback::Unisolated,
         _ => Fallback::Refuse,
     };
-    if !own && githost_runner::exec::is_root() {
+    if !own && githost_job_runner::exec::is_root() {
         eprintln!("runner: don't start the runner as root: its jobs would be root too. Only a container that is one job's own starts it so (GITHOST_RUNNER_ISOLATION=job).");
         std::process::exit(2);
     }
     if own
-        && let Err(e) = githost_runner::dockerd::on_demand()
+        && let Err(e) = githost_job_runner::dockerd::on_demand()
     {
         eprintln!("runner: docker: {e}");
     }
@@ -115,7 +115,7 @@ fn main() {
         eprintln!("runner: GITHOST_RUNNER_ALLOW_WRITE path {} overlaps the runner's data directory {}", p.display(), data.display());
         std::process::exit(2);
     }
-    let found = if own { Ok(Sandbox::own(githost_runner::exec::is_root())) } else { Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) };
+    let found = if own { Ok(Sandbox::own(githost_job_runner::exec::is_root())) } else { Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) };
     let sandbox = match found {
         Ok(s) => Sandbox { allow_write, ..s },
         Err(e) => {
@@ -127,7 +127,7 @@ fn main() {
     eprintln!("runner: sandbox: {}", sandbox.describe());
     if let Some(why) = sandbox.refusal() {
         eprintln!("runner: REFUSING JOBS. {why}");
-    } else if matches!(sandbox.kind, githost_runner::exec::Kind::None(_)) {
+    } else if matches!(sandbox.kind, githost_job_runner::exec::Kind::None(_)) {
         eprintln!("runner: WARNING: jobs on this runner are NOT ISOLATED (GITHOST_RUNNER_ALLOW_UNISOLATED=1): a job can read other jobs' files and this runner's environment. Use it only where every workflow is trusted.");
     }
 
@@ -137,7 +137,7 @@ fn main() {
         limits: if own { Limits::own() } else { Limits::default() },
         actions_url: "https://github.com".into(),
         path: std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
-        name: format!("githost-runner-{}", hostname()),
+        name: format!("githost-job-runner-{}", hostname()),
         kill_grace: Duration::from_millis(2500),
         heartbeat: Duration::from_secs(30),
         stuck: Duration::from_secs(std::env::var("GITHOST_RUNNER_STUCK_SECS").ok().and_then(|v| v.parse().ok()).filter(|&n: &u64| n > 0).unwrap_or(20 * 60)),
@@ -200,7 +200,7 @@ fn admit(seen: &Mutex<VecDeque<String>>, id: String, only_one: bool) -> Seen {
 
 /// Whether this container is one job's own.
 fn one_job(sh: &Shared) -> bool {
-    matches!(sh.cfg.sandbox.kind, githost_runner::exec::Kind::Own)
+    matches!(sh.cfg.sandbox.kind, githost_job_runner::exec::Kind::Own)
 }
 
 fn handle(sh: &Shared, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: tiny_http::Request) {
