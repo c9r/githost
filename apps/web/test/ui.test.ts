@@ -1405,6 +1405,11 @@ void describe("server rendering", () => {
     );
     assert.match(page, /Quoted fields with commas split in two\./);
     assert.match(page, /href="\/notifications\/44"/);
+    // An offer, not a backlog: no count beside Ready for you.
+    assert.doesNotMatch(
+      page,
+      /<h2 id="g-ready"[^>]*>Ready for you<\/h2>\s*<span/,
+    );
     // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, and the reader's orgs (2).
     assert.equal(
       res.headers.get("x-githost-web-subrequests"),

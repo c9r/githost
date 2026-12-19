@@ -26,7 +26,9 @@ import { flash, load } from "../../lib/page";
 
 const s = Astro.locals.services;
 const sp = Astro.url.searchParams;
-const view = sp.get("view") === "all" ? "all" : sp.get("view") === "participating" ? "participating" : "unread";
+const asked = sp.get("view");
+// `ready` is the rest of what's ready for the reader, from the link under the first page's: not one of the filters.
+const view = asked === "all" || asked === "participating" || asked === "ready" ? asked : "unread";
 const repo = sp.get("repo") || null;
 const cursor = sp.get("cursor") ?? undefined;
 const PER_PAGE = Inbox.THREADS_LISTED;
@@ -84,9 +86,9 @@ if (Astro.request.method === "POST") {
 // "participating".
 const data = await load(Astro, () =>
   Promise.all([
-    Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, cursor, limit: PER_PAGE }),
+    Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, ready: view === "ready", cursor, limit: PER_PAGE }),
     Inbox.threads(s, { all: true, participating: false, repo: null, cursor: undefined, limit: RECENT }),
-    cursor === undefined
+    cursor === undefined && view !== "ready"
       ? Inbox.threads(s, { all: false, participating: view === "participating", repo, ready: true, cursor: undefined, limit: PER_PAGE })
       : Promise.resolve({ items: [], next: null }),
     // The orgs the reader is in: their agents go by their own names (whose, below). None for an agent.
@@ -213,6 +215,7 @@ const empty = {
   unread: { title: "You're caught up", text: "What's ready for you, and what's said where you take part, appears here." },
   participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
   all: { title: "No notifications", text: "What's ready for you, and what's said where you take part, appears here." },
+  ready: { title: "That's all that's ready for you", text: "Nothing more was asked of you by name." },
 }[view];
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
@@ -267,11 +270,12 @@ const self = here();
         <section class="nt-group nt-ready" aria-labelledby="g-ready">
           <div class="nt-group-head">
             <h2 id="g-ready">Ready for you</h2>
-            <span class="nt-group-n">{readyLines.length}{readyRead.next !== null ? "+" : ""}</span>
           </div>
           <ul class="nt-rows">
             {readyLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} />)}
           </ul>
+          {/* An offer, so it has no count: a number here would read as a backlog. */}
+          {readyRead.next !== null && <p class="nt-rest"><a href={here({ view: "ready", cursor: readyRead.next })}>More that's ready for you</a></p>}
         </section>
       )}
       {messages.length > 0 && (
@@ -430,6 +434,9 @@ const self = here();
     margin: 0;
     font-size: var(--text-sm);
     font-weight: var(--fw-semibold);
+  }
+  .nt-rest {
+    margin: var(--space-2) 0 0;
   }
   .nt-group-n {
     font-size: var(--text-meta);
