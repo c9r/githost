@@ -264,7 +264,6 @@ async function isColleague(access: Account.ContextAccess): Promise<boolean> {
   const p = AccountOps.principalOf(access);
   if (
     entity.type !== "Bot" ||
-    entity.ownerId === null ||
     p === undefined ||
     (p.token !== null && p.token.repos !== "all")
   )
