@@ -990,6 +990,12 @@ describe("a table the classification doesn't name", () => {
 });
 
 describe("restore", () => {
+  /** Inboxes no account has, so what's sent to one is held: the target's item, and the source's. */
+  const OWED_TO = 990_001;
+  const UNSENT = JSON.stringify([
+    { to: 990_002, item: { type: "inbox/delivery", n: 2 } },
+  ]);
+
   it("restores an export into an empty repository, its ids this instance's (B-6, B-7, B-8)", async () => {
     const src = await repository("private");
     const srcKey = "r" + String(src.repoId);
@@ -1077,6 +1083,12 @@ describe("restore", () => {
           home,
           "From " + String(home),
         );
+      // An event the source hasn't sent yet: its own to send, so no export carries it.
+      s.exec(
+        "INSERT INTO repo_events (type, subject_kind, subject_id, payload, at, tenant_id, epoch, sends) VALUES ('stream.put', 'repo', '1', '{}', 1, ?, 3, ?)",
+        OWNER_ID,
+        UNSENT,
+      );
       s.exec(
         "UPDATE repo SET description = 'restored', default_branch = 'trunk'",
       );
@@ -1094,6 +1106,13 @@ describe("restore", () => {
         ),
       );
     expect((await call(src.name, "DELETE", "/" + m.id)).status).toBe(204);
+    const log = pages.get("repo_events");
+    const sendsAt = log?.columns.indexOf("sends") ?? -1;
+    expect(sendsAt).toBeGreaterThanOrEqual(0);
+    expect(log?.rows.length).toBeGreaterThan(0);
+    expect(log?.rows.filter((r) => r[sendsAt] !== null)).toEqual([]);
+    // As an export made before that was left out had it.
+    for (const r of log?.rows ?? []) r[sendsAt] = UNSENT;
 
     const dst = await repository("private");
     const dstKey = "r" + String(dst.repoId);
@@ -1173,6 +1192,20 @@ describe("restore", () => {
         )
       ).status,
     ).toBe(400);
+    // What this repository itself still owes when the restore replaces its log.
+    const owed = await sql(
+      dst.repoId,
+      (s) =>
+        s
+          .exec<{ seq: number }>(
+            "INSERT INTO repo_events (type, subject_kind, subject_id, payload, at, tenant_id, sends) VALUES ('stream.put', 'repo', '1', '{}', 1, ?, ?) RETURNING seq",
+            OWNER_ID,
+            JSON.stringify([
+              { to: OWED_TO, item: { type: "inbox/delivery", n: 1 } },
+            ]),
+          )
+          .one().seq,
+    );
     // A site administrator's, so the log it leaves must name them: it replaces the repository's own.
     const done = await body<{ rows: number }>(
       await handleRepoService(
@@ -1200,6 +1233,32 @@ describe("restore", () => {
     expect(
       await (await env.packs.get("packs/" + dstKey + "/1-x.pack"))?.text(),
     ).toBe("PACK");
+    // Its own is held to send; the source's is nobody's.
+    expect(
+      await sql(dst.repoId, (s) => ({
+        held: s
+          .exec(
+            "SELECT dest, seq, item FROM stream_held WHERE dest LIKE 'inbox:9900%' ORDER BY dest",
+          )
+          .toArray(),
+        unsent: s
+          .exec("SELECT seq FROM repo_events WHERE sends = ?", UNSENT)
+          .toArray(),
+        climbs: s
+          .exec<{ seq: number }>("SELECT MAX(seq) AS seq FROM repo_events")
+          .one().seq,
+      })),
+    ).toEqual({
+      held: [
+        {
+          dest: "inbox:" + String(OWED_TO),
+          seq: owed * 1024,
+          item: JSON.stringify({ type: "inbox/delivery", n: 1 }),
+        },
+      ],
+      unsent: [],
+      climbs: expect.toSatisfy((n: number) => n > owed) as number,
+    });
     const after = await sql(dst.repoId, (s) => ({
       refs: s.exec("SELECT name, oid FROM refs").toArray(),
       watches: s.exec("SELECT account_id FROM watches").toArray(),

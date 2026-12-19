@@ -73,6 +73,9 @@ const GIVE_UP_ATTEMPTS = 160;
  */
 const SLOTS = 1024;
 
+/** No limit on the log rows read: where what's left is short (a restore's empty repository), or a test. */
+const EVERY_ROW = 1_000_000;
+
 /** Log rows one fan-out step reads at most. */
 const FANOUT_ROWS = 32;
 
@@ -615,6 +618,42 @@ async function fanout(context: Repo.Context): Promise<"more" | "done"> {
   return gather.stopped || lastRow < (rows.at(-1)?.seq ?? 0) ? "more" : "done";
 }
 
+/**
+ * Hold everything the fan-out hasn't come to, and count the log as gone through: in the caller's
+ * transaction, for a restore, which replaces the log and not what's owed from it. No calls: each
+ * destination's retry sends it.
+ */
+function holdUnsent(context: Repo.Context, now: number): void {
+  const { sql } = context;
+  const repo = RepoSql.select(sql);
+  if (repo === undefined) return;
+  const done = ReplicationSql.selectFanoutDone(sql);
+  const parts = new Map<string, Part>();
+  const after = Math.floor(done / SLOTS) - 1;
+  for (const row of EventsSql.logAfter(sql, after, EVERY_ROW))
+    for (const i of itemsOf(context, repo, row)) {
+      if (i.seq <= done) continue;
+      const dest = destOf(i.kind, i.id);
+      const part = parts.get(dest) ?? {
+        kind: i.kind,
+        id: i.id,
+        items: [],
+        bytes: 0,
+      };
+      part.items.push({
+        seq: i.seq,
+        epoch: i.epoch,
+        item: JSON.stringify(i.body),
+      });
+      parts.set(dest, part);
+    }
+  const behind = ReplicationSql.selectBehindOf(sql, [...parts.keys()]);
+  for (const [dest, part] of parts)
+    if (behind.has(dest)) ReplicationSql.hold(sql, dest, part.items);
+    else holdBehind(context, dest, part, part.items, now);
+  ReplicationSql.setFanoutDone(sql, EventsSql.lastSeq(sql) * SLOTS + SLOTS - 1);
+}
+
 /** replication/fanout: one step, and the next queued if the log has more. */
 async function fanoutQueued(context: Repo.Context): Promise<void> {
   if ((await fanout(context)) === "more") ensureFanout(context);
@@ -708,7 +747,7 @@ function pending(context: Repo.Context): Pending[] {
       for (const row of EventsSql.logAfter(
         sql,
         Math.floor(done / SLOTS) - 1,
-        1_000_000,
+        EVERY_ROW,
       ))
         for (const i of itemsOf(context, repo, row))
           if (i.seq > done)
@@ -808,6 +847,7 @@ export {
   fanoutNow,
   fanoutQueued,
   forgetPending,
+  holdUnsent,
   inboxOutbox,
   pending,
   recordFacts,

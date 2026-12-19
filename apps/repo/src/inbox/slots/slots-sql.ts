@@ -439,8 +439,11 @@ function settleRing(
 
 // ---- the agents' channel ----
 
+/** A line that waits for a turn something else starts: only others asked for it (asks-sql.ts). */
+const WAITS_TURN = "COALESCE(a.outside, 0) > 0";
+
 const READY =
-  " FROM slots s JOIN threads th ON th.key = s.key" +
+  " FROM slots s JOIN threads th ON th.key = s.key LEFT JOIN asks a ON a.key = s.key" +
   " WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)" +
   " AND (s.lease_until IS NULL OR s.lease_until <= ?) AND th.unread = 1 AND th.done = 0";
 
@@ -449,9 +452,13 @@ type ReadyRow = {
   readonly fired: string;
   readonly now: string;
   readonly threadId: number;
+  readonly reason: string;
+  readonly reach: string | null;
+  /** It waits for a turn something else starts. */
+  readonly waits: number;
 };
 
-/** The ready slots within the scope, oldest thread first, at most `limit`. */
+/** The ready slots within the scope, those that wait for a turn last, then oldest first, at most `limit`. */
 function readySlots(
   sql: SqlStorage,
   t: number,
@@ -461,11 +468,13 @@ function readySlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<ReadyRow>(
-      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId" +
+      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.reason, s.reach, " +
+        WAITS_TURN +
+        " AS waits" +
         READY +
         " AND " +
         scoped.sql +
-        " ORDER BY th.updated_at, th.thread_id LIMIT ?",
+        " ORDER BY waits, th.updated_at, th.thread_id LIMIT ?",
       t,
       ...scoped.args,
       limit,
@@ -477,15 +486,38 @@ function countReady(
   sql: SqlStorage,
   t: number,
   scope: Inbox.Scope | null,
-): number {
+): { readonly all: number; readonly waits: number } {
   const scoped = scopeTerm(scope, "th");
   return sql
-    .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n" + READY + " AND " + scoped.sql,
+    .exec<{ all: number; waits: number }>(
+      "SELECT COUNT(*) AS 'all', COUNT(CASE WHEN " +
+        WAITS_TURN +
+        " THEN 1 END) AS waits" +
+        READY +
+        " AND " +
+        scoped.sql,
       t,
       ...scoped.args,
     )
-    .one().n;
+    .one();
+}
+
+/** The unheard lines only others asked for, that their budget hasn't been asked about: marked asked. */
+function askOutside(sql: SqlStorage, scope: Inbox.Scope | null): boolean {
+  const scoped = scopeTerm(scope, "th");
+  return (
+    sql
+      .exec(
+        "UPDATE asks SET outside = 2 WHERE outside = 1 AND key IN (" +
+          "SELECT a.key FROM asks a JOIN slots s ON s.key = a.key JOIN threads th ON th.key = a.key " +
+          "WHERE a.outside = 1 AND s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
+          "AND th.unread = 1 AND th.done = 0 AND " +
+          scoped.sql +
+          ") RETURNING key",
+        ...scoped.args,
+      )
+      .toArray().length > 0
+  );
 }
 
 function leaseSlot(
@@ -620,8 +652,12 @@ function waitingSlots(
   return sql
     .exec<WaitingRow>(
       "SELECT th.actor, s.by, th.reason, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
+        "LEFT JOIN asks a ON a.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') " +
+        "AND NOT " +
+        WAITS_TURN +
+        " " +
         // Only what's ready for the agent wakes it, or a comment that asks it to look now, told with
         // something it's only in: that alone waits for its next turn (githost#96).
         "AND (s.reach = 'now' OR th.reason IN (SELECT value FROM json_each(?))) AND " +
@@ -671,6 +707,7 @@ export type {
   WaitingRow,
 };
 export {
+  askOutside,
   oldestIdle,
   pruneSlots as prune,
   SETTLE_MARK,

@@ -75,7 +75,11 @@ async function getNotifications(call: RestCall): Promise<Response> {
           String(Notifications.WAIT_MAX_S),
       );
     return json(
-      await Notifications.takeDelivery(await depsOf(call, READ_METER), w),
+      await Notifications.takeDelivery(
+        await depsOf(call, READ_METER),
+        w,
+        call.url.searchParams.get("turn") === "true",
+      ),
     );
   }
   const q = queryOf(call.url);

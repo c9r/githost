@@ -28,6 +28,7 @@ import * as CollectOps from "../packs/collect-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import { MIGRATIONS } from "../repo/repo-domain.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -307,6 +308,8 @@ async function commit(
       return noSuchRestore();
     // Uploads never completed aren't the repository's: aborted once the staging is gone.
     const open = RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS);
+    // The log it replaces may hold what this repository still owes others: kept to send.
+    ReplicationOps.holdUnsent(context, now);
     const n = RestoreSql.commit(
       context.storage,
       m,

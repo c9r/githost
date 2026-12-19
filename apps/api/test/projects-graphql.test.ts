@@ -129,6 +129,37 @@ describe("gh project's GraphQL", () => {
     expect(write.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
   });
 
+  it("saves a view whole and moves it as the Project's one write, and reads back what it saved", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      return planOf(schema, doc, op, {});
+    };
+    const read =
+      "projectV2View{id number layout filter groupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name}}} verticalGroupByFields(first:1){totalCount} sortByFields(first:5){nodes{direction}} sliceByField{... on ProjectV2Field{name}} fieldSums{count fields{... on ProjectV2Field{name}}} roadmap{zoom startField{... on ProjectV2Field{name}} markers{kind}} columns{hidden limits{optionId limit}}}";
+    for (const q of [
+      'mutation{updateProjectV2View(input:{viewId:"PVTV_x",layout:BOARD_LAYOUT,filter:"is:open",configuration:{visibleFieldIds:["PVTF_a"],groupByFieldIds:["PVTSSF_s"],verticalGroupByFieldIds:[],sortByFields:[{fieldId:"PVTF_a",direction:DESC}],sliceByFieldId:null,fieldSums:{fieldIds:["PVTF_n"],count:true},roadmap:{zoom:QUARTER,startFieldId:"PVTF_d",markers:[{kind:MILESTONE},{kind:DATE,fieldId:"PVTF_d"}]},columns:{limits:[{optionId:"o1",limit:3}],hidden:["none"]}}}){' +
+        read +
+        "}}",
+      'mutation{createProjectV2View(input:{projectId:"PVT_x",name:"Copy",layout:TABLE_LAYOUT,configuration:{groupByFieldIds:["PVTSSF_s"],sliceByFieldId:"PVTSSF_s"}}){' +
+        read +
+        "}}",
+      'mutation{updateProjectV2ViewPosition(input:{projectId:"PVT_x",viewId:"PVTV_x",afterId:null}){projectV2View{number}}}',
+    ]) {
+      const p = plan(q);
+      expect(p.errors.map((e) => e.message)).toEqual([]);
+      expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
+    }
+  });
+
+  it("plans a repository's Projects as the repository and the directory's one page", () => {
+    const { doc, op } = operation(
+      'query{repository(owner:"mona",name:"pin"){projectsV2(first:20){totalCount nodes{number title url closed}}}}',
+    );
+    const p = planOf(schema, doc, op, {});
+    expect(p.errors.map((e) => e.message)).toEqual([]);
+    expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 4);
+  });
+
   it("plans updateProjectV2Collaborators as the directory's one batch and the Project's one write", () => {
     const { doc, op } = operation(
       'mutation{updateProjectV2Collaborators(input:{projectId:"PVT_x",collaborators:[{userId:"VV8x",role:READER},{userId:"Qk9UXzI=",role:WRITER}]}){collaborators(first:100){totalCount nodes{... on User{login} ... on Bot{login}}}}}',

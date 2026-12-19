@@ -184,13 +184,17 @@ function selectEventsAfter(
     .map(fromEventRow);
 }
 
-/** The payer the newest row was written under: the one before a transfer. */
+/**
+ * The payer the newest row was written under: the one before a transfer. Undefined when the row
+ * doesn't say (tenant 0: written before the log kept it).
+ */
 function selectLastPayer(sql: SqlStorage): Payer | undefined {
-  return sql
+  const last = sql
     .exec<{ tenantId: number; epoch: number }>(
       "SELECT tenant_id AS tenantId, epoch FROM repo_events ORDER BY seq DESC LIMIT 1",
     )
     .toArray()[0];
+  return last === undefined || last.tenantId === 0 ? undefined : last;
 }
 
 /** A page of the log past its window, oldest first, raw: what a segment keeps. */

@@ -7,6 +7,7 @@ import { isInt, isStr, type Json } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
 import type * as Inbox from "../inbox.ts";
 import * as PushSql from "../push/push-sql.ts";
+import * as AsksSql from "../asks/asks-sql.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
 import * as MutesSql from "./mutes-sql.ts";
@@ -94,6 +95,7 @@ function putMute(
     );
     if (kind === "repo" && repoId !== null) {
       SlotsSql.dropRepo(sql, repoId);
+      AsksSql.sweep(sql);
       PushSql.dropRepo(sql, repoId);
     } else {
       SlotsSql.drop(sql, target);
