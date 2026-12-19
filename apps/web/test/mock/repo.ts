@@ -1987,6 +1987,49 @@ const ciCheck = (
   updatedAt: now - 4 * H,
   ...over,
 });
+// Two check runs tools reported on main's tip, each with a page of its own (/runs/<id>): lint
+// annotates a line; githost's overlaps says, in Markdown with HTML in it, what it found.
+const ciLint = ciCheck(30, {
+  kind: "check",
+  runId: null,
+  name: "lint",
+  output: {
+    title: "1 warning",
+    summary: null,
+    text: null,
+    annotations: 1,
+    annotationsDropped: 0,
+  },
+});
+const ciOverlaps = ciCheck(31, {
+  kind: "check",
+  runId: null,
+  name: "overlaps",
+  conclusion: "neutral",
+  creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
+  detailsUrl: "javascript:alert(1)",
+  output: {
+    title: "Overlaps fix/quotes on 1 file",
+    summary: "fix/quotes also changes `src/csv.ts`.<script>alert(1)</script>",
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+});
+const ciLintNote = {
+  repoId: 7,
+  checkId: 30,
+  annotationId: 1,
+  path: "src/parse.ts",
+  startLine: 3,
+  endLine: 3,
+  startColumn: null,
+  endColumn: null,
+  level: "warning",
+  title: "Undefined name",
+  message: "fields is not defined",
+  rawDetails: null,
+};
 const step = (number: number, name: string, conclusion: string) => ({
   number,
   name,
@@ -2219,14 +2262,8 @@ function ciAnswer(url: URL): Response | undefined {
     return json({
       items: [
         ...ciJobs,
-        ciCheck(30, { kind: "check", runId: null, name: "lint" }),
-        ciCheck(31, {
-          kind: "check",
-          runId: null,
-          name: "overlaps",
-          conclusion: "neutral",
-          creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
-        }),
+        ciLint,
+        ciOverlaps,
       ],
       next: null,
     });
@@ -2268,13 +2305,27 @@ function ciAnswer(url: URL): Response | undefined {
         : [];
     return json({ oid: notes[1], items, total: items.length, dropped: 0 });
   }
+  // Lint's one annotation, a page at a time: its cursor "1" is past it, any other isn't one.
+  const marks = /^\/ci\/checks\/30\/annotations$/.exec(p);
+  if (marks !== null) {
+    const cursor = url.searchParams.get("cursor");
+    if (cursor !== null && cursor !== "1")
+      return json({ type: "bad-request", message: "Bad cursor" }, 400);
+    return json({
+      items: cursor === null ? [ciLintNote] : [],
+      next: null,
+      headOid: CI_HEAD,
+      total: 1,
+      dropped: 0,
+    });
+  }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
     const found =
       [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
-      (job[1] === "checks" && id === 30
-        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+      (job[1] === "checks"
+        ? [ciLint, ciOverlaps].find((c) => c.checkId === id)
         : undefined);
     return found === undefined
       ? json({ type: "not-found", message: "Not Found" }, 404)
