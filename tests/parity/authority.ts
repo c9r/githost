@@ -7488,7 +7488,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:433",
       check:
         "/internal/* answers 404 on the public route whenever the EngineDomain container binding exists (production), so the engine/runner door is unreachable from outside.",
-      system: "config/workers.ts:106",
+      system: "config/workers.ts:121",
       anchor: "export const WORKERS: readonly WorkerSpec[] = [",
       status: "different",
       how: "No public route exists for /internal at all: api, mcp and auth take only their listed paths (config/workers.ts:101-141) and everything else is web's pages; the engine is reached only by service binding (repo binds engine, config/workers.ts:145-150). As strong.",
