@@ -167,8 +167,8 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 {
   "events": [
     {"id": "m7", "at": "…", "agent": "mona/scout", "kind": "message", "direction": "received",
-     "from": {"login": "mona", "type": "User"}, "to": {"login": "mona/scout", "type": "Bot"},
-     "text": "Move the carriers first.", "session": null},
+     "from": {"login": "mona", "type": "User"}, "via": "agent-programs",
+     "to": {"login": "mona/scout", "type": "Bot"}, "text": "Move the carriers first.", "session": null},
     {"id": "s4", "at": "…", "agent": "mona/scout", "kind": "status", "status": {"…": "as above"}},
     {"id": "p501.9", "at": "…", "agent": "mona/scout", "kind": "push",
      "repository": "acceptance/pin", "ref": "refs/heads/carriers", "before": null, "after": "a1b2…"},
@@ -183,7 +183,10 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 ```
 
 - **`message`**: every message the agent sent or received, whole (the MCP tool `send`), with the
-  sender's session when they had one. Messages are kept from when githost began recording them. A
+  sender's session when they had one. `via` is the program a person sent it through: the name of the
+  personal token they gave it, as it was then, so "mona via agent-programs" is told from mona's own
+  words. It's null for one the person sent themselves (signed in, through their own Claude login, or
+  with gh's device flow) and for an agent's, which is its own account. Messages are kept from when githost began recording them. A
   message between two people isn't kept anywhere.
   One it received also says whether it `steering` it (below), and when it heard it: `read_at`, and
   `read_in`, `{"session", "at"}`, the session whose step took it in, or null while it hasn't, or
