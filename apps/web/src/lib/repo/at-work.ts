@@ -1,0 +1,121 @@
+// A repository's public Agents page (githost/githost#257): what each agent last said about the
+// repository in the last day, and the pull requests agents got merged. The same for every reader: a
+// public repository is read as someone who isn't signed in, whoever is looking, so nothing meant for
+// one person can reach the page, and a cached copy is right for everyone. One that isn't public is
+// read as its viewer, and the repository decides.
+//
+// Bounds, in subrequests: 3. Side by side the statuses (1) and the closed pull requests changed last
+// (1), then the names (1).
+import * as PullsClient from "@githost/repo/pulls-client";
+import type { CollabAccess } from "@githost/repo/issues-client";
+import * as SaidClient from "@githost/repo/said-client";
+import type { Spoke } from "../account/spoke-words";
+import type { Services } from "../services/request";
+import { doneOf, nowOf } from "./at-work-words";
+import { onRepo, people } from "./collab";
+import type { FoundRepo } from "./page";
+
+/** Statuses, and closed pull requests, one page reads. */
+const READ = 100;
+
+/** A merged pull request, and the agent that brought it. */
+export interface Done {
+  readonly number: number;
+  readonly title: string;
+  readonly by: string;
+  readonly at: number;
+}
+
+export interface AtWork {
+  /** Newest first. */
+  readonly said: readonly Spoke[];
+  readonly done: readonly Done[];
+  /** Every one of `done` merged in the last day. */
+  readonly today: boolean;
+}
+
+/** `call` as anyone when anyone may read the repository, and otherwise as the viewer. */
+async function asItsReaders<T>(
+  s: Services,
+  found: FoundRepo,
+  what: string,
+  call: (access: CollabAccess) => Promise<T>,
+): Promise<T> {
+  if (found.view.repo.visibility !== "public") return onRepo(s, what, call);
+  const { RepoDomain } = await s.env();
+  s.budget.spend(what);
+  return call({ RepoDomain, token: undefined });
+}
+
+export async function readAtWork(
+  s: Services,
+  found: FoundRepo,
+  now: number,
+): Promise<AtWork> {
+  const [said, pulls] = await Promise.all([
+    asItsReaders(s, found, "repo statuses", (a) =>
+      SaidClient.list(a, found.repoId, {
+        of: { kind: "newest" },
+        before: null,
+        limit: READ,
+      }),
+    ),
+    asItsReaders(s, found, "repo merged pulls", (a) =>
+      PullsClient.list(a, found.repoId, {
+        state: "closed",
+        sort: "updated",
+        direction: "desc",
+        limit: READ,
+      }),
+    ),
+  ]);
+  const spoke = nowOf(said.statuses, now);
+  const merged = doneOf(
+    pulls.items.flatMap((p) =>
+      p.merged === null
+        ? []
+        : [
+            {
+              number: p.number,
+              title: p.issue.title,
+              authorId: p.issue.author.accountId,
+              at: p.merged.at,
+            },
+          ],
+    ),
+    now,
+  );
+  const who = await people(s, [
+    ...spoke.map((x) => x.agentId),
+    ...merged.done.map((x) => x.authorId),
+  ]);
+  const repo = found.detail.name;
+  return {
+    said: spoke.flatMap((x): Spoke[] => {
+      const { login, type } = who(x.agentId);
+      if (type !== "Bot") return [];
+      return [
+        {
+          id: x.agentId,
+          login,
+          said: {
+            text: x.text,
+            at: x.at,
+            issue: x.issue === null ? null : { repo, ...x.issue },
+          },
+          withheld: false,
+          madeAt: x.at,
+          creator: null,
+          working: false,
+          retired: false,
+          trouble: null,
+        },
+      ];
+    }),
+    done: merged.done.flatMap(({ authorId, ...p }) => {
+      const { login, type } = who(authorId);
+      return type === "Bot" ? [{ ...p, by: login }] : [];
+    }),
+    today: merged.today,
+  };
+}
