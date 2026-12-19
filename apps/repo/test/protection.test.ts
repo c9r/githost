@@ -127,11 +127,11 @@ describe("a protection rule's writes", () => {
         "protection.edited",
         "protection.deleted",
       ]);
+      // One step per pattern waiting: the edit's and the removal's join the one that waits, which
+      // reads the rule as it stands when it runs.
       expect(steps(access).map((s) => s.pattern)).toEqual([
         "refs/heads/release/*",
         "refs/heads/main",
-        "refs/heads/release/*",
-        "refs/heads/release/*",
       ]);
       expect(steps(access)[0]).toEqual({
         type: "protection/changed",

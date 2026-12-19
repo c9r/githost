@@ -142,6 +142,8 @@ async function listTenantRepos(
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),
+          privacy: q.privacy ?? null,
+          fork: q.fork === undefined ? null : String(q.fork),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -168,6 +170,22 @@ async function shownTenantRepos(
   return await (
     await callTenant(access, ref, "GET", path)
   ).json<Directory.ShownAnswer>();
+}
+
+/** `GET /directory/repos/:repoId/agents` (repo `shown`): which of at most 100 agents have a role there. */
+async function tenantAgentsWithRole(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  const path =
+    "/directory/repos/" + String(repoId) + "/agents?ids=" + ids.join(",");
+  return (
+    await (
+      await callTenant(access, ref, "GET", path)
+    ).json<Directory.WithRoleAnswer>()
+  ).agents;
 }
 
 /** `GET /directory/search` (a principal). */
@@ -675,7 +693,8 @@ async function deleteTenantTeamGrant(
 
 /**
  * `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant, a limit left out kept
- * as it is. Answers the grant in force.
+ * as it is, and with `was`, refused (409 `access-changed`) where someone else changed the same part
+ * since. Answers the grant in force.
  */
 async function putTenantAccess(
   access: Tenant.DomainAccess,
@@ -1814,6 +1833,7 @@ export {
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
   shownTenantRepos as shownRepos,
+  tenantAgentsWithRole as withRole,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

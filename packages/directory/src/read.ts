@@ -287,6 +287,42 @@ export async function reposByNamesAndIds(
   };
 }
 
+/**
+ * reposByNamesAndIds, with the accounts and owned agents `logins` name (their ids, by lower-cased
+ * login; retired agents too when asked): still one batch, so a GraphQL request's searches cost nothing
+ * more to open.
+ */
+export async function reposNamesIdsAndLogins(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  ids: readonly number[],
+  logins: readonly string[],
+  which: "live" | "retired-too" = "live",
+): Promise<{
+  byName: (DirectoryRepo | undefined)[];
+  byId: Map<number, DirectoryRepo>;
+  logins: Map<string, number>;
+}> {
+  if (logins.length === 0)
+    return { ...(await reposByNamesAndIds(r, names, ids)), logins: new Map() };
+  if (names.length + ids.length > MAX_LOOKUP)
+    throw new TooMany(names.length + ids.length);
+  const [people, agents, byIds, ...byNames] = await batch(r, [
+    accountsByLoginsQuery(logins),
+    agentsByLoginsQuery(logins, which),
+    reposByIdsQuery([...new Set(ids)]),
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
+  ] as const);
+  return {
+    byName: byNames.map(([row]) => (row === undefined ? undefined : repo(row))),
+    byId: new Map(byIds.map((x) => [x.id, repo(x)])),
+    logins: new Map([
+      ...agents.map((x): [string, number] => [x.asked, x.id]),
+      ...people.map((x): [string, number] => [x.asked, x.id]),
+    ]),
+  };
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {

@@ -70,6 +70,7 @@ import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 import {
+  projectAddField,
   projectAddItem,
   projectSaveView,
   projectSetItem,
@@ -108,6 +109,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   promote,
   projects,
   projectView,
+  projectAddField,
   projectAddItem,
   projectSetItem,
   projectSaveView,

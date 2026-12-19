@@ -22,6 +22,8 @@ export const ANON_PERIOD_S = 60;
 export const CREDENTIAL_PERIOD_S = 10;
 /** VerifyLimiter's period: credentials checked from one address (config/resources.ts verifyLimiter). */
 export const VERIFY_PERIOD_S = 60;
+/** Signed-out reads of Agents pages a minute from one address (NowLimiter's `limit`, config/resources.ts). */
+export const NOW_LIMIT = 600;
 export const GIT_PERIOD_S = 10;
 /** Anonymous git's POSTs a period from one address (GitLimiter's `limit`, config/resources.ts). */
 export const GIT_LIMIT = 900;
@@ -64,6 +66,14 @@ export async function chargeVerify(
   ip: string | null,
 ): Promise<boolean> {
   return await charge(limiter, "verify:" + addressKey(ip));
+}
+
+/** Charge the address for a signed-out read of an Agents page (NowLimiter), apart from its other requests. */
+export async function chargeNow(
+  limiter: Limiter | undefined,
+  ip: string | null,
+): Promise<boolean> {
+  return await charge(limiter, "now:" + addressKey(ip));
 }
 
 /**

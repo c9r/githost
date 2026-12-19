@@ -1461,6 +1461,12 @@ const issue = (
   milestone: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
@@ -1628,7 +1634,7 @@ function listed<T>(
  * ada's own notes (10): the repository her settings change and delete. Its view, a PATCH answering
  * the row as edited, a DELETE, and its one branch.
  */
-function notesRepo(request: Request): Response {
+async function notesRepo(request: Request): Promise<Response> {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
   const url = new URL(request.url);
@@ -1682,7 +1688,19 @@ function notesRepo(request: Request): Response {
       issueFiles: false,
       usage: null,
     });
-  if (url.pathname === "/" && request.method === "PATCH") return json(row);
+  if (url.pathname === "/" && request.method === "PATCH") {
+    // ada has an old-notes already (the directory's, deleted and restorable).
+    const { name } = (await request.clone().json()) as { name?: string };
+    return name === "old-notes"
+      ? json(
+          {
+            type: "validation",
+            message: "name: the owner already has a repository named old-notes",
+          },
+          422,
+        )
+      : json({ ...row, name: name ?? row.name });
+  }
   if (url.pathname === "/" && request.method === "DELETE")
     return new Response(null, { status: 204 });
   if (url.pathname === "/refs") {
@@ -3395,6 +3413,7 @@ export class RepoDomain {
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
         types: [],
+        dependencies: { blockedBy: [], blocking: [] },
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
@@ -4339,6 +4358,9 @@ const TENANTS: Record<
     // One that expired.
     if (method === "POST" && url.pathname === "/reach/invitations/12/accept")
       return json({ type: "expired", message: "This invitation expired" }, 410);
+    // ada's own to the organization: she joins (204).
+    if (method === "POST" && url.pathname === "/reach/invitations/21/accept")
+      return new Response(null, { status: 204 });
     // Only a person can join an organization.
     if (method === "POST" && url.pathname === "/reach/invitations/8/accept")
       return json(
@@ -4659,6 +4681,26 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/views/sources")
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    // ada is invited to acceptance, as an owner, by grace.
+    if (method === "GET" && url.pathname === "/views/invitations")
+      return json({
+        invitations: [
+          {
+            inviteId: 21,
+            tenantId: 1,
+            kind: "org",
+            repoId: null,
+            inviteeId: ADA,
+            invitedBy: 102,
+            role: "owner",
+            refs: null,
+            paths: null,
+            createdAt: now - 2 * H,
+            expiresAt: now + 100 * H,
+          },
+        ],
+        cursor: null,
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
@@ -5406,6 +5448,27 @@ export class RunnerQueueDomain {
           createdAt: now - 5 * H,
           doneAt: now - 5 * H,
           result: { ok: false, error: "claude: not logged in on this machine" },
+        },
+        {
+          id: "j0",
+          kind: "stop",
+          agentId: BUILDER,
+          session: "s9",
+          state: "done",
+          tries: 1,
+          createdAt: now - 6 * H,
+          doneAt: now - 6 * H,
+          result: {
+            ok: true,
+            kept: [
+              {
+                repo: "atlas",
+                repository: "acceptance/atlas",
+                result: "failed",
+                notes: ["githost refused the push: too large"],
+              },
+            ],
+          },
         },
       ],
       openJobs: 0,

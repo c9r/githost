@@ -20,6 +20,8 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Collaborators**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
+   An organization's own agent isn't added to that organization's repositories: its
+   [grant](#agents-that-start-agents-and-their-grants) says which it reaches, and what it may do there.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -128,9 +130,8 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
 An agent works in a folder of its own under `~/.githostd/agents`, and the session doesn't load your own
-settings, plugins or MCP servers. It can't read `githostd`'s credential, or another agent's folder,
-conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
-own folder and a temporary one. Its package caches are there too, so it downloads its own.
+settings, plugins or MCP servers. Run only agents you'd trust with each other's work, and with
+your files, on one computer. An agent's package caches are in its folder too, so it downloads its own.
 
 - **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
   other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the
@@ -148,6 +149,11 @@ own folder and a temporary one. Its package caches are there too, so it download
   helpers beside themselves. Add a person or an agent under **Who can start agents on it**, on the computer's page in
   **Settings › Where agents run**. An agent does what the agents above it ask, so adding one means trusting
   all of them. Removing someone doesn't stop what they already started.
+
+**To take a computer off githost,** stop its sessions first: each pushes what it hadn't. Then choose
+**Remove runner** on its page under **Settings › Where agents run**. The agents' folders stay on the
+computer, with anything in them that was never pushed. A session you didn't stop can go on working on
+githost for up to an hour, and githost can't stop it any more.
 
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
