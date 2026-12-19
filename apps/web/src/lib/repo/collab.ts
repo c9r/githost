@@ -244,7 +244,11 @@ export function userOf(named: Names, id: number): User {
       ...(g.placeholder ? { imported: true as const } : {}),
     };
   // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
-  return { login: id === NOBODY ? "ghost" : String(id), type: "User" };
+  return {
+    login: id === NOBODY ? "ghost" : String(id),
+    type: "User",
+    nobody: true,
+  };
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();

@@ -7,7 +7,12 @@ import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS, names } from "./collab";
 
-export type Outcome = { done: string; anchor?: string | undefined };
+export type Outcome = {
+  done: string;
+  /** Why the rest of it wasn't done, when `done` is only a part: a comment posted, its close refused. */
+  failed?: string | undefined;
+  anchor?: string | undefined;
+};
 
 /** What a reaction is on, as the forms name it. */
 export type ReactTarget =
@@ -273,6 +278,26 @@ export function gatewayPullWrites(
   };
 }
 
+/**
+ * Close or reopen, after the comment sent with it was posted: a refusal then says the comment is
+ * there, so nobody sends it again. With no comment, the refusal is the form's, thrown as ever.
+ */
+async function stateAfter(
+  comment: string,
+  change: () => Promise<unknown>,
+): Promise<Outcome | null> {
+  try {
+    await change();
+    return null;
+  } catch (e) {
+    if (comment === "") throw e;
+    return {
+      done: "Commented.",
+      failed: `Your comment was posted, but the rest wasn't done: ${failure(e)}`,
+    };
+  }
+}
+
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
 export async function issueAction(
   w: IssueWrites,
@@ -295,10 +320,13 @@ export async function issueAction(
           ? "not_planned"
           : "completed";
       if (body !== "") await w.comment(body);
-      await w.update({
-        state: "closed",
-        ...(noun === "issue" ? { state_reason: reason } : {}),
-      });
+      const failed = await stateAfter(body, () =>
+        w.update({
+          state: "closed",
+          ...(noun === "issue" ? { state_reason: reason } : {}),
+        }),
+      );
+      if (failed !== null) return failed;
       return {
         done:
           noun === "issue"
@@ -310,7 +338,8 @@ export async function issueAction(
     }
     case "reopen": {
       if (body !== "") await w.comment(body);
-      await w.update({ state: "open" });
+      const failed = await stateAfter(body, () => w.update({ state: "open" }));
+      if (failed !== null) return failed;
       return { done: "Reopened." };
     }
     // A comment's Edit and Delete (Comment's ⋯ menu): through the conversation, as on an issue file.
@@ -757,8 +786,10 @@ export function after(
 ): string {
   const q = new URLSearchParams();
   const failed = r.failed ?? "";
+  // Both when part of it was done: the banner says what failed, and the words aren't kept to send
+  // again (lib/kept-words.ts), since they were saved.
   if (failed !== "") q.set("failed", failed);
-  else if (r.done !== undefined && r.done !== "") q.set("done", r.done);
+  if (r.done !== undefined && r.done !== "") q.set("done", r.done);
   const sep = here.includes("?") ? "&" : "?";
   return `${here}${sep}${q}${r.anchor !== undefined && r.anchor !== "" && failed === "" ? `#${r.anchor}` : ""}`;
 }
