@@ -65,6 +65,7 @@ const BOUNDS = {
   deleteMember: 2,
   postTeam: 2,
   deleteTeam: 3,
+  patchTeam: 3,
   deleteTeamMembership: 3,
   putTeamMembership: 3,
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
@@ -309,11 +310,11 @@ const slugify = (name: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, MAX_LOGIN);
 
-/** @route POST /api/v3/orgs/:org/teams */
-async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
-  const deps = await depsOf(call, WRITE_METER);
-  const body = await bodyOf(call.request);
-  const raw = body["name"];
+/** A team's name as asked for, and the slug it makes; 422 for one that makes none. */
+function teamNamed(raw: unknown): {
+  readonly name: string;
+  readonly slug: string;
+} {
   const name =
     typeof raw === "string" && raw.trim() !== "" && raw.length <= MAX_LOGIN
       ? raw.trim()
@@ -321,6 +322,13 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
   const slug = slugify(name);
   if (!TEAM_SLUG.test(slug))
     unprocessable("name must contain a letter or digit");
+  return { name, slug };
+}
+
+/** @route POST /api/v3/orgs/:org/teams */
+async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const { name, slug } = teamNamed((await bodyOf(call.request))["name"]);
   const org = await orgNamed(deps, orgLogin);
   try {
     const made = await TenantClient.createTeam(
@@ -336,6 +344,68 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
         members: made.members,
       }),
       201,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409)
+      return unprocessable(error.message);
+    throw error;
+  }
+}
+
+/** GitHub's team settings githost doesn't keep, each with the one value it can have, as a team's answer says it. */
+const TEAM_FIXED: ReadonlyMap<string, unknown> = new Map<string, unknown>([
+  ["description", null],
+  ["privacy", "closed"],
+  ["notification_setting", "notifications_enabled"],
+  ["permission", "pull"],
+  ["parent_team_id", null],
+]);
+
+/**
+ * A team renamed, its slug from its new name as GitHub's: its members, its grants and the branch rules
+ * that name it stay, since each holds its id. With no name, it answers the team as it stands.
+ * A setting githost doesn't keep is refused unless it's sent back as it was read.
+ *
+ * @route PATCH /api/v3/orgs/:org/teams/:team_slug
+ */
+async function patchTeam(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  if (!TEAM_SLUG.test(slug)) return notFound();
+  const body = await bodyOf(call.request);
+  const refused = Object.entries(body).flatMap(([field, v]) =>
+    field === "name" || (TEAM_FIXED.has(field) && v === TEAM_FIXED.get(field))
+      ? []
+      : [field + " isn't kept for a team on githost"],
+  );
+  if (refused.length > 0)
+    unprocessable("Validation Failed: " + refused.join("; "));
+  const asked = body["name"];
+  const named = asked === undefined ? undefined : teamNamed(asked);
+  const org = await orgNamed(deps, orgLogin);
+  const ref = { tenantId: org.id };
+  const { teams } = await TenantClient.teamsWhich(deps.tenant, ref, {
+    slugs: [slug],
+  });
+  const team = teams.find((t) => t.slug === slug);
+  if (team === undefined) return notFound();
+  try {
+    const now = await TenantClient.putTeam(
+      deps.tenant,
+      ref,
+      team.teamId,
+      named ?? { name: team.name, slug: team.slug },
+    );
+    return json(
+      teamShape(deps.origin, org, {
+        id: now.teamId,
+        slug: now.slug,
+        name: now.name,
+        members: now.members,
+      }),
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 409)
@@ -401,6 +471,14 @@ async function putTeamMembership(
   login: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
+  const role = (await bodyOf(call.request))["role"];
+  // Never made a plain member in silence: whoever asked would believe they could manage the team.
+  if (role === "maintainer")
+    unprocessable(
+      "githost teams have no maintainers: an organization's owners manage its teams. Leave role out, or send member",
+    );
+  if (role !== undefined && role !== "member")
+    unprocessable("role must be member");
   const { org, person, teamId } = await teamAndPerson(
     deps,
     orgLogin,
@@ -755,6 +833,7 @@ export {
   userMembership,
   deleteMember,
   deleteTeam,
+  patchTeam,
   deleteTeamMembership,
   getOrgPlan,
   getIssueTypes,

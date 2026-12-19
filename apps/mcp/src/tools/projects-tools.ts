@@ -6,7 +6,7 @@
 //
 // Each call is a fixed number of subrequests, whatever the Project holds: the directory (one read,
 // or a batch), and one or two calls to the Project. A view's items come a page at a time.
-import { accountByLogin, repoByName } from "@githost/directory/read";
+import { accountByLogin } from "@githost/directory/read";
 import {
   MAX_PROJECTS_PAGE,
   ownerProjects,
@@ -18,7 +18,15 @@ import {
 import * as ProjectsClient from "@githost/repo/projects-client";
 import type * as Projects from "@githost/repo/projects";
 import * as TenantClient from "@githost/repo/tenant";
-import { EDIT, WRITE_ONCE, repoName } from "./collab-kit.ts";
+import {
+  COLLAB_PURPOSE,
+  EDIT,
+  WRITE_ONCE,
+  noRepository,
+  reads,
+  repoName,
+  resolve,
+} from "./collab-kit.ts";
 import {
   READ,
   badArguments,
@@ -204,9 +212,11 @@ const projects: Tool = {
   ),
   annotations: { title: "Projects", ...READ },
   purpose: PROJECTS_PURPOSE,
-  // The owner or repository (1) and its page (1) from the directory; the owner's Tenant for whether
-  // its private ones show (1), asked only when the page holds one.
-  bound: 3,
+  otherPurposes: [COLLAB_PURPOSE],
+  // The owner or repository (1) and its page (1) from the directory; whether the caller reads the
+  // repository (1); the owner's Tenant for whether its private ones show (1), asked only when the
+  // page holds one.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const owner = str(a, "owner");
@@ -227,11 +237,11 @@ const projects: Tool = {
       ownerId = account.id;
       page = await ownerProjects(ctx.directory, ownerId, q);
     } else {
-      const r = await repoByName(ctx.directory, repo.owner, repo.name);
-      if (r === undefined)
-        return notFound(
-          "no repository " + repo.owner + "/" + repo.name + " you can see",
-        );
+      const names = await resolve(ctx, repo.owner, repo.name, []);
+      if (isResult(names)) return names;
+      const r = names.repo;
+      if (!(await reads(ctx, r.id)))
+        return noRepository(repo.owner + "/" + repo.name);
       ownerId = r.ownerId;
       page = await repoProjects(ctx.directory, r.id, q);
     }
@@ -405,7 +415,8 @@ const projectAddItem: Tool = {
   ),
   annotations: { title: "Add to a Project", ...WRITE_ONCE },
   purpose: PROJECTS_PURPOSE,
-  // The directory: the Project (1) and the issue's repository (1); the Project's add (1).
+  otherPurposes: [COLLAB_PURPOSE],
+  // The directory: the issue's repository (1) and the Project (1); the Project's add (1).
   bound: 3,
   write: true,
   async handler(a, ctx) {
@@ -421,10 +432,14 @@ const projectAddItem: Tool = {
     if (typeof r === "string") return badArguments(r);
     if (!draft && issue === undefined)
       return badArguments("give the issue's number");
+    // The issue's repository first: whatever the Project says is answered to who reads it.
+    const names =
+      r === undefined ? undefined : await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
     const found = await located(ctx, a);
     if (isResult(found)) return found;
     let got: Projects.FramedItem;
-    if (r === undefined) {
+    if (names === undefined) {
       got = await ctx.call("repo", (token) =>
         ProjectsClient.addDraft(access(ctx, token), found.id, {
           title: title ?? "",
@@ -432,11 +447,7 @@ const projectAddItem: Tool = {
         }),
       );
     } else {
-      const repo = await repoByName(ctx.directory, r.owner, r.name);
-      if (repo === undefined)
-        return notFound(
-          "no repository " + r.owner + "/" + r.name + " you can see",
-        );
+      const { repo } = names;
       got = await ctx.call("repo", (token) =>
         ProjectsClient.addItem(access(ctx, token), found.id, {
           repoId: repo.id,
@@ -535,6 +546,79 @@ const projectSetItem: Tool = {
       false,
       { item: itemBrief(now.fields, now.item) },
       "Item " + String(itemId) + " set.",
+    );
+  },
+};
+
+// ---- project_add_field ----
+
+const FIELD_TYPES: ReadonlyMap<string, Projects.CustomFieldType> = new Map([
+  ["text", "TEXT"],
+  ["number", "NUMBER"],
+  ["date", "DATE"],
+  ["single_select", "SINGLE_SELECT"],
+]);
+
+const projectAddField: Tool = {
+  name: "project_add_field",
+  title: "Add a Project field",
+  description:
+    'Give a Project a field of its own, which every item can then hold a value for: `type` text, number, date, or single_select with its `options` in order, e.g. {"name": "Target date", "type": "date"}. A roadmap draws its bars from date fields. project_set_item sets a value by the field\'s name.',
+  inputSchema: object(
+    {
+      owner: S.owner,
+      number: S.number,
+      name: { type: "string", description: "The field's name." },
+      type: { type: "string", enum: [...FIELD_TYPES.keys()] },
+      options: {
+        type: "array",
+        items: { type: "string" },
+        maxItems: 50,
+        description: "A single select's options, by name.",
+      },
+    },
+    ["owner", "number", "name", "type"],
+  ),
+  annotations: { title: "Add a Project field", ...WRITE_ONCE },
+  purpose: PROJECTS_PURPOSE,
+  // The directory (1), the Project's write (1).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const name = str(a, "name");
+    if (name === undefined) return badArguments("give the field's name");
+    const dataType = FIELD_TYPES.get(str(a, "type") ?? "");
+    if (dataType === undefined)
+      return badArguments("type is " + [...FIELD_TYPES.keys()].join(", "));
+    const options = a["options"] ?? [];
+    if (
+      !Array.isArray(options) ||
+      !options.every((o): o is string => typeof o === "string")
+    )
+      return badArguments("options is a list of names");
+    if ((dataType === "SINGLE_SELECT") !== options.length > 0)
+      return badArguments(
+        "a single_select takes its options, and no other type does",
+      );
+    const found = await located(ctx, a);
+    if (isResult(found)) return found;
+    const got = await ctx.call("repo", (token) =>
+      ProjectsClient.createField(access(ctx, token), found.id, {
+        name,
+        dataType,
+        options: options.map((o) => ({
+          id: null,
+          name: o,
+          color: "GRAY",
+          description: "",
+        })),
+        iteration: null,
+      }),
+    );
+    return toolResult(
+      false,
+      { field: fieldBrief(got.field), url: projectPage(ctx, got.project) },
+      "Added " + got.field.name + " to " + got.project.title + ".",
     );
   },
 };
@@ -742,6 +826,7 @@ const projectSaveView: Tool = {
 };
 
 export {
+  projectAddField,
   projectAddItem,
   projectSaveView,
   projectSetItem,

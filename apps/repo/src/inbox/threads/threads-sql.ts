@@ -5,7 +5,9 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/threads/0001-threads.sql";
 import migration0002 from "../../../migrations/threads/0002-who.sql";
 import migration0003 from "../../../migrations/threads/0003-unread.sql";
+import migration0004 from "../../../migrations/threads/0004-retired.sql";
 import type { Migration } from "@githost/lib/migrate";
+import { READY_FOR_YOU } from "@githost/github-shapes/notifications";
 import { scopeTerm } from "../inbox-scope.ts";
 import {
   actorOf,
@@ -24,6 +26,7 @@ const threadsMigrations: readonly Migration[] = [
   { aspect: "threads", version: 1, name: "threads", sql: migration0001 },
   { aspect: "threads", version: 2, name: "who", sql: migration0002 },
   { aspect: "threads", version: 3, name: "unread", sql: migration0003 },
+  { aspect: "threads", version: 4, name: "retired", sql: migration0004 },
 ];
 
 /** The most the unread count counts (countUnread): past it, the header says "99+". */
@@ -384,6 +387,13 @@ function listThreads(
   if (q.reason !== undefined) {
     where.push("t.reason = ?");
     args.push(q.reason);
+  }
+  if (q.ready === true) {
+    where.push(
+      "t.reason <> 'message' AND " +
+        "(t.reason = 'account' OR t.reason IN (SELECT value FROM json_each(?)))",
+    );
+    args.push(JSON.stringify(READY_FOR_YOU));
   }
   if (q.place === "repository") where.push("t.repo_id IS NOT NULL");
   if (q.place === "account") where.push("t.repo_id IS NULL");

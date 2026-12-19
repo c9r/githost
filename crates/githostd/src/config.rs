@@ -185,6 +185,8 @@ impl Config {
             idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
             // What's wrong (unsaved work, Claude not answering) is said in a report.
             report_secs: secs("GITHOSTD_REPORT_SECS", 240)?,
+            // Unset by githost: for a machine that refuses Unix sockets, as the tests' may.
+            helper: env("GITHOSTD_HELPER").filter(|v| !v.is_empty()),
             container: Some(Container {
                 gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
                 save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,

@@ -43,21 +43,66 @@ const LISTED = 3;
 /** What a line of Markdown opens with, before its words. */
 const MARKER = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)*/;
 
-/** What a [[link]] is written with around its words: its brackets, and the page a label stands for. */
-const LINK = /\[\[(?:[^\]|]*\|)?|\]\]/g;
+type Span = readonly [from: number, to: number];
 
-/** Pieces without their links' brackets; a match inside them stays. */
-const unlinked = (pieces: readonly Piece[]): Piece[] =>
-  pieces
-    .map(([t, hit]): Piece => [hit ? t : t.replace(LINK, ""), hit])
-    .filter(([t]) => t !== "");
+/** Markdown written around words: code, a [[link]] with its label, a [link](address) or image, strong, emphasis. */
+const MARKUP =
+  /`(?<code>[^`]+)`|\[\[(?:[^\]|]*\|)?(?<page>[^\]|]+)\]\]|!?\[(?<link>[^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*")?\)|\*\*(?=[^\s*])(?<strong>[^*]+)\*\*|(?<![\w*])\*(?=[^\s*])(?<em>[^*]+)\*(?![\w*])/dg;
+
+/** Where in `text` the markup is, the words inside it left out. Code's words are its own. */
+function markup(text: string, at = 0): Span[] {
+  const out: Span[] = [];
+  for (const m of text.matchAll(MARKUP)) {
+    const [from, to] = m.indices?.[0] ?? [0, 0];
+    // A match is of one kind, and the other kinds' groups are undefined.
+    const kinds: Readonly<Record<string, Span | undefined>> =
+      m.indices?.groups ?? {};
+    const inner = Object.values(kinds).find((span) => span !== undefined);
+    if (inner === undefined) continue;
+    const [start, end] = inner;
+    out.push([at + from, at + start]);
+    if (kinds["code"] === undefined)
+      out.push(...markup(text.slice(start, end), at + start));
+    out.push([at + end, at + to]);
+  }
+  return out;
+}
+
+/**
+ * A line without its markup, and its matches where they are then. A match that's only in the markup
+ * (a link's address) is still shown: the line is left as it was written.
+ */
+function asWords(
+  line: string,
+  matches: readonly Span[],
+): { readonly line: string; readonly matches: readonly Span[] } {
+  const all = markup(line);
+  const meets = (a: Span, b: Span) => a[0] < b[1] && b[0] < a[1];
+  const read = matches.some((m) => !all.some((c) => meets(m, c)));
+  const cuts = read ? all : [];
+  const moved = (i: number) =>
+    i - cuts.reduce((n, [s, e]) => n + Math.max(0, Math.min(i, e) - s), 0);
+  let words = "";
+  let at = 0;
+  for (const [s, e] of cuts) {
+    words += line.slice(at, s);
+    at = e;
+  }
+  return {
+    line: words + line.slice(at),
+    matches: matches.map(([s, e]) => [moved(s), moved(e)] as const),
+  };
+}
 
 /** A matching line, read as words, around its first match. */
 export function passage(
-  line: string,
+  written: string,
   matches: readonly { readonly indices: readonly [number, number] }[],
 ): Piece[] {
-  const spans = matches.map((m) => m.indices).toSorted((a, b) => a[0] - b[0]);
+  const { line, matches: spans } = asWords(
+    written,
+    matches.map((m) => m.indices).toSorted((a, b) => a[0] - b[0]),
+  );
   const first = spans[0]?.[0] ?? 0;
   let from = Math.min(MARKER.exec(line)?.[0].length ?? 0, first);
   let to = line.trimEnd().length;
@@ -87,7 +132,7 @@ export function passage(
   }
   if (at < to) out.push([line.slice(at, to), false]);
   if (to < line.trimEnd().length) out.push([" …", false]);
-  return unlinked(out);
+  return out;
 }
 
 /** Code search's answer as the pages it found. */

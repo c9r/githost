@@ -3,6 +3,7 @@
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
 import type * as Budget from "@githost/auth/budget";
 import * as BudgetClient from "@githost/auth/budget-client";
+import * as Ending from "@githost/auth/ending";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
@@ -210,6 +211,17 @@ export function sessionFrom(
     endedWhy: d.endedWhy,
     endedBy: d.endedBy === null ? null : who(d.endedBy),
     unheardSince: d.unheardAt,
+    asleepWhy:
+      d.state !== "asleep"
+        ? null
+        : Ending.endingOf({
+            state: d.state,
+            endedWhy: null,
+            wakeRefused: d.wakeRefused,
+            waitsUntil: d.waitsUntil,
+            exhausted: false,
+            by: null,
+          }),
     // Woken by itself (githost woke it, or its own watch was answered) says nothing to a reader.
     ...wokenOf(d, agent, who),
     role:

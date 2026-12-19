@@ -144,6 +144,30 @@ describe("a view's groups", () => {
     expect(pagesOf(itemsIn(45, 40)).map((p) => p.length)).toEqual([20, 20, 5]);
   });
 
+  it("goes back a page at a time from the last, to the first, every group once", () => {
+    const check = (items: readonly Projects.ItemVal[]) => {
+      let g: Projects.Grid = grid(inputOf(items, null));
+      while (g.groupsAfter !== null) g = grid(inputOf(items, g.groupsAfter));
+      const seen = [g.groups.map((x) => x.name)];
+      while (g.groupsPrevious !== null) {
+        const before = g.groupsBefore;
+        const { after, count } = g.groupsPrevious;
+        g = grid(inputOf(items, after));
+        expect([
+          g.groupsBefore + count,
+          g.groupsBefore + g.groups.length,
+        ]).toEqual([before, before]);
+        seen.unshift(g.groups.map((x) => x.name));
+      }
+      expect(g.groupsBefore).toBe(0);
+      const all = seen.flat();
+      expect(all).toEqual([...new Set(all)].sort());
+      return seen.map((p) => p.length);
+    };
+    expect(check(itemsIn(230, 1))).toEqual([100, 100, 30]);
+    expect(check(itemsIn(45, 40)).reduce((a, b) => a + b, 0)).toBe(45);
+  });
+
   it("gives a roadmap the same pages", () => {
     const items = itemsIn(130, 1);
     const at = (after: string | null) => {
@@ -168,6 +192,22 @@ describe("a view's groups", () => {
       rest.groupsBefore,
       rest.groupsAfter,
     ]).toEqual([100, 30, 30, 100, null]);
+  });
+
+  it("answers a roadmap with the view as it's saved, so its layout shows as a change", () => {
+    const i = inputOf(itemsIn(1, 1), null);
+    const r = roadmap({
+      ...i,
+      query: {
+        ...i.query,
+        layout: "roadmap",
+        startField: null,
+        targetField: null,
+        markers: null,
+        window: null,
+      },
+    });
+    expect([r.view.layout, r.applied.layout]).toEqual(["table", "roadmap"]);
   });
 
   it("draws the first page for one the groups no longer reach", () => {
@@ -207,5 +247,55 @@ describe('"No <field>"', () => {
       ["Draft", 1],
       ["Shipped", 0],
     ]);
+  });
+});
+
+describe("a row's Blocked", () => {
+  const issue = (
+    state: "open" | "closed",
+    blocked?: boolean,
+  ): Projects.ItemVal => ({
+    itemId: 1,
+    content: {
+      type: "Issue",
+      facts: {
+        repoId: 7,
+        owner: "acme",
+        repo: "harbor",
+        number: 3,
+        isPull: false,
+        title: "Berths",
+        state,
+        stateReason: null,
+        merged: false,
+        type: null,
+        author: null,
+        assignees: [],
+        labels: [],
+        milestone: null,
+        parent: null,
+        subIssues: { total: 0, completed: 0 },
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+        ...(blocked === undefined ? {} : { blocked }),
+      },
+    },
+    creator: PERSON,
+    position: 1,
+    archivedAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    values: [],
+  });
+  const blockedOf = (i: Projects.ItemVal) =>
+    grid(inputOf([i], null)).groups[0]?.cells[0]?.rows[0]?.blocked;
+
+  it("is an open issue's that waits on another, never a closed one's", () => {
+    expect([
+      blockedOf(issue("open", true)),
+      blockedOf(issue("open")),
+      blockedOf(issue("closed", true)),
+    ]).toEqual([true, false, false]);
   });
 });

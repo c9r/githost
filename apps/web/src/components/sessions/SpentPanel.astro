@@ -1,0 +1,31 @@
+---
+/**
+ * An agent whose budget is spent, on its own page: the stopped card's twin (StopPanel), with its
+ * reason and the one act that gets it going again.
+ *
+ * @example <SpentPanel budget={budget} fund="/agents/ines/planner/sessions?fund=1#fund" />
+ */
+import Button from "../Button.astro";
+import Time from "../Time.astro";
+import { usd, type Budget } from "../../lib/sessions";
+
+interface Props {
+  budget: Budget;
+  /** Where the viewer funds it; null for one who can't. */
+  fund: string | null;
+}
+const { budget, fund } = Astro.props;
+---
+<section class="panel spent" aria-labelledby="spent-h">
+  <h2 id="spent-h">Out of budget</h2>
+  <p>
+    It has spent {usd(budget.spent)}{budget.allotted > 0 && ` and given ${usd(budget.allotted)} to the agents it started`}.{" "}
+    {budget.exhaustedAt !== null && <>It ran out <Time at={budget.exhaustedAt} />. </>}It can't go on until it's funded{fund === null && ", which whoever manages it can do"}. Its memory is kept, and messages wait for it.
+  </p>
+  {fund !== null && <div><Button size="sm" variant="primary" href={fund}>Fund…</Button></div>}
+</section>
+<style>
+  .spent { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--card-pad) var(--card-pad); }
+  .spent h2 { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .spent p { margin: 0; max-width: 65ch; }
+</style>

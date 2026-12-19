@@ -269,11 +269,36 @@ seals: MCP `whoami`, MCP `read_file` of githost/program and `git ls-remote` of i
 is public, so these calls test seal checking where the caller's requests carry a seal (an agent on githost.ai, whose
 container attaches one to every request: a seal that's present is checked, even on a public repository). Deploying from
 a laptop, they check the token instead, which is still worth asking. Then it asks every 15 seconds for
-six minutes, the time Durable Objects take to adopt new code. If two asks in a row fail, every
-Worker it uploaded goes back to the version it served before, the last uploaded first, with its
-objects reset at once. The deploy then stops and says why. It never runs a release that locks
-everyone out until someone notices. Going back runs the earlier code on whatever tables the new
-one made, so it holds only while those tables are additions the earlier code ignores.
+six minutes, the time Durable Objects take to adopt new code. A 429 (the instance limiting requests) says
+nothing about sign-in, so it counts neither way. After eight in a row, the guard stops, says sign-in is unchecked,
+and leaves it to you. Any other answer than 200 counts as a failure, so the fault of 2026-12-17, when every
+token answered 404, still rolls back. The token has to work before anything is uploaded. If it's already refused
+(an account in trouble), the deploy says so and goes on unguarded, rather than blaming the deploy for it. If two
+asks in a row fail, the Workers
+it uploaded go back to the version they served before, the last uploaded first, with their
+objects reset at once. The deploy then stops and says why.
+
+**A Worker stays on the new version when the one before couldn't follow its data.** A Durable Object
+migrates as soon as it wakes on the new code, and nothing undoes that, so going back would run the
+earlier code on data it doesn't expect. A Worker stays when its release has a migration that does more than
+[add](#the-way-back-stops-at-the-newest-one-way-migration), or when the commit it served before can't be
+read. One in a package the Workers share keeps them all. The deploy names those Workers before it uploads
+anything, and again when it leaves them.
+
+With some Workers back and some not, the deploy asks for sign-in once more. If it works, deploy a fix soon so
+every Worker is on one version. If it doesn't, the output says `SIGN-IN IS STILL BROKEN` and the deploy fails:
+**nobody may be able to sign in until you deploy a commit that mends it.** The deploy can't tell anyone
+else, because the instance it would tell them through is the one that's broken. So whoever runs a deploy
+should read how it ended, and have a way to reach whoever can help that doesn't need the instance.
+
+Each Worker goes back to the version it served just before the deploy, so after a deploy that went out Worker by
+Worker from different commits, each goes back to its own. Code that goes back may show what newer code keeps
+private, and may store again what a newer migration cleared out. A migration never runs twice, so the next deploy
+won't clear it again. Tell whoever answers for the instance as soon as anything has gone back.
+
+The check reads the migrations' `.sql` files. It doesn't see one written as a function (a `run:` in a
+`-sql.ts` file), so look for those yourself before relying on a rollback.
+
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
 ### Pushes, checked
@@ -367,10 +392,12 @@ Worker back to its earlier version if sign-in fails. If some aren't, it asks onc
 back what was uploaded; otherwise it says which Workers to finish by running the deploy again, which
 uploads every Worker and guards from the start. Once sign-in has held, it runs the push check above.
 
-### The way back stops at the newest destructive migration
+### The way back stops at the newest one-way migration
 
-Once a release has applied a migration that drops or renames a column or table, rebuilds one, or deletes
-rows, Workers older than that release read tables that are no longer there. Going back is then only to
+A migration only adds when all it does is make tables, views, indexes, columns, or triggers that refuse nothing,
+and put rows in tables it made itself. Code from before it runs on as it did. Any other is one-way: it drops or
+renames something, or changes, deletes or adds rows in a table that was there. Once a release has applied
+one, Workers older than that release read data they don't expect. Going back is then only to
 versions at or after it; the way past is a restore from a backup taken before it. On 2026-12-17, main
 d89f05bf2 dropped the decisions tables, which made 549d5b5ae unusable as a way back even though it was the
 documented target.
@@ -379,21 +406,21 @@ So every deploy, `--ref` included, refuses a commit below the floor, before it u
 anything:
 
 - **What's live shows most of it.** Each live Worker's version carries the commit it came from. The
-  commit being deployed must contain every destructive migration (a migration whose SQL drops or renames
-  a table or column, or deletes rows) that any of those commits has. A live commit that neither the
+  commit being deployed must contain every one-way migration that any of those commits has. A live commit that neither the
   checkout nor origin has is said loudly and left unchecked. A fix cherry-picked onto what's live counts
   by path, so main is refused until the change that carries its migration lands there too. A migration
-  the pattern matches but earlier code reads as before (a rebuild with the same columns) can be listed in
+  that does more than add but that earlier code reads as before (a rebuild with the same columns) can be listed in
   `config/rollback-floor.ts`'s `readable`, with why.
 - **The rest is declared,** in `config/rollback-floor.ts`: a commit every deploy must contain. It covers
-  what no live Worker shows: a destructive migration that was applied and then rolled back. Whoever
-  deploys a destructive migration to githost.ai moves the floor to that commit once it has held, in a
+  what no live Worker shows: a one-way migration that was applied and then rolled back. Whoever
+  deploys a one-way migration to githost.ai moves the floor to that commit once it has held, in a
   commit of its own on main. Another instance's floor is its own: one that deploys only main never goes
   below it.
 
 deploy-guard's own rollback goes back only to what was live just before, which is never below either.
-Before rolling back by hand, find the newest destructive migration between the target and what's live,
-and don't go behind it.
+Before rolling back by hand, find the newest one-way migration between the target and what's live,
+and don't go behind it. Going back by hand, take each Worker to what it served just before, which may not be one
+commit for all of them, and move them together.
 
 ### An urgent fix from its own branch
 

@@ -156,6 +156,8 @@ if (posted) {
 }
 const title = creating ? "New file" : `Editing ${was}`;
 const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, asked);
+/** Who else saved, as the overlap notice names them. */
+const other = overlap === undefined ? "" : overlap.mine ? "You" : (overlap.by?.name ?? "Someone");
 ---
 <Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
   <div class="stack">
@@ -170,7 +172,13 @@ const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, a
         <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true" data-commit>Commit</button>
         {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
         {gone && <Flash variant="attention" title="Not committed yet." focus>{asked} was deleted or moved while you were editing it. Your text is below: committing now creates the file again.</Flash>}
-        {overlap !== undefined && <OverlapNotice by={overlap.by} mine={overlap.mine} passages={overlap.passages} href={blobPath(name, branch, asked)} />}
+        {overlap !== undefined && (
+          <OverlapNotice by={overlap.by} passages={overlap.passages} labels={[overlap.mine ? "Committed" : "Theirs", "Yours"]} href={blobPath(name, branch, asked)} link="Open the file as it is now">
+            <strong>Not committed yet.</strong> {overlap.passages.length === 0
+              ? `${other} changed this file again while your commit was on its way. The editor has both edits: check it, then commit.`
+              : `${other} changed this file while you were editing it${overlap.mine ? " here" : ""}, in ${overlap.passages.length === 1 ? "a place" : `${overlap.passages.length} places`} you changed too. The editor has both edits, with your text where they overlap. Make it say what it should, then commit.`}
+          </OverlapNotice>
+        )}
         <div data-draft-notice hidden><Flash variant="default" title="Your unsaved text is back.">You typed this here earlier and didn't commit it. <button type="button" class="btn btn-sm" data-draft-discard>Discard it</button></Flash></div>
         {mixed && <Flash variant="default" title="Mixed line endings.">This file mixes Windows and Unix line endings. Committing from here makes them all {eol === "crlf" ? "Windows (CRLF)" : "Unix (LF)"}.</Flash>}
         <input type="hidden" name="base" value={base} />

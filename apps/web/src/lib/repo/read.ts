@@ -187,6 +187,9 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
     record: view.record,
     issue_files: view.issueFiles,
     has_wiki: view.repo.settings.hasWiki,
+    // Everyone who can read it may open its Agents page once an administrator says so; until then,
+    // those with a role in it.
+    agents_page: view.repo.settings.publicStatuses || view.inside,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };
@@ -222,7 +225,8 @@ export interface RefsCapped {
 }
 
 /**
- * The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more.
+ * The first REFS_LISTED branches and the first REFS_LISTED tags, the default branch
+ * and then the latest pushed leading, and which have more.
  * With `totals`, a capped page also reads the repository's counts (1 more, only then).
  */
 export async function readRefs(
@@ -238,9 +242,8 @@ export async function readRefs(
     s.budget.spend("repo tags");
     return Promise.all(
       ["refs/heads/", "refs/tags/"].map((prefix) =>
-        RefsClient.list(access, r.repoId, {
+        RefsClient.recent(access, r.repoId, {
           prefix,
-          after: "",
           limit: REFS_LISTED,
         }),
       ),

@@ -229,6 +229,8 @@ interface RepoRefUpdate {
   readonly kept: boolean;
   /** Whether it replaced its old tip (a deletion or a forced update), kept still or not. */
   readonly replaced: boolean;
+  /** The newest pull request whose head is or was `new`; absent for none (GET /log newest first). */
+  readonly pull?: number;
 }
 
 /**

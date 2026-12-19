@@ -43,6 +43,8 @@ import { people } from "../repo/collab";
 import { namedOf, readReviews, repoNames } from "../reviews/read";
 import { PULLS_READ, pullOf, type AgentPull } from "./agent-pulls";
 import { readSaidTo, type SaidTo } from "../said-to";
+import { readStatusLinks } from "../status-links";
+import type { RefsNow } from "../status-refs";
 import type {
   AgentSession,
   Compact,
@@ -483,6 +485,8 @@ export interface AgentProfile {
    * (lib/said-to.ts), newest first; null when the read failed.
    */
   readonly saidTo: readonly SaidTo[] | null;
+  /** What its statuses, and those of the agents it made, point to (lib/status-links.ts). */
+  readonly links: RefsNow;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
   /** It has older pull requests than `pulls` read, so one left open for long may be among them. */
@@ -574,7 +578,11 @@ export interface StartedAgent {
   /** Dollars spent, and its budget; null for none. */
   readonly spent: number | null;
   readonly budget: number | null;
+  /** Stopped by someone, or its creator left the organization. */
+  readonly stopped: boolean;
   readonly said: StreamStatus | null;
+  /** The viewer may not read its statuses, so `said` null says nothing. */
+  readonly saidWithheld: boolean;
 }
 
 export interface AgentStream {
@@ -648,14 +656,11 @@ export interface AgentHalt {
   readonly resumes: { readonly goal: Goal | null } | null;
 }
 
-/**
- * How many of the agents it started the page reads, by name: auth's most. Those that said something
- * last are told from the stream's own read, so reading this many finds nearly all of them.
- */
+/** How many of the agents it started the page reads, whoever spoke last first: the listing's most. */
 const MADE_READ = 100;
 /** How many of those still at work a stopped agent's page names. */
 const HALT_NAMED = 20;
-/** How many of the agents it started the overview lists: those that said something last first. */
+/** How many of the agents it started the overview lists. */
 export const STARTED_SHOWN = 10;
 
 /** How many made agents a Revoke confirm names: past this, it counts the rest. */
@@ -788,8 +793,8 @@ async function readableOf(
  * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
  * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
- * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
- * it started 1, then which repositories the viewer reads 1: 18 at most.
+ * (agent-keys.ts). Then the names and the repositories 2, then which repositories the viewer
+ * reads 1 and what its statuses name 1: 18 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -898,7 +903,9 @@ export async function agentProfile(
     listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
       (e: unknown): Runner[] => {
         // Another owner's runners aren't the viewer's to list: the page names a runner by id.
-        if (e instanceof HttpError && e.status < 500) return [];
+        // Only a refusal (403, 404): a seal refused at a changeover (401) is the page's error.
+        if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+          return [];
         throw e;
       },
     ),
@@ -922,14 +929,18 @@ export async function agentProfile(
     // The agents it made: the overview's "Agents it started", its Revoke confirm, and a stop's.
     tab === "overview"
       ? unlessRefused(
-          onAccount(s, "auth agents it made", (a) =>
-            AgentsClient.listAgents(
-              a,
-              { accountId: agent.ownerId },
-              // As many as a stopped agent's page asks about, so it asks once.
-              { after: null, limit: MADE_READ, creator: agent.id },
-            ),
-          ),
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant agents it made");
+            return Tenant.listing(await tenantAccess(s, on), home, {
+              sort: "status",
+              incident: null,
+              below: null,
+              ready: false,
+              creator: agent.id,
+              after: null,
+              limit: MADE_READ,
+            });
+          }),
         )
       : Promise.resolve(null),
     // Its stream, for the overview's note box: its home shows it whole to those it answers to.
@@ -1005,13 +1016,11 @@ export async function agentProfile(
   const latestRead = streamRead?.latest ?? null;
   const streamEvents =
     streamRead === null ? [] : streamShown(streamRead.events, latestRead?.id);
-  // What each agent it made said last: the stream's own read carries it (Timeline.Page.made).
-  const madeSaid = new Map(
-    (streamRead?.made ?? []).map((st) => [st.agentId, st] as const),
-  );
   const saidOn = [
     ...(latestRead === null ? [] : [latestRead]),
-    ...madeSaid.values(),
+    ...(made?.agents ?? []).flatMap((m) =>
+      m.status === null ? [] : [m.status],
+    ),
     ...streamEvents.flatMap((e) => (e.kind === "status" ? [e.status] : [])),
   ];
   const ids = [
@@ -1039,7 +1048,7 @@ export async function agentProfile(
       : []),
     ...pullEntries.flatMap((e) => e.pull?.waitingOn.accounts ?? []),
   ];
-  const [who, repo, started] = await Promise.all([
+  const [who, repo] = await Promise.all([
     people(s, ids),
     repoNames(s, [
       ...kept.map((e) => e.repoId),
@@ -1050,18 +1059,6 @@ export async function agentProfile(
       ...saidOn.flatMap((st) => (st.issue === null ? [] : [st.issue.repoId])),
       ...pullEntries.map((e) => e.repoId),
     ]),
-    // A stopped agent's page says which of the agents it started still work.
-    halted !== null && tab === "overview" && made === null
-      ? unlessRefused(
-          onAccount(s, "auth agents it started", (a) =>
-            AgentsClient.listAgents(
-              a,
-              { accountId: agent.ownerId },
-              { after: null, limit: MADE_READ, creator: agent.id },
-            ),
-          ),
-        )
-      : Promise.resolve(null),
   ] as const);
   const loginOf = (id: number): string => namedOf(who(id)).name;
   const rows = eventRows(kept, who, repo);
@@ -1099,6 +1096,16 @@ export async function agentProfile(
   const leftRuns = named(left?.runs ?? []);
   // What the viewer said to it in the repository its newest status names (lib/said-to.ts): 1, the
   // overview's, beside the last round's.
+  const namedOn = (
+    on: NonNullable<Tenant.Timeline.Page["latest"]>["issue"],
+  ): StreamStatus["issue"] => {
+    const name = on === null ? undefined : repo(on.repoId);
+    return on === null || name === undefined
+      ? null
+      : "number" in on
+        ? { repo: name, number: on.number }
+        : { repo: name, path: on.path };
+  };
   const saidWhere = (() => {
     const on = latestRead?.issue ?? null;
     const name = on === null ? undefined : repo(on.repoId);
@@ -1112,6 +1119,12 @@ export async function agentProfile(
     tab === "overview" && saidWhere !== null && halted === null
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
+  // What its statuses name, each with its title and state: 1. Which of them the viewer sees is that
+  // read's own to say.
+  const linksRead = readStatusLinks(
+    s,
+    saidOn.map((st) => ({ text: st.text, issue: namedOn(st.issue) })),
+  );
   const readable = await readableOf(s, [
     ...rows.map((r) => r.repo),
     ...repoRows.map((r) => r.name),
@@ -1125,25 +1138,22 @@ export async function agentProfile(
       return name === undefined ? [] : [name];
     }),
   ]);
-  const saidToIt = await saidToRead;
+  const [saidToIt, links] = await Promise.all([saidToRead, linksRead]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
   const statusOf = (
-    st: NonNullable<Tenant.Timeline.Page["latest"]>,
+    st: Pick<
+      NonNullable<Tenant.Timeline.Page["latest"]>,
+      "id" | "at" | "text" | "issue"
+    >,
   ): StreamStatus => {
-    const on = st.issue;
-    const repoName = on === null ? undefined : repo(on.repoId);
+    const on = namedOn(st.issue);
     return {
       kind: "status",
       id: "s" + String(st.id),
       at: st.at,
       text: st.text,
-      issue:
-        on === null || repoName === undefined || !reads(repoName)
-          ? null
-          : "number" in on
-            ? { repo: repoName, number: on.number }
-            : { repo: repoName, path: on.path },
+      issue: on === null || !reads(on.repo) ? null : on,
     };
   };
   const isPublic = (n: string) => readable.get(n.toLowerCase()) === true;
@@ -1227,15 +1237,12 @@ export async function agentProfile(
                       })),
                   },
             saved: keptRefs.filter((k) => reads(k.repo)),
-            working: ((made ?? started)?.agents ?? [])
+            working: (made?.agents ?? [])
               .filter(
-                (m) =>
-                  !m.key.revoked &&
-                  m.session.state !== "none" &&
-                  m.session.state !== "stopping",
+                (m) => !["none", "stopping", "ended"].includes(m.run.state),
               )
               .slice(0, HALT_NAMED)
-              .map((m) => m.key.login),
+              .map((m) => `${agent.owner}/${m.login}`),
             resumes:
               ended === undefined || ended.nativeId === null
                 ? null
@@ -1302,35 +1309,28 @@ export async function agentProfile(
       made === null
         ? null
         : {
-            names: made.agents
-              .filter((m) => !m.key.revoked)
-              .slice(0, MADE_NAMED)
-              .map((m) => m.key.name),
-            total: made.total,
+            names: made.agents.slice(0, MADE_NAMED).map((m) => m.login),
+            total: made.total ?? made.agents.length,
             more: made.next !== null,
           },
     started:
       made === null
         ? []
-        : made.agents
-            .filter((m) => !m.key.revoked)
-            .map((m): StartedAgent => {
-              const said = madeSaid.get(m.key.accountId);
-              return {
-                login: m.key.login,
-                name: m.key.name,
-                state: m.session.state,
-                spent: m.budget === null ? null : m.budget.spent / 1_000_000,
-                budget:
-                  m.budget === null || m.budget.budget === null
-                    ? null
-                    : m.budget.budget / 1_000_000,
-                said: said === undefined ? null : statusOf(said),
-              };
-            })
-            // Who said something lately first, then the rest by name.
-            .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
+        : made.agents.map((m): StartedAgent => ({
+            login: `${agent.owner}/${m.login}`,
+            name: m.login,
+            state: m.run.state,
+            spent: m.spend === null ? null : m.spend.spent / 1_000_000,
+            budget:
+              m.spend === null || m.spend.budget === null
+                ? null
+                : m.spend.budget / 1_000_000,
+            stopped: m.stop !== null || m.creatorLeft,
+            said: m.status === null ? null : statusOf(m.status),
+            saidWithheld: m.statusWithheld,
+          })),
     uses,
+    links,
     saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
     writeTo: tab !== "overview" ? null : writeToOf(),
     pulls:
