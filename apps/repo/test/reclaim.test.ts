@@ -107,6 +107,9 @@ const fail = (): never => {
  * `engine.down`, a start fails after it's recorded (the call lost). Its /revive lifts every
  * tombstone it's asked to.
  */
+/** Repositories whose engine is one from before /revive: it answers, and lifts no tombstone. */
+const liftsNothing = new Set<number>();
+
 async function repository(
   repoId: number,
   n: number,
@@ -130,7 +133,10 @@ async function repository(
           return { job_id: req.job_id, forgotten: [] };
         },
         revive(req) {
-          return Promise.resolve({ revived: req.revive, forgotten: [] });
+          return Promise.resolve({
+            revived: liftsNothing.has(repoId) ? [] : req.revive,
+            forgotten: [],
+          });
         },
       },
     };
@@ -3403,17 +3409,7 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
     await step(9623);
     const req = started.at(-1);
     await reportAndSwap(9623, req ?? fail(), rewritten(req, 400));
-    // An engine from before /revive: it answers, and lifts nothing.
-    await runInDurableObject(stub(9623), (instance: RepoDomain) => {
-      const ports = instance.ports ?? instance.portsOf();
-      instance.ports = {
-        ...ports,
-        engine: {
-          ...ports.engine,
-          revive: () => Promise.resolve({ revived: [], forgotten: [] }),
-        },
-      };
-    });
+    liftsNothing.add(9623);
     expect((await guard(9623, { action: "put-back", pack: pick })).status).toBe(
       200,
     );
