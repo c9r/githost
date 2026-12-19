@@ -52,14 +52,20 @@ pub(crate) struct Judge {
 }
 
 impl Judge {
-    /// `r`'s set and packs, under `view` (which lists every pack `fresh` names).
+    /// `r`'s set and packs, under `view`. A pack `fresh` names that the view doesn't hold is passed over.
     pub(crate) fn of(cfg: &Cfg, repo: &str, view: &View, r: &Readable) -> Res<Judge> {
         let dir = view.dir().join("objects").join("pack");
         let mut fresh = Vec::new();
         for k in &r.fresh {
             // Rewritten since the list was read: its output is listed in its place.
             let Ok(name) = listed_name(cfg, repo, k) else { continue };
-            fresh.push(gix_pack::index::File::at(dir.join(format!("pack-{name}.idx")), gix::hash::Kind::Sha1)?);
+            let idx = dir.join(format!("pack-{name}.idx"));
+            // Not in the view: listed after the call's packs were, or a hidden pack it left out.
+            // Nothing is read from it here, so it vouches for nothing.
+            if !idx.try_exists()? {
+                continue;
+            }
+            fresh.push(gix_pack::index::File::at(idx, gix::hash::Kind::Sha1)?);
         }
         Ok(Judge { reach: reach(cfg, repo, r)?, fresh })
     }
