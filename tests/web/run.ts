@@ -3296,6 +3296,11 @@ jobs:
           ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"],
         ],
         ["/search?type=issues", ["Involving you", "involve you"]],
+        // A repository as it's written everywhere, and an owner's name: theirs are a link away.
+        ["/search?q=acceptance%2Fatlas", ['href="/acceptance/atlas"']],
+        ["/search?q=ada", ["See ada's repositories"]],
+        // A later page is the one asked for, never the first again.
+        ["/search?q=atlas&cursor=r980", ["No results"]],
         [
           "/search?q=Initial&type=commits",
           ["Commits are searched per repository"],
@@ -10911,12 +10916,14 @@ jobs:
         row((await b.get(page)).html).includes("Helper"),
         "ada-helper isn't listed",
       );
-      // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at), as settings-ink's rows name them: Reaches, Last active.
+      // Added to no repository: no count, which would read as reaching none (what its grant or its maker gives isn't counted). When it was last active is said.
       expect(
-        /0 repositories[\s\S]*Last active<\/dt>\s*<dd[^>]*>Never</.test(
+        ((html: string) =>
+          !html.includes("0 repositories") &&
+          /Last active<\/dt>\s*<dd[^>]*>Never</.test(html))(
           row((await b.get(page)).html),
         ),
-        "ada-helper's row doesn't say it reaches 0 repositories and was never active",
+        "ada-helper's row counts 0 repositories, or doesn't say it was never active",
       );
       // Granted a repository and pushed to it: "1 repository · active … ago" (the push is its latest activity), linked to its repositories.
       const { url: hurl } = await api<{ url: string }>(
@@ -10965,7 +10972,7 @@ jobs:
         "ada-helper's activity",
       );
       expect(
-        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
+        /Added to<\/dt>[\s\S]*>1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
           row(reach.html),
         ),
         `ada-helper's row doesn't say 1 repository, active: ${row(reach.html)
@@ -10977,7 +10984,7 @@ jobs:
         row(reach.html).includes(
           `href="/agents/ada/ada-helper?tab=repositories"`,
         ),
-        "the reach isn't linked to ada-helper's repositories",
+        "the count isn't linked to ada-helper's repositories",
       );
       // An owned agent's page is /agents/<owner>/<name>, and its tabs stay there.
       const own = await b.get("/agents/ada/ada-helper?tab=repositories");

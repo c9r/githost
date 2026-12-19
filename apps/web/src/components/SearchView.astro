@@ -29,6 +29,7 @@ export interface SearchKind {
   label: string;
   icon: IconName;
   noun: [string, string];
+  /** What the words match and what narrows them; a qualifier in `backticks` is set as code. */
   hint: string;
   placeholder: string;
 }
@@ -119,7 +120,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
       <Button variant="primary" type="submit" size="lg">Search</Button>
     </div>
     {/* No hint for a search that isn't served: its qualifiers would do nothing. */}
-    {!unavailable && <p id="q-hint" class="sr-hint">{K.hint}</p>}
+    {!unavailable && <p id="q-hint" class="sr-hint">{K.hint.split("`").map((t, i) => (i % 2 === 1 ? <code>{t}</code> : t))}</p>}
     <slot name="scope" />
   </form>
 
@@ -175,7 +176,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
       <div class="sr-start">
         <Icon name="search" size={24} />
         <p class="sr-start-h">{early ? "Nothing found yet" : `No ${K.noun[1]} matched`}</p>
-        <p class="sr-start-t">{early ? <>The pages read so far don't have <span class="mono">{q}</span>.</> : q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} {pages === null && "Indexing runs a few seconds after each push to a default branch."}</p>
+        <p class="sr-start-t">{early ? <>The pages read so far don't have <span class="mono">{q}</span>.</> : q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} {(code !== null || commits !== null) && "Indexing runs a few seconds after each push to a default branch."}</p>
       </div>
     )}
 
@@ -218,7 +219,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
           <li class="sr-hit">
             <span class="sr-icon"><Icon name="repo" /></span>
             <div class="sr-body">
-              <h3 class="sr-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a> <Label size="sm">Private</Label></h3>
+              <h3 class="sr-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a>{r.private && <> <Label size="sm">Private</Label></>}</h3>
               {r.description && <p class="sr-desc">{r.description}</p>}
               <p class="sr-meta">
                 {r.default_branch ? <span>default <Ref name={r.default_branch} /></span> : <span>Nothing pushed yet</span>}

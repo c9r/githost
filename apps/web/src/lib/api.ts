@@ -930,6 +930,7 @@ export interface CombinedStatus {
 export interface SearchRepo {
   name: string;
   full_name: string;
+  private: boolean;
   owner: { login: string };
   html_url: string;
   description: string | null;

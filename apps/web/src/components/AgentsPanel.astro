@@ -128,7 +128,8 @@ const QUIET_MS = 90 * 86_400_000;
                   {/* Facts, named and in ink (.set-facts). A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created. */}
                   <dl class="set-facts">
                     {a.revoked ? (a.createdAt !== null && <div><dt>Created</dt><dd><Time at={a.createdAt} format="date" /></dd></div>) : <>
-                    {a.reposCount !== null && <div><dt>Reaches</dt><dd><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a></dd></div>}
+                    {/* Only the repositories it was added to. In its organization's its grant is its role, and an agent that an agent made acts with its maker's: neither is counted, so a 0 isn't "none" and isn't said. */}
+                    {a.reposCount !== null && a.reposCount > 0 && <div><dt>Added to</dt><dd><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a></dd></div>}
                     {a.activeAt !== null ? <div><dt>Last active</dt><dd><Time at={a.activeAt} /></dd></div>
                       : a.pushedAt !== null ? <div><dt>Last push</dt><dd><Time at={a.pushedAt} /></dd></div>
                       : a.reposCount !== null ? <div><dt>Last active</dt><dd>{a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "Not in the last 90 days" : "Never"}</dd></div>
