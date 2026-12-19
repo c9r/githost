@@ -74,6 +74,7 @@ function goalOf(a: Row): HeldGoal | null {
     sentence: g.sentence,
     setBy: g.set_by,
     setAt: ms(g.set_at) ?? 0,
+    version: g.version,
     claimedAt: ms(g.claim?.at ?? null),
     lastCall:
       g.last_call === null

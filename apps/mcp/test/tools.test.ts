@@ -4880,6 +4880,7 @@ describe("the supervisor tools", () => {
           toKind: "agent",
           text: "Take the carriers next",
           session: null,
+          via: null,
           steering: true,
           heard: null,
         },
