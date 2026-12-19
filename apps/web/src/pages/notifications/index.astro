@@ -259,7 +259,7 @@ const self = here();
         <nav aria-labelledby="nt-repos-h" class="nt-repos">
           <p id="nt-repos-h" class="nt-nav-h">Repositories</p>
           <ul>
-            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle}>{countText(unreadIn.get(r.full) ?? 0)}</span>}</a></li>)}
+            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle ?? "Unread"}>{countText(unreadIn.get(r.full) ?? 0)}<span class="sr-only"> unread</span></span>}</a></li>)}
           </ul>
         </nav>
       )}
@@ -267,7 +267,7 @@ const self = here();
         <nav aria-labelledby="nt-orgs-h" class="nt-repos">
           <p id="nt-orgs-h" class="nt-nav-h">Organizations</p>
           <ul>
-            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle}>{countText(unreadIn.get(r.full) ?? 0)}</span>}</a></li>)}
+            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle ?? "Unread"}>{countText(unreadIn.get(r.full) ?? 0)}<span class="sr-only"> unread</span></span>}</a></li>)}
           </ul>
         </nav>
       )}
@@ -518,7 +518,7 @@ const self = here();
     }
     .nt-nav {
       position: static;
-      gap: var(--space-2);
+      gap: var(--space-3);
     }
     .nt-nav ul {
       flex-direction: row;
@@ -535,7 +535,7 @@ const self = here();
       padding-inline: var(--space-3);
     }
     .nt-nav-h {
-      display: none;
+      padding: 0;
     }
   }
 </style>
