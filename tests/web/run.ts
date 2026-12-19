@@ -12982,14 +12982,16 @@ jobs:
       );
       const n = made.createProjectV2.projectV2.number;
       const rest = `/api/v3/orgs/pt-tools/projectsV2/${n}`;
-      await api("POST", `${rest}/items`, {
-        body: {
-          type: "Issue",
-          owner: "pt-tools",
-          repo: "work",
-          number: issue.number,
-        },
-      });
+      const issueItem = (
+        await api<{ id: number }>("POST", `${rest}/items`, {
+          body: {
+            type: "Issue",
+            owner: "pt-tools",
+            repo: "work",
+            number: issue.number,
+          },
+        })
+      ).id;
       const draft = (
         await api<{ id: number }>("POST", `${rest}/drafts`, {
           body: { title: "Sketch the panel", body: "First notes." },
@@ -13178,6 +13180,22 @@ jobs:
       inBudget(paneAt, pane);
       v = await audit(paneAt, pane.html);
       expect(v.length === 0, v.join("\n    "));
+      // An issue's title opens it in the panel too, as on GitHub, and the panel links out to its page.
+      const issuePage = `/pt-tools/work/issues/${String(issue.number)}`;
+      expect(
+        view.html.includes(`pane=issue&amp;itemId=${String(issueItem)}`) &&
+          !view.html.includes(`href="${issuePage}"`),
+        "an issue's title doesn't open the panel",
+      );
+      const issuePaneAt = `${base}/views/1?pane=issue&itemId=${String(issueItem)}`;
+      const issuePane = await b.get(issuePaneAt);
+      expect(
+        issuePane.status === 200 &&
+          shows(issuePane.html, "Wire the importer") &&
+          issuePane.html.includes(`href="${issuePage}"`),
+        `the issue's panel: ${issuePane.status}`,
+      );
+      inBudget(issuePaneAt, issuePane);
       const itemAt = `${base}/items/${draft}`;
       const edit = await b.post(itemAt, {
         op: "draft",
