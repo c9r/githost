@@ -12,12 +12,23 @@
 //   /agents/harbor/lead/sessions/{session:lead} (a long transcript).
 // - --walk runs a module of yours, signed in, after the paths: to click, type and check. Its default export gets
 //   a Walk (below). `shot` takes a picture; `check` says whether something held. A failed check fails the run.
+//   Give it more than once for several walks: the team is seeded once, and each walk gets a copy of it as seeded, so
+//   nothing one changes reaches the next, and one that fails or runs past WALK_MS doesn't stop the others. Their
+//   lines and pictures start with the walk's file name. `export const as = "harbor/lead"` in a walk signs it in as
+//   someone other than --as.
 // - LOOK_OUT=<folder> writes the pictures there instead of printing them.
-import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
@@ -54,21 +65,22 @@ const { capture } = (await import(captureModule)) as Capture;
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const opts: Record<string, string> = {
   as: "mara",
-  walk: "",
   widths: "1440,390",
   themes: "light,dark",
 };
 const paths: string[] = [];
+const walks: string[] = [];
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
   const a = args[i] ?? "";
   const name = a.slice(2);
   if (!a.startsWith("--")) paths.push(a);
+  else if (name === "walk") walks.push(args[++i] ?? "");
   else if (name in opts) opts[name] = args[++i] ?? "";
   else throw new Error(`look: no such option: ${a}`);
 }
-const { as: who = "mara", walk = "" } = opts;
-if (paths.length === 0 && walk === "")
+const { as: who = "mara" } = opts;
+if (paths.length === 0 && walks.length === 0)
   throw new Error("usage: node scripts/look.ts [--as who] <path>...");
 for (const p of paths)
   if (!p.startsWith("/")) throw new Error(`look: a path starts with /: ${p}`);
@@ -94,25 +106,52 @@ const check = (what: string, ok: boolean, saw?: unknown): void => {
   );
 };
 
-const demo = spawn(
-  process.execPath,
-  [join(root, "scripts/demo-team.ts"), work],
-  {
-    cwd: root,
-    env: { ...process.env, PORT: String(port) },
-    stdio: ["ignore", "pipe", "inherit"],
-  },
-);
-process.on("exit", () => demo.kill("SIGTERM"));
-await new Promise<void>((ready, fail) => {
-  demo.on("exit", (c) => {
-    fail(new Error(`look: demo-team exited ${String(c)}`));
+/** demo-team on `work`: the first time it seeds, and after that it serves the state it finds there. */
+let demo: ChildProcess | undefined;
+async function up(): Promise<void> {
+  const child = spawn(
+    process.execPath,
+    [join(root, "scripts/demo-team.ts"), work],
+    {
+      cwd: root,
+      env: { ...process.env, PORT: String(port) },
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  demo = child;
+  await new Promise<void>((ready, fail) => {
+    child.on("exit", (c) => {
+      fail(new Error(`look: demo-team exited ${String(c)}`));
+    });
+    createInterface({ input: child.stdout }).on("line", (l) => {
+      console.log(l);
+      if (l.startsWith("demo-team: http")) ready();
+    });
   });
-  createInterface({ input: demo.stdout }).on("line", (l) => {
-    console.log(l);
-    if (l.startsWith("demo-team: http")) ready();
-  });
-});
+}
+async function down(): Promise<void> {
+  const child = demo;
+  demo = undefined;
+  if (
+    child === undefined ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  )
+    return;
+  const gone = new Promise((done) => child.on("exit", done));
+  child.kill("SIGTERM");
+  await gone;
+}
+process.on("exit", () => demo?.kill("SIGTERM"));
+await up();
+// Several walks: the state as seeded, kept aside before anything is opened, for each to start from.
+const state = join(work, "state");
+const seededState = join(work, "state-as-seeded");
+if (walks.length > 1) {
+  await down();
+  cpSync(state, seededState, { recursive: true });
+  await up();
+}
 
 const seed = JSON.parse(
   readFileSync(join(work, "seed.json"), "utf8"),
@@ -137,7 +176,7 @@ const named = (path: string): string =>
   );
 
 /** The githost_session cookie for `who`; undefined signed out. */
-function session(): string | undefined {
+function session(who: string): string | undefined {
   if (who === "nobody") return undefined;
   if (who === "mara") return seed.session;
   const out = execFileSync(
@@ -155,11 +194,12 @@ function session(): string | undefined {
   return /githost_session=(\S+)/.exec(out)?.[1];
 }
 
+/** The longest one walk may take. */
+const WALK_MS = 10 * 60_000;
 /** The tallest picture, in pixels. */
 const PIECE = 1800;
 const pictures: { file: string; webp: Buffer }[] = [];
 try {
-  const cookie = session();
   const browser =
     process.env.PROGRAM_BROWSER !== undefined &&
     process.env.PROGRAM_BROWSER !== ""
@@ -198,6 +238,7 @@ try {
   const open = async (
     width: number,
     theme: string,
+    cookie: string | undefined,
   ): Promise<{ context: BrowserContext; page: Page; errors: string[] }> => {
     const context = await browser.newContext({
       viewport: { width, height: width < 600 ? 844 : 900 },
@@ -214,9 +255,10 @@ try {
     return { context, page, errors };
   };
 
+  const cookie = paths.length > 0 ? session(who) : undefined;
   for (const width of (opts.widths ?? "").split(",").map(Number))
     for (const theme of (opts.themes ?? "").split(",")) {
-      const { context, page, errors } = await open(width, theme);
+      const { context, page, errors } = await open(width, theme, cookie);
       for (const given of paths) {
         const slug = given.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
         const file = `${slug === "" ? "home" : slug}.${String(width)}.${theme}`;
@@ -249,38 +291,79 @@ try {
       await context.close();
     }
 
-  if (walk !== "") {
-    const { context, page } = await open(1440, "light");
-    page.on("pageerror", (e) => {
-      check("no script error", false, e.message);
-    });
+  for (const walk of walks) {
+    const mark = walks.length > 1 ? `${basename(walk, ".ts")}-` : "";
+    const name = mark === "" ? "" : `${mark.slice(0, -1)}: `;
+    const started = performance.now();
+    let over = false;
+    const says: Walk["check"] = (what, ok, saw) => {
+      if (!over) check(`${name}${what}`, ok, saw);
+    };
+    let opened: Awaited<ReturnType<typeof open>> | undefined;
+    let clock: NodeJS.Timeout | undefined;
     try {
+      if (walks.length > 1) {
+        await down();
+        rmSync(state, { recursive: true, force: true });
+        cpSync(seededState, state, { recursive: true });
+        await up();
+      }
       const module = (await import(
         pathToFileURL(resolve(root, walk)).href
-      )) as { default: (w: Walk) => Promise<void> };
-      await module.default({
-        page,
-        context,
-        base,
-        seed,
-        check,
-        shot: async (name, full = false) => {
-          await keep(name, await capture(page, { full }));
-        },
+      )) as { default: (w: Walk) => Promise<void>; as?: string };
+      opened = await open(1440, "light", session(module.as ?? who));
+      const { context, page } = opened;
+      page.on("pageerror", (e) => {
+        says("no script error", false, e.message);
       });
+      await Promise.race([
+        module.default({
+          page,
+          context,
+          base,
+          seed,
+          check: says,
+          shot: async (file, full = false) => {
+            const png = await capture(page, { full });
+            if (!over) await keep(`${mark}${file}`, png);
+          },
+        }),
+        new Promise<never>((_, fail) => {
+          clock = setTimeout(() => {
+            fail(
+              new Error(`not done after ${String(WALK_MS / 60_000)} minutes`),
+            );
+          }, WALK_MS);
+        }),
+      ]);
     } catch (e) {
-      check(
-        `the walk stopped at ${page.url()}`,
+      says(
+        `the walk stopped at ${opened?.page.url() ?? "its start"}`,
         false,
         e instanceof Error ? e.message : String(e),
       );
-      await keep("walk-stopped", await capture(page));
+      if (opened !== undefined)
+        await Promise.race([
+          capture(opened.page).then(
+            (png) => keep(`${mark}walk-stopped`, png),
+            () => undefined,
+          ),
+          // A page that hung may never give its picture.
+          new Promise((done) => setTimeout(done, 30_000)),
+        ]);
+    } finally {
+      // A walk cut off may still be going: nothing it does from here counts.
+      over = true;
+      clearTimeout(clock);
+      await opened?.context.close().catch(() => undefined);
     }
+    console.log(
+      `look: ${walk} took ${((performance.now() - started) / 1000).toFixed(0)} s`,
+    );
   }
   await browser.close();
 } finally {
-  demo.removeAllListeners("exit");
-  demo.kill("SIGTERM");
+  await down();
 }
 
 const dir = process.env.LOOK_OUT ?? "";
