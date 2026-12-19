@@ -14727,6 +14727,11 @@ jobs:
           asks.status === 303 && (asks.location ?? "").startsWith("/signin"),
           `${end} for a visitor: ${asks.status}`,
         );
+        // The subrequest audit asks each URL again, signed in, after its worst-case data: ask it
+        // signed in now too, so what it's held to is the page's own count and not a visitor's
+        // redirect, which makes no calls.
+        const member = await b.get(`${list}/${zebra}/${end}`);
+        expect(member.status === 200, `${end} for ada: ${member.status}`);
       }
       // Made private, it's gone from a visitor's next request.
       const { organization: held } = await gql<{
