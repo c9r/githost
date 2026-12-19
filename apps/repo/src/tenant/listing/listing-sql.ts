@@ -10,13 +10,17 @@ import migration0001 from "../../../migrations/listing/0001-listing.sql";
 import migration0002 from "../../../migrations/listing/0002-names.sql";
 import incident0001 from "../../../migrations/listing-incident/0001-incidents.sql";
 import spend0001 from "../../../migrations/listing-spend/0001-spend.sql";
+import spendRow0001 from "../../../migrations/listing-spend-row/0001-row.sql";
 import said0001 from "../../../migrations/listing-said/0001-said.sql";
 import retired0001 from "../../../migrations/listing-retired/0001-retired.sql";
 import * as RetiredSql from "./retired-sql.ts";
 import * as SpendSql from "./spend-sql.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import * as IncidentSql from "./incident-sql.ts";
+import goal0001 from "../../../migrations/listing-goal/0001-goal.sql";
+import { isObject } from "../tenant-parse.ts";
 import type * as Listing from "./listing.ts";
+import * as ListingGoal from "./listing-goal.ts";
 
 const listingMigrations: readonly Migration[] = [
   { aspect: "listing", version: 1, name: "listing", sql: migration0001 },
@@ -29,8 +33,22 @@ const listingMigrations: readonly Migration[] = [
     sql: incident0001,
   },
   { aspect: "listing-spend", version: 1, name: "spend", sql: spend0001 },
+  // Spend as one row an agent: its listing row's columns, then the rows a day carried into them.
+  {
+    aspect: "listing-spend-row",
+    version: 1,
+    name: "row",
+    sql: spendRow0001,
+  },
+  {
+    aspect: "listing-spend-row",
+    version: 2,
+    name: "carry",
+    run: SpendSql.carry,
+  },
   { aspect: "listing-said", version: 1, name: "said", sql: said0001 },
   { aspect: "listing-retired", version: 1, name: "retired", sql: retired0001 },
+  { aspect: "listing-goal", version: 1, name: "goal", sql: goal0001 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
@@ -55,7 +73,10 @@ const COLUMNS =
   "status_at AS statusAt, model, effort, models_allowed AS modelsAllowed, " +
   "effort_max AS effortMax, incident_cause AS incidentCause, incident_about AS incidentAbout, " +
   "incident_since AS incidentSince, incident_until AS incidentUntil, " +
-  "spend_own AS spendOwn, spend_pending AS spendPending, changed_at AS changedAt, ready, said_at AS saidAt";
+  "spend_own AS spendOwn, spend_pending AS spendPending, " +
+  "goal_state AS goalState, goal_sentence AS goalSentence, " +
+  "goal_set_by AS goalSetBy, goal_set_at AS goalSetAt, claimed_at AS claimedAt, " +
+  "called_at AS calledAt, goal_said AS goalSaid, changed_at AS changedAt, ready, said_at AS saidAt";
 
 type Row = {
   readonly accountId: number;
@@ -95,6 +116,13 @@ type Row = {
   readonly incidentUntil: number | null;
   readonly spendOwn: number | null;
   readonly spendPending: number;
+  readonly goalState: Listing.GoalState | null;
+  readonly goalSentence: string | null;
+  readonly goalSetBy: number | null;
+  readonly goalSetAt: number | null;
+  readonly claimedAt: number | null;
+  readonly calledAt: number | null;
+  readonly goalSaid: string | null;
   readonly changedAt: number;
   readonly saidAt: number;
   readonly ready: number;
@@ -119,6 +147,30 @@ function modelsOf(text: string | null): readonly string[] | null {
     : [];
 }
 
+/** What goal_said holds, as setGoal writes it. */
+type GoalSaid = {
+  readonly claimed: Listing.GoalClaim["evidence"] | null;
+  readonly call: Listing.GoalCall | null;
+};
+
+function goalOf(r: Row): Listing.Goal | null {
+  const { goalState: state, goalSetBy: setBy, goalSetAt: setAt } = r;
+  if (state === null || setBy === null || setAt === null) return null;
+  const said: unknown = JSON.parse(r.goalSaid ?? "{}");
+  const { claimed, call } = isObject(said) ? said : {};
+  return {
+    state,
+    sentence: r.goalSentence ?? "",
+    setBy,
+    setAt,
+    claim:
+      r.claimedAt === null
+        ? null
+        : { at: r.claimedAt, evidence: ListingGoal.evidenceOf(claimed) ?? [] },
+    lastCall: ListingGoal.callOf(call) ?? null,
+  };
+}
+
 function fromRow(r: Row): Listing.Row {
   const state = RUN_STATES.find((s) => s === r.runState) ?? "none";
   return {
@@ -135,6 +187,7 @@ function fromRow(r: Row): Listing.Row {
     retiredAt: null,
     run: { state, since: r.runSince, session: r.runSession },
     goal: r.goal,
+    held: goalOf(r),
     stop:
       r.stoppedAt === null
         ? null
@@ -530,6 +583,38 @@ function setSpend(
   return grew > 0;
 }
 
+/** The goal it was set, as it stands (account/goal): its state, claim or call moves it in the changed order. */
+function setGoal(
+  sql: SqlStorage,
+  accountId: number,
+  goal: Listing.Goal,
+  at: number,
+): void {
+  const { claim, lastCall } = goal;
+  const said: GoalSaid = {
+    claimed: claim?.evidence ?? null,
+    call: lastCall,
+  };
+  patch(
+    sql,
+    accountId,
+    {
+      goal_state: goal.state,
+      goal_sentence: goal.sentence,
+      goal_set_by: goal.setBy,
+      goal_set_at: goal.setAt,
+      claimed_at: claim?.at ?? null,
+      called_at: lastCall?.at ?? null,
+      goal_said: JSON.stringify(said),
+    },
+    (held) =>
+      held.goalState !== goal.state ||
+      held.goalSetAt !== goal.setAt ||
+      held.calledAt !== (lastCall?.at ?? null),
+    at,
+  );
+}
+
 /** Its chosen model and effort, and its caps (account/model): the row alone, never its order. */
 function setChoice(
   sql: SqlStorage,
@@ -796,6 +881,7 @@ export {
   selectByLogin,
   setChain,
   setChoice,
+  setGoal,
   setFillAfter,
   setNames,
   setRevoked,

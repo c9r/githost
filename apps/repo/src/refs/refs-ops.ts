@@ -24,6 +24,7 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as WikiIndexNote from "../wiki/wiki-index-note.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
@@ -235,8 +236,11 @@ function applyRefs(
     head !== undefined &&
     !head.startsWith(QUEUE_REFS) &&
     results.some((r) => r.ok && r.name === head)
-  )
+  ) {
     SearchOps.noteTip(access.context.sql, now);
+    if (access.context.entity.wikiOf !== null)
+      WikiIndexNote.noteTip(access.context.sql, now);
+  }
   // The default branch or a v* tag moved: the mirror follows it (MirrorOps.noteRefs, a push a little later).
   MirrorOps.noteRefs(
     access.context.sql,

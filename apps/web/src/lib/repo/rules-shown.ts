@@ -62,6 +62,8 @@ export function startingHooks(
 /** What the viewer may see the agents one rule started have spent. */
 export interface RuleSpent {
   readonly microUsd: number;
+  /** Of it, what was spent in the last 7 days. */
+  readonly weekMicroUsd: number;
   /** The agents it started that spent, of those shown. */
   readonly agents: number;
   /** When one last spent. Null with nothing shown. */
@@ -84,6 +86,7 @@ export interface RuleLine {
 
 const NONE: RuleSpent = {
   microUsd: 0,
+  weekMicroUsd: 0,
   agents: 0,
   lastAt: null,
   withheld: false,
@@ -132,6 +135,7 @@ export function rulesShown(
       microUsd: shown.reduce((n, r) => n + r.microUsd, 0),
       agents: new Set(shown.map((r) => r.agentId)).size,
       lastAt: shown.length === 0 ? null : Math.max(...shown.map((r) => r.at)),
+      weekMicroUsd: shown.reduce((n, r) => n + r.weekMicroUsd, 0),
       withheld: more || at.hidden > 0,
     };
   };
