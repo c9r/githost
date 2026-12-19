@@ -135,6 +135,11 @@ const logged = (sql: SqlStorage): number =>
   sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots_changed").one()
     .n;
 
+/** The list brought up to date, in as many steps as it takes: until then the log explains the rest. */
+async function synced(context: Repo.Context): Promise<void> {
+  while (!(await ReclaimOps.copyRoots(context)).done);
+}
+
 describe("reclaim's roots log", () => {
   it("reads the tables a query joins, not only the one it's from", () => {
     expect(
@@ -396,7 +401,7 @@ describe("reclaim's roots log", () => {
             oid(i),
           );
       });
-      await ReclaimOps.copyRoots(c);
+      await synced(c);
       expect(await ReclaimOps.wrongRoots(c)).toEqual([]);
       // Moved, made and gone since: the log says so.
       c.storage.transactionSync(() => {
@@ -410,7 +415,7 @@ describe("reclaim's roots log", () => {
         );
       });
       expect(await ReclaimOps.wrongRoots(c)).toEqual([]);
-      await ReclaimOps.copyRoots(c);
+      await synced(c);
       // A root missing, on the last page; one that's no root; and one on the wrong side.
       const set = (query: string, o: string): void => {
         c.sql.exec(query, o);
@@ -459,7 +464,7 @@ describe("reclaim's roots log", () => {
             roots / 4,
           );
         });
-        for (;;) if ((await ReclaimOps.copyRoots(c)).done) break;
+        await synced(c);
         const cursors: { rowsRead: number }[] = [];
         const sql = new Proxy(c.sql, {
           get: (target, key, receiver) =>
