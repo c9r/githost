@@ -204,6 +204,13 @@ export function onlyAdds(sql: string): boolean {
       t,
     )?.[1];
     if (unique !== undefined) return made.has(unique.toLowerCase());
+    // A SELECT changes nothing (forks/5 is `SELECT 1;`, a number kept for nothing).
+    if (/^SELECT\b/i.test(t)) return true;
+    // An FTS5 table's option, set through the hidden column named after the table: `INSERT INTO
+    // t(t, rank) VALUES ('pgsz', 64000)`. Earlier code reads the index as before. Only the `rank` form:
+    // a command such as 'delete-all' goes through `t(t)` alone, and its value isn't seen here.
+    if (/^INSERT\s+INTO\s+"?(\w+)"?\s*\(\s*"?\1"?\s*,\s*"?rank"?\s*\)/i.test(t))
+      return true;
     const into = /^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+"?(\w+)/i.exec(t)?.[1];
     return into !== undefined && made.has(into.toLowerCase());
   });

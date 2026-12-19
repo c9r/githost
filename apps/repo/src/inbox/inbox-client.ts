@@ -194,6 +194,16 @@ async function takeInboxDeliveries(
   ).json<Inbox.TakeAnswer>();
 }
 
+/** `GET /deliveries/waiting` (the owner): what a take beside a turn would hand over now, not leased. */
+async function waitingInboxDeliveries(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.TakeAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/deliveries/waiting")
+  ).json<Inbox.TakeAnswer>();
+}
+
 /** The client's end of the channel, as far as it's used: Workers' WebSocket has it. */
 interface ChannelSocket {
   accept(): void;
@@ -648,6 +658,7 @@ export {
   forwardInboxMessage as forwardMessage,
   heldInbox as held,
   takeInboxDeliveries as take,
+  waitingInboxDeliveries as waiting,
   waitForInboxDelivery as waitForDelivery,
   markInbox as mark,
   messageInbox as message,

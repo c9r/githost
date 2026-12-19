@@ -32,8 +32,31 @@ import { parseCommitQuery } from "./commits-query.ts";
 
 /** pack_work's mark for a wanted walk step. */
 const COMMITS = "commits";
-/** Commits one step reads. */
-const PAGE = 500;
+/**
+ * Commits one step reads: a step of the longest messages took 558 ms at 500 (commit-search.test.ts,
+ * on GitHub), and a step is held to a fraction of a second (MECHANISMS.md §5).
+ */
+const PAGE = 250;
+/**
+ * The rows one step may read and write, as the row meter counts them (packs-actor's packs/commits
+ * ceiling): a fixed part (the walk's row, pack_work's mark, the queue's) and a part for each commit it
+ * adds, up to PAGE: its commit_index row, that table's three indexes, and full-text search's rows
+ * for its message, which grow with the message, to MAX_MESSAGE. How many commits a step adds is how
+ * many landed since the last (pushes inside WALK_DELAY_MS walk once), so a ceiling read off one run
+ * holds only until a slower machine batches one more push: the step is priced per commit instead.
+ * The per-commit part is the worst case (commit-search.test.ts: a page of messages of MAX_MESSAGE
+ * distinct words, into an index already a page deep): the cursors count about 4 read and 5 written a
+ * commit (its row and commit_index's three indexes), and full-text search writes its shadow tables
+ * beneath the statement, where no cursor counts them, 10.7 more at 64,000-byte pages
+ * (0004-commits-pages.sql; 57 at FTS5's default): 3,927 written in a step of 250, about 15.7 a
+ * commit. Priced with them, whether billed or not, and a little room (MECHANISMS.md §5, rule 1).
+ */
+const STEP_ROWS = { read: 60, written: 40 };
+const COMMIT_ROWS = { read: 5, written: 17 };
+const WALK_ROWS = {
+  read: STEP_ROWS.read + PAGE * COMMIT_ROWS.read,
+  written: STEP_ROWS.written + PAGE * COMMIT_ROWS.written,
+};
 /** A push's walk waits this long, so a burst of pushes walks once. */
 const WALK_DELAY_MS = 10_000;
 /** A query that finds the index behind asks for a walk at most this often. */
@@ -239,4 +262,4 @@ function search(
   };
 }
 
-export { noteTip, search, walk };
+export { PAGE, WALK_ROWS, noteTip, search, walk };
