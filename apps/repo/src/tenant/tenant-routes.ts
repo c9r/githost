@@ -874,7 +874,7 @@ const TENANT_ROUTES: readonly Route[] = [
     // 182 read with 300 leads spending on all nine days (listing.test).
     rows: { read: 200, written: 0 },
     summary:
-      "Home, read 2: ?at=<2 to 9 rising instants on quarter hours>: the team's spend in each day between them, its last hour, the money left of its agents' budgets and how many made by a person have none, since when it's counted, and the leads (the agents a person made, or where one of them spent today, those right below it; ≤15), each with its days. ≤ 200 rows read: 9 day rows for the team and each lead, a listing row each and the totals. Whoever reads the Tenant's people.",
+      "Home, read 2: ?at=<2 to 9 rising instants on quarter hours>: the team's spend in each day between them, its last hour, the money left of its agents' budgets and how many made by a person have none, since when it's counted, and the leads (the agents a person made that spent most in the nine days kept, or where only one of them spent, those right below it; ≤15), each with its days. One row for the team and one for each lead, its listing row, whatever the team's size. Whoever reads the Tenant's people.",
   },
   {
     aspect: "listing",

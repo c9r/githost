@@ -10,6 +10,7 @@ import migration0001 from "../../../migrations/listing/0001-listing.sql";
 import migration0002 from "../../../migrations/listing/0002-names.sql";
 import incident0001 from "../../../migrations/listing-incident/0001-incidents.sql";
 import spend0001 from "../../../migrations/listing-spend/0001-spend.sql";
+import spendRow0001 from "../../../migrations/listing-spend-row/0001-row.sql";
 import said0001 from "../../../migrations/listing-said/0001-said.sql";
 import retired0001 from "../../../migrations/listing-retired/0001-retired.sql";
 import * as RetiredSql from "./retired-sql.ts";
@@ -29,6 +30,19 @@ const listingMigrations: readonly Migration[] = [
     sql: incident0001,
   },
   { aspect: "listing-spend", version: 1, name: "spend", sql: spend0001 },
+  // Spend as one row an agent: its listing row's columns, then the rows a day carried into them.
+  {
+    aspect: "listing-spend-row",
+    version: 1,
+    name: "row",
+    sql: spendRow0001,
+  },
+  {
+    aspect: "listing-spend-row",
+    version: 2,
+    name: "carry",
+    run: SpendSql.carry,
+  },
   { aspect: "listing-said", version: 1, name: "said", sql: said0001 },
   { aspect: "listing-retired", version: 1, name: "retired", sql: retired0001 },
 ];
