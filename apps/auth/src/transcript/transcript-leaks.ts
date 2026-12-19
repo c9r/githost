@@ -14,6 +14,7 @@
 //
 // Nothing is logged of a credential but its account and where it was: never its text or its hash.
 import { credentialHash } from "@githost/lib/claims-cache";
+import { HttpError } from "@githost/lib/http-error";
 import { findLeaks, LEAK_TAIL, redact, type Leak } from "@githost/lib/leaked";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -210,6 +211,17 @@ async function endElsewhere(
     );
     return true;
   } catch (error) {
+    // No such account here: a token of the right shape that names an account this instance never
+    // made (one printed from another instance, or a test's), so there's nothing to end. Done.
+    if (error instanceof HttpError && error.status === 404) {
+      console.log(
+        JSON.stringify({
+          event: "credential-leaked-no-account",
+          accountId: message.accountId,
+        }),
+      );
+      return true;
+    }
     console.error(
       JSON.stringify({
         event: "credential-leaked-failed",
