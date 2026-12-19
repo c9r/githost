@@ -84,7 +84,7 @@ const by = trouble?.kind === "chosen" ? trouble : null;
         {long && <details class="sr-all"><summary><span class="sr-more">Show all</span><span class="sr-less">Show less</span><span class="sr-only"> of what {shown} said</span></summary></details>}
       </div>
     )}
-    {goals !== undefined && a.goal !== null && <GoalBeside goal={a.goal} login={a.login} agentId={a.id} shown={shown} viewer={goals.viewer} mayChange={mayAct && !a.retired} action={goals.action} called={goals.called} />}
+    {goals !== undefined && a.goal !== null && <GoalBeside goal={a.goal} login={a.login} agentId={a.id} shown={shown} viewer={goals.viewer} mayChange={mayAct && !a.retired} action={goals.action} called={goals.called} links={links} />}
     {by !== null && <p class="sr-chosen">Stopped by {by.by}{by.since !== null && <> <Time at={by.since} format="words" /></>}{by.why !== null && <>: {by.why}</>}</p>}
     {trouble !== null && trouble.kind !== "chosen" && (
       <div class:list={["sr-fault", { "sr-wait": trouble.kind === "unheard" || act === "wait" }]}>
