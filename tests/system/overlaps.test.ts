@@ -23,6 +23,8 @@ const OPEN = 500;
 const PER_PUSH = 20;
 /** Rows a read of the branches' rows may read: the page of 100, one more to know of older ones, its own. */
 const PAGE_ROWS = 103;
+/** Rows one step of a check or a sweep may read on average, its queue message's own included. */
+const STEP_ROWS = 160;
 
 const tmp = mkdtempSync(join(tmpdir(), "overlaps-"));
 const work = join(tmp, "work");
@@ -455,9 +457,11 @@ void describe("overlaps, used", () => {
       `check steps ${JSON.stringify(checks)}\nsweep steps ${JSON.stringify(sweeps)}`,
     );
     ok(checks.length > 0 && sweeps.length > 0);
-    for (const c of checks)
-      ok(c.read <= 400, `a check step read ${String(c.read)}`);
-    for (const s of sweeps)
-      ok(s.read <= 400, `a sweep step read ${String(s.read)}`);
+    // An alarm that ran several steps reports them together, so each is held to its steps' mean.
+    for (const p of [...checks, ...sweeps])
+      ok(
+        p.runs > 0 && p.read <= p.runs * STEP_ROWS,
+        `${String(p.runs)} steps read ${String(p.read)}`,
+      );
   });
 });
