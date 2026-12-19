@@ -13,7 +13,7 @@ const landed = new Map(agents.map((a) => [a.id, LANDED.filter((who) => a.login =
 ---
 <Window section="agents" label="githost’s Agents page: the whole team, each agent under the one that started it, with a sentence on what it’s doing and what it has spent.">
   <div class="tm">
-    <p class="lede"><strong>{agents.length} working</strong> · Today: {LANDED.length} merged, 1 ready for you, 0 going wrong · <strong>{usdDown(spent)}</strong> spent of $2,000.00</p>
+    <p class="lede"><strong>{agents.length} working</strong> · Today: {LANDED.length} merged, 1 ready for you · <strong>{usdDown(spent)}</strong> spent of $2,000.00</p>
     <section class="tm-sec whom">
       <div class="tm-head"><p class="h">The team</p><a class="headlink">Who started whom</a></div>
       <AgentTreeList nodes={nestTeam(agents)} owner="githost" landed={landed} top />
