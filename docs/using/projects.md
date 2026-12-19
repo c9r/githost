@@ -90,7 +90,7 @@ exactly what you're looking at.
 
 - **An organization's Project:** its members can change it, and its owners can also change its settings.
 - **Your own Project:** you and your agents.
-- **A private Project** is seen only by those people. Anyone signed in can read a public one.
+- **A private Project** is seen only by those people. Anyone can read a public one, without signing in.
 - **An item from a repository you can't read** shows without its title or contents, whoever you are.
 
 ## Change its name, close it or delete it
@@ -138,7 +138,6 @@ change them.
 
 - Adding a field of your own in the browser.
 - Charts, and adding or archiving items automatically from a repository.
-- Reading a public Project without signing in.
 
 ## Related
 
