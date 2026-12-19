@@ -15,6 +15,8 @@ import { credentialHash } from "@githost/lib/claims-cache";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
 import * as CommitsSave from "../src/commits/commits-save.ts";
+import * as CommitsStage from "../src/commits/commits-stage.ts";
+import { blobPackBytes } from "../src/commits/blob-pack.ts";
 import type * as Commits from "../src/commits/commits.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { planClone } from "../src/packs/plan.ts";
@@ -39,6 +41,7 @@ import {
   withCollab,
 } from "./fixtures/collab-world.ts";
 import * as WatchesOps from "../src/watches/watches-ops.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 type Rows = [name: string, mode: number, oid: string][];
 
@@ -196,6 +199,8 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       kind: "user",
       chain: [],
       app: null,
+      via: null,
+      viaApp: null,
     },
     pushes: true,
     withheld: [],
@@ -429,11 +434,8 @@ describe("POST /commits", () => {
         settles: settles(w.access),
         events: eventTypes(w.access).filter((t) => t === "refs.pushed"),
         // As a push: the payer's Tenant gets each commit on its feed, and pushed_at moves.
-        feed: w.access.context.sql
-          .exec<{ event: string }>(
-            "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq",
-          )
-          .toArray()
+        feed: ReplicationOps.pending(w.access.context)
+          .filter((r) => r.dest.startsWith("tenant:"))
           .map((r) => JSON.parse(r.event) as { type: string; kind?: string })
           .filter((e) => e.type === "feed/event" && e.kind === "refs.pushed")
           .length,
@@ -466,6 +468,144 @@ describe("POST /commits", () => {
     expect(out.settles.every((b) => b > 0)).toBe(true);
     expect(out.events).toHaveLength(2);
     expect(out.reasons).toEqual(["push", "push"]);
+  });
+
+  it("commits a file uploaded before it, by its staged id: the tree names its blob, its pack is recorded as the commit's and its bytes settled, once (#286)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      const ctx = w.access.context;
+      const big = enc.encode("a large upload\n".repeat(7_000));
+      const blob = await objectOid("blob", big);
+      const staged = await CommitsStage.stage(ctx, owner(), big.length);
+      // Not yet named: no commit may take it.
+      const early = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          message: "Add\n",
+          edits: [
+            {
+              path: "assets/big.txt",
+              content: null,
+              staged: staged.id,
+              base: null,
+            },
+          ],
+        }),
+      );
+      CommitsStage.stored(ctx, owner(), staged.id, blob);
+      const again = await refused(
+        Promise.resolve().then(() =>
+          CommitsStage.stored(ctx, owner(), staged.id, blob),
+        ),
+      );
+      const c = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        message: "Add assets/big.txt\n",
+        edits: [
+          {
+            path: "assets/big.txt",
+            content: null,
+            staged: staged.id,
+            base: null,
+          },
+        ],
+      });
+      const twice = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          message: "Add it again\n",
+          edits: [
+            {
+              path: "assets/copy.txt",
+              content: null,
+              staged: staged.id,
+              base: null,
+            },
+          ],
+        }),
+      );
+      const tooBig = await refused(
+        CommitsStage.stage(ctx, owner(), CommitsStage.MAX_STAGED_BYTES + 1),
+      );
+      return {
+        blob,
+        staged,
+        early,
+        again,
+        twice,
+        tooBig,
+        named: c.blobs["assets/big.txt"],
+        packs: ctx.sql
+          .exec<{ key: string; objects: number; bytes: number }>(
+            "SELECT key, objects, bytes FROM packs WHERE key = ?",
+            staged.key,
+          )
+          .toArray(),
+        receives: ctx.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM receives WHERE id = ?",
+            staged.id,
+          )
+          .one().n,
+        tenant: w.tenant,
+        settles: settles(w.access),
+        size: big.length,
+      };
+    });
+    expect(out.early).toMatchObject({ status: 409, type: "gone" });
+    expect(out.again.status).toBe(409);
+    expect(out.named).toBe(out.blob);
+    expect(out.staged.bytes).toBe(blobPackBytes(out.size));
+    expect(out.tenant).toContain("reserve " + String(out.staged.bytes));
+    expect(out.packs).toEqual([
+      { key: out.staged.key, objects: 1, bytes: out.staged.bytes },
+    ]);
+    expect(out.receives).toBe(0);
+    expect(out.settles).toContain(out.staged.bytes);
+    expect(out.twice).toMatchObject({ status: 409, type: "gone" });
+    expect(out.tooBig.status).toBe(422);
+  });
+
+  it("refuses an upload in which secret scanning found a githost token: its receive ended and its pack garbage (#286)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      const ctx = w.access.context;
+      const staged = await CommitsStage.stage(ctx, owner(), 1_000);
+      const error = await refused(
+        CommitsStage.refuseLeaked(
+          w.access,
+          owner(),
+          staged.id,
+          [{ account: OTHER, hash: "a".repeat(64) }],
+          false,
+        ).then((e) => {
+          throw e;
+        }),
+      );
+      return {
+        error,
+        receives: ctx.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM receives WHERE id = ?",
+            staged.id,
+          )
+          .one().n,
+        garbage: ctx.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM pack_garbage WHERE key = ?",
+            staged.key,
+          )
+          .one().n,
+      };
+    });
+    expect(out.error.status).toBe(422);
+    expect(out.error.message).toContain(
+      "Secret scanning refused an upload: it holds a githost credential, and none of it was kept (in the uploaded file).",
+    );
+    expect(out.receives).toBe(0);
+    expect(out.garbage).toBe(1);
   });
 
   it("marks a commit's pack as overlapping the listed ones, with the repack that clears it queued", async () => {

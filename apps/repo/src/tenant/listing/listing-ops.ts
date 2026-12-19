@@ -6,6 +6,8 @@
 // owners), and what it's on only to a reader of its repository; for anyone else each is withheld and
 // says so. No calls.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { isAgentId } from "@githost/directory/read";
+import * as CreatorPath from "@githost/lib/creator-path";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
@@ -162,6 +164,39 @@ function machineListed(
 }
 
 /**
+ * Whether `reader` may call the goal the row holds, as auth's GoalOps.mayCall judges it (standsOver),
+ * from the row's own path, whose agents run root first: a person stands over anyone; an agent stands
+ * over another below it on the path, or one that has left it, and never over a person. A call stands
+ * while no claim has come since and the goal hasn't been set again (`at` past `setAt`, as auth's
+ * version says). Never the agent itself, and never a cleared goal.
+ */
+function mayCallOf(row: Listing.Row, reader: number | null): boolean {
+  const { held } = row;
+  if (
+    held === null ||
+    reader === null ||
+    reader === row.accountId ||
+    held.state === "cleared"
+  )
+    return false;
+  const path = CreatorPath.idsOf(row.path);
+  const over = (other: number): boolean => {
+    if (reader === other || !isAgentId(reader)) return true;
+    const mine = path.indexOf(reader);
+    if (mine < 0 || !isAgentId(other)) return false;
+    const theirs = path.indexOf(other);
+    return theirs < 0 || mine < theirs;
+  };
+  const standing =
+    held.lastCall !== null &&
+    held.claim === null &&
+    held.lastCall.at >= held.setAt
+      ? held.lastCall
+      : null;
+  return over(held.setBy) && (standing === null || over(standing.by));
+}
+
+/**
  * A page's rows as their reader sees them: what each is on (goalReader), each status and the goal it was
  * given withheld unless they read the agent's, and for an organization, whether the person each chain starts from left it (one members
  * read per distinct person on the page, never per row).
@@ -190,6 +225,7 @@ function listedOf(
       machine: machineListed(row.machine, reads, reader),
       status: reads ? row.status : null,
       held: reads ? row.held : null,
+      mayCall: reads && mayCallOf(row, reader),
       statusWithheld: !reads,
       goal: knows ? row.goal : null,
       goalWithheld: !knows,
@@ -203,11 +239,33 @@ function listedOf(
 }
 
 /**
+ * Whether an agent of this Tenant asks only for those it made: below itself, or by itself as their
+ * creator. It answers for them whatever repositories its grant names, so a grant narrowed to some
+ * (which isn't inside for the Tenant's people) still lists its own; each row's `reads` judges the rest.
+ */
+function ownOnly(
+  access: Tenant.ContextAccess,
+  root: { readonly accountId: number } | null | undefined,
+  creator: { readonly accountId: number } | null | undefined,
+): boolean {
+  if (!TenantAuth.isPrincipal(access)) return false;
+  const p = TenantAuth.principalOf(access);
+  if (p.kind !== "agent" || p.owner !== access.context.entity.tenantId)
+    return false;
+  const self = root ?? creator;
+  return (
+    self !== undefined &&
+    self !== null &&
+    self.accountId === p.id &&
+    (root === null || creator === null)
+  );
+}
+
+/**
  * GET /agents/listing: a page of rows, one index range of at most `limit` + 1. The whole team by when
  * each last spoke is two, the live and the retired, each in that order already.
  */
 function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
-  TenantAuth.requireInside(access);
   const { sql, entity } = access.context;
   const named = (agent: number | string | null) =>
     agent === null
@@ -217,6 +275,7 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
         : ListingSql.selectByLogin(sql, agent);
   const root = named(q.below);
   const creator = named(q.creator);
+  if (!ownOnly(access, root, creator)) TenantAuth.requireInside(access);
   if (root === undefined || creator === undefined)
     return { agents: [], next: null, total: q.creator === null ? null : 0 };
   const live = ListingSql.page(sql, {

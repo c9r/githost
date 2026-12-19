@@ -1991,6 +1991,7 @@ describe("the owner's listing row", () => {
       setAt: 11,
       claim: null,
       lastCall: null,
+      version: 2,
     } as const;
     const evidence = [{ kind: "check_run", ref: "mona/site#7" }] as const;
     const lastCall = {
@@ -2031,6 +2032,139 @@ describe("the owner's listing row", () => {
       held: { ...held, lastCall },
       changedAt: 13,
     });
+    // A row kept before it held the goal's version reads none, so a call names none and isn't checked.
+    await within((sql) =>
+      sql.exec(
+        "UPDATE agent_listing SET goal_said = ? WHERE account_id = ?",
+        JSON.stringify({ claimed: null, call: lastCall }),
+        AGENT,
+      ),
+    );
+    expect((await row())?.held?.version).toBeNull();
+  });
+
+  it("says whether its reader may call an agent's goal, as auth judges it from the chain", async () => {
+    // The person, the lead it made, and the worker the lead made.
+    for (const [id, name, chain] of [
+      [AGENT, "lead", [A.person]],
+      [CHILD, "worker", [AGENT, A.person]],
+    ] as const) {
+      await deliver(id, [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 1,
+          accountId: id,
+          login: "mona/" + name,
+          kind: "Bot",
+          ownerId: A.person,
+          name,
+        },
+        {
+          type: "account/chain",
+          seq: 2,
+          at: 2,
+          accountId: id,
+          chain: [...chain],
+        },
+      ]);
+      await within((sql) => {
+        ListingSql.setChain(sql, A.person, id, [...chain]);
+        ListingSql.setStatus(
+          sql,
+          id,
+          {
+            id: id === AGENT ? 1 : 2,
+            text: name + " spoke",
+            issue: null,
+            at: 5,
+          },
+          5,
+        );
+      });
+    }
+    await deliver(AGENT, [
+      {
+        type: "account/grant",
+        seq: 3,
+        at: 3,
+        accountId: AGENT,
+        version: 3,
+        grant: null,
+        stopped: null,
+      },
+    ]);
+    const lead = testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "agent",
+        id: AGENT,
+        login: "mona/lead",
+        owner: A.person,
+        chain: [A.person],
+        token: null,
+        credential: { kind: "token", id: "t-agent", expiresAt: null },
+        session: null,
+        grantVersion: 3,
+      },
+    });
+    let seq = 2;
+    const set = async (goal: Partial<Listing.Goal>) => {
+      seq += 1;
+      await deliver(CHILD, [
+        {
+          type: "account/goal",
+          seq,
+          at: 10 + seq,
+          accountId: CHILD,
+          state: "working",
+          sentence: "Keep main green",
+          setBy: AGENT,
+          setAt: 10,
+          claim: null,
+          lastCall: null,
+          version: 1,
+          ...goal,
+        },
+      ]);
+    };
+    const mayCall = async (seal: Promise<string>) => {
+      const res = await call("GET", "/agents/listing?sort=status", await seal);
+      expect(res.status).toBe(200);
+      const { agents } = await res.json<Listing.Page>();
+      return Object.fromEntries(agents.map((a) => [a.login, a.mayCall]));
+    };
+    // Set by the lead: the lead and the person above it may call it; nobody may call the lead's own, which has none.
+    await set({});
+    expect(await mayCall(personSeal())).toEqual({ worker: true, lead: false });
+    expect(await mayCall(lead)).toEqual({ worker: true, lead: false });
+    // Set by the person: an agent never stands over a person.
+    await set({ setBy: A.person });
+    expect(await mayCall(lead)).toMatchObject({ worker: false });
+    expect(await mayCall(personSeal())).toMatchObject({ worker: true });
+    // The lead's goal again, with the person's call standing on it: the lead may not overrule it...
+    const call_ = {
+      verdict: "not_yet" as const,
+      by: A.person,
+      at: 20,
+      reason: "One is red.",
+      evidence: [],
+    };
+    await set({ lastCall: call_ });
+    expect(await mayCall(lead)).toMatchObject({ worker: false });
+    // ...until the worker claims it again, or the goal is set again after the call.
+    await set({
+      lastCall: call_,
+      state: "says_done",
+      claim: { at: 21, evidence: [] },
+    });
+    expect(await mayCall(lead)).toMatchObject({ worker: true });
+    await set({ lastCall: call_, setAt: 30 });
+    expect(await mayCall(lead)).toMatchObject({ worker: true });
+    // A cleared goal is nobody's to call.
+    await set({ state: "cleared" });
+    expect(await mayCall(personSeal())).toMatchObject({ worker: false });
   });
 
   it("keeps each agent's machine without moving the order, and lists them by id, a repository's alone", async () => {
@@ -2346,5 +2480,124 @@ describe("the owner's listing row", () => {
         goal === "octo-org/gone#1" ? [null, true] : [goal, false],
       );
     }
+  });
+
+  it("lists an organization's agent's own agents to it when its grant names only some repositories", async () => {
+    const org = env.TenantDomain.getByName("t" + String(A.org));
+    const send = async (
+      method: string,
+      path: string,
+      seal: string,
+      body: unknown = null,
+    ): Promise<Response> =>
+      org.fetch("https://tenant.local" + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + seal,
+          ...(body === null ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      });
+    const ok = async (res: Promise<Response>): Promise<void> => {
+      const r = await res;
+      expect(r.status, await r.text()).toBeLessThan(300);
+    };
+    await ok(send("DELETE", "/", await serviceSeal("delete", null)));
+    await ok(
+      send("POST", "/", await serviceSeal("construct", null), {
+        tenantId: A.org,
+        kind: "Organization",
+        firstOwner: A.person,
+      }),
+    );
+    const team: readonly (readonly [number, readonly number[]])[] = [
+      [AGENT, [A.person]],
+      [CHILD, [AGENT, A.person]],
+      [CHILD + 1, [A.person]],
+    ];
+    for (const [id, chain] of team)
+      await ok(
+        send(
+          "POST",
+          "/replication/deliver",
+          await serviceSeal("replication", null),
+          {
+            stream: { kind: "account", id },
+            events: [
+              {
+                type: "account/created",
+                seq: 1,
+                at: 1,
+                accountId: id,
+                login: "octo-org/a" + String(id),
+                kind: "Bot",
+                ownerId: A.org,
+                name: "",
+              },
+              { type: "account/chain", seq: 2, at: 2, accountId: id, chain },
+            ],
+          },
+        ),
+      );
+    const narrowed = (id: number, chain: number[]) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "agent",
+          id,
+          login: "octo-org/a" + String(id),
+          owner: A.org,
+          chain,
+          token: {
+            id: "t-narrow",
+            scopes: { metadata: "read" },
+            repos: [9001],
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+          credential: { kind: "token", id: "t-narrow", expiresAt: null },
+          session: null,
+          grantVersion: 3,
+        },
+      });
+    await ok(
+      send(
+        "POST",
+        "/replication/deliver",
+        await serviceSeal("replication", null),
+        {
+          stream: { kind: "account", id: AGENT },
+          events: [
+            {
+              type: "account/grant",
+              seq: 3,
+              at: 3,
+              accountId: AGENT,
+              version: 3,
+              grant: null,
+              stopped: null,
+            },
+          ],
+        },
+      ),
+    );
+    const lead = await narrowed(AGENT, [A.person]);
+    const listed = async (query: string): Promise<number | number[]> => {
+      const res = await send("GET", "/agents/listing?" + query, lead);
+      if (!res.ok) return res.status;
+      return (await res.json<Listing.Page>()).agents.map((a) => a.accountId);
+    };
+    // Those it made, and those below it: its own, whatever its grant names.
+    expect(await listed("sort=status&creator=" + String(AGENT))).toEqual([
+      CHILD,
+    ]);
+    expect(await listed("sort=tree&below=" + String(AGENT))).toEqual([CHILD]);
+    // The organization's team, or another agent's, is the people's to read: outside, as before.
+    expect(await listed("sort=status")).toBe(404);
+    expect(await listed("sort=status&creator=" + String(CHILD + 1))).toBe(404);
+    expect(await listed("sort=tree&below=" + String(CHILD))).toBe(404);
   });
 });

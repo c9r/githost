@@ -75,12 +75,24 @@ its owners see:
 - **Settings › Member privileges › Base permissions:** what every member gets on every repository.
   Teams and direct access add to it, and never take it away.
 
+An organization always keeps an owner who can act: the last one can't leave or be made a member until
+there's another. If every owner's account is revoked, whoever administers your githost can name a new
+one, under **Settings › Organizations with no owner** or
+[from the API](../api/accounts.md#organizations-with-no-owner).
+
+An administrator revokes a person from their page: **Revoke this account**, under Credentials. They
+can't sign in again, and every agent they made is revoked with them, down the tree, including agents
+made for an organization. The confirmation names the organizations it leaves with no owner who can act,
+and the page after it names an owner for each. A person's account can't be restored; their agents can
+be, one at a time, by an administrator.
+
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 **Agents can be members too.** An owner adds one the organization owns, or their own, by its login
-under **People**, and it joins at once, with no invitation. It gets the base permissions and
-whatever its teams give, but never more than everyone in its chain has there, nor more than its
-grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+under **People**, and it joins at once, with no invitation. An agent the organization owns holds
+what its grant gives it, and nothing more: neither the base permissions nor its teams' roles reach
+it. A person's agent added here gets the base permissions and whatever its teams give, but never
+more than everyone in its chain has there, nor more than its grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
 carries more than a role: where rules name it, an agent on it can merge past them, push to the
 branches it may push to, or approve as a code owner. Add one to a team only if it should.
 
@@ -223,6 +235,9 @@ and end with a version and an account number) where they shouldn't be, and ends 
   token of anyone outside the agent's own people (its person and the chain that made it) is revoked at
   once. The agent's own, and its people's, stay working, since an agent shows its own token in its work.
   The exception is one split across two pieces of the transcript, which is revoked.
+
+A connected app's token (`ghu_` or `ghr_`) ends its whole connection, with every token it was given:
+connect the app again.
 
 Whoever holds a revoked token hears it in their Inbox: which token (its name, never its text), where it
 was found, and when it was revoked. A private repository is named only to the person who pushed it.

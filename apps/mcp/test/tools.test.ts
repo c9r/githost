@@ -154,6 +154,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
     take_delivery: {},
+    waiting_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
@@ -1970,7 +1971,7 @@ function answerFor(s: Sent): Answer {
         next: null,
       } satisfies Inbox.WatchesAnswer,
     };
-  if (s.path === "/deliveries/take")
+  if (s.path === "/deliveries/take" || s.path === "/deliveries/waiting")
     return {
       status: 200,
       body: { delivery: null } satisfies Inbox.TakeAnswer,
@@ -2363,7 +2364,7 @@ describe("the tool table", () => {
     // But githost's plugin, signed in as the person, takes and acknowledges their deliveries
     // (githost#287), with neither in the list above.
     const answered = fakeWorld({ inbox: answerFor });
-    for (const name of ["take_delivery", "ack_delivery"]) {
+    for (const name of ["take_delivery", "waiting_delivery", "ack_delivery"]) {
       const t = PLUGIN_ONLY.find((x) => x.name === name);
       expect(t, name).toBeDefined();
       const c = await callTool(
@@ -3081,6 +3082,40 @@ describe("the issue tools", () => {
     });
   });
 
+  it("issue says why a locked conversation was locked, as GitHub's active_lock_reason", async () => {
+    const locked = (s: Sent): Answer => {
+      const a = repoAnswer(s);
+      const page: unknown = a.body;
+      return typeof page === "object" && page !== null && "issue" in page
+        ? {
+            ...a,
+            body: {
+              ...page,
+              issue: { ...ISSUE, locked: true, lockReason: "too heated" },
+            },
+          }
+        : a;
+    };
+    const w = fakeWorld({ repo: locked });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const out = at(r.body, "result", "structuredContent", "issue");
+    expect([at(out, "locked"), at(out, "active_lock_reason")]).toEqual([
+      true,
+      "too heated",
+    ]);
+    const open = fakeWorld({ repo: repoAnswer });
+    const r2 = await callTool(open, open.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(
+      at(r2.body, "result", "structuredContent", "issue", "active_lock_reason"),
+    ).toBeNull();
+  });
+
   it("issue names a cross-reference's source where the caller reads it, and only says so where it doesn't", async () => {
     const xref = (
       eventId: number,
@@ -3571,6 +3606,38 @@ describe("the issue tools", () => {
       ["GET", "/issues/similar?title=Flaky&except=8"],
     ]);
     expect(sent[0]?.body).toEqual({ add: [5, 6], remove: [4] });
+  });
+
+  it("update_issue takes a blocker elsewhere by owner/name#number or URL, refuses a bad one unwritten, and says a repository it can't find", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const bad = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "kiosk#3",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    const both = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "mona/other#3",
+      remove_blocked_by_elsewhere: "mona/other#4",
+    });
+    expect(at(both.body, "result", "isError")).toBe(true);
+    const none = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "https://githost.ai/nobody/nothing/issues/3",
+    });
+    expect(at(none.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(
+        none.body,
+        "result",
+        "structuredContent",
+        "blocked_by_elsewhere_refused",
+      ),
+    ).toBe("nobody/nothing is no other repository you can read");
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
   });
 
   it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {
@@ -4879,6 +4946,7 @@ describe("the supervisor tools", () => {
           toKind: "agent",
           text: "Take the carriers next",
           session: null,
+          via: null,
           steering: true,
           heard: null,
         },
@@ -7919,5 +7987,215 @@ describe("the Projects tools", () => {
     expect(at(r.body, "result", "structuredContent", "view", "fields")).toEqual(
       ["Title", "Status"],
     );
+  });
+
+  it("project_view gives what built-in fields read off an issue or pull request, by their names", async () => {
+    const fields = [
+      ...P_FIELDS,
+      P_FIELD(4, "Reviewers", "REVIEWERS"),
+      P_FIELD(5, "Linked pull requests", "LINKED_PULL_REQUESTS"),
+      P_FIELD(6, "Milestone", "MILESTONE"),
+      P_FIELD(7, "Sub-issues progress", "SUB_ISSUES_PROGRESS"),
+    ];
+    const facts: Projects.ContentFacts = {
+      repoId: 501,
+      owner: "mona",
+      repo: "kiosk",
+      number: 21,
+      isPull: true,
+      title: "Fix it",
+      state: "open",
+      stateReason: null,
+      merged: false,
+      type: null,
+      author: null,
+      assignees: [],
+      labels: [],
+      milestone: {
+        number: 1,
+        title: "v1",
+        description: null,
+        dueOn: null,
+        state: "open",
+      },
+      parent: null,
+      reviewers: [
+        { person: P_PERSON, word: "commented" },
+        { person: { ...P_PERSON, login: "ines" }, word: "requested" },
+      ],
+      subIssues: { total: 0, completed: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+      closedAt: null,
+    };
+    const issue: Projects.ContentFacts = {
+      ...facts,
+      number: 20,
+      isPull: false,
+      milestone: null,
+      reviewers: undefined,
+      linkedPulls: [
+        {
+          number: 21,
+          title: "Fix it",
+          state: "open",
+          merged: false,
+          draft: false,
+        },
+        {
+          number: 19,
+          title: "Try",
+          state: "closed",
+          merged: true,
+          draft: false,
+        },
+      ],
+      subIssues: { total: 3, completed: 1 },
+    };
+    const w = fakeWorld({
+      tenant: tenantAnswer,
+      project: (s) => {
+        const a = projectAnswer(s);
+        if (!/^\/views\/\d+\/items/.test(s.path)) return a;
+        const body = a.body as Projects.FramedViewItems;
+        return {
+          status: 200,
+          body: {
+            ...body,
+            fields,
+            page: {
+              rows: [
+                {
+                  ...P_ITEM,
+                  itemId: 5,
+                  values: [],
+                  content: { type: "PullRequest", facts },
+                },
+                {
+                  ...P_ITEM,
+                  itemId: 6,
+                  values: [],
+                  content: { type: "Issue", facts: issue },
+                },
+              ],
+              total: 2,
+              after: null,
+            },
+          } satisfies Projects.FramedViewItems,
+        };
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "project_view", {
+      owner: "mona",
+      number: 1,
+    });
+    const items = at(r.body, "result", "structuredContent", "items");
+    expect(at(items, 0, "values")).toEqual({
+      Reviewers: [
+        { login: P_PERSON.login, review: "commented" },
+        { login: "ines", review: "requested" },
+      ],
+      Milestone: "v1",
+    });
+    expect(at(items, 1, "values")).toEqual({
+      "Linked pull requests": [
+        { number: 21, state: "open" },
+        { number: 19, state: "merged" },
+      ],
+      "Sub-issues progress": { total: 3, completed: 1 },
+    });
+  });
+});
+
+describe("projects: an owner's and a repository's Projects (listedProjects)", () => {
+  // mona's in the fake directory: 1 Launch (private), 2 Zebra (closed), 3 Beta, each linked to
+  // mona/kiosk; hubot's 1, private.
+  const outside = () =>
+    fakeWorld({
+      project: projectAnswer,
+      repo: repoAnswer,
+      tenant: (s) =>
+        s.path === "/projects/standing"
+          ? {
+              status: 200,
+              body: { standing: "outside", cap: null, repos: [] },
+            }
+          : tenantAnswer(s),
+    });
+  const listed = async (
+    w: ReturnType<typeof outside>,
+    token: string,
+    args: Readonly<Record<string, unknown>>,
+  ) => {
+    const r = await callTool(w, token, "projects", args);
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const got = at(r.body, "result", "structuredContent");
+    return {
+      numbers: arrayAt(at(got, "projects")).map((p) => at(p, "number")),
+      closed: arrayAt(at(got, "projects"))
+        .filter((p) => at(p, "closed") === true)
+        .map((p) => at(p, "number")),
+      open: at(got, "open"),
+      closedCount: at(got, "closed"),
+      next: at(got, "next"),
+    };
+  };
+
+  it("lists open and closed together, newest number first, with both counts", async () => {
+    const w = outside();
+    const got = await listed(w, w.accounts.person.token, { owner: "mona" });
+    expect(got).toEqual({
+      numbers: [3, 2, 1],
+      closed: [2],
+      open: 2,
+      closedCount: 1,
+      next: null,
+    });
+    // mona's own: no Tenant asked.
+    expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
+  });
+
+  it("hides a private Project from a stranger, and shows it to its owner", async () => {
+    const w = outside();
+    // mona is a stranger to hubot's Tenant; her agent, to hers here.
+    expect(
+      (await listed(w, w.accounts.person.token, { owner: "hubot" })).numbers,
+    ).toEqual([]);
+    expect(
+      (await listed(w, w.accounts.agent.token, { owner: "mona" })).numbers,
+    ).toEqual([3, 2]);
+    expect(
+      (await listed(w, w.accounts.person.token, { repo: "mona/kiosk" }))
+        .numbers,
+    ).toEqual([3, 2, 1]);
+  });
+
+  it("pages by before, the next of the page before, with none repeated or lost", async () => {
+    const w = outside();
+    const token = w.accounts.person.token;
+    const one = await listed(w, token, { owner: "mona", limit: 2 });
+    expect(one.numbers).toEqual([3, 2]);
+    expect(typeof one.next).toBe("string");
+    const two = await listed(w, token, {
+      owner: "mona",
+      limit: 2,
+      before: one.next,
+    });
+    expect(two.numbers).toEqual([1]);
+    expect(two.next).toBeNull();
+  });
+
+  it("refuses an older list's before, a Project's number, rather than answer another page", async () => {
+    const w = outside();
+    for (const before of [2, "2"]) {
+      const r = await callTool(w, w.accounts.person.token, "projects", {
+        owner: "mona",
+        before,
+      });
+      expect(at(r.body, "result", "isError")).toBe(true);
+      expect(String(at(r.body, "result", "content", 0, "text"))).toContain(
+        "older list of Projects",
+      );
+    }
   });
 });

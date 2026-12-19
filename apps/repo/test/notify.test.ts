@@ -8,6 +8,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as Notify from "../src/notify/notify.ts";
+import * as NotifyActor from "../src/notify/notify-actor.ts";
 import * as NotifyRecipients from "../src/notify/notify-recipients.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as NotifyTeams from "../src/notify/notify-teams.ts";
@@ -48,6 +49,12 @@ function recordAll(
     return { type: event.type, puts };
   });
 }
+
+/** The one reference facet a delivery carries, whichever text it's held under. */
+const refFacet = (d: Inbox.Delivery): string | undefined =>
+  Object.entries(d.state?.now ?? {}).find(([k]) =>
+    k.startsWith("referenced:"),
+  )?.[1];
 
 const told = (puts: readonly Put[]): Record<string, Inbox.Reason | "look"> =>
   Object.fromEntries(
@@ -474,7 +481,7 @@ describe("notify at ingest: the recorder", () => {
     const toAgent = x?.puts.find((p) => p.dest === "inbox:" + String(AGENT));
     const facet =
       toAgent?.item.type === "inbox/delivery"
-        ? toAgent.item.delivery.state?.now["referenced"]
+        ? refFacet(toAgent.item.delivery)
         : undefined;
     expect(JSON.parse(facet ?? "{}")).toEqual({
       from: "here",
@@ -488,7 +495,7 @@ describe("notify at ingest: the recorder", () => {
       ?.puts.find((p) => p.dest === "inbox:" + String(AGENT));
     expect(
       quiet?.item.type === "inbox/delivery"
-        ? quiet.item.delivery.state?.now["referenced"]
+        ? quiet.item.delivery.state?.now["referenced:77.5.body"]
         : undefined,
     ).toBe(JSON.stringify({ from: "private" }));
     const late = out.late.find((e) => e.type === "issues.comment_created");
@@ -732,5 +739,320 @@ describe("the teams an edit newly mentions", () => {
     expect(added("Ask @Acme/Core.")).toEqual(["web"]);
     expect(added("Run `gh api @acme/core`.")).toEqual(["core", "web"]);
     expect(added("```\n@acme/core\n```\n@acme/web")).toEqual(["core"]);
+  });
+});
+
+describe("a reference's line follows the text that made it", () => {
+  /** Run the queued notify/named-page turns, each into a fake outbox; what each put. */
+  function namedPages(access: Repo.ContextAccess): Put[] {
+    const puts: Put[] = [];
+    const { sql } = access.context;
+    for (;;) {
+      const [row] = sql
+        .exec<{ id: number; payload: string }>(
+          "SELECT messageId AS id, payload FROM actor_queue WHERE type = 'notify/named-page' ORDER BY messageId LIMIT 1",
+        )
+        .toArray();
+      if (row === undefined) return puts;
+      sql.exec("DELETE FROM actor_queue WHERE messageId = ?", row.id);
+      const message: NotifyRecord.NamedPageMessage = {
+        type: "notify/named-page",
+        ...(JSON.parse(row.payload) as Omit<
+          NotifyRecord.NamedPageMessage,
+          "type"
+        >),
+      };
+      NotifyRecord.recordNamedPage(
+        access.context,
+        message,
+        {
+          put: (dest, item) => {
+            if (item.type === "inbox/delivery") puts.push({ dest, item });
+          },
+        },
+        T0,
+      );
+    }
+  }
+
+  it("tells the named issue's subscribers the sentence as edited, then nothing once it's edited away or deleted", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Cron" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesSql.subscribe(sql, b, [AGENT], "status", T0);
+      const a = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Billing" }, mentions: [] },
+        T0,
+      ).number;
+      const said = (body: string) =>
+        IssuesOps.commentOn(
+          access,
+          owner,
+          { number: a, body, mentions: [] },
+          T0 + 1,
+        ).commentId;
+      const first = said("The old secret is in #" + String(b) + ".");
+      // A second text naming it too: the line was told from the first, so the second's edits say nothing.
+      const second = said("And #" + String(b) + " again.");
+      recordAll(access);
+      const edit = (commentId: number, body: string, at: number) => {
+        IssuesOps.editComment(
+          access,
+          owner,
+          { commentId, body, mentions: [] },
+          at,
+        );
+        return namedPages(access);
+      };
+      return {
+        repoId: access.context.entity.repoId,
+        a,
+        first,
+        reworded: edit(first, "Fixed: #" + String(b) + " is fine.", T0 + 2),
+        other: edit(second, "And #" + String(b) + " once more.", T0 + 3),
+        away: edit(first, "Fixed, nothing to see.", T0 + 4),
+        back: edit(first, "Back to #" + String(b) + ".", T0 + 5),
+        deleted: (() => {
+          IssuesOps.deleteComment(access, owner, first, T0 + 6);
+          return namedPages(access);
+        })(),
+      };
+    });
+    const key = (puts: readonly Put[]) =>
+      puts.map((p) => [
+        p.dest,
+        p.item.delivery.rewrite,
+        p.item.delivery.reason,
+        Object.keys(p.item.delivery.state?.now ?? {}),
+      ]);
+    const facet =
+      "referenced:" +
+      String(out.repoId) +
+      "." +
+      String(out.a) +
+      "." +
+      String(out.first);
+    // Its subscribers: B's author and the agent subscribed by its status.
+    expect(key(out.reworded)).toEqual([
+      ["inbox:" + String(PERSON), true, null, [facet]],
+      ["inbox:" + String(AGENT), true, null, [facet]],
+    ]);
+    const words = (puts: readonly Put[]) =>
+      puts.map((p) => p.item.delivery.state?.now[facet]);
+    expect(JSON.parse(words(out.reworded)[0] ?? "")).toEqual({
+      from: "here",
+      number: out.a,
+      title: "Billing",
+      words: "Fixed: #1 is fine.",
+    });
+    expect(out.other).toEqual([]);
+    expect(words(out.away)).toEqual(["", ""]);
+    // Named again: nothing holds the line now, and naming it anew is recorded once already.
+    expect(out.back).toEqual([]);
+    expect(words(out.deleted)).toEqual(["", ""]);
+  });
+
+  it("costs a page's turn at most its declared rows, past a page of subscribers", async () => {
+    const rows = await withCollab(async (access) => {
+      const { sql } = access.context;
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Cron" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesSql.subscribe(
+        sql,
+        b,
+        Array.from({ length: 40 }, (_, i) => 300_000 + i),
+        "manual",
+        T0,
+      );
+      const a = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Billing" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: a, body: "See #" + String(b) + ".", mentions: [] },
+        T0 + 1,
+      );
+      recordAll(access);
+      IssuesOps.editComment(
+        access,
+        owner,
+        { commentId, body: "Never mind.", mentions: [] },
+        T0 + 2,
+      );
+      const [row] = sql
+        .exec<{ payload: string }>(
+          "DELETE FROM actor_queue WHERE type = 'notify/named-page' RETURNING payload",
+        )
+        .toArray();
+      if (row === undefined) throw new Error("no page queued");
+      const cursors: {
+        readonly rowsRead: number;
+        readonly rowsWritten: number;
+      }[] = [];
+      const exec = sql.exec.bind(sql);
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const c = exec(query, ...bindings);
+        cursors.push(c);
+        return c;
+      }) as typeof sql.exec;
+      try {
+        await NotifyActor.receive(
+          access,
+          JSON.parse(row.payload) as NotifyActor.Message,
+        );
+      } finally {
+        sql.exec = exec;
+      }
+      return {
+        read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+        written: cursors.reduce((n, c) => n + c.rowsWritten, 0),
+      };
+    });
+    console.log(
+      `notify/named-page, a full page: ${String(rows.read)} R / ${String(rows.written)} W`,
+    );
+    const declared = NotifyActor.policies["notify/named-page"].rows;
+    expect(rows.read).toBeLessThanOrEqual(declared?.read ?? 0);
+    expect(rows.written).toBeLessThanOrEqual(declared?.written ?? 0);
+  });
+
+  it("keys the first naming by the comment that made it", async () => {
+    const out = await withCollab((access) => {
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Cron" }, mentions: [] },
+        T0,
+      ).number;
+      const a = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Billing" }, mentions: [] },
+        T0,
+      ).number;
+      const after = EventsSql.lastSeq(access.context.sql);
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: a, body: "See #" + String(b) + ".", mentions: [] },
+        T0 + 1,
+      );
+      const x = recordAll(access, after).find(
+        (e) => e.type === "issues.cross_referenced",
+      );
+      return {
+        repoId: access.context.entity.repoId,
+        a,
+        commentId,
+        keys: Object.keys(x?.puts[0]?.item.delivery.state?.now ?? {}),
+      };
+    });
+    expect(out.keys).toEqual([
+      "referenced:" +
+        String(out.repoId) +
+        "." +
+        String(out.a) +
+        "." +
+        String(out.commentId),
+    ]);
+  });
+});
+
+describe("what an edit costs, by how many hold the old words", () => {
+  /**
+   * The request's own turn: the edit and its ingest's first page (PAGE of 25 recipients). The rest
+   * waits on the queue a page a turn, so a larger audience means more queued turns, never a costlier
+   * request. Rows are SQLite's own count, every statement the turn ran.
+   */
+  async function editOn(subscribers: number): Promise<{
+    read: number;
+    written: number;
+    pages: number;
+  }> {
+    return withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Busy" }, mentions: [] },
+        T0,
+      ).number;
+      const ids = Array.from({ length: subscribers }, (_, i) => 200_000 + i);
+      for (let i = 0; i < ids.length; i += 500)
+        IssuesSql.subscribe(sql, n, ids.slice(i, i + 500), "manual", T0);
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "The old words.", mentions: [] },
+        T0 + 1,
+      );
+      // The comment reaches everyone first, so the edit has words to take back.
+      recordAll(access);
+      const after = EventsSql.lastSeq(sql);
+      const pagesBefore = queued(access).filter(
+        (q) => q.type === "notify/participant-page",
+      ).length;
+      const cursors: {
+        readonly rowsRead: number;
+        readonly rowsWritten: number;
+      }[] = [];
+      const exec = sql.exec.bind(sql);
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const c = exec(query, ...bindings);
+        cursors.push(c);
+        return c;
+      }) as typeof sql.exec;
+      try {
+        IssuesOps.editComment(
+          access,
+          owner,
+          { commentId, body: "The new words.", mentions: [] },
+          T0 + 2,
+        );
+        recordAll(access, after);
+      } finally {
+        sql.exec = exec;
+      }
+      return {
+        read: cursors.reduce((s, c) => s + c.rowsRead, 0),
+        written: cursors.reduce((s, c) => s + c.rowsWritten, 0),
+        pages:
+          queued(access).filter((q) => q.type === "notify/participant-page")
+            .length - pagesBefore,
+      };
+    });
+  }
+
+  it("costs the request the same turn for 1,000 and 10,000, only more queued pages", async () => {
+    const ten = await editOn(10);
+    const thousand = await editOn(1_000);
+    const tenThousand = await editOn(10_000);
+    console.log(
+      `edit, request turn: 10 → ${String(ten.read)} R / ${String(ten.written)} W, ${String(ten.pages)} pages queued; ` +
+        `1,000 → ${String(thousand.read)} R / ${String(thousand.written)} W, ${String(thousand.pages)} queued; ` +
+        `10,000 → ${String(tenThousand.read)} R / ${String(tenThousand.written)} W, ${String(tenThousand.pages)} queued`,
+    );
+    // A page is queued, not run: one queued message, whatever the audience.
+    expect(tenThousand.pages).toBe(thousand.pages);
+    // The same rows within a few, whatever the audience past a page.
+    expect(Math.abs(tenThousand.read - thousand.read)).toBeLessThanOrEqual(10);
+    expect(
+      Math.abs(tenThousand.written - thousand.written),
+    ).toBeLessThanOrEqual(10);
   });
 });

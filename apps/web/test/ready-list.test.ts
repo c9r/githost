@@ -126,6 +126,7 @@ void test("one order for every page: gone wrong, then asked by name, then what a
     threadKind({ reason, subject: { type }, repository });
   assert.equal(t("account", "Incident", null), "incident");
   assert.equal(t("account", "Notice", null), "failure");
+  assert.equal(t("budget", "AccountNotice", null), "failure");
   assert.equal(t("ci_activity", "CheckSuite"), "build");
   assert.equal(t("review_requested"), "review");
   assert.equal(t("team_mention"), "mention");

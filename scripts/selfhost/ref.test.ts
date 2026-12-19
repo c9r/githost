@@ -225,6 +225,11 @@ void describe("onlyAdds", () => {
     "ALTER TABLE a ADD COLUMN b TEXT;\nCREATE INDEX a_b ON a (b);",
     "CREATE TABLE a (id INTEGER);\nCREATE TRIGGER a_i AFTER INSERT ON b BEGIN\n  UPDATE a SET id = 1;\n  DELETE FROM a;\nEND;",
     "-- UPDATE nothing; it's said here only\nCREATE TABLE a (note TEXT DEFAULT 'DROP TABLE -- b');",
+    "SELECT 1;",
+    "ALTER TABLE Runner ADD COLUMN revokedBy TEXT;\nUPDATE Runner SET revokedBy = 'owner' WHERE revokedAt IS NOT NULL;",
+    "ALTER TABLE p ADD COLUMN number INTEGER;\nUPDATE p SET number = (SELECT COUNT(*) FROM p q WHERE q.rowid <= p.rowid);\nCREATE UNIQUE INDEX p_n ON p (number);",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nALTER TABLE a ADD c INTEGER;\nUPDATE a SET b = coalesce(x, 'y'), c = 1;",
+    "INSERT INTO wiki_fts(wiki_fts, rank) VALUES ('pgsz', 64000);",
   ];
   const more = [
     "UPDATE a SET b = json_remove(b, '$.c');",
@@ -238,6 +243,14 @@ void describe("onlyAdds", () => {
     "CREATE TRIGGER t BEFORE INSERT ON a BEGIN SELECT RAISE(ABORT, 'no'); END;",
     "CREATE TABLE a (id INTEGER);\nCREATE TRIGGER t AFTER INSERT ON a BEGIN SELECT 1; END;\nUPDATE b SET c = 1;",
     "SOMETHING NEW;",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nUPDATE a SET b = 1, d = 2;",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nUPDATE other SET b = 1;",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nCREATE UNIQUE INDEX a_bc ON a (b, c);",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nCREATE UNIQUE INDEX a_b ON a (lower(b));",
+    "ALTER TABLE a ADD COLUMN b INTEGER NOT NULL DEFAULT 0;\nCREATE UNIQUE INDEX a_b ON a (b);",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nUPDATE a SET d = (SELECT b FROM a), b = 1 WHERE d > 0;",
+    "INSERT INTO wiki_fts(wiki_fts) VALUES ('delete-all');",
+    "INSERT INTO wiki_fts(other, rank) VALUES ('pgsz', 64000);",
   ];
   for (const sql of adds)
     void it(`passes ${JSON.stringify(sql.slice(0, 60))}`, () => {

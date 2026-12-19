@@ -15,8 +15,9 @@
 import type { AgentKeys } from "../../lib/account/agent-keys";
 import type { AgentState } from "../../lib/account/agent-state";
 import type { Started } from "../../lib/started";
+import { startsOnWords, type StartsOn } from "../../lib/runs-on";
 import StartedBy from "../sessions/StartedBy.astro";
-import { agentPath, orgPath, profilePath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, orgPath, profilePath, repoSettingsPath, sessionPath, sessionsPath } from "../../lib/format";
 import { closedThere, goalHref, goalWords, usd, type AgentSession, type Budget } from "../../lib/sessions";
 import Button from "../Button.astro";
 import Icon from "../Icon.astro";
@@ -38,6 +39,8 @@ interface Props {
   creator: string | null;
   /** Its newest session: how that started is the line's "started by". */
   newest?: Started | undefined;
+  /** What its grant lets it start agents on; null where the viewer may not read its grant, or it has none. */
+  startsOn?: StartsOn | null | undefined;
   /** What it may use; `keys: null` where the viewer may not see its keys. */
   uses?: AgentKeys | null | undefined;
   /** Whose Claude login it would hold: its owner's login. */
@@ -57,6 +60,8 @@ interface Props {
   halted: boolean;
   revoked: boolean;
   retired: boolean;
+  /** Whether the viewer may read its sessions: without them its state isn't known, and the line says nothing rather than "Not running". */
+  stateKnown?: boolean;
   /** Where its tokens are managed, for the viewer; null where they aren't the viewer's to see. */
   tokens: string | null;
   /** The viewer may revoke it (its person or chain, not itself). */
@@ -66,7 +71,7 @@ interface Props {
   /** Its name's heading level: the page's title (1), or lower in a picture of this header on another page. */
   level?: 1 | 2 | 3 | undefined;
 }
-const { login, short, name = null, state, viewer, creator, newest, uses = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null, level = 1 } = Astro.props;
+const { login, short, name = null, state, viewer, creator, newest, uses = null, startsOn = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, stateKnown = true, tokens, mayRevoke, restore = null, level = 1 } = Astro.props;
 const here = agentPath(login);
 const who = (l: string) => (l === viewer ? "you" : l);
 const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
@@ -96,6 +101,10 @@ const running = state.live && !ending;
 // What it may use: its keys (null: not the viewer's to see) and whether it holds its owner's Claude login now.
 const keys = uses?.keys ?? null;
 const holds = uses?.claudeLogin?.holds === true;
+// Where "Give it a key…" saves one: the repository its session's goal is in, else one a key it has came from. Keys are a
+// repository's, and that repository decides who may save one there and give it.
+const goalRepo = live !== undefined && live.goal !== null && "repo" in live.goal ? live.goal.repo : null;
+const giveIn = goalRepo ?? keys?.find((k) => k.repository !== null)?.repository ?? null;
 const whoseLogin = owner === viewer || (owner === null && person === viewer) ? "your" : `${owner ?? person ?? "its owner"}'s`;
 const keyWords = (k: { name: string; repository: string | null }) => (k.repository !== null ? `${k.name} in ${k.repository}` : k.name);
 // The line names two keys at most, then counts the rest: More lists them all.
@@ -110,11 +119,16 @@ const usesParts = [
 // No keys and no login: said quietly, and only to those who may see its keys.
 // None: no line (More's foot says it has none).
 const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
+const startsLine = startsOnWords(startsOn);
 // Whoever started its session also ended it: said once, on the line of where it came from. A
 // suspension (Stopped) keeps its own "by", since stopping the agent is another act than starting a session.
 const sameHand = state.label === "Session ended" && state.by !== null && newest !== undefined && newest.cause === null && newest.startedBy === state.by;
 const left = budget !== null ? Math.max(0, budget.headroom ?? (budget.budget ?? 0) - budget.spent - budget.allotted) : 0;
-const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts");
+// A slot the page fills with a conditional is "there" even when it renders nothing: count what it renders.
+const actsSlot = Astro.slots.has("acts") ? (await Astro.slots.render("acts")).trim() : "";
+// More only with something in it: a reader who may do nothing here sees no menu at all.
+const hasMore = (steer && !halted) || (canFund && limited) || (tokens !== null && !gone) || (mayRevoke && !gone) || (!gone && (keys !== null || holds));
+const hasActs = steer || hasMore || actsSlot !== "";
 ---
 <header class="ah">
   <div class="ah-top">
@@ -123,12 +137,12 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
       <h1 class="ah-name" aria-level={level === 1 ? undefined : level}>{name ?? short}{labels.map((l) => <> <Label variant={l.variant ?? "default"}>{l.text}</Label></>)}</h1>
       {name !== null && <p class="ah-login mono">{login}</p>}
       <p class="ah-line">
-        <span class="ah-state">
+        {stateKnown && <span class="ah-state">
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
           {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
           {state.at !== null && <slot name="since"><span>{state.by !== null && !sameHand && <>by {who(state.by)} · </>}<Time at={state.at} format={state.live ? "lasting" : "relative"} /></span></slot>}
           {state.unheard !== undefined && <span class="ah-unheard">not getting messages <Time at={state.unheard} format="lasting" /></span>}
-        </span>
+        </span>}
       </p>
       <p class="ah-line ah-from">
         {sameHand ? <span class="ah-sep">started and ended by <a href={whoHref(state.by!)}>{who(state.by!)}</a></span> : newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
@@ -136,6 +150,7 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
         {org !== null && !login.startsWith(`${org}/`) && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
       </p>
       {usesLine !== null && !gone && <p class="ah-uses">{usesLine}</p>}
+      {startsLine !== null && !gone && <p class="ah-uses">{startsLine}</p>}
       {revoked && !retired && (
         <p class="ah-uses ink-links">It's revoked, so it can't start a session. {restore !== null ? <>Restore it in <a href={restore}>Settings › Agents</a>.</> : "Its owner can restore it."}</p>
       )}
@@ -159,8 +174,8 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
           <Button type="submit" size="sm" name="action" value="wake" icon="play">Wake</Button>
         </form>
       )}
-          <slot name="acts" />
-          <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
+          {actsSlot !== "" && <Fragment set:html={actsSlot} />}
+          {hasMore && <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
             <ul class="menu-list">
               {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
               {steer && !halted && running && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
@@ -186,11 +201,14 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
                     </li>
                   ))}
                   {keys !== null && keys.length === 0 && <li class="ah-key ah-key-none">It has no saved keys.</li>}
+                  {keys !== null && (giveIn !== null
+                    ? <li class="ah-key"><a class="ah-key-act" href={`${repoSettingsPath(giveIn, "keys")}/new?${new URLSearchParams({ agent: login }).toString()}`}>Give it a key…</a><span class="ah-key-when"> in {giveIn}</span></li>
+                    : <li class="ah-key ah-key-none">To give it a key, save one in a repository's Keys settings.</li>)}
                   {beyond && <li class="ah-key ah-key-none">More, in repositories past these, on each repository's Keys settings.</li>}
                 </ul>
               </div>
             )}
-          </Menu>
+          </Menu>}
         </div>
       )}
     </div>

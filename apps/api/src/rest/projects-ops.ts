@@ -20,9 +20,13 @@
 // repository and number reads that repository's id from the directory first.
 import { batch, reads, type Query, type Reads } from "@githost/directory/read";
 import {
-  ownerProjects,
+  listAfter,
+  listCursor,
+  listedProjects,
+  NEWEST_NUMBER,
   projectByNumber,
   type DirectoryProject,
+  type ProjectsSeen,
 } from "@githost/directory/project-reads";
 import {
   issueId,
@@ -49,7 +53,7 @@ import { json } from "./rest-http.ts";
 
 /** Each route's subrequests beyond the caller's. */
 const BOUNDS = {
-  /** The owner and the page (2), the owner's Tenant for what the caller sees (1). */
+  /** The owner (1), the owner's Tenant for what the caller sees (1), the page with its counts (1). */
   list: 3,
   /** The Project in the directory (1), the Project (1). */
   one: 2,
@@ -437,8 +441,23 @@ function valueOf(
           };
     }
     case "LINKED_PULL_REQUESTS":
+      return (facts?.linkedPulls ?? []).map((p) => ({
+        number: p.number,
+        title: p.title,
+        state: p.state,
+        merged: p.merged,
+        draft: p.draft,
+        html_url:
+          origin +
+          "/" +
+          (facts?.owner ?? "") +
+          "/" +
+          (facts?.repo ?? "") +
+          "/pull/" +
+          String(p.number),
+      }));
     case "REVIEWERS":
-      return [];
+      return (facts?.reviewers ?? []).map((r) => person(origin, r.person));
   }
 }
 
@@ -551,32 +570,56 @@ async function getProjects(
   if (call.url.searchParams.get("before") !== null)
     return unprocessable("before isn't served: page with after");
   const perPage = perPageOf(call.url);
-  const after = call.url.searchParams.get("after");
-  const before = after === null ? undefined : numberOf(after);
+  const raw = call.url.searchParams.get("after");
+  const after = raw === null || raw === "" ? undefined : listAfter(raw);
+  if (after === "older")
+    return unprocessable(
+      "after is a cursor from an older list of projects: start again without it",
+    );
+  if (after === "invalid") return unprocessable("after isn't a valid cursor");
   const q = call.url.searchParams.get("q") ?? "";
-  const page = await ownerProjects(r, account.id, {
-    query: q,
-    first: perPage,
-    before,
-  });
-  // Its private Projects are its people's: one Tenant call says whether the caller is one.
-  const inside =
-    caller.principal !== undefined &&
-    (
-      await TenantClient.standing(
-        { TenantDomain: call.env.TenantDomain, token: caller.seal },
-        { tenantId: account.id },
-      )
-    ).standing !== "outside";
-  const shown = page.projects.filter((x) => inside || x.public);
-  const last = page.projects.at(-1);
+  // Open and closed together, newest number first, as GitHub lists them.
+  const page = await listedProjects(
+    r,
+    { owner: account.id },
+    await seenBy(call, caller, account.id),
+    {
+      query: q,
+      closed: undefined,
+      sort: NEWEST_NUMBER,
+      first: perPage,
+      after,
+    },
+  );
   return json(
-    shown.map((x) => listedShape(origin, x)),
+    page.projects.map((x) => listedShape(origin, x)),
     200,
-    page.more && last !== undefined
-      ? { Link: nextLink(origin, call.url, String(last.number)) }
+    page.next !== undefined
+      ? { Link: nextLink(origin, call.url, listCursor(page.next)) }
       : {},
   );
+}
+
+/**
+ * Which private Projects an owner's list shows the caller: its people's (anyone not outside its
+ * Tenant, on the caller's seal: one call), and a person's own on a full credential without asking.
+ * A fine-grained token stands outside its person's own Tenant (GitHub has no user permission for
+ * Projects), so it asks too. A stranger and a job see the public ones alone.
+ */
+async function seenBy(
+  call: RestCall,
+  caller: RestCaller,
+  ownerId: number,
+): Promise<ProjectsSeen> {
+  const p = caller.principal;
+  if (p === undefined) return { viewerId: undefined, insideOf: undefined };
+  const viewerId = p.kind === "user" && p.token === null ? p.id : undefined;
+  if (viewerId === ownerId) return { viewerId, insideOf: undefined };
+  const { standing } = await TenantClient.standing(
+    { TenantDomain: call.env.TenantDomain, token: caller.seal },
+    { tenantId: ownerId },
+  );
+  return { viewerId, insideOf: standing === "outside" ? undefined : ownerId };
 }
 
 /** @route GET /api/v3/{orgs,users}/:owner/projectsV2/:project_number */

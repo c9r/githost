@@ -1,0 +1,173 @@
+---
+/**
+ * An agent's goal under its words in a list of what agents said (/agents, an organization's Agents
+ * tab): one small grey line with a target, cut to fit, so the bold first sentences stay what the list
+ * reads by. Pressing it opens the goal where it is: the whole sentence, who set it and when, the last
+ * answer it had, and Change goal… for whoever may. With no goal, nothing; and nothing for a goal that's
+ * only the issue its words already name, which says no more than they do. One that's only an issue they
+ * don't name says the issue's title.
+ *
+ * When the agent says its goal is done, the question opens by itself, since it's the one time the goal
+ * wants something from the reader, right under the words that say why: "Done…" or "Not yet…", each
+ * with a few words the agent reads and the goal keeps: what shows it's met, or what's missing. Where somebody else set it, the line says they haven't answered
+ * and the reader's buttons are the quiet ones: it's theirs to settle first. Not answering is fine.
+ *
+ * Change goal… opens its sentence in place, and Set its next goal… does after Done: whether or not a
+ * session is live, saying when the agent reads it (after the step it's on, woken to it, or when it's
+ * next started). A change keeps the brief and the issue the goal had; a next goal is its sentence.
+ *
+ * Each is a POST to the page (`action=goal-call` or `goal-set`, lib/account/goal-row.ts), which comes
+ * back to this row. The goal's brief is never shown here: it's its chain's, on the agent's page.
+ *
+ * @example <GoalBeside goal={spoke.goal} login="ines/maps" shown="maps" viewer="ines" agentId={7} mayChange session="asleep" action="/agents" acted={null} links={links} named={new Set()} />
+ */
+import Icon from "../Icon.astro";
+import Time from "../Time.astro";
+import type { HeldGoal } from "../../lib/account/spoke-words";
+import { GOAL_SENTENCE_MAX, type GoalActed } from "../../lib/account/goal-row";
+import { accountPath, agentShown, profilePath } from "../../lib/format";
+import { refKey, type RefsNow } from "../../lib/status-refs";
+
+interface Props {
+  goal: HeldGoal;
+  /** The agent's login and id, and how the row names it. */
+  login: string;
+  agentId: number;
+  shown: string;
+  /** The signed-in viewer's login, lowercase, who reads "you" for themself. */
+  viewer: string;
+  /** The viewer may change its goal (they may start and fund it). */
+  mayChange: boolean;
+  /** Its session, which says when it reads a goal set now: running, asleep, or none live. */
+  session: "working" | "asleep" | "none";
+  /** Where its forms post: the page, as it's open. */
+  action: string;
+  /** What came of an act on this goal just now; null where there was none. */
+  acted: GoalActed | null;
+  /** What the page's references point to now: a goal that's only an issue's name says its title. */
+  links: RefsNow;
+  /** The references its words name, by refKey: a goal that's only one of them says nothing more. */
+  named: ReadonlySet<string>;
+}
+const { goal: g, login, agentId, shown, viewer, mayChange, session, action, acted, links, named: said } = Astro.props;
+const called = acted?.called ?? null;
+const owner = login.slice(0, login.indexOf("/"));
+// A goal set as an issue alone has its name for a sentence, which says nothing: its title says what it's for.
+const issueOnly = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(g.sentence.trim());
+const issueKey = issueOnly === null ? null : refKey({ repo: issueOnly[1]!, number: Number(issueOnly[2]) });
+const title = issueKey === null ? null : (links.get(issueKey) ?? null)?.title ?? null;
+// A goal that's only the issue its words already name is said beside them: no line, unless it wants an answer.
+const quiet = issueKey !== null && said.has(issueKey) && g.state !== "says_done" && called === null;
+const sentence = title ?? g.sentence;
+const me = (who: string) => who.toLowerCase() === viewer;
+/** Someone by name, as the row names them: its owner's agents by their own names. */
+const nameOf = (who: string) => (who.includes("/") ? agentShown(who, owner) : who);
+const hrefOf = (who: string) => (who.includes("/") ? accountPath(who, "agent") : profilePath(who));
+const asks = g.state === "says_done" && g.mayCall;
+const mine = me(g.setBy);
+const call = g.lastCall;
+const heading = g.state === "says_done" ? "It says its goal is done" : g.state === "done" ? "Its goal is done" : "Its goal";
+const Who = (login: string) => (me(login) ? "You" : nameOf(login));
+// After Done, the next goal; otherwise a change to this one, which keeps its brief and issue.
+const next = g.state === "done";
+const changing = called === "no-sentence" || called === "too-long" || (called === "refused" && acted?.typed !== undefined);
+const when = session === "working" ? `${shown} reads this after the step it's on.` : session === "asleep" ? `${shown} wakes to read this.` : `${shown} starts on this when it's next started.`;
+---
+{!quiet && (
+<details class:list={["gl", { "gl-asks": asks }]} open={asks || called !== null}>
+  <summary>
+    <Icon name="target" />
+    <span class="gl-cut">{g.state === "says_done" ? "Says it's done: " : g.state === "done" ? "Done: " : ""}{sentence}</span>
+    <span class="gl-title">{heading}</span>
+    <span class="sr-only">: {shown}'s goal</span>
+  </summary>
+  <div class="gl-open">
+    <p class="gl-sentence">{sentence}</p>
+    {g.state === "done" && call?.verdict === "done" ? (
+      <p class="gl-by">{Who(call.by)} said so <Time at={call.at} format="words" />. It finishes anything else it was given, then sleeps until somebody gives it more.</p>
+    ) : (
+      <p class="gl-by">Set by {mine ? "you" : <a href={hrefOf(g.setBy)}>{nameOf(g.setBy)}</a>} <Time at={g.setAt} format="words" />{g.state === "says_done" && g.claimedAt !== null && <>; it said it's done <Time at={g.claimedAt} format="words" /></>}.</p>
+    )}
+    {call?.verdict === "not_yet" && g.state !== "done" && <p class="gl-by">{Who(call.by)} said not yet <Time at={call.at} format="words" />: “{call.reason}”</p>}
+    {called === "refused" && !changing && <p class="gl-note" role="status">That answer didn't go through: the goal may have changed, or it isn't yours to answer now.</p>}
+    {asks ? (
+      <div class="gl-acts">
+        {!mine && <p class="gl-other">{nameOf(g.setBy)} set it, and hasn't answered yet. You can answer for them.</p>}
+        {(["done", "not_yet"] as const).map((verdict) => {
+          const id = `${verdict === "done" ? "done" : "why"}-${agentId}`;
+          const missing = called === "no-reason" && acted?.verdict === verdict;
+          return (
+            <details class="gl-not" open={missing}>
+              <summary class:list={["btn btn-sm", { "btn-primary": mine && verdict === "done" }]}>{verdict === "done" ? "Done…" : "Not yet…"}<span class="sr-only">: {shown}'s goal</span></summary>
+              <form class="gl-why" method="post" action={action}>
+                <input type="hidden" name="action" value="goal-call" />
+                <input type="hidden" name="agent" value={agentId} />
+                <input type="hidden" name="login" value={login} />
+                <input type="hidden" name="verdict" value={verdict} />
+                {g.version !== null && <input type="hidden" name="version" value={g.version} />}
+                <label for={id}>{verdict === "done" ? `What shows it's done? ${shown} reads this, and the goal is met.` : `What's still missing? ${shown} reads this and goes on with its goal.`}</label>
+                <textarea id={id} name="reason" rows="2" required aria-describedby={missing ? `${id}-e` : undefined}></textarea>
+                {missing && <p class="gl-note" id={`${id}-e`}>{verdict === "done" ? "Say what shows it, in a few words: it's kept with the goal." : "Say what's missing, so it knows what to do next."}</p>}
+                <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit">{verdict === "done" ? "Mark the goal met" : "Send it back"}</button>
+              </form>
+            </details>
+          );
+        })}
+      </div>
+    ) : mayChange && (
+      <details class="gl-not gl-set" open={changing}>
+        <summary class="btn btn-sm">{next ? "Set its next goal…" : "Change goal…"}</summary>
+        <form class="gl-why" method="post" action={action}>
+          <input type="hidden" name="action" value="goal-set" />
+          <input type="hidden" name="agent" value={agentId} />
+          <input type="hidden" name="login" value={login} />
+          {!next && <input type="hidden" name="keep" value="1" />}
+          <label for={`goal-${agentId}`}>{next ? `What should ${shown} do next?` : `${shown}'s goal`}</label>
+          <textarea id={`goal-${agentId}`} name="sentence" rows="3" required maxlength={GOAL_SENTENCE_MAX} aria-describedby={`goal-${agentId}-when${changing ? ` goal-${agentId}-e` : ""}`}>{acted?.typed ?? (next ? "" : sentence)}</textarea>
+          {called === "no-sentence" && <p class="gl-note" id={`goal-${agentId}-e`}>Say what it's for, in a sentence.</p>}
+          {called === "too-long" && <p class="gl-note" id={`goal-${agentId}-e`}>That's more than {GOAL_SENTENCE_MAX.toLocaleString("en-US")} characters: put the rest in its brief, on its page.</p>}
+          {called === "refused" && changing && <p class="gl-note" id={`goal-${agentId}-e`}>That didn't go through: it may not be yours to set now.</p>}
+          <p class="gl-by" id={`goal-${agentId}-when`}>{when}{!next && " Its brief stays as it is."}</p>
+          <button class="btn btn-sm btn-primary" type="submit">{next ? "Set its goal" : "Change goal"}</button>
+        </form>
+      </details>
+    )}
+  </div>
+</details>
+)}
+<style>
+  .gl { max-width: 40rem; margin-top: var(--space-2); font-size: var(--text-sm); line-height: 1.4; color: var(--fg-muted); }
+  .gl > summary { display: flex; gap: var(--space-2); align-items: center; width: fit-content; max-width: 100%; min-height: 24px; cursor: pointer; list-style: none; }
+  .gl > summary::-webkit-details-marker { display: none; }
+  /* The target is its mark: no disclosure triangle beside it. */
+  .gl > summary::before, .gl-not > summary::before { content: none; }
+  .gl > summary > :global(.octicon) { flex: none; width: 14px; height: 14px; }
+  .gl-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gl > summary:is(:hover, :focus-visible) .gl-cut { color: var(--fg-default); text-decoration: underline; text-underline-offset: 0.2em; }
+  .gl-title { display: none; font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .gl[open] { margin-top: var(--space-3); padding: var(--space-3) 0.875rem 0.875rem; border-radius: var(--radius-container); background: var(--bg-subtle); }
+  .gl[open] > summary .gl-cut { display: none; }
+  .gl[open] > summary .gl-title { display: inline; }
+  .gl[open] > summary > :global(.octicon) { color: var(--fg-default); }
+  .gl-asks > summary > :global(.octicon) { color: var(--fg-accent) !important; }
+  .gl-open { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-1); }
+  .gl-open p { margin: 0; }
+  .gl-sentence { font-size: var(--text-body); line-height: 1.5; color: var(--fg-default); overflow-wrap: anywhere; }
+  .gl-by { font-size: var(--text-meta); overflow-wrap: anywhere; }
+  .gl-by a { color: inherit; font-weight: var(--fw-semibold); }
+  .gl-note { color: var(--fg-danger); }
+  .gl-acts { display: flex; flex-wrap: wrap; gap: var(--space-2) 0.625rem; align-items: flex-start; margin-top: var(--space-1); }
+  .gl-other { flex-basis: 100%; }
+  .gl-not > summary { list-style: none; }
+  .gl-not > summary::-webkit-details-marker { display: none; }
+  .gl-not[open] { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
+  .gl-not[open] > summary { width: fit-content; }
+  .gl-set { margin-top: var(--space-1); }
+  .gl-why { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+  .gl-why label { color: var(--fg-default); }
+  .gl-why textarea { width: 100%; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-body); resize: vertical; }
+  @container status (max-width: 42rem) {
+    .gl > summary { min-height: 28px; }
+    .gl-acts :global(.btn) { min-height: 44px; }
+  }
+</style>

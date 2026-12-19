@@ -31,6 +31,7 @@ import { addressed } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
+  APPROVAL,
   actorOf,
   doneOf,
   changeOf,
@@ -505,7 +506,7 @@ function lookSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
  *
  * Nobody is told: whoever heard the old words, or never heard of them, hears nothing. An older edit
  * that arrives late, by way of a retired agent's Inbox, changes nothing newer: new words are taken
- * only where an older version is held.
+ * only where an older or the same version is held.
  */
 function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
   const sql = context.sql;
@@ -527,7 +528,9 @@ function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
   let renewed = false;
   for (const [k, value] of Object.entries(st.now)) {
     const n0 = now[k];
-    if (n0 !== undefined && n0[1] >= st.v) continue;
+    // The same version is the same words: a page of one rewrite, or one rewrite after another the
+    // recording repository had no event between (a reference from elsewhere, NotifyRecord.recordNamedPage).
+    if (n0 !== undefined && n0[1] > st.v) continue;
     const same = sameText(k, n0);
     if (items.some(same)) {
       said = true;
@@ -626,10 +629,18 @@ interface Settled {
   readonly at: number;
 }
 
+/**
+ * An approval given: what was asked is over, so it takes the ask back from a line nobody has read, and
+ * is no news to whoever had.
+ */
+const isApproved = (k: string, now: Held): boolean =>
+  k.startsWith(APPROVAL) && now[k]?.[0] === "";
+
 /** The thread's reason: the most pressing reason among the facets that changed. */
 function reasonOf(seen: Held, now: Held): string {
   let best: string | undefined;
   for (const k of differing(seen, now)) {
+    if (isApproved(k, now)) continue;
     const r = now[k]?.[2];
     if (r !== undefined && (best === undefined || rank(r) < rank(best)))
       best = r;
@@ -857,8 +868,12 @@ function netChange(
       paths: watch?.paths ?? [],
       total: watch?.total ?? 0,
     });
+  // However many workflows wait, it's one ask: the pull request's page approves each.
+  if (keys.some((k) => k.startsWith(APPROVAL) && !isApproved(k, now)))
+    items.push({ kind: "approval_requested" });
   for (const k of keys) {
-    if (k.startsWith("path:") || k === "rest") continue;
+    if (k.startsWith("path:") || k === "rest" || k.startsWith(APPROVAL))
+      continue;
     const c = changeFor(
       k,
       seen[k]?.[0] ?? "",
@@ -897,15 +912,8 @@ function changeFor(
     }
     case "mention":
       return { kind: "mentioned" };
-    case "referenced": {
-      // Written by notify-state.ts from the cross_referenced event's payload.
-      const v: unknown = JSON.parse(to);
-      const ref =
-        typeof v === "object" && v !== null
-          ? changeOf({ ...v, kind: "referenced" })
-          : undefined;
-      return ref?.kind === "referenced" ? ref : undefined;
-    }
+    case "referenced":
+      return referencedOf(to);
     case "title":
     case "body":
     case "labels":
@@ -952,12 +960,27 @@ function changeFor(
     }
     default:
       if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
+      if (k.startsWith("referenced:")) return referencedOf(to);
       if (k.startsWith("wrote:")) return wroteOf(k, to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
       return { kind: "event", reason };
   }
+}
+
+/**
+ * A reference's facet, written by notify-state.ts from the cross_referenced event's payload: under
+ * `referenced:<source>` (one per naming text), or the plain `referenced` of a line stored before.
+ */
+function referencedOf(value: string): Inbox.Change | undefined {
+  if (value === "") return undefined;
+  const v: unknown = JSON.parse(value);
+  const ref =
+    typeof v === "object" && v !== null
+      ? changeOf({ ...v, kind: "referenced" })
+      : undefined;
+  return ref?.kind === "referenced" ? ref : undefined;
 }
 
 /** A `said:<hook>` facet's value: what set the hook off, a line, then its words. */
@@ -990,6 +1013,8 @@ function say(c: Inbox.Change): string {
       return c.on ? "assigned to you" : "unassigned from you";
     case "review_requested":
       return c.on ? "review requested" : "review request removed";
+    case "approval_requested":
+      return "workflow runs wait for your approval";
     case "comments":
       return c.count === 1 ? "1 comment" : String(c.count) + " comments";
     case "mentioned":
@@ -1572,6 +1597,37 @@ async function take(
 }
 
 /**
+ * `GET /deliveries/waiting`: what a take beside a turn would hand over now, read and not leased, so
+ * each of a person's open sessions can say what waits (githost#287). Only what needs no Tenant asked
+ * first: a fresh line, or one about no repository (a message). The rest says so at its take.
+ * Never written: no lease, no listen.
+ */
+function waiting(
+  context: Ctx.Context,
+  t: number,
+  scope: Inbox.Scope | null,
+): Inbox.Taken | null {
+  const sql = context.sql;
+  const ready = SlotsSql.ready(sql, t, DELIVERY_LINES, scope).filter(
+    (r) => askedOf(context, r, t).length === 0,
+  );
+  const { rows } = going(ready, true);
+  const threads: Inbox.Thread[] = [];
+  for (const r of rows) {
+    const held = ThreadsSql.getByKey(sql, r.key);
+    if (held !== undefined) threads.push(held);
+  }
+  if (threads.length === 0) return null;
+  const count = SlotsSql.countReady(sql, t, scope);
+  return {
+    deliveryId: deliveryIdOf(rows),
+    threads,
+    more: Math.max(0, count.all - threads.length),
+    leaseUntil: t,
+  };
+}
+
+/**
  * Offer what's ready on the principal's open channels: per socket, one "ready" frame of what's in
  * its token's scope (kept on the socket at accept), leased. Nothing when no channel is open. A send
  * isn't a subrequest (the DO's own accepted sockets), and the Tenants are asked once for them all.
@@ -1779,4 +1835,5 @@ export {
   keyOf,
   lineOf,
   take,
+  waiting,
 };

@@ -11,12 +11,14 @@ import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
 import {
+  AGENT_IDS,
   isAgentId,
   MAX_LOOKUP,
   agentNamed,
   namedByIds,
   ownersOfAgents,
 } from "@githost/directory/read";
+import { ownersWhoAct } from "@githost/directory/org-owners";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
@@ -33,6 +35,8 @@ import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as MadeRepos from "./made-repos.ts";
+import * as OwnersOps from "./owners-ops.ts";
+import * as OwnersSql from "./owners-sql.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_BULK_GRANTS,
@@ -61,6 +65,7 @@ import {
   type Member,
   type MemberRole,
   type PeopleAnswer,
+  type ApproversAnswer,
   type AssignableAnswer,
   type LimitedBy,
   type Person,
@@ -865,7 +870,11 @@ async function putMember(
   const known = DirectorySql.selectAccount(context.sql, accountId);
   if (known !== undefined && known.kind !== "User")
     refuse(422, "not-a-user", NOT_A_MEMBER);
+  const others =
+    memberRole === "owner" ? NOBODY : await othersIfOwner(context, accountId);
   return AuditActs.byCaller(access, now, () => {
+    // Again, since the directory was asked in between: the caller may own this no longer.
+    TenantAuth.requireOwner(access, "write");
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
       underDailyLimit(context.sql, 0, now);
@@ -892,13 +901,10 @@ async function putMember(
       const member: Member = { accountId, role: memberRole, state: "pending" };
       return { member, home: null };
     }
-    if (
-      current.role === "owner" &&
-      memberRole !== "owner" &&
-      ReachSql.countOwners(context.sql) <= 1
-    )
-      refuse(409, "last-owner", "An organization needs an owner");
+    if (current.role === "owner" && memberRole !== "owner")
+      OwnersOps.requireAnother(context, accountId, others);
     const row = ReachSql.putMember(context.sql, accountId, memberRole);
+    OwnersOps.queueAt(context, now);
     let home: number | null = null;
     if (current.role !== memberRole) {
       ReachAskersOps.changed(context);
@@ -913,10 +919,6 @@ async function putMember(
   });
 }
 
-/**
- * `DELETE /reach/members/:accountId`: an owner removes a member, or a member leaves. The home the
- * change goes to (null: none), which the route delivers to before it answers.
- */
 /**
  * `PUT /reach/members/:accountId/restore` (S(api, admin), a site administrator's restore from a
  * backup): the member written with its role as it was, with no invitation (main's restored add).
@@ -952,55 +954,130 @@ async function restoreMember(
   const known = DirectorySql.selectAccount(context.sql, accountId);
   if (known !== undefined && known.kind !== "User")
     refuse(422, "not-a-user", NOT_A_MEMBER);
+  const others =
+    memberRole === "owner" ? NOBODY : await othersIfOwner(context, accountId);
   return AuditActs.byCaller(
     access,
     now,
     () => {
-      const current = ReachSql.selectMember(context.sql, accountId);
       if (
-        current?.role === "owner" &&
         memberRole !== "owner" &&
-        ReachSql.countOwners(context.sql) <= 1
+        ReachSql.selectMember(context.sql, accountId)?.role === "owner"
       )
-        refuse(409, "last-owner", "An organization needs an owner");
-      const invite = ReachSql.removeOrgInvitationOf(context.sql, accountId);
-      if (invite !== undefined)
-        ViewsOps.uninvited(context, accountId, invite, now);
-      const row = ReachSql.putMember(context.sql, accountId, memberRole);
-      let home: number | null = null;
-      if (current?.role !== memberRole) {
-        ReachAskersOps.changed(context);
-        home = ViewsOps.standingChanged(context, accountId, now);
-        if (current === undefined) ReachLoginsOps.joined(context, now);
-      }
-      const member: Member = {
-        accountId: row.accountId,
-        role: row.role,
-        state: "active",
-      };
-      return { member, home };
+        OwnersOps.requireAnother(context, accountId, others);
+      return joinAs(context, accountId, memberRole, now);
     },
     "restored",
   );
 }
 
-function removeMember(
+/**
+ * In the caller's act: a person made a member with this role at once, with no invitation; an open one
+ * to the org for them goes. Their home hears it (the number returned; null: nothing to tell).
+ */
+function joinAs(
+  context: Tenant.Context,
+  accountId: number,
+  memberRole: MemberRole,
+  now: number,
+): { readonly member: Member; readonly home: number | null } {
+  const current = ReachSql.selectMember(context.sql, accountId);
+  const invite = ReachSql.removeOrgInvitationOf(context.sql, accountId);
+  if (invite !== undefined) ViewsOps.uninvited(context, accountId, invite, now);
+  const row = ReachSql.putMember(context.sql, accountId, memberRole);
+  OwnersOps.queueAt(context, now);
+  let home: number | null = null;
+  if (current?.role !== memberRole) {
+    ReachAskersOps.changed(context);
+    home = ViewsOps.standingChanged(context, accountId, now);
+    if (current === undefined) ReachLoginsOps.joined(context, now);
+  }
+  const member: Member = {
+    accountId: row.accountId,
+    role: row.role,
+    state: "active",
+  };
+  return { member, home };
+}
+
+/**
+ * `PUT /reach/owners/:accountId` (S(api or web, admin)): a site administrator names an owner of an
+ * organization nobody can run: one whose owners' accounts are all revoked, or with none. They own it at
+ * once, since nobody here could send the invitation or fix it going unanswered. 409 `has-owner` where
+ * any owner can act: the organization is theirs, and an administrator stays out. Judged by the owners
+ * here and the directory's marks on their accounts (1), never its copy of who owns what; and the write
+ * refuses with 409 `owners-changed` if they aren't the owners it asked about any more.
+ */
+async function nameOwner(
   access: Tenant.ContextAccess,
   accountId: number,
   now: number,
-): number | null {
+): Promise<{ readonly member: Member; readonly home: number | null }> {
+  const { context } = access;
+  requireOrg(context);
+  const asked = new Set(OwnersSql.selectOwnerIds(context.sql));
+  const acting = await ownersWhoAct(reads(context.env.directory), [
+    ...asked,
+    accountId,
+  ]);
+  if ([...asked].some((id) => acting.has(id)))
+    refuse(409, "has-owner", "An owner of this organization can act");
+  if (!acting.has(accountId))
+    refuse(422, "not-a-user", "An owner is a person whose account is live");
+  return AuditActs.byCaller(
+    access,
+    now,
+    () => {
+      const owners = OwnersSql.selectOwnerIds(context.sql);
+      if (owners.length !== asked.size || owners.some((id) => !asked.has(id)))
+        refuse(
+          409,
+          "owners-changed",
+          "This organization's owners changed just now: look again",
+        );
+      return joinAs(context, accountId, "owner", now);
+    },
+    "no-owner",
+  );
+}
+
+/** What requireAnother holds a change to that takes an owner's role: none asked when it takes none. */
+async function othersIfOwner(
+  context: Tenant.Context,
+  accountId: number,
+): Promise<ReadonlySet<number>> {
+  return ReachSql.selectMember(context.sql, accountId)?.role === "owner"
+    ? await OwnersOps.othersWhoAct(context, accountId)
+    : NOBODY;
+}
+
+const NOBODY: ReadonlySet<number> = new Set();
+
+/**
+ * `DELETE /reach/members/:accountId`: an owner removes a member, or a member leaves. The home the
+ * change goes to (null: none), which the route delivers to before it answers.
+ */
+async function removeMember(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  now: number,
+): Promise<number | null> {
   const context = access.context;
   requireOrg(context);
   const p = TenantAuth.principalOf(access);
   // Leaving is the member's own act, on their own full credential (main refused a token here too).
   if (p.id === accountId) TenantAuth.requireFullCredential(p);
   else TenantAuth.requireOwner(access, "write");
+  const others = await othersIfOwner(context, accountId);
   return AuditActs.byCaller(access, now, (): number | null => {
+    // Again, since the directory was asked in between: the caller may own this no longer.
+    if (p.id !== accountId) TenantAuth.requireOwner(access, "write");
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) return null;
-    if (current.role === "owner" && ReachSql.countOwners(context.sql) <= 1)
-      refuse(409, "last-owner", "An organization needs an owner");
+    if (current.role === "owner")
+      OwnersOps.requireAnother(context, accountId, others);
     ReachSql.removeMember(context.sql, accountId);
+    OwnersOps.queueAt(context, now);
     // Their agents joined as theirs, so they leave with them. Their home is this person's, which the
     // route delivers to before it answers.
     for (const agentId of ReachSql.memberAgentsOf(context.sql, accountId)) {
@@ -2095,8 +2172,32 @@ function mergeGrants(
 
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
 const MAX_ASSIGNABLE_IDS = 500;
+/** Whom one held run tells at most: an event's tells are capped at as many (notify-record TELL_MAX). */
+const MAX_APPROVERS = 20;
 /** Candidates one read ranks at most, kept or not: an org's members who can't be assigned still cost. */
 const MAX_ASSIGNABLE_SCANNED = 2_000;
+
+/**
+ * `GET /reach/approvers`: the people who administer a repository, whom a run held for approval tells.
+ * Admins and not every writer, who may approve it too: a notice is for whoever answers for the
+ * repository, and a fork's pushes would otherwise ring everyone who writes here.
+ */
+function approvers(
+  context: Tenant.Context,
+  repoId: number,
+  except: number | null,
+): ApproversAnswer {
+  requireRepo(context, repoId);
+  return {
+    ids: ReachSql.administrators(
+      context.sql,
+      repoId,
+      except,
+      AGENT_IDS,
+      MAX_APPROVERS,
+    ),
+  };
+}
 
 /**
  * `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:
@@ -2658,6 +2759,7 @@ async function accept(
     if (row.kind === "org") {
       const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
       const m = ReachSql.putMember(context.sql, p.id, memberRole);
+      OwnersOps.queueAt(context, now);
       ViewsOps.standingChanged(context, p.id, now);
       ReachLoginsOps.joined(context, now);
       return { accountId: m.accountId, role: m.role, state: "active" };
@@ -2694,6 +2796,7 @@ export {
   revoked,
   answersFor,
   restoreMember,
+  approvers,
   assignable,
   bulkAccess,
   requireOwnRole,
@@ -2708,6 +2811,7 @@ export {
   grantOf,
   invitations,
   invite,
+  nameOwner,
   people,
   users,
   putAccess,

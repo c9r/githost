@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/wire", "crates/engine", "crates/runner", "crates/workflow", "crates/commit", "crates/githostd"]
+# russh with one change of githost's (vendor/russh/README.githost.md); patched in below, not a member.
+exclude = ["vendor/russh"]
 
 [workspace.package]
 edition = "2024"
@@ -27,3 +29,9 @@ opt-level = "s"
 
 [profile.release.package.githost-workflow]
 opt-level = "s"
+
+# russh as released, with one hook added: a server handler for global requests it doesn't know,
+# which gh's Dev Tunnels client needs (`RefreshPorts`). vendor/russh/README.githost.md says what it changes
+# and what would let it go.
+[patch.crates-io]
+russh = { path = "vendor/russh" }

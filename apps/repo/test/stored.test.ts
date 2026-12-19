@@ -79,6 +79,7 @@ async function repo(failures = 0): Promise<{
         }),
       teamIds: async () => [],
       expandTeams: async () => ({ members: [], next: null }),
+      approvers: () => Promise.resolve([]),
       owns: async () => false,
       issueTypes: async () => [],
       deliver: async (_t, b) => ({

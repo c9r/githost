@@ -58,8 +58,11 @@ import * as FeedOps from "./feed/feed-ops.ts";
 import * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
+import * as OwnersOps from "./reach/owners-ops.ts";
+import * as OwnersSql from "./reach/owners-sql.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
+import * as RoleCompareOps from "./reach/role-compare-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -93,6 +96,8 @@ import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
 import * as ListingFillOps from "./listing/listing-fill-ops.ts";
 import * as ListingSql from "./listing/listing-sql.ts";
+import * as RefusedReplayOps from "./ingest/refused-replay-ops.ts";
+import * as RefusedReplaySql from "./ingest/refused-replay-sql.ts";
 import * as SpendOps from "./listing/spend-ops.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
@@ -150,6 +155,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...DirectorySql.migrations,
   ...AuditSql.migrations,
   ...ReachSql.migrations,
+  // After reach's own: its triggers are on `members`.
+  ...OwnersSql.migrations,
   ...IngestSql.migrations,
   ...FeedSql.migrations,
   ...ReviewsSql.migrations,
@@ -164,6 +171,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...TimelineSql.migrations,
   ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
+  ...RefusedReplaySql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -666,6 +674,9 @@ class TenantDomain extends DurableObject<Env> {
     FactsOps.resume(this.context, Date.now());
     DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
+    // On new code, what ingest refused is taken again (a deploy may have fixed why).
+    RefusedReplayOps.woke(this.context, RefusedReplayOps.codeOf(this.context));
+    OwnersOps.queueAt(this.context, Date.now());
     return this.context;
   }
 
@@ -1122,6 +1133,20 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
+      case "GET /reach/compare": {
+        const place = (name: string): number => {
+          const n = Number(url.searchParams.get(name) ?? 0);
+          return Number.isSafeInteger(n) && n >= 0
+            ? n
+            : contract(name + " must be an id, or 0");
+        };
+        return json(
+          RoleCompareOps.comparePage(context, {
+            agentId: place("agentId"),
+            repoId: place("repoId"),
+          }),
+        );
+      }
       case "POST /reach/members/which": {
         const caller = isService(access.opened)
           ? null
@@ -1205,8 +1230,20 @@ class TenantDomain extends DurableObject<Env> {
         if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
         return json(put.member);
       }
+      case "PUT /reach/owners/:accountId": {
+        const put = await ReachOps.nameOwner(
+          access,
+          param(params, "accountId"),
+          now,
+        );
+        if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
+        return json(put.member);
+      }
+      case "POST /reach/owners/tell":
+        await OwnersOps.tell(context, now);
+        return noContent();
       case "DELETE /reach/members/:accountId": {
-        const home = ReachOps.removeMember(
+        const home = await ReachOps.removeMember(
           access,
           param(params, "accountId"),
           now,
@@ -1552,6 +1589,16 @@ class TenantDomain extends DurableObject<Env> {
         if (home !== null) await ViewsOps.deliver(access.context, home);
         return noContent();
       }
+      case "GET /reach/approvers":
+        return json(
+          ReachOps.approvers(
+            context,
+            requiredIntParam(url, "repoId"),
+            url.searchParams.has("except")
+              ? requiredIntParam(url, "except")
+              : null,
+          ),
+        );
       case "GET /reach/assignable":
         return json(
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),

@@ -52,6 +52,8 @@ async function runnerSecret(secret: string, door: string): Promise<string> {
   const mac = await crypto.subtle.sign(
     "HMAC",
     key,
+    // A label inside every job's door secret, not the program's name (crates/runner is githost-job-runner
+    // now): changed, it would change the secret of every job running as it deploys.
     enc.encode(`githost-runner/${door}`),
   );
   return [...new Uint8Array(mac)]

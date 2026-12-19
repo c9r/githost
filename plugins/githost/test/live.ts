@@ -70,7 +70,7 @@ export async function session(base: string, token: string) {
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     },
     env: { get: async () => undefined },
-    ui: { log: (t) => void logs.push(t) },
+    ui: { log: (t) => void logs.push(t), status: () => undefined },
     store: {
       get: async (key) => kept.get(key),
       set: async (key, value) => void kept.set(key, value),

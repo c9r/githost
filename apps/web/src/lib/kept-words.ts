@@ -16,7 +16,9 @@ export const PROSE: ReadonlySet<string> = new Set([
   "message",
   "note",
   "readme",
+  "reason",
   "requests",
+  "sentence",
   "text",
   "why",
 ]);

@@ -11,6 +11,7 @@
 import type {
   FieldVal,
   ItemVal,
+  OptionColor,
   ValueSet,
   ViewLayout,
 } from "@githost/repo/projects";
@@ -78,7 +79,20 @@ export function keyName(field: FieldVal | undefined, key: string): string {
   if (option !== undefined) return option.name;
   const iteration = field.iteration?.iterations.find((i) => i.id === key);
   if (iteration !== undefined) return iteration.title;
+  if (/^d:\d{4}-\d{2}-\d{2}$/.test(key)) return dayName(key.slice(2));
   return /^[tnd]:/.test(key) ? key.slice(2) : key;
+}
+
+/** A date value as people say it: "Dec 17", with the year when it isn't this one ("Jan 4, 2027"). */
+export function dayName(iso: string, now: Date = new Date()): string {
+  const day = new Date(iso + "T00:00:00Z");
+  const sameYear = day.getUTCFullYear() === now.getUTCFullYear();
+  return day.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }
 
 /** An item's title: its issue's or pull request's, or a draft's own; a redacted item says it's one. */
@@ -136,7 +150,9 @@ export interface RawSet {
 /**
  * `op=set`, as roadmap-ux's RoadmapLayout and a table's cell post it: one `value:<fieldId>` per
  * field (a date YYYY-MM-DD, an option's or iteration's id, a number, text; empty clears it), and
- * `clear=1` to clear every field the form names.
+ * `clear=1` to clear every field the form names. A form that shows several fields may say what each
+ * held as it was drawn, `was:<fieldId>`: a value posted unchanged is left out, so the write and its
+ * outcome name only what the person changed (unless nothing changed, when every value stays).
  */
 export interface SetForm {
   readonly op: "set";
@@ -249,7 +265,48 @@ export type ViewForm =
       readonly view: number;
       /** The view it goes after; null for first. */
       readonly after: number | null;
-    };
+    }
+  | ColumnForm
+  | OptionForm;
+
+/** A board column's limit (null for none), or whether the view hides it: the column `key` of the field `fieldId`. */
+export interface ColumnForm {
+  readonly op: "view-column";
+  readonly fieldId: number;
+  readonly key: string;
+  /** What the board calls it, for the outcome to say. */
+  readonly name: string;
+  readonly set:
+    | { readonly limit: number | null }
+    | { readonly hidden: boolean };
+}
+
+/** A column's own details: its option's name, color and description, in every view of the Project. */
+export interface OptionForm {
+  readonly op: "view-option";
+  readonly fieldId: number;
+  readonly key: string;
+  readonly name: string;
+  readonly color: OptionColor;
+  readonly description: string;
+}
+
+/** An option's colors, in the order a form offers them (projects.ts COLORS; this file imports types only). */
+export const OPTION_COLORS: readonly OptionColor[] = [
+  "GRAY",
+  "BLUE",
+  "GREEN",
+  "YELLOW",
+  "ORANGE",
+  "RED",
+  "PINK",
+  "PURPLE",
+];
+/** The highest limit a column takes (projects-ops.ts MAX_COLUMN_LIMIT). */
+export const MAX_COLUMN_LIMIT = 1000;
+/** The longest name and description the form gives an option. */
+export const MAX_OPTION_NAME = 100;
+export const MAX_OPTION_DESCRIPTION = 256;
 
 /** Items archived (`op=archive`, one `item` each), or brought back (`op=restore`), in one write. */
 export interface ArchiveForm {
@@ -273,6 +330,12 @@ export interface AddBatchForm {
 /** The most one "Add selected items" adds: the Project's batch (projects.ts MAX_BATCH_ADD). */
 export const MAX_ADD_BATCH = 50;
 
+/** One item deleted from the Project: an issue or a pull request stays in its repository, a draft is gone. */
+export interface DeleteForm {
+  readonly op: "delete";
+  readonly item: number;
+}
+
 export type WriteForm =
   | MoveForm
   | SetForm
@@ -280,6 +343,7 @@ export type WriteForm =
   | AddBatchForm
   | FieldForm
   | ArchiveForm
+  | DeleteForm
   | ViewForm;
 
 export const isViewForm = (f: WriteForm): f is ViewForm =>
@@ -324,6 +388,46 @@ function keySetsOf(
   return [...new Map(out.map((k) => [k.fieldId, k])).values()];
 }
 
+/** A board column's write, as its menu posts it. */
+function columnFormOf(
+  op: "view-column" | "view-option",
+  get: (k: string) => string,
+): ViewForm | { readonly bad: string } {
+  const fieldId = id(get("field"));
+  const key = get("key");
+  if (fieldId === undefined || key === "")
+    return { bad: "the form names no column" };
+  if (op === "view-option") {
+    const name = get("name").trim();
+    const description = get("description").trim();
+    const color = OPTION_COLORS.find((c) => c === get("color"));
+    if (name === "") return { bad: "a column needs a name" };
+    if (name.length > MAX_OPTION_NAME)
+      return {
+        bad: `a column's name is at most ${MAX_OPTION_NAME} characters`,
+      };
+    if (description.length > MAX_OPTION_DESCRIPTION)
+      return {
+        bad: `a column's description is at most ${MAX_OPTION_DESCRIPTION} characters`,
+      };
+    if (color === undefined) return { bad: "choose one of the colors" };
+    return { op, fieldId, key, name, color, description };
+  }
+  const called = get("name").trim().slice(0, MAX_OPTION_NAME);
+  const name = called === "" ? "That column" : called;
+  const hidden = get("hidden");
+  if (hidden !== "")
+    return { op, fieldId, key, name, set: { hidden: hidden === "1" } };
+  const raw = get("limit").trim();
+  const limit = raw === "" ? null : Number(raw);
+  if (
+    limit !== null &&
+    !(Number.isSafeInteger(limit) && limit >= 1 && limit <= MAX_COLUMN_LIMIT)
+  )
+    return { bad: `a limit is a whole number from 1 to ${MAX_COLUMN_LIMIT}` };
+  return { op, fieldId, key, name, set: { limit } };
+}
+
 /** A view's write, as its form posts it. */
 function viewFormOf(
   op: string,
@@ -347,6 +451,8 @@ function viewFormOf(
       after: after === "0" ? null : Number(after),
     };
   }
+  if (op === "view-column" || op === "view-option")
+    return columnFormOf(op, get);
   if (op === "view-new") {
     const layout = get("layout");
     return layout === "table" || layout === "board" || layout === "roadmap"
@@ -439,6 +545,7 @@ export function writeFormOf(
     return archiveFormOf(op, all("item"));
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
+  if (op === "delete") return { op, item };
   const expectRaw = get("expect");
   const expect = expectRaw === "" ? undefined : id(expectRaw);
   if (expectRaw !== "" && expect === undefined)
@@ -455,6 +562,15 @@ export function writeFormOf(
       sets.push({ fieldId, raw: clear || raw === "" ? null : raw });
     }
     if (sets.length === 0) return { bad: "the form sets nothing" };
+    const was = (fieldId: number): string | undefined => {
+      const w = form.get(`was:${fieldId}`);
+      return typeof w === "string" ? w.trim() : undefined;
+    };
+    const changed = clear
+      ? sets
+      : sets.filter((x) => was(x.fieldId) !== (x.raw ?? ""));
+    if (changed.length > 0 && changed.length < sets.length)
+      sets.splice(0, sets.length, ...changed);
     if (sets.length > MAX_VALUES)
       return { bad: "the form sets too many values" };
     return {
@@ -515,6 +631,7 @@ export type OutcomeKind =
   | "added"
   | "archived"
   | "restored"
+  | "deleted"
   | "view"
   | "conflict"
   | "stood"
@@ -543,6 +660,7 @@ const KINDS: readonly OutcomeKind[] = [
   "added",
   "archived",
   "restored",
+  "deleted",
   "view",
   "conflict",
   "stood",

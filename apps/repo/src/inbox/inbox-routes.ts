@@ -106,7 +106,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "replication")],
     subrequests: 2,
     summary:
-      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
+      "A Repo's notifications for this principal, in increasing seq order from its log's fan-out: applied in one transaction and acked, a resend acked again. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
     rows: { read: 30, written: 26 },
   },
   {
@@ -224,6 +224,16 @@ const INBOX_ROUTES: readonly Route[] = [
     summary:
       "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). ?turn=1: a turn is starting, so what waits for one comes too. Within a narrowed token's repositories.",
     rows: { read: 20, written: 11 },
+  },
+  {
+    aspect: "slots",
+    method: "GET",
+    path: "/deliveries/waiting",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 0,
+    summary:
+      "What a take beside a turn would hand over now, read and not leased (githost#287: each of a person's sessions says what waits). Only lines that need no Tenant asked: fresh ones, and messages. Within a narrowed token's repositories.",
+    rows: { read: 40, written: 0 },
   },
   {
     aspect: "slots",

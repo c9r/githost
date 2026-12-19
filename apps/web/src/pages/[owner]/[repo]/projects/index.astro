@@ -69,7 +69,7 @@ const folderOf = (p: Parameters<typeof folderHere>[0]) => {
           )}
         </Menu>
       )}
-      {tab.canCreate && <NewProject action={projectsPath(name)} note={`Owned by ${owner} and linked to this repository.`} refused={newRefused} />}
+      {tab.canCreate && <NewProject action={projectsPath(name)} note={`Owned by ${owner} and linked to this repository.`} templates={tab.templates} refused={newRefused} />}
     </Fragment>}
     <Fragment slot="notes">
       {tab.refused !== undefined && <Flash variant="danger" title={tab.refused.op === "create" ? "Not created." : tab.refused.op === "link" ? "Not linked." : "Not unlinked."} focus={tab.refused.op !== "create"}>{tab.refused.text}</Flash>}

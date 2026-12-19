@@ -36,6 +36,7 @@ import {
   getAuthClaims,
   importIssuerKeys,
   stoppedRefusal,
+  viaOf,
   type Principal as ClaimsPrincipal,
   type OpenedClaims,
 } from "@githost/lib/claims";
@@ -115,6 +116,17 @@ const MIGRATIONS: readonly Migration[] = [
   ...InboxTimelineSql.migrations,
   ...InboxMentionsSql.migrations,
 ];
+
+/** Who sends a message: the principal, and the program a person sent it through (githost#112). */
+const senderOf = (principal: ClaimsPrincipal): Inbox.Sender => ({
+  kind: principal.kind,
+  id: principal.id,
+  login: principal.login,
+  owner: principal.owner,
+  chain: principal.chain,
+  session: principal.session,
+  via: viaOf(principal),
+});
 
 /** The one request a stopped agent may make here beside a read, and only as held-ops.ts allows. */
 const heldRoute = (method: string, path: string): boolean =>
@@ -596,6 +608,11 @@ class InboxDomain extends DurableObject<Env> {
         return this.channel(context, request, scope);
       case "slots": {
         const now = context.ports.now();
+        if (key === "GET /deliveries/waiting")
+          return json({
+            delivery: SlotsOps.waiting(context, now, scope),
+            ...withheldBy(scope),
+          });
         if (key === "POST /deliveries/take") {
           const turn = url.searchParams.get("turn") === "1";
           // A take is a listen too: an agent that stops taking is woken for what waits. One beside a
@@ -704,7 +721,7 @@ class InboxDomain extends DurableObject<Env> {
     await port.take(principal.id);
     const answer = await this.message(
       context,
-      principal,
+      senderOf(principal),
       { ...body, text },
       how,
       null,
@@ -916,7 +933,7 @@ class InboxDomain extends DurableObject<Env> {
         const body = ThreadsOps.messageOf(await readObject(request));
         const how = await ThreadsOps.requireMessageable(context);
         return json(
-          await this.message(context, principal, body, how, null),
+          await this.message(context, senderOf(principal), body, how, null),
           201,
         );
       }

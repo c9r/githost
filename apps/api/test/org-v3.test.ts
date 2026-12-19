@@ -130,6 +130,56 @@ describe("an organization's settings and people at GitHub's paths", () => {
     );
   });
 
+  it("lets a site administrator name an owner where none can act, and gives anyone else the Tenant's own refusal", async () => {
+    const outside = (hasOwner: boolean): FakeWorld =>
+      fakeWorld({
+        tenant: (s) =>
+          s.path.startsWith("/reach/members/")
+            ? {
+                status: 404,
+                body: { type: "not-found", message: "Not Found" },
+              }
+            : hasOwner && s.path.startsWith("/reach/owners/")
+              ? {
+                  status: 409,
+                  body: { type: "has-owner", message: "An owner can act" },
+                }
+              : undefined,
+      });
+    const put = async (
+      w: FakeWorld,
+      who: "admin" | "person" | "agent",
+      role: string,
+    ) =>
+      await call(w, "PUT", ORG + "/memberships/mona", {
+        auth: "Bearer " + w.accounts[who].token,
+        body: { role },
+      });
+    const asked = (w: FakeWorld) =>
+      domainCalls(w).filter(([, , path]) => path === "/reach/owners/101");
+
+    const stranded = outside(false);
+    const named = await put(stranded, "admin", "admin");
+    expect([named.status, named.body]).toMatchObject([
+      200,
+      { state: "active", role: "admin", user: { login: "mona" } },
+    ]);
+    expect(stranded.subrequests()).toBeLessThanOrEqual(
+      bound("PUT", "/api/v3/orgs/:org/memberships/:username"),
+    );
+    // A member isn't an owner: nothing to name.
+    const asMember = outside(false);
+    expect((await put(asMember, "admin", "member")).status).toBe(404);
+    expect(asked(asMember)).toEqual([]);
+    // Where an owner can act, an administrator is told what any outsider is.
+    expect((await put(outside(true), "admin", "admin")).status).toBe(404);
+    for (const who of ["person", "agent"] as const) {
+      const w = outside(false);
+      expect((await put(w, who, "admin")).status).toBe(404);
+      expect(asked(w)).toEqual([]);
+    }
+  });
+
   it("removes a member or an agent by either path, and 404s a login that names no one", async () => {
     for (const [path, id] of [
       ["/members/mona", 101],
@@ -461,7 +511,7 @@ describe("invitations and the caller's memberships at GitHub's paths", () => {
     );
   });
 
-  it("lists the caller's pending invitations, then their memberships", async () => {
+  it("lists the caller's pending invitations, then their memberships, and no org they only collaborate in", async () => {
     const r = await asPerson("GET", "/api/v3/user/memberships/orgs");
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject([
@@ -478,6 +528,9 @@ describe("invitations and the caller's memberships at GitHub's paths", () => {
         organization: { login: "acceptance" },
       },
     ]);
+    // octo-org's repository is all they have there: not a membership.
+    expect(Array.isArray(r.body) ? r.body.length : -1).toBe(2);
+    expect(JSON.stringify(r.body)).not.toContain("octo-org");
     const pending = await asPerson(
       "GET",
       "/api/v3/user/memberships/orgs?state=pending",

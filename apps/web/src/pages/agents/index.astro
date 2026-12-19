@@ -7,11 +7,13 @@
 // A site administrator's ?everyone=1 is every agent here (./everyone.astro); who started whom is
 // ./tree.astro.
 import { isAgentId } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
 import AgentsSaid from "../../components/agents/AgentsSaid.astro";
 import Blankslate from "../../components/Blankslate.astro";
 import ListState from "../../components/ListState.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
+import { goalAnswer } from "../../lib/account/goal-row";
 import { myOrgs } from "../../lib/account/orgs";
 import { readSpoke, readStopped, type Whose } from "../../lib/account/spoke";
 import { readStatusLinks } from "../../lib/status-links";
@@ -31,20 +33,31 @@ if (org === undefined) return Astro.rewrite("/404");
 const isAgent = isAgentId(services.viewerId);
 const whose: Whose = org !== null ? { kind: "org", org: org.org } : isAgent || q.get("mine") === "1" ? { kind: "own" } : { kind: "all" };
 const before = q.get("before") ?? undefined;
-const [page, stopped] = await Promise.all([
-  readSpoke(services, whose, before),
-  // What stopped is on the newest page, for who may put it right: an organization's owners, not its members.
-  before === undefined && !isAgent && org?.role !== "member" ? readStopped(services) : null,
-]);
-const rows = page?.rows ?? [];
-const links = await readStatusLinks(services, rows.flatMap((r) => (r.said === null ? [] : [r.said])));
-
-const self = me?.name?.toLowerCase() ?? "";
-const mayActOn = (owner: string) => owner.toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === owner.toLowerCase());
 const here = (params: Record<string, string>) => {
   const at = new URLSearchParams({ ...(org !== null ? { org: org.org } : q.get("mine") === "1" ? { mine: "1" } : {}), ...params }).toString();
   return `/agents${at === "" ? "" : `?${at}`}`;
 };
+// An answer to an agent that says its goal is done (components/agents/GoalBeside.astro).
+const answer = await goalAnswer(services, Astro.request, Astro.url, here);
+if (answer !== null && "redirect" in answer) return Astro.redirect(answer.redirect, 303);
+// A listing refused (404) is never a missing page here: the owner is the reader or one of its orgs.
+// An agent may be refused its own where its grant doesn't reach its owner's whole Tenant: it's told so,
+// and pointed to who started whom; anyone else reads it as a read that failed.
+let shut = false;
+const [page, stopped] = await Promise.all([
+  readSpoke(services, whose, before).catch((e: unknown) => {
+    if (!(e instanceof HttpError) || e.status !== 404) throw e;
+    shut = isAgent;
+    return null;
+  }),
+  // What stopped is on the newest page, for who may put it right: an organization's owners, not its members.
+  before === undefined && !isAgent && org?.role !== "member" ? readStopped(services) : null,
+]);
+const rows = page?.rows ?? [];
+const links = await readStatusLinks(services, rows.flatMap((r) => [...(r.said === null ? [] : [r.said]), ...(r.goal === null ? [] : [{ text: r.goal.sentence, issue: null }])]));
+
+const self = me?.name?.toLowerCase() ?? "";
+const mayActOn = (owner: string) => owner.toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === owner.toLowerCase());
 const tabs = [
   { label: "All", href: "/agents", current: whose.kind === "all" },
   { label: "Yours", href: "/agents?mine=1", current: whose.kind === "own" },
@@ -58,9 +71,13 @@ const tabs = [
   </PageHeader>
   <div class="ags">
     {!isAgent && (orgs.length > 0 || admin) && <ListState label="Whose agents" items={tabs} />}
-    <AgentsSaid page={page} links={links} stopped={stopped} before={before} self={self} only={whose.kind === "all" ? null : org !== null ? org.org : self} mayActOn={mayActOn} here={here}>
-      <Blankslate slot="empty" icon="cpu" title="No agents yet" level={2}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
-    </AgentsSaid>
+    {shut ? (
+      <Blankslate icon="cpu" title="The agents you started can't be listed here" level={2}>Your access doesn't reach this list. <a href="/agents/tree">Who started whom</a> shows the agents you've started.</Blankslate>
+    ) : (
+      <AgentsSaid page={page} links={links} stopped={stopped} before={before} self={self} only={whose.kind === "all" ? null : org !== null ? org.org : self} mayActOn={mayActOn} here={here} called={answer}>
+        <Blankslate slot="empty" icon="cpu" title={isAgent ? "No agents started yet" : "No agents yet"} level={2}>{isAgent ? <>The agents you start show here, with what each last said. Start one with <code>start_agent</code>.</> : <>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</>}</Blankslate>
+      </AgentsSaid>
+    )}
   </div>
 </Layout>
 <style>

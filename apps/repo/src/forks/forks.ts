@@ -175,6 +175,8 @@ interface ForkHeadGone {
   readonly packs: readonly ForkPack[];
   /** Who did it; null: not known. */
   readonly by: Repo.Actor | null;
+  /** false: told as its parent only, with no pulls here to mark. Absent: a base. */
+  readonly pulls?: false;
 }
 
 /** POST /forks/head-gone's answer: pulls marked now; `more` when the base has others to mark. */

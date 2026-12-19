@@ -285,6 +285,9 @@ class RunnerQueueDomain extends DurableObject<Env> {
       case "GET /":
         return json(this.view(context));
       case "POST /revoke": {
+        // auth's seal, from its actor queue after it revoked the runner's row: for this owner only.
+        if (isService(opened) && !this.actsForOwner(opened, context.entity))
+          return notFound();
         const entity = storage.transactionSync(() =>
           RunnerSql.revoke(context.sql, now),
         );
@@ -626,6 +629,20 @@ class RunnerQueueDomain extends DurableObject<Env> {
     notFound();
   }
 
+  /** Whether a service seal is auth's acting for `row`'s owner. */
+  actsForOwner(
+    opened: OpenedClaims | undefined,
+    row: RunnerQueue.Val,
+  ): boolean {
+    const c = opened?.claims;
+    return (
+      opened?.iss === "auth" &&
+      c?.kind === "service" &&
+      c.acting.kind === "for" &&
+      c.acting.id === row.ownerId
+    );
+  }
+
   /**
    * The runner: its seal names this runner and the owner on the row (the notebook's conditions;
    * aud was checked when the claims were read). A revoked runner may still read its view, and
@@ -689,9 +706,17 @@ class RunnerQueueDomain extends DurableObject<Env> {
 
   /**
    * `GET /socket`: a self-hosted runner's own socket (link-ops.ts), handed its jobs as they're ready.
-   * A container's githostd takes over HTTP instead: its liveness is its Container's.
+   * A container's githostd takes over HTTP instead: its liveness is its Container's. A removed
+   * runner's is refused 403, as requireRunner refuses it at the edge, here too since connecting hands
+   * it what it held: it's never accepted, so it's handed nothing.
    */
   socket(request: Request, context: Ctx.Context): Response {
+    if (context.entity.revokedAt !== null)
+      throw new HttpError({
+        status: 403,
+        type: "revoked",
+        message: "This runner was removed",
+      });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError({
         status: 426,

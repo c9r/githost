@@ -8,12 +8,15 @@
 // or a batch), and one or two calls to the Project. A view's items come a page at a time.
 import { accountByLogin } from "@githost/directory/read";
 import {
+  listAfter,
+  listCursor,
+  listedProjects,
   MAX_PROJECTS_PAGE,
-  ownerProjects,
+  NEWEST_NUMBER,
   projectByNumber,
-  repoProjects,
   type DirectoryProject,
-  type ProjectsPage,
+  type ListScope,
+  type ProjectsSeen,
 } from "@githost/directory/project-reads";
 import * as ProjectsClient from "@githost/repo/projects-client";
 import type * as Projects from "@githost/repo/projects";
@@ -142,12 +145,26 @@ const fieldBrief = (f: Projects.FieldVal) => ({
       }),
 });
 
-/** An item's values by field name, options and iterations by theirs. */
+/** A value as project_view gives it: the item's own, or one a built-in field reads off its content. */
+type ValueOut =
+  | string
+  | number
+  | readonly { readonly login: string; readonly review: string }[]
+  | readonly { readonly number: number; readonly state: string }[]
+  | { readonly completed: number; readonly total: number };
+
+/**
+ * An item's values by field name, options and iterations by theirs; and, for an issue or pull
+ * request, what its built-in fields read off it (as GitHub's fieldValueByName gives them): a pull
+ * request's Reviewers and an issue's Linked pull requests, its Milestone, Parent issue and Sub-issues
+ * progress, each under the field's name on this Project. Title, Assignees, Labels and Repository are
+ * the item's own keys already.
+ */
 function valuesOf(
   fields: readonly Projects.FieldVal[],
   item: Projects.ItemVal,
-): Record<string, string | number> {
-  const out: Record<string, string | number> = {};
+): Record<string, ValueOut> {
+  const out: Record<string, ValueOut> = {};
   for (const v of item.values) {
     const f = fields.find((x) => x.fieldId === v.fieldId);
     if (f === undefined) continue;
@@ -163,7 +180,49 @@ function valuesOf(
               : (f.iteration?.iterations.find((i) => i.id === v.iterationId)
                   ?.title ?? v.iterationId);
   }
+  const c = item.content;
+  if (c.type !== "Issue" && c.type !== "PullRequest") return out;
+  const facts = c.facts;
+  for (const f of fields) {
+    const v = builtIn(f.dataType, facts);
+    if (v !== undefined) out[f.name] = v;
+  }
   return out;
+}
+
+/** What a built-in field reads off an issue or pull request; undefined when it holds nothing. */
+function builtIn(
+  type: Projects.FieldVal["dataType"],
+  facts: Projects.ContentFacts,
+): ValueOut | undefined {
+  switch (type) {
+    case "REVIEWERS": {
+      const people = (facts.reviewers ?? []).map((r) => ({
+        login: r.person.login,
+        review: r.word,
+      }));
+      return people.length === 0 ? undefined : people;
+    }
+    case "LINKED_PULL_REQUESTS": {
+      const pulls = (facts.linkedPulls ?? []).map((p) => ({
+        number: p.number,
+        state: p.merged
+          ? "merged"
+          : p.draft && p.state === "open"
+            ? "draft"
+            : p.state,
+      }));
+      return pulls.length === 0 ? undefined : pulls;
+    }
+    case "MILESTONE":
+      return facts.milestone?.title;
+    case "PARENT_ISSUE":
+      return facts.parent === null ? undefined : facts.parent;
+    case "SUB_ISSUES_PROGRESS":
+      return facts.subIssues.total === 0 ? undefined : facts.subIssues;
+    default:
+      return undefined;
+  }
 }
 
 /** An item as an agent reads it: what it is, its state and people, and its values. */
@@ -197,15 +256,14 @@ const projects: Tool = {
   name: "projects",
   title: "Projects",
   description:
-    "GitHub's Projects (the database kind: fields, items and views) that you can see: an owner's (`owner`, a person's or an organization's login) or those linked to a repository (`repo`), newest first. Each with its owner, number, title and counts; read one with project_view. `query` matches titles; `before` pages (the `next` of the page before).",
+    "GitHub's Projects (the database kind: fields, items and views) that you can see, open and closed: an owner's (`owner`, a person's or an organization's login) or those linked to a repository (`repo`), newest first, with how many are open and closed. Each with its owner, number, title and counts; read one with project_view. `query` matches titles; `before` pages (the `next` of the page before).",
   inputSchema: object(
     {
       owner: S.owner,
       repo: { type: "string", description: 'A repository, "owner/name".' },
       query: { type: "string", description: "Words its title holds." },
       before: {
-        type: "integer",
-        minimum: 1,
+        type: "string",
         description: "The next page: the `next` of the one before.",
       },
       limit: { type: "integer", minimum: 1, maximum: MAX_PROJECTS_PAGE },
@@ -215,9 +273,9 @@ const projects: Tool = {
   annotations: { title: "Projects", ...READ },
   purpose: PROJECTS_PURPOSE,
   otherPurposes: [COLLAB_PURPOSE],
-  // The owner or repository (1) and its page (1) from the directory; whether the caller reads the
-  // repository (1); the owner's Tenant for whether its private ones show (1), asked only when the
-  // page holds one.
+  // The owner or repository from the directory (1); whether the caller reads the repository (1);
+  // the owner's Tenant for whether its private ones show (1), unless the caller is the owner; the
+  // page with its counts from the directory (1).
   bound: 4,
   write: false,
   async handler(a, ctx) {
@@ -226,18 +284,28 @@ const projects: Tool = {
     if (typeof repo === "string") return badArguments(repo);
     if ((owner === undefined) === (repo === undefined))
       return badArguments("give owner or repo, one of them");
-    const before = int(a, "before", 1, Number.MAX_SAFE_INTEGER);
-    if (typeof before === "string") return badArguments(before);
+    // A number was a Project's number, the cursor before lists went by the last row's id.
+    if (typeof a["before"] === "number")
+      return badArguments(
+        "before is a number from an older list of Projects: start again without it",
+      );
+    const raw = str(a, "before");
+    const before = raw === undefined ? undefined : listAfter(raw);
+    if (before === "older")
+      return badArguments(
+        "before is a cursor from an older list of Projects: start again without it",
+      );
+    if (before === "invalid")
+      return badArguments("before must be the `next` of the page before");
     const limit = int(a, "limit", 1, MAX_PROJECTS_PAGE);
     if (typeof limit === "string") return badArguments(limit);
-    const q = { query: str(a, "query") ?? "", first: limit ?? 30, before };
     let ownerId: number;
-    let page: ProjectsPage;
+    let scope: ListScope;
     if (repo === undefined) {
       const account = await accountByLogin(ctx.directory, owner ?? "");
       if (account === undefined) return notFound("no account " + String(owner));
       ownerId = account.id;
-      page = await ownerProjects(ctx.directory, ownerId, q);
+      scope = { owner: ownerId };
     } else {
       const names = await resolve(ctx, repo.owner, repo.name, []);
       if (isResult(names)) return names;
@@ -245,24 +313,23 @@ const projects: Tool = {
       if (!(await reads(ctx, r.id)))
         return noRepository(repo.owner + "/" + repo.name);
       ownerId = r.ownerId;
-      page = await repoProjects(ctx.directory, r.id, q);
+      scope = { repo: r.id };
     }
-    const inside =
-      page.projects.some((p) => !p.public && p.ownerId === ownerId) &&
-      (
-        await ctx.call("repo", (token) =>
-          TenantClient.standingWith(
-            { TenantDomain: ctx.bindings.TenantDomain, token },
-            { tenantId: ownerId },
-            [],
-          ),
-        )
-      ).standing !== "outside";
-    const shown = page.projects.filter(
-      (p) => p.public || (inside && p.ownerId === ownerId),
+    const page = await listedProjects(
+      ctx.directory,
+      scope,
+      await seenBy(ctx, ownerId),
+      {
+        query: str(a, "query") ?? "",
+        // Open and closed together, newest number first.
+        closed: undefined,
+        sort: NEWEST_NUMBER,
+        first: limit ?? 30,
+        after: before,
+      },
     );
-    const last = page.projects.at(-1);
-    const next = page.more && last !== undefined ? last.number : null;
+    const next = page.next === undefined ? null : listCursor(page.next);
+    const shown = page.projects;
     return toolResult(
       false,
       {
@@ -278,16 +345,47 @@ const projects: Tool = {
           items: p.items,
           url: projectPage(ctx, p),
         })),
+        open: page.open,
+        closed: page.closed,
         next,
       },
       shown.length === 0
         ? "None you can see."
         : String(shown.length) +
-            " Projects" +
-            (next === null ? "." : "; more with before: " + String(next) + "."),
+            " of " +
+            String(page.open + page.closed) +
+            " Projects (" +
+            String(page.open) +
+            " open, " +
+            String(page.closed) +
+            " closed)" +
+            (next === null ? "." : "; more with before: " + next + "."),
     );
   },
 };
+
+/**
+ * Which private Projects a list shows the caller: the owner's when the caller isn't outside its
+ * Tenant (one call on the caller's seal), and a person's own on a full credential without asking.
+ * A fine-grained token stands outside its person's own Tenant, and an agent owns no Projects of its
+ * own, so they ask. Another owner's private Project linked to a repository shows only to that owner.
+ */
+async function seenBy(
+  ctx: ToolContext,
+  ownerId: number,
+): Promise<ProjectsSeen> {
+  const p = ctx.principal;
+  const viewerId = p.kind === "user" && p.token === null ? p.id : undefined;
+  if (viewerId === ownerId) return { viewerId, insideOf: undefined };
+  const { standing } = await ctx.call("repo", (token) =>
+    TenantClient.standingWith(
+      { TenantDomain: ctx.bindings.TenantDomain, token },
+      { tenantId: ownerId },
+      [],
+    ),
+  );
+  return { viewerId, insideOf: standing === "outside" ? undefined : ownerId };
+}
 
 // ---- project_view ----
 
