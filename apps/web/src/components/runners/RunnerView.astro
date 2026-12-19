@@ -1,7 +1,7 @@
 ---
 /**
  * One runner in settings: whether it's online and when it last reported, its capacity (changeable),
- * free disk, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
+ * free disk, what githostd says stands on it, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
  * Danger zone. As GitHub's runner page, with sessions where GitHub has its active job.
  *
  * @example <RunnerView r={runner} here="/settings/runners/3f9c…" list="/settings/runners" confirm={null} />
@@ -51,6 +51,12 @@ const unsaved = r.unsaved.map((u) => `${u.agent} in ${u.repository}`);
     <div><dt>Kind</dt><dd>{r.kind}</dd></div>
     {r.createdAt !== null && <div><dt>Registered</dt><dd><Time at={r.createdAt} />{r.createdBy && <> by {r.createdBy}</>}</dd></div>}
   </dl>
+  {r.conditions.length > 0 && (
+    <div class="flash flash-attention small" role="status">
+      <p><strong>githostd on this computer says:</strong></p>
+      <ul>{r.conditions.map((c) => <li>{c}</li>)}</ul>
+    </div>
+  )}
 
   <section class="set-sec" aria-labelledby="rv-cap-h">
     <h2 id="rv-cap-h">Capacity</h2>
