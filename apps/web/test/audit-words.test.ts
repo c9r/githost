@@ -187,6 +187,22 @@ void test("an agent's grant is said in words, never as it's stored", () => {
     },
     { name: "Branches", before: "all", after: "atlas/*" },
   ]);
+  // What it may start agents on: its own words, the models by name.
+  const capped = rowOf(
+    "geo",
+    listed({
+      ...onAgent,
+      what: "grant",
+      before: { grant: GRANT },
+      after: {
+        grant: { ...GRANT, models: ["claude-sonnet-5-5"], effort: "high" },
+      },
+    }),
+  );
+  deepStrictEqual(capped.changes, [
+    { name: "Can start agents on", before: "any", after: "Sonnet 5.5" },
+    { name: "Starts agents at most at", before: "any", after: "high" },
+  ]);
   const lifted = rowOf(
     "geo",
     listed({

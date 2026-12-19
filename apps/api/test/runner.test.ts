@@ -464,10 +464,109 @@ describe("the runner protocol's calls", () => {
   it("answers 404 for a path or method the protocol doesn't serve", async () => {
     const w = fakeWorld({ account: account() });
     for (const [m, p] of [
-      ["DELETE", "/api/runner"],
+      ["PUT", "/api/runner"],
       ["GET", "/api/runner/jobs/take"],
       ["POST", "/api/runner/nope"],
     ] as const)
       expect((await call(w, m, p, { auth: AUTH })).status).toBe(404);
+  });
+});
+
+describe("a computer removing itself", () => {
+  /** An Account that verifies CREDENTIAL and lets it leave once, as auth's revoke does. */
+  function leaving() {
+    let left = false;
+    const refused = {
+      status: 401,
+      body: { type: "bad_credentials", message: "Bad credentials" },
+    };
+    return (s: Sent): Answer | undefined => {
+      if (s.path !== "/runner/verify" && s.path !== "/runner/leave")
+        return undefined;
+      if (s.authorization !== AUTH || left) return refused;
+      if (s.path === "/runner/verify")
+        return {
+          status: 200,
+          body: { seal: SEAL, runner: RUNNER, ownerId: OWNER },
+        };
+      left = true;
+      return { status: 204, body: null };
+    };
+  }
+
+  it("answers 204 after auth's leave on its credential and its queue's revoke on its seal, then 401", async () => {
+    const w = fakeWorld({
+      account: leaving(),
+      runnerQueue: (s) =>
+        s.path === "/revoke" ? { status: 204, body: null } : undefined,
+    });
+    const r = await call(w, "DELETE", "/api/runner", { auth: AUTH });
+    expect(r.status).toBe(204);
+    expect(
+      w.sent.map((s) => [s.to, s.method, s.path, s.name, s.authorization]),
+    ).toEqual([
+      ["account", "POST", "/runner/verify", "a" + String(OWNER), AUTH],
+      ["account", "POST", "/runner/leave", "a" + String(OWNER), AUTH],
+      ["runner-queue", "POST", "/revoke", "r" + RUNNER, "Bearer " + SEAL],
+    ]);
+    expect(w.verify.keys).toEqual([]);
+    const again = await call(w, "DELETE", "/api/runner", { auth: AUTH });
+    expect(again.status).toBe(401);
+    expect(again.body).toEqual({ error: "bad runner credential" });
+    expect(w.verify.keys.length).toBe(1);
+    expect(w.sent.filter((s) => s.path === "/revoke")).toHaveLength(1);
+  });
+
+  it("reads no runner id from the request: the queue revoked is the one verify named", async () => {
+    const w = fakeWorld({
+      account: leaving(),
+      runnerQueue: (s) =>
+        s.path === "/revoke" ? { status: 204, body: null } : undefined,
+    });
+    const r = await call(w, "DELETE", "/api/runner", {
+      auth: AUTH,
+      body: { id: "rn-2", runner: "rn-2" },
+    });
+    expect(r.status).toBe(204);
+    expect(
+      w.sent.filter((s) => s.to === "runner-queue").map((s) => s.name),
+    ).toEqual(["r" + RUNNER]);
+    expect(w.sent.find((s) => s.path === "/runner/leave")?.body).toBeNull();
+  });
+
+  it("refuses a credential auth refuses, charging the address and revoking nothing", async () => {
+    const w = fakeWorld({ account: leaving() });
+    const off = Credential.mint("n", OWNER);
+    const r = await call(w, "DELETE", "/api/runner", { auth: "Bearer " + off });
+    expect(r.status).toBe(401);
+    expect(w.verify.keys.length).toBe(1);
+    expect(w.sent.filter((s) => s.path === "/runner/leave")).toEqual([]);
+    expect(w.sent.filter((s) => s.to === "runner-queue")).toEqual([]);
+  });
+
+  it("charges the address and revokes no queue when auth refuses the leave itself", async () => {
+    const w = fakeWorld({
+      account: (s) =>
+        s.path === "/runner/leave"
+          ? {
+              status: 401,
+              body: { type: "bad_credentials", message: "Bad credentials" },
+            }
+          : account()(s),
+    });
+    const r = await call(w, "DELETE", "/api/runner", { auth: AUTH });
+    expect(r.status).toBe(401);
+    expect(w.verify.keys.length).toBe(1);
+    expect(w.sent.filter((s) => s.to === "runner-queue")).toEqual([]);
+  });
+
+  it("answers 404 for an engine's claim: a container is its agent's", async () => {
+    const w = fakeWorld({ account: leaving() });
+    const r = await call(w, "DELETE", "/api/runner", {
+      auth: "Bearer v1.claim",
+      headers: { "x-githost-owner": String(OWNER) },
+    });
+    expect(r.status).toBe(404);
+    expect(w.sent).toEqual([]);
   });
 });

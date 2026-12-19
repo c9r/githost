@@ -17,6 +17,11 @@ const MAX_RUNNER_NAME = 100;
  * is CapsOps.capOf "runners"): what the lists hold.
  */
 const MAX_RUNNERS = Caps.CEILINGS.runners;
+/**
+ * How long a removed computer is still listed to its owner, with who removed it, so a computer that
+ * removed itself (githostd's `leave`) isn't simply gone from their page. Older ones aren't listed.
+ */
+const REMOVED_SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
 /** Accounts on one computer's list, besides whoever registered it. */
 const MAX_ALLOWED = 100;
 /** Most sessions a runner runs at once. */
@@ -35,6 +40,13 @@ const ONLINE_MS = 3 * 60_000;
  */
 const SEEN_MS = 60_000;
 
+/**
+ * Who removed a runner: its owner (DELETE /runners/:id, the person or an org owner), or the computer
+ * itself, on its own credential (POST /runner/leave, githostd's `leave`).
+ */
+const REVOKED_BY = ["owner", "self"] as const;
+type RunnerRevokedBy = (typeof REVOKED_BY)[number];
+
 /** A runner as its owner sees it. */
 interface RunnerView {
   readonly id: string;
@@ -45,6 +57,8 @@ interface RunnerView {
   readonly createdBy: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who removed it, its owner or itself; null while it isn't removed. */
+  readonly revokedBy: RunnerRevokedBy | null;
 }
 
 /** A runner's address: its owner's account and its id (its RunnerQueue is `r<id>`). */
@@ -70,6 +84,8 @@ interface RunnerVal extends RunnerDef {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who removed it; null while it isn't removed. */
+  readonly revokedBy: RunnerRevokedBy | null;
 }
 
 /** The SQL row: its kind as text, checked on the way out. */
@@ -85,15 +101,22 @@ type RunnerRow = {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  readonly revokedBy: string | null;
 };
 
 function isRunnerKind(value: unknown): value is RunnerKind {
   return RUNNER_KINDS.some((kind) => kind === value);
 }
 
+function isRevokedBy(value: unknown): value is RunnerRevokedBy {
+  return REVOKED_BY.some((by) => by === value);
+}
+
 /** A row as a runner; a row that doesn't decode throws rather than pass for one. */
 function fromRunnerRow(row: RunnerRow): RunnerVal {
   if (!isRunnerKind(row.kind)) throw new Error("runner row: malformed kind");
+  if (row.revokedBy !== null && !isRevokedBy(row.revokedBy))
+    throw new Error("runner row: malformed revokedBy");
   return {
     accountId: row.accountId,
     id: row.id,
@@ -106,6 +129,7 @@ function fromRunnerRow(row: RunnerRow): RunnerVal {
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
     revokedAt: row.revokedAt,
+    revokedBy: row.revokedBy,
   };
 }
 
@@ -120,6 +144,7 @@ function viewOfRunner(runner: RunnerVal): RunnerView {
     createdBy: runner.createdBy,
     lastUsedAt: runner.lastUsedAt,
     revokedAt: runner.revokedAt,
+    revokedBy: runner.revokedBy,
   };
 }
 
@@ -143,7 +168,10 @@ interface RunnerLoad {
 
 /** GET /runners. */
 interface RunnerList {
+  /** Not removed, by name. */
   readonly runners: readonly RunnerView[];
+  /** Removed in the last REMOVED_SHOWN_MS, newest first. */
+  readonly removed: readonly RunnerView[];
 }
 
 /** POST /runners. */
@@ -329,6 +357,7 @@ export type {
   RunnerDef as Def,
   RunnerVal as Val,
   RunnerRow as Row,
+  RunnerRevokedBy as RevokedBy,
   RunnerPlacement as Placement,
   RunnerLoad as Load,
   RunnerKind as Kind,
@@ -347,6 +376,7 @@ export type {
   RunnerAllowedChange as AllowedChange,
 };
 export {
+  REMOVED_SHOWN_MS,
   MAX_ALLOWED,
   mayStartOn,
   CONTAINER_NAME,

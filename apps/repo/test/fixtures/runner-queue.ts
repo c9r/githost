@@ -31,6 +31,7 @@ const runnerVal: RunnerQueue.Val = {
   image: null,
   leftAt: null,
   leftHow: null,
+  conditions: [],
   machineState: null,
   machineIdleMinutes: null,
 };

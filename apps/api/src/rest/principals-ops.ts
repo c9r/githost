@@ -328,8 +328,9 @@ async function postAgent(
                 asked.expiresAt === null || asked.expiresAt === undefined
                   ? null
                   : new Date(asked.expiresAt).toISOString(),
-
               make_repositories: asked.makesRepos,
+              models: asked.models,
+              max_effort: asked.effort,
             },
       budget: budgetOut({ ...NONE, budget: asked?.budget ?? null }),
     },
@@ -422,6 +423,8 @@ function grantAnswer(
             paths: grant.paths,
             expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
             make_repositories: grant.makesRepos,
+            models: grant.models ?? null,
+            max_effort: grant.effort ?? null,
           },
     unlisted_repositories:
       grant === null || grant.repos === "all"
