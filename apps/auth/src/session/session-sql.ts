@@ -885,23 +885,23 @@ function pruneSessions(sql: SqlStorage, accountId: number): SessionPruned {
   return { ids, before };
 }
 
-/** The agent's SessionState row, made on first use: no session, nothing heard, nothing told. */
+/**
+ * The agent's SessionState row, made on first use: no session, nothing heard, nothing told. Read first,
+ * since it's nearly always there and an insert that finds it costs several reads.
+ */
 function ensureState(sql: SqlStorage, accountId: number): Session.StateRow {
-  sql
-    .exec(
-      "INSERT INTO SessionState (" +
-        STATE_COLUMNS +
-        ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0) ON CONFLICT (accountId) DO NOTHING " +
-        "RETURNING accountId",
-      accountId,
-    )
-    .toArray();
-  return sql
-    .exec<Session.StateRow>(
-      "SELECT " + STATE_COLUMNS + " FROM SessionState WHERE accountId = ?",
-      accountId,
-    )
-    .one();
+  return (
+    selectState(sql, accountId) ??
+    sql
+      .exec<Session.StateRow>(
+        "INSERT INTO SessionState (" +
+          STATE_COLUMNS +
+          ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0) RETURNING " +
+          STATE_COLUMNS,
+        accountId,
+      )
+      .one()
+  );
 }
 
 /** The agent's SessionState row, if it has one. */
@@ -1037,8 +1037,10 @@ function setMachineSize(
 }
 
 /**
- * At the agent: its machine's state as of `since`. True when it was written: the same state and idle
- * timeout again writes nothing, and nor does one older than what's kept.
+ * At the agent: its machine's state as of `since`, and the mark that its owner is to hear it (as markListed
+ * leaves), in one write, as both are on the one row. Nothing is written for the same state and idle
+ * timeout again, nor for one older than what's kept. True when the mark was unset, so the caller queues the
+ * one session/listed message.
  */
 function setMachineState(
   sql: SqlStorage,
@@ -1047,23 +1049,34 @@ function setMachineState(
   since: number,
   idleMinutes: number | null,
 ): boolean {
-  ensureState(sql, accountId);
-  return (
-    sql
-      .exec(
-        "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ? " +
-          "WHERE accountId = ? AND (machineSince IS NULL OR machineSince <= ?) " +
-          "AND (machineState IS NOT ? OR machineIdleMinutes IS NOT ?) RETURNING accountId",
-        state,
-        since,
-        idleMinutes,
-        accountId,
-        since,
-        state,
-        idleMinutes,
-      )
-      .toArray().length > 0
-  );
+  const was = sql
+    .exec<{
+      machineState: string | null;
+      machineSince: number | null;
+      machineIdleMinutes: number | null;
+      listedDirty: number;
+    }>(
+      "SELECT machineState, machineSince, machineIdleMinutes, listedDirty FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  if (was === undefined) ensureState(sql, accountId);
+  else if (
+    (was.machineSince !== null && was.machineSince > since) ||
+    (was.machineState === state && was.machineIdleMinutes === idleMinutes)
+  )
+    return false;
+  sql
+    .exec(
+      "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ?, " +
+        "listedGeneration = listedGeneration + 1, listedDirty = 1 WHERE accountId = ?",
+      state,
+      since,
+      idleMinutes,
+      accountId,
+    )
+    .toArray();
+  return (was?.listedDirty ?? 0) === 0;
 }
 
 export {

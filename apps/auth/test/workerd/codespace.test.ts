@@ -1,3 +1,4 @@
+import * as QueueSql from "@githost/lib/queue-sql";
 // An agent's machine as GitHub's codespace (program#394): a container start leaves it a machine of its size,
 // its owner's list keeps it (session/listed), and who reads one is who may open it: its person, never a
 // stranger or the agent; one on someone else's Claude login is left out of its person's list.
@@ -274,26 +275,26 @@ describe("an agent's codespace (program#394)", () => {
     expect(large.count.read).toBeLessThanOrEqual(2 * 200 + 1);
   });
 
-  it("writes one row for a transition, and none for the same state again", async () => {
+  it("costs little to note a transition and tell the owner's list, and writes nothing for the same state again", async () => {
     await world();
     await startInContainer("standard-2");
     const at = Date.now() + 1_000;
-    const rows = await inAccount(AGENT, ({ sql }) => ({
-      moved: rowsOf(sql, (s) => {
-        expect(SessionSql.setMachineState(s, AGENT, "Available", at, 10)).toBe(
-          true,
-        );
-      }),
-      same: rowsOf(sql, (s) => {
-        expect(
-          SessionSql.setMachineState(s, AGENT, "Available", at + 1, 10),
-        ).toBe(false);
-      }),
-    }));
+    // Whole: the state, the mark that its owner's list is out of date, and the queued telling.
+    const rows = await inAccount(AGENT, (context) => {
+      const note = (since: number) =>
+        rowsOf(context.sql, (sql) => {
+          SessionOps.noteMachine({ ...context, sql }, "Available", since, 10);
+        });
+      const enqueue = rowsOf(context.sql, (sql) => {
+        QueueSql.enqueue(sql, { type: "session/listed" }, { priority: 1 });
+      });
+      return { moved: note(at), same: note(at + 1), enqueue };
+    });
     console.info("codespace transition rows at the Account", rows);
-    expect(rows.moved.written).toBe(1);
     expect(rows.same.written).toBe(0);
-    expect(rows.moved.read).toBeLessThanOrEqual(5);
+    expect(rows.moved.written).toBeLessThanOrEqual(4);
+    // One over MECHANISMS.md §8's 5: the queue's own insert reads 3, and the state's read and update 3.
+    expect(rows.moved.read).toBeLessThanOrEqual(6);
   });
 
   it("has none before a container start", async () => {

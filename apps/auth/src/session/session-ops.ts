@@ -556,11 +556,16 @@ function recompact(context: Account.Context): void {
 function relist(context: Account.Context): void {
   if (context.entity.type !== "Bot") return;
   if (SessionSql.markListed(context.sql, context.entity.accountId))
-    QueueSql.enqueue(
-      context.sql,
-      { type: "session/listed" },
-      { priority: Queue.PRIORITY_BACKGROUND },
-    );
+    queueListed(context);
+}
+
+/** The one session/listed message, once the listed mark is newly set. */
+function queueListed(context: Account.Context): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/listed" },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
 }
 
 /**
@@ -2851,7 +2856,7 @@ function noteMachine(
       idleMinutes,
     )
   )
-    relist(context);
+    queueListed(context);
 }
 
 /** Its machine was asked up: Starting, unless it's up already. Its runner says when it answers. */
