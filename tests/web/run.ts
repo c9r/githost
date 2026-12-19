@@ -13723,7 +13723,13 @@ jobs:
       await b.get("/agents/everyone?everyone=1");
       // The agents that aren't running, at a refused cursor; a new message, its form and its send.
       await b.get("/agents/stopped?after=stale");
-      await b.get("/notifications/new?to=ada/ada-bot");
+      await b.get("/notifications/new");
+      // With the agent named, it goes to the box on that agent's own page.
+      const named = await b.get("/notifications/new?to=ada/ada-bot");
+      expect(
+        named.status === 303 && named.location === "/agents/ada/ada-bot#write",
+        `a message to a named agent: ${named.status} ${String(named.location)}`,
+      );
       await b.post("/notifications/new", {
         to: "ada/ada-bot",
         text: "From the Inbox's New message.",
