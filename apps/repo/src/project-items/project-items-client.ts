@@ -105,7 +105,7 @@ async function restored(
     readonly items: readonly {
       readonly number: number;
       readonly itemId: number;
-      readonly status: ProjectItemsSql.ItemStatus;
+      readonly status: ItemStatus;
     }[];
     readonly folder: string | null;
     /** Whether one of its auto-adds that's on takes from this repository. */
