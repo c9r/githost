@@ -957,7 +957,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       if (s.length === 4)
         return method === "DELETE"
           ? await OrgV3Ops.deleteTeam(call, b, d)
-          : await get(() => RestOps.getOrgTeam(call, b, d));
+          : method === "PATCH"
+            ? await OrgV3Ops.patchTeam(call, b, d)
+            : await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
       if (s.length === 5 && e === "repos")

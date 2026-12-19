@@ -1845,6 +1845,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       OrgV3.BOUNDS.postTeam,
     ],
     [
+      "PATCH",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      { name: "Docs" },
+      OrgV3.BOUNDS.patchTeam,
+    ],
+    [
       "DELETE",
       "/api/v3/orgs/:org/teams/:team_slug",
       "/api/v3/orgs/acceptance/teams/core",
