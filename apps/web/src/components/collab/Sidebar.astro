@@ -130,7 +130,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
           <form method="post" class="stack-sm">
             <input type="hidden" name="action" value="parent" />
             <input type="hidden" name="from" value={parent === undefined ? "" : String(parent)} />
-            <RelationField id={id("parent-number")} name="parent" label="Parent issue" button="Set parent" value={parent === undefined ? "" : String(parent)} refused={refusedDep?.side === "parent" ? refusedDep : null} />
+            <RelationField id={id("parent-number")} name="parent" label="Parent issue" button="Set parent" refused={refusedDep?.side === "parent" ? refusedDep : null} />
           </form>
           {parent !== undefined && (
             <form method="post">
