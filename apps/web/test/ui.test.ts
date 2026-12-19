@@ -4981,10 +4981,13 @@ void describe("server rendering", () => {
     assert.match(part("new-hand"), /It hasn't said anything yet/);
     // ledger-bot stopped by itself: the top names it, and its row says why, who has said something
     // about it since, and where to fund it.
+    // Her two out of budget are one line, and what would fund one (builder-1, working) isn't named
+    // as stopped.
     assert.match(
       mine.slice(0, order[0]),
-      /href="#a-ledger-bot"[^>]*>ledger-bot<[\s\S]{0,40}stopped:/,
+      /href="#a-ledger-bot"[^>]*>ledger-bot<\/a> and <a[^>]*>1 more<\/a> stopped: ran out of budget\./,
     );
+    assert.doesNotMatch(mine.slice(0, order[0]), /builder-1/);
     assert.match(part("ledger-bot"), /Stopped by itself/);
     assert.match(
       part("ledger-bot"),
