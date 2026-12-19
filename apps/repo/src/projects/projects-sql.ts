@@ -19,6 +19,7 @@ import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
 import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
 import migration0015 from "../../migrations/projects/0015-open-items.sql";
 import migration0016 from "../../migrations/projects/0016-archived-order.sql";
+import migration0017 from "../../migrations/projects/0017-open-values.sql";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
@@ -68,6 +69,12 @@ const projectsMigrations: readonly Migration[] = [
     version: 16,
     name: "archived-order",
     sql: migration0016,
+  },
+  {
+    aspect: "projects",
+    version: 17,
+    name: "open-values",
+    sql: migration0017,
   },
 ];
 
@@ -1538,10 +1545,146 @@ function touchItem(sql: SqlStorage, itemId: number, at: number): void {
   );
 }
 
+/** The least room between two items that a move halves. */
+const MIN_GAP = 1e-9;
+/** The items a respread takes first; each wider window is twice the last. */
+const RESPREAD_ITEMS = 128;
+/** The room each item must get in the first window; it rises to 1 as the window reaches them all. */
+const RESPREAD_ROOM = 2 ** -20;
+
+/**
+ * Makes room around position `at`, where `moving` is about to go: the items nearest it are spread
+ * evenly over the span they hold, in the same order. The window doubles until each item in it gets
+ * enough room, and wider windows must give more, so a spot that keeps filling is spread wider and
+ * less often (list labeling). The last window is every item, numbered from 1.
+ */
+function respread(sql: SqlStorage, moving: number, at: number): void {
+  type Place = { item_id: number; position: number };
+  const levels = Math.max(
+    1,
+    Math.ceil(Math.log2(Math.max(1, countItems(sql)) / RESPREAD_ITEMS)),
+  );
+  for (let level = 0; ; level++) {
+    const side = (RESPREAD_ITEMS * 2 ** level) / 2;
+    // One past the window on each side: the neighbor that bounds its span, if there is one.
+    const below = sql
+      .exec<Place>(
+        "SELECT item_id, position FROM items WHERE position <= ? AND item_id != ? ORDER BY position DESC, item_id DESC LIMIT ?",
+        at,
+        moving,
+        side + 1,
+      )
+      .toArray();
+    const above = sql
+      .exec<Place>(
+        "SELECT item_id, position FROM items WHERE position > ? AND item_id != ? ORDER BY position, item_id LIMIT ?",
+        at,
+        moving,
+        side + 1,
+      )
+      .toArray();
+    const from = below.length > side ? below.pop()?.position : undefined;
+    const to = above.length > side ? above.pop()?.position : undefined;
+    const window = [...below.reverse(), ...above];
+    const whole = from === undefined && to === undefined;
+    // With an open end there's always room: a whole step for each item.
+    const room =
+      from !== undefined && to !== undefined
+        ? (to - from) / (window.length + 1)
+        : 1;
+    if (!whole && room < RESPREAD_ROOM ** Math.max(0, 1 - level / levels))
+      continue;
+    const start =
+      from ?? (to === undefined ? 0 : to - room * (window.length + 1));
+    window.forEach((w, i) => {
+      const position = start + room * (i + 1);
+      if (position === w.position) return;
+      sql.exec(
+        "UPDATE items SET position = ? WHERE item_id = ?",
+        position,
+        w.item_id,
+      );
+      liveChanged(sql, w.item_id, (was) =>
+        was === undefined ? was : { ...was, position },
+      );
+    });
+    return;
+  }
+}
+
+/** The most items a fill, or rows a clear, takes at a time. */
+const OPEN_VALUES_PAGE = 500;
+
+/** Whether a field's open_values are still being filled or cleared: at most one row read. */
+const openValuesPending = (sql: SqlStorage): boolean =>
+  sql
+    .exec("SELECT 1 FROM open_fields WHERE state != 'filled' LIMIT 1")
+    .toArray().length > 0;
+
+/**
+ * One page of one field's open_values: filled in from the items, or cleared for a deleted field. A
+ * write between pages keeps the rows already there (migration 0017's triggers), and the fill adds
+ * only those missing, from the values as they now stand.
+ */
+function fillOpenValues(sql: SqlStorage): void {
+  const [f] = sql
+    .exec<{ field_id: number; state: "filling" | "clearing"; after: number }>(
+      "SELECT field_id, state, after FROM open_fields WHERE state != 'filled' ORDER BY field_id LIMIT 1",
+    )
+    .toArray();
+  if (f === undefined) return;
+  if (f.state === "clearing") {
+    const rows = sql
+      .exec<{ value: string; position: number; item_id: number }>(
+        "SELECT value, position, item_id FROM open_values WHERE field_id = ? LIMIT ?",
+        f.field_id,
+        OPEN_VALUES_PAGE,
+      )
+      .toArray();
+    for (const r of rows)
+      sql.exec(
+        "DELETE FROM open_values WHERE field_id = ? AND value = ? AND position = ? AND item_id = ?",
+        f.field_id,
+        r.value,
+        r.position,
+        r.item_id,
+      );
+    if (rows.length === OPEN_VALUES_PAGE) return;
+    sql.exec("DELETE FROM open_value_counts WHERE field_id = ?", f.field_id);
+    sql.exec("DELETE FROM open_fields WHERE field_id = ?", f.field_id);
+    return;
+  }
+  const ids = sql
+    .exec<{ item_id: number }>(
+      "SELECT item_id FROM items WHERE item_id > ? ORDER BY item_id LIMIT ?",
+      f.after,
+      OPEN_VALUES_PAGE,
+    )
+    .toArray();
+  const last = ids.at(-1)?.item_id;
+  if (last !== undefined)
+    sql.exec(
+      "INSERT OR IGNORE INTO open_values (field_id, value, position, item_id) " +
+        "SELECT ?, coalesce(v.text, ''), i.position, i.item_id FROM items i " +
+        "LEFT JOIN item_values v ON v.item_id = i.item_id AND v.field_id = ? " +
+        "WHERE i.item_id > ? AND i.item_id <= ? AND i.archived_at IS NULL",
+      f.field_id,
+      f.field_id,
+      f.after,
+      last,
+    );
+  sql.exec(
+    "UPDATE open_fields SET state = ?, after = ? WHERE field_id = ?",
+    ids.length < OPEN_VALUES_PAGE ? "filled" : "filling",
+    last ?? f.after,
+    f.field_id,
+  );
+}
+
 /**
  * The item moves to just after `afterId`, or to the top for undefined: halfway between its new
- * neighbors. When the gap is gone (after some fifty halvings in one place), every position is
- * renumbered first: one statement over the object's own rows.
+ * neighbors. When the gap is gone (after some thirty halvings in one place), the items around it are
+ * spread out first (respread).
  */
 function moveItem(
   sql: SqlStorage,
@@ -1579,12 +1722,9 @@ function moveItem(
     return { lo, hi };
   };
   let { lo, hi } = neighbors();
-  if (!(hi - lo > 1e-9)) {
-    sql.exec(
-      "UPDATE items SET position = (SELECT n FROM (SELECT item_id AS id, row_number() OVER (ORDER BY position, item_id) AS n FROM items) WHERE id = items.item_id)",
-    );
+  if (!(hi - lo > MIN_GAP)) {
+    respread(sql, itemId, lo);
     ({ lo, hi } = neighbors());
-    liveDropped(sql);
   }
   const position = (lo + hi) / 2;
   sql.exec("UPDATE items SET position = ? WHERE item_id = ?", position, itemId);
@@ -2230,6 +2370,8 @@ export {
   countFields,
   countItems,
   countOpenItems,
+  fillOpenValues,
+  openValuesPending,
   recountItems,
   deleteField,
   deleteItem,
