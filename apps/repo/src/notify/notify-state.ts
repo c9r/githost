@@ -77,23 +77,80 @@ function wroteFacet(sql: SqlStorage, event: Events.Val): NotifyChange {
   return facet(
     wroteKey(what, Number(event.subject.id)),
     "",
-    JSON.stringify({
-      by: w.author.accountId,
-      at: event.at,
-      words: w.excerpt.text,
-      more: w.excerpt.truncated,
-      passages: w.passages,
-    }),
+    quoted(w, event.at),
+  );
+}
+
+const quoted = (w: Words.Written, at: number): string =>
+  JSON.stringify({
+    by: w.author.accountId,
+    at,
+    words: w.excerpt.text,
+    more: w.excerpt.truncated,
+    passages: w.passages,
+  });
+
+/**
+ * The words of the comment or review `event` edited, deleted or restored, as they stand, for whoever
+ * already holds them (Inbox.Delivery `rewrite`): "" takes them back. `gone`: take them back whatever
+ * the text says now, from someone it no longer reaches.
+ */
+function rewroteFacet(
+  sql: SqlStorage,
+  event: Events.Val,
+  gone: boolean,
+): NotifyChange {
+  const what = wroteWhat(event);
+  if (what === undefined) return UNCHANGED;
+  const w = gone ? undefined : Words.written(sql, event);
+  return facet(
+    wroteKey(what, Number(event.subject.id)),
+    "",
+    w === undefined || w.excerpt.text === "" ? "" : quoted(w, w.at),
   );
 }
 
 /**
  * What a record file's event wrote: the comments it added (`wrote`: ids and paths, never words), each
- * quoted from its row as it stands now, so one deleted since says nothing; and the ids of comments it
- * deleted (`unwrote`), taken back from whoever hasn't heard them. At most WROTE_MAX rows, one each.
+ * quoted from its row as it stands now, so one deleted since says nothing. At most WROTE_MAX rows.
  */
-function fileWrote(sql: SqlStorage, event: Events.Val): NotifyChange {
-  const { wrote, unwrote } = event.payload;
+const fileWrote = (sql: SqlStorage, event: Events.Val): NotifyChange =>
+  quotedFiles(sql, event, event.payload.wrote);
+
+/**
+ * The comments a record file's event edited (`rewrote`), as they stand, and those it deleted
+ * (`unwrote`), "": for whoever already holds them. `gone` takes back the edited ones too.
+ */
+function fileRewrote(
+  sql: SqlStorage,
+  event: Events.Val,
+  gone: boolean,
+): NotifyChange {
+  const { rewrote, unwrote } = event.payload;
+  let out = UNCHANGED;
+  const edited: readonly unknown[] = Array.isArray(rewrote) ? rewrote : [];
+  const deleted: readonly unknown[] = Array.isArray(unwrote) ? unwrote : [];
+  for (const id of [
+    ...deleted,
+    ...edited.map((w): unknown =>
+      typeof w === "object" && w !== null ? Reflect.get(w, "id") : undefined,
+    ),
+  ])
+    if (typeof id === "number")
+      out = both(out, facet(wroteKey("comment", id), "", ""));
+  // An edited one with words says them; one with none left stays taken back.
+  return gone ? out : both(out, quotedFiles(sql, event, rewrote));
+}
+
+/** Whether a record file's event edited or deleted comments. */
+const editsFile = (event: Events.Val): boolean =>
+  Array.isArray(event.payload.rewrote) || Array.isArray(event.payload.unwrote);
+
+function quotedFiles(
+  sql: SqlStorage,
+  event: Events.Val,
+  wrote: unknown,
+): NotifyChange {
   let out = UNCHANGED;
   for (const w of Array.isArray(wrote) ? wrote : []) {
     if (typeof w !== "object" || w === null) continue;
@@ -120,9 +177,6 @@ function fileWrote(sql: SqlStorage, event: Events.Val): NotifyChange {
       ),
     );
   }
-  for (const id of Array.isArray(unwrote) ? unwrote : [])
-    if (typeof id === "number")
-      out = both(out, facet(wroteKey("comment", id), "", ""));
   return out;
 }
 
@@ -196,15 +250,9 @@ function subjectChange(
     }
     case "issues.comment_deleted":
     case "pulls.review_comment_deleted": {
+      // Its words are taken back by a delivery of their own (notify-record.ts rewrite).
       const n = commentsOf(sql, row);
-      // Its words are taken back from whoever hasn't heard them yet.
-      const what = wroteWhat(event);
-      return both(
-        facet("comments", String(n + 1), String(n)),
-        what === undefined
-          ? UNCHANGED
-          : facet(wroteKey(what, Number(event.subject.id)), "", ""),
-      );
+      return facet("comments", String(n + 1), String(n));
     }
     case "issues.assigned":
     case "issues.unassigned":
@@ -369,12 +417,15 @@ export type { NotifyChange as Change };
 export {
   UNCHANGED,
   both,
+  editsFile,
   facet,
   fileChange,
+  fileRewrote,
   fileWrote,
   flag,
   namedChange,
   payloadOf,
+  rewroteFacet,
   stateFor,
   subjectChange,
   textFacet,

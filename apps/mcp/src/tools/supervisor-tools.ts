@@ -103,7 +103,7 @@ const AGENT = {
 const GRANT = {
   type: "object",
   description:
-    'Make it first, with this grant, anything its owner allows (only a grant a person chose for you bounds it): `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` gives it a budget of its own, set aside out of the one you spend from; left out, it spends from yours. Leave `grant` out to start an agent that exists.',
+    'Make it first, with this grant, anything its owner allows (only a grant a person chose for you bounds it): `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?, "models"?, "max_effort"?}`. `budget_usd` gives it a budget of its own, set aside out of the one you spend from; left out, it spends from yours. Leave `grant` out to start an agent that exists.',
   properties: {
     permissions: {
       type: "object",
@@ -137,6 +137,18 @@ const GRANT = {
       type: "boolean",
       description:
         "Whether it may make repositories under its owner, and reach each it makes besides those named. You can give it only if you may make them yourself. Default: false.",
+    },
+    models: {
+      type: ["array", "null"],
+      items: { type: "string" },
+      maxItems: 64,
+      description:
+        'The models it may start agents on, each by its full name ("claude-sonnet-5-5"), matched exactly; it limits what it gives, never what it runs on itself. Default: any.',
+    },
+    max_effort: {
+      type: ["string", "null"],
+      enum: ["low", "medium", "high", "xhigh", "max", null],
+      description: "The most effort it may start agents at. Default: any.",
     },
   },
   required: ["permissions", "repositories"],
@@ -896,6 +908,8 @@ async function grantView(
     paths: grant.paths,
     expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
     make_repositories: grant.makesRepos,
+    models: grant.models ?? null,
+    max_effort: grant.effort ?? null,
   };
 }
 
@@ -1459,7 +1473,7 @@ const setGrant: Tool = {
       grant: {
         ...GRANT,
         description:
-          'Its whole grant from now on: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "make_repositories"?}`. Its budget is `fund`\'s and `set_budget`\'s.',
+          'Its whole grant from now on: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "make_repositories"?, "models"?, "max_effort"?}`. Its budget is `fund`\'s and `set_budget`\'s.',
       },
       change: {
         type: "object",
@@ -1635,6 +1649,8 @@ async function changeGrant(
       permissions: next.scopes,
       repositories: next.repos === "all" ? "all" : next.repos.length,
       make_repositories: next.makesRepos,
+      models: next.models ?? null,
+      max_effort: next.effort ?? null,
     },
     view.version === read.version
       ? report.login + " already has that grant."
