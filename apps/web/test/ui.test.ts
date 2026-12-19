@@ -1552,6 +1552,20 @@ void describe("server rendering", () => {
     assert.equal(gone.status, 404);
   });
 
+  void test("a message from an agent shows what you've sent it since, from its timeline (program#185)", async () => {
+    const res = await fetch(`${base}/notifications/45`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(
+      page,
+      /It keeps quoted commas whole\.[\s\S]*?replied[\s\S]*?Thanks, I(?:'|&#39;)ll review it this afternoon\.[\s\S]*?Reply to ada\/builder-1/,
+    );
+    // What was sent before the message isn't under it.
+    assert.doesNotMatch(page, /Start on the parser when you can/);
+  });
+
   void test("an inbox narrowed to one repository says it's that one that's empty, and leads back to all", async () => {
     const res = await fetch(
       `${base}/notifications?view=participating&repo=acceptance%2Fempty-repo`,
