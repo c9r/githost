@@ -1,0 +1,154 @@
+// Home's opening line (lib/home/answer.ts): what's wrong first, one entry a cause, and never "all is
+// well" from something that couldn't be read.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  answerOf,
+  troublesOf,
+  usualOf,
+  type Incident,
+} from "../src/lib/home/answer.ts";
+import type { Spend, Stops } from "@githost/rest/home";
+
+const incident = (
+  cause: string,
+  n: number,
+  about: Partial<Incident["about"]> = {},
+  by_itself = false,
+): Incident => ({
+  owner: "harbor",
+  cause,
+  about: {
+    type: "Bot",
+    login: "harbor/launch-lead",
+    id: "7",
+    html_url: null,
+    ...about,
+  },
+  since: "2026-12-18T06:00:00Z",
+  until: by_itself ? "2026-12-18T22:00:00Z" : null,
+  next: { act: by_itself ? "wait" : "restart", by_itself },
+  agents_count: n,
+  agents_url: "",
+});
+const stops = (
+  incidents: Incident[],
+  left_out: Stops["left_out"] = [],
+): Stops => ({
+  as_of: "2026-12-18T17:00:00Z",
+  incidents_count: incidents.length,
+  agents_count: incidents.reduce((n, i) => n + i.agents_count, 0),
+  filling: [],
+  incidents,
+  left_out,
+});
+const spend = (
+  before: number[],
+  today: number,
+  since = "2026-12-01T00:00:00Z",
+): Spend => ({
+  as_of: "2026-12-18T17:00:00Z",
+  time_zone: "UTC",
+  since,
+  basis: "estimate",
+  today_usd: today,
+  days: [...before, today].map((usd, i) => ({
+    date: `2026-12-${String(11 + i)}`,
+    usd,
+  })),
+  left_usd: null,
+  runs_out_at: null,
+  unlimited_agents_count: 0,
+  filling: [],
+  leads: [],
+  left_out: [],
+});
+const WEEK = [4, 5, 4.6, 4.8, 4.2, 4.6, 14];
+const say = (
+  s: Stops | null,
+  sp: Spend | null = spend(WEEK, 2),
+  anyAgents = true,
+) => {
+  const a = answerOf({
+    stops: s,
+    spend: sp,
+    troubles: s === null ? [] : troublesOf(s, "mara"),
+    anyAgents,
+  });
+  return `${a.lead}|${a.rest}`;
+};
+
+void test("a spent budget is one thing, however many agents it stopped, and says only what the read knows", () => {
+  const s = stops([incident("budget", 21)]);
+  assert.equal(say(s), "21 agents are out of budget.|");
+  const [t] = troublesOf(s, "mara");
+  assert.match(t!.detail!, /^The money comes from launch-lead\. They go on/);
+  assert.deepEqual(t!.act, { kind: "fund", agent: "harbor/launch-lead" });
+  const [own] = troublesOf(
+    stops([incident("budget", 1, { type: "User", login: "mara" })]),
+    "mara",
+  );
+  assert.equal(own!.title, "An agent is out of budget");
+  assert.match(own!.detail!, /^The money comes from you\. It goes on/);
+});
+
+void test("the cause leads, spend far past usual joins it, and the rest is one clause", () => {
+  const fixer = { login: "jun/fixer" };
+  assert.equal(
+    say(stops([incident("turn-refused", 1, fixer)]), spend(WEEK, 14.1)),
+    "fixer stopped: Claude refused its last turn. Spend is three times the usual.|",
+  );
+  assert.equal(
+    say(
+      stops([
+        incident("limit", 9, {}, true),
+        incident("budget", 5),
+        incident("start-failed", 1, fixer),
+        incident("wake-refused", 1, fixer),
+      ]),
+    ),
+    "5 agents are out of budget, and fixer couldn’t start.|2 other things have stopped agents too.",
+  );
+});
+
+void test("what githost puts right by itself asks nothing and says when", () => {
+  const [t] = troublesOf(stops([incident("limit", 9, {}, true)]), "mara");
+  assert.equal(t!.act, null);
+  assert.equal(t!.until, Date.parse("2026-12-18T22:00:00Z"));
+  assert.match(t!.detail!, /carry on by themselves/);
+});
+
+void test("with nothing wrong it says what it knows and stops there", () => {
+  assert.equal(
+    say(stops([])),
+    "None of your agents is stuck.|Spend is within the usual.",
+  );
+  assert.equal(say(stops([]), null), "None of your agents is stuck.|");
+  assert.equal(
+    say(stops([]), spend(WEEK, 14.1)),
+    "Spend is three times the usual.|None of your agents is stuck.",
+  );
+  assert.equal(say(stops([]), null, false), "No agents at work yet.|");
+});
+
+void test("a read that failed is said, and never counts as nothing wrong", () => {
+  assert.match(say(null), /^Home couldn’t read how your agents are doing/);
+  const out = [{ owner: "kestrel", reason: "unread" as const }];
+  assert.equal(
+    say(stops([], out)),
+    "kestrel’s agents couldn’t be read just now.|None of the others is stuck.",
+  );
+  assert.equal(
+    say(stops([incident("budget", 21)], out)),
+    "21 agents are out of budget.|kestrel’s agents couldn’t be read just now.",
+  );
+});
+
+void test("there's no usual day until seven whole ones are counted", () => {
+  assert.equal(usualOf(spend(WEEK, 14, "2026-12-11T09:00:00Z")), null);
+  assert.equal(usualOf(spend(WEEK, 14, "2026-12-10T09:00:00Z"))?.usd, 4.6);
+  assert.equal(usualOf(spend([0, 0, 0, 0, 0, 0, 3], 9)), null);
+  // A few cents is never three times anything worth saying.
+  const cents = [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
+  assert.equal(usualOf(spend(cents, 0.4))?.high, false);
+});

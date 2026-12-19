@@ -107,6 +107,19 @@ export interface ReceiveHead extends Granted, Sizing {
    * Absent: false, the pack follows in the body.
    */
   stored?: boolean | undefined;
+  /**
+   * Push protection for githost's own tokens (crates/engine leaked.rs): `allow`, the hashes of those the pusher
+   * took a bypass for (at most 32), and `report`, the repository turned push protection off, so a token found is
+   * answered and doesn't refuse the push. One let through either way is answered, to be revoked. Past 32 the
+   * push is refused whatever this says. Absent: every token found refuses it.
+   */
+  tokens?: TokensRule | undefined;
+}
+
+/** A receive's rule for githost's own tokens (ReceiveHead's `tokens`). */
+export interface TokensRule {
+  allow: string[];
+  report: boolean;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -177,8 +190,9 @@ export interface ReceiveResult extends Forgotten {
   /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
   paths_outside?: PathsOutside[] | undefined;
   /**
-   * githost's own tokens a refused push held (leaked.rs): at most 32, never a token; `tokens_more`: there
-   * were more. Refused by their form alone, nothing stored; repo has them revoked through auth's queue.
+   * githost's own tokens the push held (leaked.rs): at most 32, never a token; `tokens_more`: there were more.
+   * With `error` they refused it, by their form alone, and nothing was stored. Without, they were let through
+   * (`tokens` in the head), and repo takes the push only once their revocation is queued.
    */
   tokens?: TokensFound[] | undefined;
   tokens_more?: boolean | undefined;
@@ -192,6 +206,8 @@ export interface TokensFound {
   object: string;
   commit?: string | undefined;
   path?: string | undefined;
+  /** The line it's on in the file (or commit), 1-based: GitHub's `path:line`. */
+  line?: number | undefined;
 }
 
 /**

@@ -902,7 +902,12 @@ export interface CheckRun {
   started_at: string | null;
   completed_at: string | null;
   details_url: string | null;
-  output: { title: string | null; summary: string | null };
+  output: {
+    title: string | null;
+    summary: string | null;
+    text: string | null;
+    annotations_count: number;
+  };
   creator: CiUser;
   workflow_run_id: number | null;
 }
@@ -932,6 +937,7 @@ export interface CombinedStatus {
 export interface SearchRepo {
   name: string;
   full_name: string;
+  private: boolean;
   owner: { login: string };
   html_url: string;
   description: string | null;

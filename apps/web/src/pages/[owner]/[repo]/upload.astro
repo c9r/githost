@@ -10,17 +10,19 @@
  * made from the page, since a refusal that loaded a new one would lose the chosen files.
  *
  * Calls: the repository (2), then the branch's tip and the folder (2). A post reads the folder as it was
- * opened (1) and commits (1); refused, it reads the tip and the folder again.
+ * opened (1) and commits (1); refused, it reads the tip and the folder again, and who changed a file meanwhile (1).
  */
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
+import Time from "../../../components/Time.astro";
+import Who from "../../../components/Who.astro";
 import CommitBox from "../../../components/repo/CommitBox.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError } from "../../../lib/api-error";
 import { viewerCan } from "../../../lib/can";
 import { failure } from "../../../lib/collab-forms";
-import { comparePath, repoParam, treePath } from "../../../lib/format";
+import { blobPath, comparePath, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { commitOffer, type Folder, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, targetOf, tipOf, uploadFiles } from "../../../lib/repo/file-writes";
 import { repoPage } from "../../../lib/repo/page";
@@ -52,6 +54,8 @@ const folderAt = async (ref: string): Promise<Folder> => {
 const offer = commitOffer(repo.protected, branch);
 let fields = freshFields(me.name, offer.direct);
 let error: string | null = null;
+/** Files someone changed while the page was open, and for one, who last did and when. */
+let changed: { paths: string[]; by?: { name: string; kind: "agent" | "user" | undefined; at: number } } | undefined;
 if (posted) {
   const form = await Astro.request.formData();
   fields = postedFields(form);
@@ -80,8 +84,17 @@ if (posted) {
     } catch (e) {
       try {
         const why = failure(e);
-        const changed = /^changed since you read it: (.*?)\.?$/s.exec(why)?.[1];
-        error = changed === undefined ? why : `Someone changed ${changed} while this page was open. Look at it first if you need to: committing now replaces it with yours.`;
+        const named = /^changed since you read it: (.*?)\.?$/s.exec(why)?.[1];
+        if (named === undefined) error = why;
+        else {
+          const paths = named.split(", ").filter((p) => p !== "");
+          changed = { paths };
+          if (paths.length === 1) {
+            const c = (await code.history(name, { ref: branch, path: paths[0]!, limit: 1 }).catch(() => undefined))?.commits[0];
+            const pusher = c?.provenance?.pushed_by ?? undefined;
+            if (c !== undefined) changed.by = { name: pusher?.login ?? c.pushedBy?.agent ?? c.author.name, kind: pusher === undefined ? undefined : pusher.kind === "agent" ? "agent" : "user", at: c.pushedBy?.at ?? c.committer.at };
+          }
+        }
       } catch (fault) {
         console.error("upload: the commit failed", fault);
         error = "Something went wrong on our side, and nothing was committed. Try again in a moment.";
@@ -108,6 +121,13 @@ const parts = dir === "" ? [] : dir.split("/");
       <form method="post" enctype="multipart/form-data" class="stack" data-upload data-max={MAX_COMMIT_BYTES}>
         <div class="up-top" data-up-top>
           {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
+          {changed !== undefined && (
+            <Flash variant="attention" title="Not committed yet." focus>
+              {changed.by !== undefined ? <><Who name={changed.by.name} kind={changed.by.kind} size={16} /> changed </> : "Someone changed "}
+              {changed.paths.map((p, i) => <>{i > 0 && ", "}<a href={blobPath(name, branch, p)}>{p}</a></>)}
+              {changed.by !== undefined && <> <Time at={changed.by.at} /></>} while this page was open. Your files are still chosen: commit again to replace {changed.paths.length === 1 ? "it" : "them"} with yours.
+            </Flash>
+          )}
           <input type="hidden" name="opened" value={tip} data-taken={JSON.stringify(taken)} />
         </div>
         <div data-up-lost hidden><Flash variant="danger" title="It didn't go through.">Your files are still chosen below. Check that you're online and signed in, then commit again.</Flash></div>

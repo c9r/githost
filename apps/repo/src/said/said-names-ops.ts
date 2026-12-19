@@ -25,19 +25,24 @@ type SaidReader = "inside" | "outside";
 /** The other repositories that may be named to each kind of reader. */
 type SaidOpen = Readonly<Record<SaidReader, ReadonlySet<number>>>;
 
-/** What `text` names besides this repository (said-named.ts, 1 call at most). */
+/**
+ * What `text` names besides this repository (said-named.ts, 1 call at most). `first` is the repository
+ * of the issue it names first, when that's another: its words may name it only as `#12`.
+ */
 async function namesOf(
   context: Repo.Context,
   text: string,
+  first: number | null,
 ): Promise<SaidNamed.Named> {
   const [named = "hidden"] = await SaidNamed.repos(
     DirectoryRead.reads(context.env.directory),
     [{ text, issueRepo: null }],
     context.env.PUBLIC_ORIGIN,
   );
-  return named === "hidden"
-    ? named
-    : named.filter((id) => id !== context.entity.repoId);
+  if (named === "hidden") return named;
+  const others = new Set(first === null ? named : [first, ...named]);
+  others.delete(context.entity.repoId);
+  return [...others];
 }
 
 /**
