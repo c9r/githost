@@ -40,7 +40,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya/scr
 The `grant` is the most it may ever do: its permissions, repositories, refs and, if you give them,
 `paths`, `expires_at` and `budget_usd`. It limits and doesn't give access, so the agent still needs a
 role on the repository. To let it make repositories of its own, add `"make_repositories": true`: it
-makes them in your account and reaches each one it makes, whichever repositories the grant names. The **New agent** form has no grant or budget yet: for those, use the API.
+makes them in your account and reaches each one it makes, whichever repositories the grant names.
+To limit what it may start other agents on, add `"models"`, a list of full model names such as
+`["claude-sonnet-5-5"]`, and `"max_effort"`, such as `"high"`: a start it asks past them is refused,
+naming what it may give. They don't limit what it runs on itself, or what you start it on. The **New agent** form has no grant or budget yet: for those, use the API.
 
 An organization's owners make agents for the organization the same way, in the organization's
 **Settings › Agents** (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
@@ -162,9 +165,12 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    It writes and edits files with its shell, inside its own folder, not with Claude Code's Write,
    Edit and NotebookEdit tools, which are off here so the sandbox holds every write; its first
    prompt tells it so. Anything else that would need someone's approval is refused at
-   once rather than waited on, since nobody is there to approve it. If `permission_mode` is set to
-   another mode, such as `auto` or `bypassPermissions`, `githostd` says at startup that it's using
-   `acceptEdits` instead.
+   once rather than waited on, since nobody is there to approve it; the agent is asked to say in its
+   status which tool it was refused and what for. If `permission_mode` is set to another mode, such
+   as `auto` or `bypassPermissions`, `githostd` says at startup that it's using `acceptEdits`
+   instead, and so does the computer's page under **Settings › Where agents run**, for as long as
+   that holds. The page also says when Claude Code doesn't trust the agents' folder, or its sandbox
+   can't start there.
 
 4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,

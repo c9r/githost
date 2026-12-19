@@ -338,6 +338,34 @@ const takeDelivery: Tool = {
   },
 };
 
+const waitingDelivery: Tool = {
+  name: "waiting_delivery",
+  title: "What's waiting",
+  description:
+    "For githost's plugin, in a person's session: what a take beside a turn would hand over now, read and not leased, so every session they have open can say what waits. A person's holds only their own agents' lines, the rest counted in `elsewhere`. Lines that need their repositories checked first wait for the take.",
+  inputSchema: object({}, []),
+  annotations: { title: "What's waiting", ...READ },
+  purpose: INBOX_PURPOSE,
+  // The Inbox's read, for a person which senders are their own agents, then the names.
+  bound: 3,
+  write: false,
+  async handler(_a, ctx) {
+    const answer = await ctx.call("repo", (token) =>
+      InboxClient.waiting(
+        { InboxDomain: ctx.bindings.InboxDomain, token },
+        inboxOf(ctx),
+      ),
+    );
+    return toolResult(false, {
+      ...(await namedDelivery(
+        { directory: ctx.directory, origin: ctx.links },
+        answer,
+        inboxOf(ctx).accountId,
+      )),
+    });
+  },
+};
+
 /** The most recipients of one `send`, as the gateway took: a directory batch, then one Inbox call each. */
 const MAX_TO = 5;
 /** A message's most bytes: what belongs on the record goes in an issue or a file. */
@@ -365,7 +393,7 @@ const send: Tool = {
   name: "send",
   title: "Send a message",
   description:
-    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to anyone: any agent or person, or your own login's next session (a handover). It wakes an agent that's asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to anyone: any agent or person, or your own login's next session (a handover). It wakes an agent that's asleep, except that someone else's agent may not read it right away: `sent` says `uncertain` for it, so don't wait on a quick answer. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
     " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named). Whether each was read: `receipts` with the `sent` list.",
   inputSchema: object(
@@ -416,6 +444,7 @@ const send: Tool = {
       to: string;
       id: string;
       retired?: string;
+      uncertain?: true;
       held?: InboxClient.Held;
     }[] = [];
     const refused: { to: string; status: number; error: string }[] = [];
@@ -438,6 +467,7 @@ const send: Tool = {
           ...(answer.to === undefined
             ? { to: login, id: answer.messageId }
             : { to: answer.to.login, id: answer.messageId, retired: login }),
+          ...(answer.uncertain === true ? { uncertain: true } : {}),
           ...(answer.held === undefined ? {} : { held: answer.held }),
         });
       } catch (error) {
@@ -451,7 +481,7 @@ const send: Tool = {
         refused.push({ to: login, status: error.status, error: error.message });
       }
     }
-    const lead =
+    const said =
       refused.length === 0
         ? "sent to " +
           sent
@@ -466,6 +496,11 @@ const send: Tool = {
           (sent.length > 0
             ? "; sent to " + sent.map((s) => s.to).join(", ")
             : "");
+    const late = sent.filter((s) => s.uncertain === true).map((s) => s.to);
+    const lead =
+      late.length === 0
+        ? said
+        : said + ". " + late.join(", ") + " may not read this right away";
     const held = sent.find((s) => s.held !== undefined)?.held;
     return toolResult(
       sent.length === 0,
@@ -602,5 +637,6 @@ export {
   receipts,
   send,
   takeDelivery,
+  waitingDelivery,
   watches,
 };

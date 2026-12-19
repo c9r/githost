@@ -4,12 +4,13 @@
 // speaks it (crates/githostd/src/api.rs):
 //
 //   GET  /api/runner                         → the runner, as githost has it
+//   DELETE /api/runner                       → 204: the computer removes itself (githostd's `leave`); then its credential is the one 401
 //   GET  /api/runner/channel (WebSocket)     → a computer's jobs pushed down it, {"kind":"job","job"}; "ping" → "pong"
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased (a container's)
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
 //   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
 //                                                                  until: asleep on a Claude limit till then (ms)
-//   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
+//   POST /api/runner/report {sessions, folders, disk_free, budgets, conditions} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
@@ -34,8 +35,13 @@
 // jobs and sessions; a session's token and transcript go to the agent's Account with the same seal,
 // which checks the session is on this runner.
 //
+// A computer removes itself (DELETE /api/runner) as its owner's removal does (rest/runners-ops.ts
+// `remove`): auth's POST /runner/leave at its owner revokes the row the credential's hash finds, then
+// its RunnerQueue is revoked on the seal verify answered, so it takes nothing more. No runner id is
+// read from the request. A container is its agent's and isn't removed: 404.
+//
 // Subrequests, each bounded by construction: verify 1 (and the limiter 1 on a failure); view 1 + the
-// directory's names 1, and for a container its agent's Account 1; ack, state, report and ended 1; token and transcript 1 + the agent's Account 1. A
+// directory's names 1, and for a container its agent's Account 1; ack, state, report and ended 1; token and transcript 1 + the agent's Account 1; leave 1 + the queue's revoke 1, or the limiter 1 when auth refuses it. A
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
@@ -621,6 +627,10 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
     budgets: b["budgets"] === true,
+    // What stands on the computer (its queue keeps the first few, each cut to a sentence).
+    conditions: Array.isArray(b["conditions"])
+      ? b["conditions"].filter((c): c is string => typeof c === "string")
+      : [],
   };
 }
 
@@ -817,6 +827,29 @@ async function ack(
       throw refuse(404, "no such job");
     throw error;
   }
+}
+
+/**
+ * DELETE /api/runner: the computer removes itself, on its credential alone. auth's POST /runner/leave
+ * at its owner (1) finds the runner by the credential, as verify does, and revokes it, recorded as
+ * removed by itself; a refusal there (the runner removed since verify, or its owner) charges the
+ * address as any bad credential does. Then the RunnerQueue verify named is revoked (1) on the runner's
+ * seal, as the owner's removal revokes it.
+ */
+async function leave(call: ProtocolCall, who: Verified): Promise<Response> {
+  try {
+    await RunnerClient.leaveRunner(
+      { AccountDomain: call.env.AccountDomain, token: credentialOf(call) },
+      { accountId: who.ownerId },
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status !== 401) throw error;
+    throw await badCredential(call);
+  }
+  await RunnerQueueClient.revoke(queueAccess(call, who), {
+    runnerId: who.runnerId,
+  });
+  return new Response(null, { status: 204 });
 }
 
 /** A runner's `until`, when it's a time: anything else is no wait, never a refused report. */
@@ -1053,9 +1086,13 @@ async function dispatch(
   const isRan = parts.length === 1 && parts[0] === "ran" && m === "POST";
   if ((isEnded || isRan) && containerOf(call, credentialOf(call)) === undefined)
     throw refuse(404, "Not Found");
+  const isLeave = parts.length === 0 && m === "DELETE";
+  if (isLeave && containerOf(call, credentialOf(call)) !== undefined)
+    throw refuse(404, "Not Found");
   const who = await verify(call);
   if (isEnded) return await ended(call, who);
   if (isRan) return await ran(call, who);
+  if (isLeave) return await leave(call, who);
   const [p0, p1, p2] = parts;
   if (parts.length === 0) {
     if (m === "GET") return await view(call, who);

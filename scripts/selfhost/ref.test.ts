@@ -225,6 +225,8 @@ void describe("onlyAdds", () => {
     "ALTER TABLE a ADD COLUMN b TEXT;\nCREATE INDEX a_b ON a (b);",
     "CREATE TABLE a (id INTEGER);\nCREATE TRIGGER a_i AFTER INSERT ON b BEGIN\n  UPDATE a SET id = 1;\n  DELETE FROM a;\nEND;",
     "-- UPDATE nothing; it's said here only\nCREATE TABLE a (note TEXT DEFAULT 'DROP TABLE -- b');",
+    "SELECT 1;",
+    "INSERT INTO wiki_fts(wiki_fts, rank) VALUES ('pgsz', 64000);",
   ];
   const more = [
     "UPDATE a SET b = json_remove(b, '$.c');",
@@ -238,6 +240,8 @@ void describe("onlyAdds", () => {
     "CREATE TRIGGER t BEFORE INSERT ON a BEGIN SELECT RAISE(ABORT, 'no'); END;",
     "CREATE TABLE a (id INTEGER);\nCREATE TRIGGER t AFTER INSERT ON a BEGIN SELECT 1; END;\nUPDATE b SET c = 1;",
     "SOMETHING NEW;",
+    "INSERT INTO wiki_fts(wiki_fts) VALUES ('delete-all');",
+    "INSERT INTO wiki_fts(other, rank) VALUES ('pgsz', 64000);",
   ];
   for (const sql of adds)
     void it(`passes ${JSON.stringify(sql.slice(0, 60))}`, () => {
