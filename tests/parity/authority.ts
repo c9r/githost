@@ -644,7 +644,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:733",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (AnonLimiter), 429 past it.",
-      system: "apps/web/src/middleware.ts:516",
+      system: "apps/web/src/middleware.ts:524",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "different",
       how: "A signed-out page view of a public repository is charged to the address's AnonLimiter, 60 a minute, with a 429 past it, as main's was. A raw file (/<owner>/<repo>/raw, the images a README embeds) is charged to RawLimiter instead: 600 a minute, under its own key (raw:<address>), so a stranger's images don't spend their page views. Main charged every web GET as a page view, so a README with ten screenshots turned a stranger away after five or six pages. GitHub serves raw files from a host of its own, with its own limits (platform-lead, 2026-12-15). Raw stays per-address limited; archives and release downloads stay on AnonLimiter.",
@@ -5074,7 +5074,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:2042",
+      system: "apps/api/src/service.ts:2047",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -7096,7 +7096,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2638",
+      system: "apps/api/src/service.ts:2643",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7500,7 +7500,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:463",
       check:
         "Every HTML page gets a CSP header with frame-ancestors 'none', object-src 'none', base-uri 'none' and img-src 'self' data: blob: (withPagePolicy).",
-      system: "apps/web/src/middleware.ts:661",
+      system: "apps/web/src/middleware.ts:669",
       anchor: 'res.headers.set("x-frame-options", "DENY");',
       status: "different",
       how: "frame-ancestors is replaced by X-Frame-Options: DENY on every rendered page (middleware.ts:425); object-src, base-uri and img-src are in Astro's meta policy (apps/web/astro.config.ts:189-198). As strong against framing and plugin/base injection.",
@@ -7512,7 +7512,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2649",
+      system: "apps/api/src/service.ts:2654",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7524,7 +7524,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:737",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (anonymous limiter, key page:<ip>), 429 with Retry-After past it.",
-      system: "apps/web/src/middleware.ts:516",
+      system: "apps/web/src/middleware.ts:524",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "same",
       how: "",
@@ -7561,7 +7561,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:2518",
+      system: "apps/api/src/service.ts:2523",
       anchor: "rateOf(routing.request) === undefined",
       status: "same",
       how: "",
