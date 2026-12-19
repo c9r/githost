@@ -106,7 +106,9 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
   "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
   also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)), and
-  `"make_repositories": true`, that it may make repositories (below). Any other field
+  `"make_repositories": true`, that it may make repositories (below), and `"models"` and
+  `"max_effort"`, what it may start agents on ([Model and effort](runners.md#model-and-effort));
+  each `null` or left out is any. Any other field
   is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
   it; a different grant or budget is `422`. The answer also has `creator`, `chain`, `grant` and
   `budget`. `422` too for an invalid, reserved or taken name, a

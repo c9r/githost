@@ -3,7 +3,8 @@
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
 import type { OrgsWithoutOwner } from "@githost/directory/org-owners";
-import { tokenMakesRepos } from "@githost/lib/grant";
+import { EFFORTS, isModelName } from "@githost/lib/agent-model";
+import { MAX_GRANT_MODELS, tokenMakesRepos } from "@githost/lib/grant";
 import { utf8Length } from "@githost/lib/bytes";
 import {
   MAX_GRANT_PATHS,
@@ -46,6 +47,13 @@ interface AgentsGrant {
    * administration: write, as such a grant always could.
    */
   readonly makesRepos: boolean;
+  /**
+   * The models it may start agents on, by exact name; null or absent: any. It bounds what it gives,
+   * never what it runs on, and a person's own start isn't held by it (lib's grant.ts).
+   */
+  readonly models?: readonly string[] | null | undefined;
+  /** The most effort it may start agents at, one of lib's EFFORTS; null or absent: any. */
+  readonly effort?: string | null | undefined;
 }
 
 /**
@@ -574,6 +582,8 @@ function readGrant(value: unknown): AgentsGrant | string {
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
   const makesRepos: unknown = Reflect.get(value, "makesRepos");
+  const models: unknown = Reflect.get(value, "models") ?? null;
+  const effort: unknown = Reflect.get(value, "effort") ?? null;
   const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
   if (levels["agents"] === "read")
@@ -606,6 +616,24 @@ function readGrant(value: unknown): AgentsGrant | string {
     return "grant.expiresAt: null or a time in ms";
   if (makesRepos !== undefined && typeof makesRepos !== "boolean")
     return "grant.makesRepos: true or false, or left out";
+  if (
+    models !== null &&
+    !(
+      Array.isArray(models) &&
+      models.length <= MAX_GRANT_MODELS &&
+      models.every(isModelName)
+    )
+  )
+    return (
+      "grant.models: null for any, or at most " +
+      String(MAX_GRANT_MODELS) +
+      ' models by name, such as ["claude-sonnet-5-5"]'
+    );
+  if (
+    effort !== null &&
+    !(typeof effort === "string" && EFFORTS.includes(effort))
+  )
+    return "grant.effort: null for any, or one of " + EFFORTS.join(", ");
   return {
     scopes: levels,
     repos: repositories,
@@ -616,6 +644,9 @@ function readGrant(value: unknown): AgentsGrant | string {
     // administration: write (a stored grant from before it was a choice says so too).
     makesRepos:
       makesRepos ?? tokenMakesRepos({ repos: repositories, scopes: levels }),
+    // Kept only where set, so a grant without a limit reads and stores as before.
+    ...(models === null ? {} : { models: [...new Set(models)] }),
+    ...(effort === null ? {} : { effort }),
   };
 }
 

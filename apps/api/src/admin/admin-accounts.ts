@@ -197,6 +197,8 @@ const GRANT_FIELDS = [
   "expires_at",
   "expiresAt",
   "make_repositories",
+  "models",
+  "max_effort",
 ] as const;
 const REQUIRED = "grant: required (an agent's grant can't be removed)";
 
@@ -213,6 +215,9 @@ interface GrantInput {
   readonly expiresAt: number | null;
   /** githost's own: it may make repositories, and reaches those it makes. */
   readonly makesRepos: boolean;
+  /** The models it may start agents on, and the most effort (auth checks both); null: any. */
+  readonly models: readonly string[] | null;
+  readonly effort: string | null;
 }
 
 /** main's parseGrant: 422 with its words for anything else. */
@@ -293,7 +298,25 @@ function grantInputOf(
   // Left out: what such a grant always could do, with every repository and administration: write.
   const makesRepos =
     makes ?? (repositories === "all" && scopes["administration"] === "write");
-  return { scopes, repositories, refs, paths, expiresAt, makesRepos };
+  const models = v["models"] ?? null;
+  if (
+    models !== null &&
+    !(Array.isArray(models) && models.every((m) => typeof m === "string"))
+  )
+    return unprocessable("grant.models must be a list of model names, or null");
+  const effort = v["max_effort"] ?? null;
+  if (effort !== null && typeof effort !== "string")
+    return unprocessable("grant.max_effort must be an effort, or null");
+  return {
+    scopes,
+    repositories,
+    refs,
+    paths,
+    expiresAt,
+    makesRepos,
+    models: models === null ? null : models.map(String),
+    effort,
+  };
 }
 
 /** A kept choice as the backup exported it, before its person and repositories are resolved. */
@@ -335,6 +358,8 @@ function grantOf(
     paths: input.paths,
     expiresAt: input.expiresAt,
     makesRepos: input.makesRepos,
+    ...(input.models === null ? {} : { models: input.models }),
+    ...(input.effort === null ? {} : { effort: input.effort }),
   };
 }
 
@@ -443,6 +468,8 @@ async function putAccountGrant(
       expires_at:
         set.expiresAt === null ? null : new Date(set.expiresAt).toISOString(),
       make_repositories: set.makesRepos,
+      models: set.models ?? null,
+      max_effort: set.effort ?? null,
     },
     chosen:
       kept === null
