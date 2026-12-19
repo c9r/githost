@@ -48,6 +48,7 @@
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
     "./home": "./src/home.ts",
+    "./merged": "./src/merged.ts",
     "./plans": "./src/plans.ts",
     "./limits": "./src/limits.ts",
     "./reach": "./src/reach.ts"

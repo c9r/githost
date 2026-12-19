@@ -512,6 +512,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       : await get(() => UserAgents.getAgents(call));
   if (s.length === 3 && a === "user" && b === "home" && s[2] === "stops")
     return await get(() => UserAgents.getHomeStops(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "merged")
+    return await get(() => UserAgents.getHomeMerged(call));
   if (s.length === 3 && a === "user" && b === "home" && s[2] === "spend")
     return await get(() => UserAgents.getHomeSpend(call));
   // Deleted repositories: listed by owner, restored or deleted for good by id.

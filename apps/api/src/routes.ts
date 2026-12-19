@@ -572,6 +572,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/home/merged",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 7,
+    summary:
+      "Home, read 6 (MECHANISMS.md): what was merged or pushed in the last 7 days for everyone the person answers for, by what it was for (the issue a pull request closes, else the pull request, else pushes straight to the default branch), newest first (≤20), each with its counts by quarter hour, all of them added up, and `left_out` as /user/home/stops: the person's organizations (1), each owner's Tenant GET /landed (≤4, at once), the repositories' names (1), a left-out owner's name (1): rest homeMerged (≤7). An agent is 403, as is a token without contents, issues and pull_requests; none read is 503.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/user/home/spend",
     accepts: [raw],
     subrequests: CALLER_CALLS + 6,

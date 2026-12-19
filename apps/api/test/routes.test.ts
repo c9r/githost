@@ -37,6 +37,7 @@ import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
 import * as HomeRest from "@githost/rest/home";
+import * as MergedRest from "@githost/rest/merged";
 import * as DeletedRest from "@githost/rest/deleted";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
@@ -353,6 +354,7 @@ const USER_AGENTS_CALLS: readonly (readonly [
 ])[] = [
   ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
   ["GET", "/api/v3/user/home/stops", "/api/v3/user/home/stops", undefined],
+  ["GET", "/api/v3/user/home/merged", "/api/v3/user/home/merged", undefined],
   ["GET", "/api/v3/user/home/spend", "/api/v3/user/home/spend", undefined],
   [
     "DELETE",
@@ -4486,6 +4488,7 @@ describe("each route's subrequest bound", () => {
         3 + Collaborator.BOUNDS.teamRepo,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
+      "/api/v3/user/home/merged": 3 + MergedRest.BOUNDS.homeMerged,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
       "/api/v3/orgs/:org": 3 + Orgs.BOUNDS.getOrg,
       "/api/v3/orgs/:org/repos": 3 + Orgs.BOUNDS.orgRepos,

@@ -247,6 +247,52 @@ describe("GET /api/v3/user/home/stops", () => {
     ).toBe(422);
   });
 
+  it("answers what was merged and pushed, by what it was for, with links and counts by quarter hour", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/user/home/merged", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      as_of: "2026-12-17T09:01:00Z",
+      from: "2026-12-10T09:00:00Z",
+      outcomes: [
+        {
+          kind: "push",
+          subject: null,
+          pull: null,
+          open: false,
+          latest_at: "2026-12-17T09:00:00Z",
+          quarters: [{ at: "2026-12-17T09:00:00Z", count: 3 }],
+        },
+        {
+          kind: "issue",
+          subject: {
+            number: 7,
+            title: "Prices differ by country",
+            html_url: expect.stringMatching(/\/issues\/7$/) as string,
+          },
+          open: true,
+          pull: {
+            number: 9,
+            html_url: expect.stringMatching(/\/pull\/9$/) as string,
+          },
+        },
+      ],
+      more: false,
+      total: { partial: false },
+      left_out: [],
+    });
+    expect(calls(w.sent, "tenant")).toEqual([
+      "GET /views/sources",
+      "GET /landed",
+    ]);
+    const agent = { auth: "Bearer " + w.accounts.agent.token };
+    expect(
+      (await call(w, "GET", "/api/v3/user/home/merged", agent)).status,
+    ).toBe(403);
+  });
+
   it("lists the agents of one incident in the order they were made", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;

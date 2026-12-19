@@ -2324,6 +2324,45 @@ async function fakeTenant(
         filling: false,
       },
     };
+  // What was merged and pushed (Home, read 6): two pull requests for one issue, and pushes.
+  if (s.method === "GET" && s.path === "/landed") {
+    const at = Date.UTC(2026, 11, 17, 9);
+    return {
+      status: 200,
+      body: {
+        asOf: at + 60_000,
+        from: at - 7 * 24 * 3600_000,
+        outcomes: [
+          {
+            repoId: 501,
+            kind: "push",
+            number: 0,
+            pull: null,
+            title: null,
+            open: false,
+            lastAt: at,
+            quarters: [[at, 3]],
+          },
+          {
+            repoId: 501,
+            kind: "issue",
+            number: 7,
+            pull: 9,
+            title: "Prices differ by country",
+            open: true,
+            lastAt: at - 3600_000,
+            quarters: [[at - 3600_000, 2]],
+          },
+        ],
+        more: false,
+        total: [
+          [at - 3600_000, 2],
+          [at, 3],
+        ],
+        partial: false,
+      },
+    };
+  }
   // What stopped the owner's agents (Home, read 1): 40 on one spent budget, a machine of one.
   if (s.method === "GET" && s.path === "/agents/incidents")
     return {
