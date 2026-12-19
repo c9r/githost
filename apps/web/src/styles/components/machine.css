@@ -505,8 +505,11 @@
   margin: 0;
   flex: 1;
 }
-.mc-toast.failed {
-  border-left: 3px solid var(--fg-danger);
+/* What failed says so with the danger icon, as other notices do. */
+.mc-toast-i {
+  display: inline-flex;
+  margin-top: 0.125rem;
+  color: var(--fg-danger);
 }
 .mc-x {
   border: 0;
