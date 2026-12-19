@@ -23,6 +23,7 @@ export type RepoAction =
   | "pulls:merge"
   | "actions:write"
   | "secrets:write"
+  | "codespaces-secrets:admin"
   | "settings:write"
   | "rules:admin"
   | "members:admin"
@@ -42,6 +43,7 @@ const NEEDS: Record<RepoAction, Level> = {
   "pulls:merge": "push",
   "actions:write": "push",
   "secrets:write": "push",
+  "codespaces-secrets:admin": "admin",
   "settings:write": "maintain",
   "rules:admin": "admin",
   "members:admin": "admin",

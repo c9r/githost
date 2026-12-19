@@ -2562,6 +2562,7 @@ function titles(
 }
 
 export {
+  DEFAULT_ISSUES,
   settle,
   inProjectFolder,
   keepsIssueFiles,

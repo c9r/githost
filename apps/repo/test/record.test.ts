@@ -32,6 +32,7 @@ import * as NotifyActor from "../src/notify/notify-actor.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as RecordCredit from "../src/record/record-credit.ts";
 import * as RecordNumbers from "../src/record/record-numbers.ts";
+import * as RecordGridRead from "../src/record/record-grid-read.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -3231,6 +3232,83 @@ describe("record: the board", () => {
         ["issues/b.md", null, null, {}],
       ],
     );
+  });
+
+  it("reads the board once for the Projects grid: files and numbered issues, states, sums, parents and children", async () => {
+    const fields: CodeRecordFile = {
+      ...schemaFile,
+      body:
+        "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    doing: {color: yellow, limit: 2}\n" +
+        "properties:\n" +
+        "  state:\n    enum: [todo, doing, done]\n" +
+        "  estimate:\n    type: number\n",
+    };
+    const out = await withCollab(async (plain) => {
+      const cards = [
+        fields,
+        card("issues/a.md", "Wrap the header", {
+          state: "doing",
+          estimate: "2.5",
+          assignees: ["ines"],
+          due: "2026-12-20",
+        }),
+        card("issues/b.md", "Fix the footer", {
+          state: "Closed",
+          estimate: "lots",
+          parent: "a.md",
+        }),
+        card("issues/c.md", "Draw the icon", { state: "todo", parent: "a.md" }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const { sql } = access.context;
+      const n = IssuesSql.allocateNumber(sql, "issue", null, T0);
+      sql.exec(
+        "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at) VALUES (?, 'Reported here', 1, 'owner', ?, ?)",
+        n,
+        T0,
+        T0,
+      );
+      sql.exec(
+        "INSERT INTO issue_assignees (number, account_id, act) VALUES (?, 7, 0)",
+        n,
+      );
+      const read = RecordGridRead.readCards(sql, "", "issues");
+      return {
+        ids: RecordGridRead.accountIds(read),
+        facts: RecordGridRead.factsOf(read, new Map([[7, "mona"]])),
+        truncated: read.truncated,
+      };
+    });
+    expect(out.ids).toEqual([7]);
+    expect(out.truncated).toBe(false);
+    const by = new Map(out.facts.map((f) => [f.title, f]));
+    expect(by.get("Wrap the header")).toMatchObject({
+      state: "doing",
+      assignees: ["ines"],
+      due: "2026-12-20",
+      numbers: { estimate: 2.5 },
+      parent: null,
+      children: { total: 2, closed: 1 },
+    });
+    // GitHub's closed is the schema's closed column; a number field that isn't one isn't summed.
+    expect(by.get("Fix the footer")).toMatchObject({
+      state: "done",
+      numbers: {},
+    });
+    expect(by.get("Fix the footer")?.parent?.title).toBe("Wrap the header");
+    expect(by.get("Reported here")).toMatchObject({
+      assignees: ["mona"],
+      children: null,
+    });
+    expect(out.facts.every((f) => f.number !== null)).toBe(true);
   });
 
   it("filters by a view's query within the board's read, sums what matched, and says what it didn't apply", async () => {
