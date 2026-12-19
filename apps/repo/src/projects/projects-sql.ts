@@ -771,8 +771,20 @@ function storedValue(
       },
 ): Projects.ItemValue {
   return stored.kind === "number"
-    ? valueOf({ item_id: 0, field_id: fieldId, kind: "number", text: null, number: stored.number })
-    : valueOf({ item_id: 0, field_id: fieldId, kind: stored.kind, text: stored.text, number: null });
+    ? valueOf({
+        item_id: 0,
+        field_id: fieldId,
+        kind: "number",
+        text: null,
+        number: stored.number,
+      })
+    : valueOf({
+        item_id: 0,
+        field_id: fieldId,
+        kind: stored.kind,
+        text: stored.text,
+        number: null,
+      });
 }
 
 function selectItem(

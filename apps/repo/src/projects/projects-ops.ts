@@ -2274,9 +2274,7 @@ function statusIn(
 ): Projects.ItemStatus {
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId === undefined) return null;
-  const v = values.find(
-    (x) => x.fieldId === statusId,
-  );
+  const v = values.find((x) => x.fieldId === statusId);
   if (v?.kind !== "option") return null;
   const o = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
     (x) => x.id === v.optionId,
@@ -2326,7 +2324,11 @@ async function moveItem(
   moveTo(ctx, itemId, move.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...framed(ctx), item: seen(readable, itemAfter(ctx, had, [])), before };
+  return {
+    ...framed(ctx),
+    item: seen(readable, itemAfter(ctx, had, [])),
+    before,
+  };
 }
 
 /**
