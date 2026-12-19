@@ -514,7 +514,9 @@ export function listedShape(
           },
     unreachable: unreachableOf(a.run),
     machine: null,
+    // What it's on, for whoever may read its repository; withheld otherwise.
     goal: a.goal,
+    goal_withheld: a.goalWithheld,
     // What was chosen for it, null where nobody chose; what runs is its session's to say.
     model: a.choice.model,
     effort: a.choice.effort,

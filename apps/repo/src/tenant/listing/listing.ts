@@ -163,6 +163,8 @@ interface ListingQuery {
 interface ListingListed extends ListingRow {
   /** The reader doesn't read its statuses, so `status` null says nothing. */
   readonly statusWithheld: boolean;
+  /** It's on something the reader may not know of, so `goal` null doesn't mean it's on nothing. */
+  readonly goalWithheld: boolean;
   /** An organization's agent whose chain starts from a person who's no longer a member: stopped. */
   readonly creatorLeft: boolean;
 }

@@ -16,6 +16,7 @@ import type { Principal } from "@githost/lib/claims";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
+import type * as Listing from "../src/tenant/listing/listing.ts";
 import * as ListingFillOps from "../src/tenant/listing/listing-fill-ops.ts";
 import * as IncidentSql from "../src/tenant/listing/incident-sql.ts";
 import * as ListingOps from "../src/tenant/listing/listing-ops.ts";
@@ -1295,5 +1296,108 @@ describe("the owner's listing row", () => {
         { accountId: CHILD, creatorLeft: true, statusWithheld: true },
       ],
     });
+    // What each is on: only for whoever reads its repository, or reads the agent's statuses where that
+    // can't be judged here. The member is in the organization and has a role on no repository.
+    await send(
+      "POST",
+      "/replication/deliver",
+      await serviceSeal("replication", null),
+      {
+        stream: { kind: "account", id: A.org },
+        events: [
+          {
+            type: "account/created",
+            seq: 1,
+            at: 1,
+            accountId: A.org,
+            login: "octo-org",
+            kind: "Organization",
+            ownerId: null,
+            name: "",
+          },
+        ],
+      },
+    );
+    for (const [repoId, name, visibility] of [
+      [9001, "secret", "private"],
+      [9002, "open", "public"],
+    ] as const)
+      await send(
+        "POST",
+        "/replication/deliver",
+        await serviceSeal("replication", null),
+        {
+          stream: { kind: "repo", id: repoId },
+          events: [
+            {
+              type: "repo/created",
+              seq: 1,
+              at: 1,
+              repoId,
+              name,
+              ownerId: A.org,
+              visibility,
+            },
+          ],
+        },
+      );
+    const inOrg = <R>(run: (sql: SqlStorage) => R): Promise<R> =>
+      runInDurableObject(org, (_i: TenantDomain, state: DurableObjectState) =>
+        run(state.storage.sql),
+      );
+    await inOrg((sql) => {
+      sql.exec(
+        "INSERT OR REPLACE INTO members (account_id, role) VALUES (?, 'member')",
+        A.member,
+      );
+      sql.exec("DELETE FROM base");
+    });
+    const person = (id: number): Promise<string> =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "user",
+          id,
+          login: "u" + String(id),
+          owner: null,
+          chain: [],
+          token: null,
+          credential: { kind: "signed-in" },
+          session: null,
+          grantVersion: null,
+        },
+      });
+    const seen = async (goal: string, id: number): Promise<unknown[]> => {
+      await inOrg((sql) => {
+        sql.exec(
+          "UPDATE agent_listing SET goal = ? WHERE account_id = ?",
+          goal,
+          AGENT,
+        );
+      });
+      const { agents } = (await send(
+        "GET",
+        "/agents/listing/rows?ids=" + String(AGENT),
+        await person(id),
+      )) as Listing.Rows;
+      return agents.flatMap((a) => [a.goal, a.goalWithheld]);
+    };
+    for (const [goal, member] of [
+      ["octo-org/secret#12", false],
+      ["octo-org/secret:issues/plan.md", false],
+      ["octo-org/gone#1", false],
+      ["elsewhere/thing#3", false],
+      ['"Tidy octo-org/secret"', false],
+      ["octo-org/open#4", true],
+    ] as const) {
+      expect(await seen(goal, A.member), goal).toEqual(
+        member ? [goal, false] : [null, true],
+      );
+      // The organization's owner reads every repository it has, and its agents' statuses.
+      expect(await seen(goal, A.person), goal).toEqual(
+        goal === "octo-org/gone#1" ? [null, true] : [goal, false],
+      );
+    }
   });
 });

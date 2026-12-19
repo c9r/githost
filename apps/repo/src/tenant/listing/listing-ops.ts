@@ -2,9 +2,11 @@
 // a page of the owner's agents' rows in tree order (or a subtree), or newest change first (or only
 // those ready for their owner), for whoever reads the Tenant's people (an org's members too, as
 // /feed/agents). Each row's status is answered only to a reader of that agent's statuses (the agent,
-// its chain, the Tenant's owners); for anyone else it's withheld and says so. No calls.
+// its chain, the Tenant's owners); for anyone else it's withheld and says so. What it's on (goal) is answered
+// only to a reader of its repository. No calls.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as StatusOps from "../status/status-ops.ts";
@@ -80,8 +82,52 @@ function readsStatus(access: Tenant.ContextAccess, agentId: number): boolean {
   }
 }
 
+/** The repository a goal names (`owner/name#12`, `owner/name:path`), its owner in lower case; null for one in words. */
+function repoOf(goal: string): { owner: string; name: string } | null {
+  const named = /^([^/"\s]+)\/([^#:\s]+)[#:]/.exec(goal);
+  return named?.[1] === undefined || named[2] === undefined
+    ? null
+    : { owner: named[1].toLowerCase(), name: named[2] };
+}
+
 /**
- * A page's rows as their reader sees them: each status withheld unless they read the agent's
+ * Whether the reader may know what each row is on. A goal in a repository here: whoever reads that
+ * repository. One in words, or in a repository another Tenant keeps, which can't be judged here: whoever
+ * reads the agent's statuses. auth's lists (S(auth, listing)) get them all, and their fronts judge each
+ * for who's looking. One read of the directory for the page.
+ */
+function goalReader(
+  access: Tenant.ContextAccess,
+  rows: readonly Listing.Row[],
+): (goal: string, readsStatus: boolean) => boolean {
+  const reader = TenantAuth.readerOf(access);
+  if (reader.kind === "all") return () => true;
+  const { sql, entity } = access.context;
+  const here = DirectorySql.selectAccount(
+    sql,
+    entity.tenantId,
+  )?.login.toLowerCase();
+  const names = new Set(
+    rows.flatMap((r) => {
+      const repo = r.goal === null ? null : repoOf(r.goal);
+      return repo?.owner === here && repo !== null ? [repo.name] : [];
+    }),
+  );
+  const readable = new Set(
+    DirectoryOps.byName(access.context, reader, [...names], Date.now())
+      .repos.filter((r) => r.ownerId === entity.tenantId)
+      .map((r) => r.name),
+  );
+  return (goal, readsStatus) => {
+    const repo = repoOf(goal);
+    return repo !== null && repo.owner === here
+      ? readable.has(repo.name)
+      : readsStatus;
+  };
+}
+
+/**
+ * A page's rows as their reader sees them: what each is on (goalReader), each status withheld unless they read the agent's
  * statuses, and for an organization, whether the person each chain starts from left it (one members
  * read per distinct person on the page, never per row).
  */
@@ -97,12 +143,16 @@ function listedOf(
   const members = new Set(
     ReachSql.whichMembers(sql, heads).map((m) => m.accountId),
   );
+  const readsGoal = goalReader(access, rows);
   return rows.map((row) => {
     const reads = readsStatus(access, row.accountId);
+    const knows = row.goal === null || readsGoal(row.goal, reads);
     return {
       ...row,
       status: reads ? row.status : null,
       statusWithheld: !reads,
+      goal: knows ? row.goal : null,
+      goalWithheld: !knows,
       creatorLeft:
         row.headId !== null && heads.length > 0 && !members.has(row.headId),
     };

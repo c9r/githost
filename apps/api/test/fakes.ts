@@ -2385,6 +2385,7 @@ async function fakeTenant(
             changedAt: 0,
             readyForYou: false,
             statusWithheld: true,
+            goalWithheld: false,
             creatorLeft: false,
           },
         ],
