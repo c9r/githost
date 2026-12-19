@@ -148,6 +148,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/access.astro": 11, // +1 pending invitations, to those who manage access
   "[owner]/[repo]/compare/[...spec].ts": 2, // a redirect: the shell's
   "[owner]/[repo]/releases/download/[...path].ts": 6, // the shell's 2, the repository (2), its release, the stream
+  "[owner]/[repo]/branches.json.ts": 4, // the branch picker's search: the code read (1), with the shell's 2 and its claim
   "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
   "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
@@ -184,7 +185,8 @@ export const CEILINGS: Record<string, number> = {
   "notifications/index.astro": 14, // the shell's 2, the page's threads (2, or 4 for one repository's), what's ready on the first page (2 or 4) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
   "notifications/new.astro": 4, // the shell's 2; sending, the agent by name (1) and its Inbox (1), then a redirect
   "notifications/[id].astro": 10, // the shell's, the thread, marking it read, your replies to an agent (the directory, its timeline), the reader's organizations for someone else's agent (2); a reply sends instead of reading (POST /api/v3/users/:login/messages)
-  "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
+  "orgs/[org]/agents.astro": 15, // the org (who you are in it: 2), what its agents last said (4; again from the newest for a refused cursor, which then reads no stops), for its owners what stopped by itself (6), the titles of what the page names (1), plus the shell's 2 (lib/account/spoke.ts)
+  "orgs/[org]/settings/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 11, // the org (3), the shell's 2; a member reads a page of members and their names (2); an owner, members and invitations named in one call (4) and how many owners (1); an owner's change is the Tenant's write (inviting names the invitee first), then a redirect
   // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
   // number (1), then the Project's. /projects/:n asks its views (1) for the first, and redirects. A
@@ -204,10 +206,10 @@ export const CEILINGS: Record<string, number> = {
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 9,
-  "orgs/[org]/projects/[n]/views/[v]/add.astro": 5, // the Project, then the repository and its issues (or recent repositories), plus the shell's 2
+  "orgs/[org]/projects/[n]/views/[v]/add.astro": 6, // the Project, then the repository, its issues and which are already items (or recent repositories), plus the shell's 2
   "users/[user]/projects/[n]/index.astro": 4,
   "users/[user]/projects/[n]/views/[v].astro": 9,
-  "users/[user]/projects/[n]/views/[v]/add.astro": 5, // the Project, then the repository and its issues (or recent repositories), plus the shell's 2
+  "users/[user]/projects/[n]/views/[v]/add.astro": 6, // the Project, then the repository, its issues and which are already items (or recent repositories), plus the shell's 2
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
