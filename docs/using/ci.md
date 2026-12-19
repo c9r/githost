@@ -828,6 +828,10 @@ work, whatever the history.
 Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
 and the job's log says so in a line.
 
+A job also ends `failed` when the runner's own work, such as checking out or restoring a cache, makes no
+progress for 20 minutes. Its page and check run name the step and say to re-run it. A `run:` step that's
+quiet isn't cut off: only its own time limit ends it.
+
 A push to `ended/…`, where an agent's unfinished work is saved when it's stopped, starts no run.
 
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
