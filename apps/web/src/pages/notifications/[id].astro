@@ -9,7 +9,8 @@
  * Under it, what you've sent its agent since, from the agent's own timeline (githost/program#185), so a
  * back-and-forth reads as one after a reload.
  *
- * Calls: the thread (2), marking it read when unread (1), your replies to an agent (2); a reply adds
+ * Calls: the thread (2), marking it read when unread (1), your replies to an agent (2), and for
+ * someone else's agent the reader's organizations (2), so one of theirs isn't "for" it; a reply adds
  * the send (2), done (1).
  */
 import Button from "../../components/Button.astro";
@@ -24,6 +25,7 @@ import type { User } from "../../lib/collab";
 import { notificationsPath } from "../../lib/format";
 import { unwrap } from "../../lib/markdown";
 import { flash, load } from "../../lib/page";
+import { myOrgs } from "../../lib/account/orgs";
 
 const s = Astro.locals.services;
 const id = Astro.params.id ?? "";
@@ -68,11 +70,14 @@ if (Astro.request.method === "POST") {
 }
 // Opening it reads it; what you sent an agent since is read beside it.
 const sentAt = t.updated_at === null ? 0 : Date.parse(t.updated_at);
-const [replies] = await Promise.all([
+const me = Astro.locals.me ?? null;
+/** Someone else's agent: whether the reader is in the organization it acts for is asked (2). */
+const othersAgent = from?.owner !== undefined && from.owner.toLowerCase() !== me?.name.toLowerCase();
+const [replies, orgs] = await Promise.all([
   from?.type === "Bot" ? Inbox.repliesTo(s, from.login, sentAt) : Promise.resolve([] as const),
+  othersAgent ? myOrgs(s).catch(() => []) : Promise.resolve([]),
   t.unread ? Inbox.markRead(s, id) : Promise.resolve(),
 ]);
-const me = Astro.locals.me ?? null;
 const meUser: User | null = me === null ? null : { login: me.name, type: me.kind === "agent" ? "Bot" : "User" };
 
 const note = failed !== null ? { kind: "bad" as const, text: failed } : flash(Astro.url);
@@ -85,8 +90,8 @@ const user: User | null =
       }
     : null;
 const name = from?.login ?? "someone";
-// An agent of yours is "scout"; someone else's, "scout for ines".
-const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? from.owner : undefined;
+// An agent of yours, or of an organization you're in, is "scout"; anyone else's, "scout for ines".
+const forWhom = othersAgent && !orgs.some((o) => o.org.toLowerCase() === from?.owner?.toLowerCase()) ? from?.owner : undefined;
 ---
 <Layout title={`${t.subject.title} · Message from ${name}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
   <PageHeader title={`Message from ${name}`}>
