@@ -126,7 +126,9 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
 const STAND_IN_EGRESS = "/stand-in/egress/";
 
 /** What this object uses of its Container: the platform's has all of it, and so does the stand-in. */
-type ContainerOf = NonNullable<DurableObjectState["container"]> | AgentContainerStandIn;
+type ContainerOf =
+  | NonNullable<DurableObjectState["container"]>
+  | AgentContainerStandIn;
 
 class ContainerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
@@ -248,7 +250,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     void ctx.blockConcurrencyWhile(async () => {
       // The stand-in's `running` is what it last heard, so it asks first (the platform's is current).
       await standIn?.refresh().catch((error: unknown) => {
-        console.error("agent container stand-in: not asked", ctx.id.name, error);
+        console.error(
+          "agent container stand-in: not asked",
+          ctx.id.name,
+          error,
+        );
       });
       await life.resume();
     });
@@ -406,7 +412,10 @@ class ContainerDomain extends DurableObject<EngineEnv> {
    * One of the stand-in Container's calls out (local development only): AgentContainerDoor checked the
    * host's secret, and the host, the path and the query follow STAND_IN_EGRESS.
    */
-  private async standInEgress(request: Request, pathname: string): Promise<Response> {
+  private async standInEgress(
+    request: Request,
+    pathname: string,
+  ): Promise<Response> {
     const standIn = this.standIn;
     if (standIn === undefined)
       throw new HttpError({ status: 404, message: "Not found" });
