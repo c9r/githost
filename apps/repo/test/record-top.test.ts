@@ -4,6 +4,7 @@
 // seek the indexes and sort nothing themselves.
 import type { SqlStorage, SqlStorageCursor } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import { RECORD_ROUTES } from "../src/record/record-routes.ts";
 import * as RecordTop from "../src/record/record-top.ts";
@@ -58,11 +59,11 @@ function file(
 
 function issue(
   sql: SqlStorage,
-  number: number,
   state: "open" | "closed",
   rank: string | null,
   column: string | null = null,
-): void {
+): number {
+  const number = IssuesSql.allocateNumber(sql, "issue", null, T);
   sql.exec(
     "INSERT INTO issues (number, is_pull, title, body, author_id, author_owner_id, author_relation, " +
       "milestone, created_at, updated_at, state, board_state, board_rank) VALUES (?, 0, ?, '', 1, NULL, 'OWNER', NULL, ?, ?, ?, ?, ?)",
@@ -74,6 +75,7 @@ function issue(
     column,
     rank,
   );
+  return number;
 }
 
 /**
@@ -115,14 +117,13 @@ function seed(sql: SqlStorage, n: number): void {
   for (let k = 1; k <= Math.ceil(n / 3); k++)
     issue(
       sql,
-      k,
       k % 4 === 0 ? "closed" : "open",
       k % 5 === 0 ? null : k === 2 ? "-5000" : String((k * 53) % 499),
       k === 3 ? "done" : null,
     );
   // Two cards at the same rank, a file in a project and a numbered issue at the root: the root's first.
   file(sql, "api/issues/tie.md", "api", { state: "todo", rank: 0.5 });
-  issue(sql, 9_000, "open", "0.5");
+  issue(sql, "open", "0.5");
 }
 
 /** The board's open cards in Home's order (lib/board-order.ts inRankOrder), as the top read answers them. */
@@ -183,7 +184,7 @@ describe("GET /record/top", () => {
         assignees: ["ada", "bo"],
       });
       file(sql, "issues/b.md", "", { state: "done", rank: 1 });
-      issue(sql, 1, "open", "3");
+      issue(sql, "open", "3");
       sql.exec(
         "INSERT INTO issue_assignees (number, account_id, act) VALUES (1, 77, 0)",
       );

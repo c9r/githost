@@ -88,20 +88,20 @@ interface Seen {
   readonly number: number | null;
 }
 
-interface FileRow {
+type FileRow = {
   readonly path: string;
   readonly project: string;
   readonly title: string;
   readonly front: string;
   readonly state: string | null;
-}
+};
 
-interface IssueRow {
+type IssueRow = {
   readonly number: number;
   readonly title: string;
   readonly state: string | null;
   readonly rank: string;
-}
+};
 
 const depthOf = (project: string): number =>
   project === "" ? 0 : project.split("/").length;
