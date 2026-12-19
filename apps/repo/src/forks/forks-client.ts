@@ -54,6 +54,20 @@ async function mergeUpstream(
   ).json<Forks.MergedUpstream>();
 }
 
+/**
+ * `GET /forks/upstream` in fork `repoId`: how far `branch` is ahead of and behind its parent's;
+ * `counts` null where the caller can't read the parent, or there's nothing to compare. 422 not a fork.
+ */
+async function upstreamStanding(
+  access: CollabAccess,
+  repoId: number,
+  branch: string,
+): Promise<Forks.Standing> {
+  return (
+    await callRepo(access, repoId, "GET", "/forks/upstream" + query({ branch }))
+  ).json<Forks.Standing>();
+}
+
 /** RepoService and the front's `create` claim on the caller's seal. */
 interface ForksServiceAccess {
   readonly RepoService: DomainStub;
@@ -83,4 +97,4 @@ async function createFork(
 }
 
 export type { ForksServiceAccess };
-export { createFork, listForks, mergeUpstream };
+export { createFork, listForks, mergeUpstream, upstreamStanding };
