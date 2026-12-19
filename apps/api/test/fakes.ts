@@ -4119,6 +4119,7 @@ function fakeCi(s: Sent): Answer | undefined {
           bypassTeams: [],
           mergeQueue: null,
         },
+        number: 1,
         migrated: false,
         updatedBy: 101,
         updatedAt: 0,

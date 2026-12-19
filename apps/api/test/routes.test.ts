@@ -1254,7 +1254,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "PUT",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("main")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     {
       conditions: { ref_name: { include: ["refs/heads/rel/*"], exclude: [] } },
       rules: [{ type: "non_fast_forward" }],
@@ -1263,7 +1263,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "DELETE",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("rel/*")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     undefined,
   ],
 ];
