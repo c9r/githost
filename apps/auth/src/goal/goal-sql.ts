@@ -6,6 +6,7 @@ import migration0001 from "../../migrations/goal/0001-initial.sql";
 import migration0002 from "../../migrations/goal/0002-rest.sql";
 import type * as Session from "../session/session.ts";
 import type * as Goal from "./goal.ts";
+import * as GoalJson from "./goal-json.ts";
 
 /** The goal aspect's migrations, spread into the Domain's list. Append only. */
 const goalMigrations: readonly Migration[] = [
@@ -30,18 +31,11 @@ type GoalRow = {
 const COLUMNS =
   "sentence, body, issue, state, stateAt, setBy, setAt, version, acts, claim, lastCall";
 
-/** A JSON column this file wrote from a typed value. */
-function stored<T>(text: string | null): T | null {
-  if (text === null) return null;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- written here, from a T
-  return JSON.parse(text) as T;
-}
-
 const valOf = (row: GoalRow): Goal.Val => ({
   ...row,
-  issue: stored<Goal.Issue>(row.issue),
-  claim: stored<Goal.Claim>(row.claim),
-  lastCall: stored<Goal.LastCall>(row.lastCall),
+  issue: GoalJson.issue(row.issue),
+  claim: GoalJson.claim(row.claim),
+  lastCall: GoalJson.lastCall(row.lastCall),
 });
 
 /** The agent's goal as last set, held or not; undefined when none ever was. */
@@ -176,9 +170,7 @@ function selectRest(sql: SqlStorage, ref: Session.Ref): Session.Rest | null {
       ref.id,
     )
     .toArray()[0]?.rest;
-  if (text === null || text === undefined) return null;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- setRest wrote it from a Rest
-  return JSON.parse(text) as Session.Rest;
+  return text === null || text === undefined ? null : GoalJson.rest(text);
 }
 
 /** The rows of sessions no longer kept (SessionSql.prune), in one statement. */
@@ -295,11 +287,7 @@ function selectActs(
       limit,
     )
     .toArray()
-    .map(
-      ({ said, ...row }) =>
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- insertAct wrote it from an ActSaid of this kind
-        ({ ...row, ...(JSON.parse(said) as object) }) as Goal.Act,
-    );
+    .map(({ said, ...row }) => ({ ...row, ...GoalJson.said(row.kind, said) }));
 }
 
 export {

@@ -1817,7 +1817,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /adopt: what `head` reaches in another repository of the network (`source`, its live packs
    * `from`) and this one's tips (`have`) don't, stored as one pack at `key` (forks.rs adopt). On a
    * push grant that writes this repository, for a key under its prefix; the grant's scope reads
-   * the source's packs (`from` among its keys, none the target's own), so its egress reaches them.
+   * the source's packs (`from` among its keys), so its egress reaches them. The source may list
+   * packs of the target's that the target has since repacked: those are read as the source's.
    */
   private async adopt(body: unknown, keys: IssuerKeys): Promise<Response> {
     const v = await this.verified(body, keys, "adopt");
@@ -1851,7 +1852,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       !strings(from) ||
       // The grant's keys decide what's read; `source` only names whose cache to look in first. A
       // fork of a fork lists packs of every repository above it, and may have none of its own.
-      !from.every((k) => !k.startsWith(`${repo}/`) && v.scope.keys.includes(k))
+      !from.every((k) => v.scope.keys.includes(k))
     )
       throw new HttpError({
         status: 403,

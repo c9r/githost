@@ -145,6 +145,56 @@ function pathScopesOf(a: ActDef): PathScope[] {
   return [...paths, ...held];
 }
 
+/**
+ * `a` held to `under`'s limits on paths and permissions as well as its own: what `a` did on top of
+ * `under`'s work, which still carries it.
+ */
+function heldTo(a: ActDef, under: ActDef): ActDef {
+  const { credential: c } = a;
+  // A job's limit is its kind's (JOB_SCOPE): as permissions, the same paths are held.
+  const below =
+    under.credential.kind === "job"
+      ? Object.fromEntries(
+          Object.entries(under.credential.scopes ?? {}).filter(
+            ([p]) => p !== "workflows" && p !== "administration",
+          ),
+        )
+      : under.credential.scopes;
+  return {
+    ...a,
+    credential: {
+      ...c,
+      scopes: bothScopes(c.scopes, below),
+      // Each limit once, however many commits were made on top of one another.
+      paths: [
+        ...c.paths,
+        ...under.credential.paths.filter(
+          (p) =>
+            !c.paths.some(
+              (q) => JSON.stringify(q.paths) === JSON.stringify(p.paths),
+            ),
+        ),
+      ],
+    },
+  };
+}
+
+/** The permissions both leave, each at the lower level; null: neither narrows them. */
+function bothScopes(
+  a: ActCredential["scopes"],
+  b: ActCredential["scopes"],
+): ActCredential["scopes"] {
+  if (a === null || b === null) return a ?? b;
+  const out: Record<string, "read" | "write"> = {};
+  for (const [permission, level] of Object.entries(a)) {
+    const other = b[permission];
+    if (other !== undefined)
+      out[permission] =
+        level === "write" && other === "write" ? "write" : "read";
+  }
+  return out;
+}
+
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const isText = (v: unknown): v is string | null =>
@@ -273,6 +323,7 @@ export type {
 export {
   actorOf,
   appOf,
+  heldTo,
   kindOf,
   mayWrite,
   nobody,

@@ -25,6 +25,7 @@ const EVER = [
   "decisions",
   "events",
   "export",
+  "fork-pull-heads",
   "forks",
   "imports",
   "issues",
