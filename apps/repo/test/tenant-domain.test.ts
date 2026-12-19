@@ -5906,12 +5906,14 @@ describe("a repository's grants read for its export", () => {
       },
     );
     const all = await ok(t, "GET", grants, api);
-    const first = { accountId: A.stranger, ...limited };
+    // Both given by a person: no agent's tree gave either.
+    const first = { accountId: A.stranger, ...limited, giverRoot: null };
     const second = {
       accountId: A.orgAgent,
       role: "read",
       refs: null,
       paths: null,
+      giverRoot: null,
     };
     expect(all).toEqual({ grants: [first, second], next: null });
     expect(await ok(t, "GET", grants + "?limit=1", api)).toEqual({

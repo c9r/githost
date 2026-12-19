@@ -4929,15 +4929,14 @@ function directoryRows(
   }
   // inOwnTreeQuery: no agent here was made by an agent, so an agent's own tree above it is itself.
   if (sql.startsWith("WITH RECURSIVE p (agent, root)"))
-    return jsonParam(params).flatMap((pair) =>
-      Array.isArray(pair) && typeof pair[0] === "number" && pair[0] === pair[1]
-        ? [
-            { agent: pair[0], root: pair[1] } satisfies RowOf<
-              typeof inOwnTreeQuery
-            >,
-          ]
-        : [],
-    );
+    return jsonParam(params).flatMap((pair: unknown) => {
+      if (!Array.isArray(pair)) return [];
+      const agent: unknown = pair[0];
+      const root: unknown = pair[1];
+      return typeof agent === "number" && agent === root
+        ? [{ agent, root } satisfies RowOf<typeof inOwnTreeQuery>]
+        : [];
+    });
   if (sql.includes("FROM json_each(?) p"))
     return jsonParam(params).flatMap((pair) => {
       if (!Array.isArray(pair)) return [];
