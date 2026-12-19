@@ -2,7 +2,7 @@
 // failed in the form repo takes from a runner.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { exitWhy, lostReport } from "../src/job-exit.ts";
+import { exitWhy, lostHeard, lostReport } from "../src/job-exit.ts";
 
 void describe("exitWhy", () => {
   void it("names out of memory for SIGKILL, a stop for SIGTERM, and the code otherwise", () => {
@@ -56,5 +56,21 @@ void describe("lostReport", () => {
       ],
     });
     assert.equal("steps" in r, false);
+  });
+});
+
+void describe("lostHeard", () => {
+  void it("takes repo's refusal of a job that isn't running as one already over, and only that", () => {
+    assert.equal(lostHeard(200, ""), "said");
+    assert.equal(
+      lostHeard(403, '{"message":"job 2980 isn\'t running"}'),
+      "over",
+    );
+    // The claims refused, or anything else: the end really went unsaid.
+    assert.equal(
+      lostHeard(403, '{"message":"These claims are for another job"}'),
+      "unsaid",
+    );
+    assert.equal(lostHeard(503, "job 2980 isn't running"), "unsaid");
   });
 });
