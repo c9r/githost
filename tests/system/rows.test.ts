@@ -244,7 +244,7 @@ async function saveHome(
   return { blob, merged: field(out, "merged") === true };
 }
 
-/** The wiki's uses: a save, another from the same base on another line (merged), the index, a fetch. */
+/** The wiki's uses: a save, another from the same base on another line (merged), the index, a search, a fetch. */
 async function wikiRound(w: World): Promise<void> {
   const { blob: base, lines } = w.home;
   const theirs = [...lines];
@@ -255,6 +255,12 @@ async function wikiRound(w: World): Promise<void> {
   w.home.lines = [theirs[0] ?? "", ...lines.slice(1, -1), ours.at(-1) ?? ""];
   w.home.blob = second.blob;
   await tool(w.reader, "wiki_pages", { repo: w.repo });
+  // Its search: the wiki's own index, read, and brought up to the saves above by the search itself.
+  const found = await tool(w.reader, "search", { repo: w.repo, query: "edit" });
+  ok(
+    field(found, "wiki") !== undefined,
+    "the repository's search has its wiki's pages",
+  );
   await git(w.wikiCopy, "fetch", "-q", "origin");
 }
 
