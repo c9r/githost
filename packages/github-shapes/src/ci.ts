@@ -2,7 +2,7 @@
 // commit statuses, their list envelopes and their webhook payloads, from Repo's own values (apps/repo's
 // Ci types). Ported from the gateway's ci/shape.ts and the envelopes its ci/store.ts built. Our
 // additions are extra fields only.
-import { nodeId, type NodeType } from "./ids.ts";
+import { issueId, nodeId, type NodeType } from "./ids.ts";
 import { repoHtmlUrl } from "./repos.ts";
 import { iso } from "./time.ts";
 import { simpleUser } from "./users.ts";
@@ -602,7 +602,7 @@ function pullsAt(s: Shaping, pulls: readonly PullAtFacts[]) {
   });
   return pulls.map((p) => ({
     url: url + "/pulls/" + p.number,
-    id: p.number,
+    id: issueId(s.repo.id, p.number),
     number: p.number,
     head: side(p.head),
     base: side(p.base),

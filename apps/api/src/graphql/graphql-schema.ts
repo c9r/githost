@@ -618,6 +618,7 @@ type Issue implements Node & UniformResourceLocatable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
+  fullDatabaseId: String
   number: Int!
   title: String!
   body: String!
@@ -760,6 +761,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
+  fullDatabaseId: String
   number: Int!
   title: String!
   body: String!

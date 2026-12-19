@@ -13,6 +13,7 @@ import {
   type AccountType,
 } from "@githost/github-shapes/users";
 import {
+  issueId,
   issueTypeNodeId,
   nodeId,
   parseIssueTypeNodeId,
@@ -1333,8 +1334,14 @@ abstract class Conversation {
   id(): string {
     return nodeId(this.kind, naming(this.scope), this.number);
   }
-  async databaseId(): Promise<number> {
-    return (await this.shared()).value.number;
+  /** REST's `id`, where GraphQL's 32-bit `Int` holds it, else null; `fullDatabaseId` is never null. */
+  async databaseId(): Promise<number | null> {
+    const id = Number(await this.fullDatabaseId());
+    return id <= 2 ** 31 - 1 ? id : null;
+  }
+  async fullDatabaseId(): Promise<string> {
+    const { number } = (await this.shared()).value;
+    return String(issueId(this.scope.dir.id, number));
   }
   async title(): Promise<string> {
     return (await this.shared()).value.title;

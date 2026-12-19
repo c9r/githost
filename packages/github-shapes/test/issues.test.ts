@@ -154,7 +154,7 @@ void describe("issues", () => {
     });
     assert.equal(j.parent_issue_url, `${API}/issues/7`);
     assert.deepEqual(j.type, {
-      id: 2,
+      id: 1001 * 2 ** 22 + 2,
       node_id: issueTypeNodeId("acme", 2),
       name: "Bug",
       description: "Something isn't working",

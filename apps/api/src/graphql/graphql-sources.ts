@@ -302,7 +302,7 @@ const fields = (
     .map((n) => [type + "." + n, value]);
 
 const SHARED =
-  "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees assignedActors labels reactionGroups viewerDidAuthor";
+  "databaseId fullDatabaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees assignedActors labels reactionGroups viewerDidAuthor";
 
 /** What a Project reached on its own carries: its GET / answer (it, the role, counts and fields). */
 const PROJECT_WHOLE: readonly string[] = [
