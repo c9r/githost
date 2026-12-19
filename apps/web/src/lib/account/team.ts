@@ -218,6 +218,7 @@ export async function readMembers(
         below: at.under,
         ready: false,
         creator: null,
+        repo: null,
         // A place in the tree is a path of hex digits (creator-path.ts): anything else reads from the top.
         after:
           at.after !== null && /^[0-9a-f]+$/.test(at.after) ? at.after : null,

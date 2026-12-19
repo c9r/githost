@@ -30,6 +30,9 @@ import migration0013 from "../../migrations/session/0013-activity.sql";
 import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
 import from0001 from "../../migrations/session-from/0001-initial.sql";
 import causes0001 from "../../migrations/session-causes/0001-failed-causes.sql";
+import codespace0001 from "../../migrations/session-codespace/0001-machine.sql";
+import { isAgentSize, type AgentSize } from "@githost/lib/agent-size";
+import { isMachineState, type MachineState } from "@githost/lib/machine-state";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -72,6 +75,13 @@ const sessionMigrations: readonly Migration[] = [
     sql: modelChoice0001,
   },
   { aspect: "ran", version: 1, name: "ran", sql: ran0001 },
+  // Columns of SessionState: an aspect of its own, after the table it adds to.
+  {
+    aspect: "session-codespace",
+    version: 1,
+    name: "machine",
+    sql: codespace0001,
+  },
 ];
 
 /**
@@ -1289,6 +1299,144 @@ export type {
   SessionPruned as Pruned,
 };
 export type { SessionPrepare as Prepare };
+
+// ---- The agent's machine (program#394, GitHub's Codespaces REST)
+
+/** SessionState's machine columns, and what its home was last told of them. */
+type MachineRow = {
+  readonly machineSize: string | null;
+  readonly machineState: string | null;
+  readonly machineSince: number | null;
+  readonly machineIdleMinutes: number | null;
+  readonly machineRepoId: number | null;
+  readonly machineTold: string | null;
+};
+
+function machineOfRow(row: MachineRow | undefined): Session.Machine {
+  return {
+    size: isAgentSize(row?.machineSize) ? row.machineSize : null,
+    state: isMachineState(row?.machineState) ? row.machineState : null,
+    since: row?.machineSince ?? null,
+    idleMinutes: row?.machineIdleMinutes ?? null,
+    repoId: row?.machineRepoId ?? null,
+  };
+}
+
+/**
+ * At the agent: its machine as kept, and as its home was last told it (JSON; null: never told). Undefined
+ * while it has no SessionState row. One read.
+ */
+function selectMachineTold(
+  sql: SqlStorage,
+  accountId: number,
+):
+  | { readonly machine: Session.Machine; readonly told: string | null }
+  | undefined {
+  const row = sql
+    .exec<MachineRow>(
+      "SELECT machineSize, machineState, machineSince, machineIdleMinutes, machineRepoId, machineTold " +
+        "FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { machine: machineOfRow(row), told: row.machineTold };
+}
+
+/** At the agent: its container's size as its last start left it, and its state as last told. */
+function selectMachine(sql: SqlStorage, accountId: number): Session.Machine {
+  return selectMachineTold(sql, accountId)?.machine ?? machineOfRow(undefined);
+}
+
+/** At the agent: the repository its machine's last start was for (null: a goal in words). True when it changed. */
+function setMachineRepo(
+  sql: SqlStorage,
+  accountId: number,
+  repoId: number | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineRepoId = ? WHERE accountId = ? AND machineRepoId IS NOT ? " +
+          "RETURNING accountId",
+        repoId,
+        accountId,
+        repoId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * At the agent: its machine as its home was last told it is `told` (JSON); true when that's news, and
+ * it's written. Its home hears each change once.
+ */
+function setMachineTold(
+  sql: SqlStorage,
+  accountId: number,
+  told: string,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineTold = ? WHERE accountId = ? AND machineTold IS NOT ? " +
+          "RETURNING accountId",
+        told,
+        accountId,
+        told,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** At the agent: a start left it a machine of `size`, or none (null: a start on a computer). True when it changed. */
+function setMachineSize(
+  sql: SqlStorage,
+  accountId: number,
+  size: AgentSize | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineSize = ? WHERE accountId = ? AND machineSize IS NOT ? " +
+          "RETURNING accountId",
+        size,
+        accountId,
+        size,
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * At the agent: its machine's state as of `since`, and what its home is told of it (`told`, JSON), in one
+ * write of the row the caller has read (selectMachineTold).
+ */
+function setMachineState(
+  sql: SqlStorage,
+  accountId: number,
+  state: MachineState,
+  since: number,
+  idleMinutes: number | null,
+  told: string,
+): void {
+  sql
+    .exec(
+      "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ?, machineTold = ? " +
+        "WHERE accountId = ? RETURNING accountId",
+      state,
+      since,
+      idleMinutes,
+      told,
+      accountId,
+    )
+    .toArray();
+}
+
 export {
   selectLastMetered,
   setActivity,
@@ -1349,4 +1497,10 @@ export {
   setWaitsUntil,
   upsertGuide,
   writeCompact,
+  selectMachine,
+  selectMachineTold,
+  setMachineRepo,
+  setMachineSize,
+  setMachineTold,
+  setMachineState,
 };
