@@ -92,10 +92,16 @@ const waiting = heldNow && !approved;
 const moving = !attempt && (live || approved || run.rerun_waiting?.state === "pending");
 // A run canceled while it waited (a newer run of its concurrency group took its place, or someone
 // canceled it) has a start but no job that began: its time is time waiting, not time taken.
-const noneRan = run.conclusion === "cancelled" && jobs.length > 0 && jobs.every((j) => tookOf(j.started_at, j.completed_at, true, j.conclusion) === DIDNT_START);
+const noneRan = run.conclusion === "cancelled" && jobs.length > 0 && data.states.canceled === data.total && jobs.every((j) => tookOf(j.started_at, j.completed_at, true, j.conclusion) === DIDNT_START);
 // Re-run failed jobs reruns the failed and the canceled; offered only where one failed, or one
-// canceled after it ran, so a run where nothing ran isn't said to have failed.
-const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "timed_out") || (!noneRan && jobs.some((j) => j.conclusion === "cancelled"));
+// canceled after it ran, so a run where nothing ran isn't said to have failed. Counted over every
+// job: a failure on a later page is still a failure.
+const failed = data.states.failed > 0 || (!noneRan && data.states.canceled > 0);
+// More jobs than one page shows: how they all stand, and the failed ones by name, come first.
+const paged = jobsCursor !== undefined || data.next !== null;
+const { states } = data;
+const succeeded = data.total - states.failed - states.canceled - states.running - states.waiting;
+const standing = [[states.failed, "failed"], [states.running, "running"], [states.waiting, "waiting"], [states.canceled, "canceled"], [succeeded, "done"]].filter(([n]) => n !== 0).map(([n, w]) => `${n} ${w}`).join(", ");
 
 // Stages: a job's stage is one past the latest stage of the jobs it needs.
 const byKey = new Map<string, CiJob[]>();
@@ -181,6 +187,17 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     <div class="stack-lg" data-live-part="jobs">
     <section aria-labelledby="jobs-h" class="stack">
       <h2 id="jobs-h">Jobs{data.total > 0 && <> <Counter n={data.total} max={999} /></>}</h2>
+      {paged && (
+        <div class="stack-sm">
+          <p>All {data.total} jobs: {standing}.</p>
+          {data.failing.length > 0 && (
+            <ul class="failing" aria-label="Failed jobs">
+              {data.failing.map((j) => <li><Icon name={lookOf("failure", "run").icon} /><a href={jobPath(name, j.checkId)}>{j.name}</a></li>)}
+              {states.failed > data.failing.length && <li class="muted">and {states.failed - data.failing.length} more</li>}
+            </ul>
+          )}
+        </div>
+      )}
       {waiting ? <p class="empty">No jobs until it's approved.</p> : approved ? <p class="empty">No jobs until it starts.</p> : jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
         <ol class="stages">
           {stages.map((group, i) => (
@@ -295,6 +312,9 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   }
 </script>
 <style>
+  .failing { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+  .failing li { display: flex; align-items: center; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+  .failing :global(svg) { color: var(--fg-danger); flex: none; }
   /* The page is asking by itself: no need to reload it by hand. */
   [data-asking] .run-reload { display: none; }
   .run-actions form { display: inline; }

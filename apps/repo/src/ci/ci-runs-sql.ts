@@ -605,6 +605,52 @@ function countJobs(sql: SqlStorage, runId: number, attempt: number): number {
     .one().n;
 }
 
+const FAILED = "conclusion IN ('failure', 'timed_out', 'startup_failure')";
+
+/** How run `runId`'s jobs at `attempt` stand, every one of them: one index range (≤256 rows). */
+function countJobStates(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Ci.JobsPage["states"] {
+  return sql
+    .exec<{
+      failed: number;
+      canceled: number;
+      running: number;
+      waiting: number;
+    }>(
+      "SELECT count(CASE WHEN " +
+        FAILED +
+        " THEN 1 END) AS failed, " +
+        "count(CASE WHEN conclusion = 'cancelled' THEN 1 END) AS canceled, " +
+        "count(CASE WHEN status = 'in_progress' THEN 1 END) AS running, " +
+        "count(CASE WHEN status NOT IN ('in_progress', 'completed') THEN 1 END) AS waiting " +
+        "FROM ci_checks WHERE run_id = ? AND attempt = ? AND kind = 'job'",
+      runId,
+      attempt,
+    )
+    .one();
+}
+
+/** Run `runId`'s failed jobs at `attempt`, in the order they were made, at most 20. */
+function selectFailing(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Ci.JobsPage["failing"] {
+  return sql
+    .exec<{ checkId: number; name: string }>(
+      "SELECT check_id AS checkId, name FROM ci_checks " +
+        "WHERE run_id = ? AND attempt = ? AND kind = 'job' AND " +
+        FAILED +
+        " ORDER BY check_id LIMIT 20",
+      runId,
+      attempt,
+    )
+    .toArray();
+}
+
 /** A run's jobs at `attempt`, in the order they were made, after job `after`, at most `limit`. */
 function selectJobs(
   sql: SqlStorage,
@@ -985,6 +1031,8 @@ export {
   runTotal,
   selectJobs,
   countJobs,
+  countJobStates,
+  selectFailing,
   selectJob,
   jobLive,
   selectUnfinishedOf,
