@@ -20,6 +20,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const PERSON = 4201;
 const OTHER = 4202;
@@ -101,6 +102,7 @@ function fakeTenant(): FakeTenant {
         }),
       teamIds: async () => [],
       expandTeams: async () => ({ members: [], next: null }),
+      approvers: () => Promise.resolve([]),
       owns: async () => false,
       issueTypes: async () => [],
     },
@@ -336,14 +338,14 @@ describe("POST /repos", () => {
     // Its Tenant hears who made it, and the whole chain above, up to the person.
     if (!isCreated(home.body)) throw new Error("not a create's answer");
     const { repoId } = home.body;
-    const told = await runInDurableObject(
-      domain(repoId),
-      (_: RepoDomain, state: DurableObjectState) =>
-        state.storage.sql
-          .exec<{ event: string }>("SELECT event FROM replication_out")
-          .toArray()
-          .map((r): unknown => JSON.parse(r.event)),
-    );
+    const told = await runInDurableObject(domain(repoId), (d: RepoDomain) => {
+      const context = d.initContext();
+      return context === undefined
+        ? []
+        : ReplicationOps.pending(context).map((r): unknown =>
+            JSON.parse(r.event),
+          );
+    });
     expect(told).toContainEqual(
       expect.objectContaining({
         type: "repo/made",

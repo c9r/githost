@@ -1589,7 +1589,22 @@ function saveLabel(
       acting,
       "issues.label_edited",
       labelSubject(current.labelId),
-      { name, from: { name: current.name, color: current.color } },
+      {
+        name,
+        from: { name: current.name, color: current.color },
+        // GitHub's: each field the edit changed, with what it was.
+        changes: {
+          ...(next.name === current.name
+            ? {}
+            : { name: { from: current.name } }),
+          ...(next.color === current.color
+            ? {}
+            : { color: { from: current.color } }),
+          ...(next.description === current.description
+            ? {}
+            : { description: { from: current.description } }),
+        },
+      },
       now,
     );
     return saved;
@@ -1725,7 +1740,29 @@ function saveMilestone(
           : "issues.milestone_opened"
         : "issues.milestone_edited",
       milestoneSubject(current.number),
-      { title },
+      {
+        title,
+        // GitHub's: each field the edit changed, with what it was.
+        changes: {
+          ...(title === current.title
+            ? {}
+            : { title: { from: current.title } }),
+          ...(save.description === undefined ||
+          save.description === current.description
+            ? {}
+            : { description: { from: current.description } }),
+          ...(save.dueOn === undefined || save.dueOn === current.dueOn
+            ? {}
+            : {
+                due_on: {
+                  from:
+                    current.dueOn === null
+                      ? null
+                      : new Date(current.dueOn).toISOString(),
+                },
+              }),
+        },
+      },
       now,
     );
     return (

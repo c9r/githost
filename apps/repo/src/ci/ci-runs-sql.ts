@@ -1001,6 +1001,55 @@ function carryJobLog(sql: SqlStorage, jobId: number, from: number): void {
   );
 }
 
+/** Keep whom a held run told that it waits for approval (CiDispatchOps.holdRun). */
+function setApprovers(
+  sql: SqlStorage,
+  runId: number,
+  approvers: readonly Repo.AccountId[],
+): void {
+  sql.exec(
+    "UPDATE ci_runs SET approvers = ? WHERE run_id = ?",
+    JSON.stringify(approvers),
+    runId,
+  );
+}
+
+/** Whom the run told that it waits for approval; none for one that never waited. */
+function selectApprovers(sql: SqlStorage, runId: number): Repo.AccountId[] {
+  const stored = sql
+    .exec<{ readonly approvers: string | null }>(
+      "SELECT approvers FROM ci_runs WHERE run_id = ?",
+      runId,
+    )
+    .toArray()[0]?.approvers;
+  const ids: unknown =
+    stored === null || stored === undefined ? [] : JSON.parse(stored);
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === "number") : [];
+}
+
+/** The most held runs of one head a close takes back: more workflows than that ask as one line anyway. */
+const WAITING_MAX = 20;
+
+/** The runs of `headOid` that still wait for approval and told someone so, with whom they told. */
+function selectWaiting(
+  sql: SqlStorage,
+  headOid: Repo.Oid,
+): { readonly workflow: string; readonly approvers: Repo.AccountId[] }[] {
+  return sql
+    .exec<{ readonly runId: number; readonly workflow: string }>(
+      "SELECT r.run_id AS runId, w.path AS workflow FROM ci_runs r JOIN ci_workflows w ON w.workflow_id = r.workflow_id " +
+        "WHERE r.head_oid = ? AND r.conclusion = 'action_required' AND r.approvers IS NOT NULL AND r.approved_at IS NULL " +
+        "ORDER BY r.run_id DESC LIMIT ?",
+      headOid,
+      WAITING_MAX,
+    )
+    .toArray()
+    .map(({ runId, workflow }) => ({
+      workflow,
+      approvers: selectApprovers(sql, runId),
+    }));
+}
+
 /** Who approved a held run, and when (CiControlOps.approve): the run's `approved`. */
 function setApproved(
   sql: SqlStorage,
@@ -1025,6 +1074,9 @@ export {
   selectBy,
   selectPeople,
   setApproved,
+  setApprovers,
+  selectApprovers,
+  selectWaiting,
   RUN_WINDOW,
   setJobLog,
   carryJobLog,

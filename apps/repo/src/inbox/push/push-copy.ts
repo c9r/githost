@@ -31,6 +31,8 @@ function whyOf(s: Settled): string {
       return "Assigned to you";
     case "review_requested":
       return "Review requested";
+    case "approval_requested":
+      return "Waits for your approval to run";
     case "author":
       return "You opened it";
     case "comment":
@@ -88,6 +90,10 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
     case "review_requested":
       if (c.on && reason === "review_requested") return undefined;
       return c.on ? "review requested" : "review request withdrawn";
+    case "approval_requested":
+      return reason === "approval_requested"
+        ? undefined
+        : "its workflows wait for your approval";
     case "comments":
       return c.count === 1
         ? "1 new comment"

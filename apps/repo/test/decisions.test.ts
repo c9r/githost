@@ -30,6 +30,7 @@ import {
   onBranches,
   withCollab,
 } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -265,11 +266,9 @@ describe("decisions: a review", () => {
         gate: MergeOps.gate(access, { acting: null, bypass: false }, n),
         events: eventTypes(access).filter((t) => t.startsWith("decisions.")),
         // Home's feed: the holder's Inbox follows each move (decisions-feed.ts).
-        feed: access.context.sql
-          .exec<{ dest: string; event: string }>(
-            "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/decision%' ORDER BY dest, seq",
-          )
-          .toArray()
+        feed: ReplicationOps.pending(access.context)
+          .filter((r) => r.event.includes("inbox/decision"))
+          .sort((a, b) => (a.dest < b.dest ? -1 : a.dest > b.dest ? 1 : 0))
           .map((r) => {
             const d = (
               JSON.parse(r.event) as {
@@ -281,7 +280,7 @@ describe("decisions: a review", () => {
               }
             ).decision;
             return [
-              r.dest.replace(/@\d+$/, ""),
+              r.dest,
               d.path,
               d.open,
               d.card.kind,
