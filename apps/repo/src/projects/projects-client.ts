@@ -175,20 +175,41 @@ async function deleteField(
 async function listItems(
   access: Projects.ProjectAccess,
   projectId: number,
-  q: {
-    readonly archived: Projects.Archived;
-    readonly first: number;
-    readonly after: string | undefined;
-  },
+  q: Projects.ItemsQuery,
 ): Promise<Projects.FramedItems> {
   const params = new URLSearchParams({
     archived: q.archived,
     first: String(q.first),
   });
   if (q.after !== undefined) params.set("after", q.after);
+  if (q.texts) params.set("texts", "1");
   return (
     await callProject(access, projectId, "GET", "/items?" + params.toString())
   ).json<Projects.FramedItems>();
+}
+
+/**
+ * What these items' issues and pull requests say now, by item (GET /items/texts, 1; none for drafts
+ * alone): a page asked with `texts`, or one item. One the caller can't read isn't there.
+ */
+async function itemTexts(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  items: readonly Projects.ItemVal[],
+): Promise<ReadonlyMap<number, string>> {
+  const ids = items
+    .filter((i) => Projects.contentFacts(i.content) !== undefined)
+    .map((i) => i.itemId);
+  if (ids.length === 0) return new Map();
+  const got = await (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/items/texts?items=" + ids.join(","),
+    )
+  ).json<Projects.ItemTexts>();
+  return new Map(got.texts.map((t) => [t.itemId, t.body]));
 }
 
 async function getItem(
@@ -535,6 +556,7 @@ async function viewItems(
 ): Promise<Projects.FramedViewItems> {
   const p = new URLSearchParams({ first: String(q.first) });
   if (q.after !== null) p.set("after", q.after);
+  if (q.texts) p.set("texts", "1");
   return (
     await callProject(
       access,
@@ -575,6 +597,7 @@ export {
   linkRepo,
   listFields as fields,
   listItems as items,
+  itemTexts as texts,
   moveItem,
   patchField,
   patchItem,

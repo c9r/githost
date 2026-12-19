@@ -3698,6 +3698,8 @@ describe("the wake check", () => {
       [[AGENT, stranger, person], stranger],
       [[AGENT], AGENT],
       [[], null],
+      // A workflow job's comment: its bot's id is no account's.
+      [[-1], -1],
     ] as const) {
       expect(await wakeCheck({ authors }), String(authors)).toMatchObject({
         wake: true,

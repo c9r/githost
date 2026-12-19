@@ -46,7 +46,7 @@ const rows = requiredRows(found);
 let formError: string | null = null;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const action = String(form.get("action") ?? "save");
+  const action = String(form.get("action") ?? "");
   const strict = form.get("strict") === "on";
   // Every row as the form has it now, in order.
   const posted: RequiredRow[] = form.getAll("check").map(String).filter(Boolean).map((context) => ({ context, source: (form.get(`source:${context}`) === "runner" ? "runner" : "any") as Source }));

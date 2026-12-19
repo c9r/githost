@@ -42,7 +42,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
-import type * as Inbound from "@githost/lib/inbound";
+import * as Inbound from "@githost/lib/inbound";
 import * as RecordClient from "@githost/repo/record-client";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
@@ -249,17 +249,12 @@ const isId = (value: unknown): value is number =>
 const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 
-function parseIds(value: unknown, name: string): number[] {
-  if (!Array.isArray(value)) throw invalid(name + ": a list of ids");
-  const ids = value.filter(isId);
-  if (ids.length !== value.length) throw invalid(name + ": a list of ids");
-  return ids;
-}
-
 /** POST /session/wake-check's body. */
 function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const authors = parseIds(body.authors, "authors");
+  const { authors } = body;
+  if (!Array.isArray(authors) || !authors.every(Inbound.isAuthor))
+    throw invalid("authors: a list of ids");
   if (authors.length > 100) throw invalid("authors: at most 100");
   if (!isTime(body.at)) throw invalid("at: a time");
   return { authors, at: body.at };
