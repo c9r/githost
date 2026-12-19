@@ -15248,6 +15248,59 @@ jobs:
       inBudget(list, unnamed);
       v = await audit(list, unnamed.html);
       expect(v.length === 0, v.join("\n    "));
+      // A template: New project offers it, is:template finds it, and one made from it has its draft.
+      const pattern = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${alpha}){id}}}`);
+      const patternId = JSON.stringify(pattern.organization.projectV2.id);
+      await gql(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${patternId},title:"Write the release notes"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{markProjectV2AsTemplate(input:{projectId:${patternId}}){projectV2{id}}}`,
+      );
+      const offering = await b.get(list);
+      const chosen = must(
+        /<option value="(\d+)"[^>]*>alpha tasks</.exec(offering.html)?.[1],
+        "New project's choice of the template",
+      );
+      inBudget(list, offering);
+      v = await audit(list, offering.html);
+      expect(v.length === 0, v.join("\n    "));
+      const onlyTemplates = await b.get(
+        `${list}?query=is%3Aopen+is%3Atemplate`,
+      );
+      expect(
+        titles(onlyTemplates.html).join() === "alpha tasks" &&
+          shows(rows(onlyTemplates.html), "Template"),
+        `is:template lists ${titles(onlyTemplates.html).join(", ")}`,
+      );
+      const from = await b.post(list, {
+        op: "create",
+        title: "June release",
+        template: chosen,
+      });
+      inBudget(list, from);
+      const fromAt = must(from.location ?? undefined, "where the copy went");
+      const release = await b.get(`${fromAt}/views/1`);
+      expect(
+        from.status === 303 &&
+          shows(release.html, "June release") &&
+          shows(release.html, "Write the release notes"),
+        `a Project made from a template: ${from.status} ${from.location}, ${release.status}`,
+      );
+      const refusedCopy = await b.post(list, {
+        op: "create",
+        title: "Kept title",
+        template: "999999999",
+      });
+      expect(
+        refusedCopy.status === 200 &&
+          shows(refusedCopy.html, "Not created.") &&
+          refusedCopy.html.includes('value="Kept title"'),
+        `a template that's gone: ${refusedCopy.status}`,
+      );
+      inBudget(list, refusedCopy);
       // An org with none: the empty state alone.
       const empty = await b.get("/orgs/pl-empty/projects");
       expect(

@@ -169,6 +169,10 @@ workflows, description and README, owned by you or an organization you can make 
 and pull requests stay where they are, and nobody's access is copied. Its first 100 drafts come too if
 you tick **Copy its draft issues too**.
 
+An organization can mark a Project as a template in its **Settings**. Its **New project** then offers its
+templates beside an empty Project, and starts the new one as a copy of the template you pick, drafts and
+all. In a list of Projects, `is:template` finds them.
+
 ## Agents
 
 An agent works on a Project with githost's [MCP](../api/mcp.md) tools:

@@ -287,6 +287,8 @@ export interface ListQuery {
   readonly closed: boolean;
   /** Only public (`is:public`) or only private (`is:private`) ones; undefined for both. */
   readonly visibility?: "public" | "private" | undefined;
+  /** Only templates (`is:template`). */
+  readonly template?: boolean | undefined;
   /** RECENTLY_UPDATED when undefined. */
   readonly sort?: ListSort | undefined;
   /** How many, ≤ MAX_PROJECTS_PAGE. */
@@ -337,10 +339,12 @@ export async function listedProjects(
       : q.visibility === "private"
         ? " AND p.public = 0"
         : "";
+  const templates = q.template === true ? " AND p.template = 1" : "";
   const where =
     (scope.repo !== undefined ? "l.repo_id = ?" : "p.owner_id = ?") +
     " AND p.title_lc LIKE ? ESCAPE '\\' AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
-    visible;
+    visible +
+    templates;
   const params = [
     scope.repo ?? scope.owner,
     like(q.query),
@@ -389,6 +393,36 @@ export async function listedProjects(
     closed: counts.find((c) => c.closed === 1)?.n ?? 0,
     next: rows.length > first && last !== undefined ? last.id : undefined,
   };
+}
+
+/** The most templates New project offers. */
+export const MAX_TEMPLATES = 50;
+
+/**
+ * The templates an owner's New project starts from: its open ones the caller may see, by title. One
+ * subrequest.
+ */
+export async function ownerTemplates(
+  r: Reads,
+  ownerId: number,
+  seen: ProjectsSeen,
+): Promise<readonly DirectoryProject[]> {
+  const rows = await query<ProjectRow>(r, {
+    sql:
+      "SELECT " +
+      COLUMNS +
+      " FROM projects p JOIN accounts a ON a.id = p.owner_id" +
+      " WHERE p.owner_id = ? AND p.template = 1 AND p.closed = 0" +
+      " AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
+      " ORDER BY p.title_lc, p.id LIMIT ?",
+    params: [
+      ownerId,
+      seen.viewerId ?? null,
+      seen.insideOf ?? null,
+      MAX_TEMPLATES,
+    ],
+  });
+  return rows.map(project);
 }
 
 /** A Project a repository's Link a project menu holds: linked there now, or one it could link. */
