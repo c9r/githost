@@ -74,7 +74,7 @@ const none = said.length === 0 && done.length === 0;
     <div data-aw-said>
       {said.length > 0 ? (
         <ol class="said-list" aria-label="What each agent last said">
-          {said.map((a) => <AgentStatus agent={a} links={links} agentHref={agentHref} whose={several ? ownerOf(a.login) : null} />)}
+          {said.map((a) => <AgentStatus agent={a} links={links} within={name} agentHref={agentHref} whose={several ? ownerOf(a.login) : null} />)}
         </ol>
       ) : !none && <p class="aw-still">No agent has said anything here in the last day.</p>}
     </div>
