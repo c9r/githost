@@ -2833,6 +2833,7 @@ function liveJob(access: Repo.ContextAccess): {
       registration: {
         tree: "f".repeat(40),
         bundle: "e".repeat(40),
+        permissions: null,
         hooks: (["issues", "issue_comment", "push"] as const).map((event) => ({
           module: "register.ts",
           name: "hear_" + event,
