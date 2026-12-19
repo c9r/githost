@@ -1069,7 +1069,7 @@ function keptLinks(
         until +
         ", and anyone who can read this repository can still get them",
       path:
-        "/log" +
+        "/activity" +
         (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
     },
     {

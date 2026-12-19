@@ -832,7 +832,7 @@ describe("what register.ts may write", () => {
   it("is nothing while no one is known to answer for it", async () => {
     const got = await attempt({ ...LANDED, act: Acts.nobody });
     expect(got.commented).toBe(false);
-    expect(got.message).toContain("doesn't know who landed register.ts");
+    expect(got.message).toContain("doesn't know who put register.ts in place");
   });
 
   it("is refused as it's registered when it declares what no mod is given", async () => {
@@ -1814,7 +1814,7 @@ describe("a hook that starts an agent", () => {
       "no one githost knows",
       {},
       { accountId: null, login: null },
-      "doesn't know who landed",
+      "doesn't know who put register.ts in place",
     ],
   ] as const)(
     "starts nothing when register.ts was landed with %s, and the run says why",

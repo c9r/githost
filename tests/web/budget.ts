@@ -59,6 +59,7 @@ export const CEILINGS: Record<string, number> = {
   // What an open page polls: the shell's 2, then its reads; a tail that's refused reads the head (+1).
   "-/read/activity/[...name].ts": 7, // the login, then the tail (3)
   "-/read/events.ts": 6, // the tail (3)
+  "-/read/pick.ts": 4, // Add item's # picker by words: the repository, then its issues, plus the shell's 2
   "-/read/reach.ts": 7, // the repository and the agent (one batch), its Account, the names (one batch), the viewer's role, the goal's title, plus the shell's 2
   "-/read/session.ts": 10, // the agent, its tree, the session, its budget, its activity (4)
   "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
@@ -88,6 +89,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/branches.astro": 12, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name; a new branch's post +2 (the source's tip, the ref), with the lists again when it's refused
   "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
   "[owner]/[repo]/releases/index.astro": 9, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
+  "[owner]/[repo]/releases/new.astro": 12, // the repository (2), a preview (3) or a save (1), then the branches and tags (2); plus the shell's fixed calls
+  "[owner]/[repo]/releases/edit/[...tag].astro": 12, // the repository (2), then the release, the latest, and the branches and tags (4), or a preview (3), or a save (1, 2 when someone changed it) and the branches and tags (2); plus the shell's fixed calls
   "[owner]/[repo]/releases/tag/[...tag].astro": 10, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
   "[owner]/[repo]/people.astro": 6, // GET …/collaborators?affiliation=all (a page of 100 with sources, one call), plus the shell's and page's fixed calls
   "[owner]/[repo]/tags.astro": 7, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
@@ -127,9 +130,10 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/issues/[n].astro": 11, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
   "[owner]/[repo]/issues/index.astro": 11,
   "[owner]/[repo]/issues/new.astro": 8,
-  "[owner]/[repo]/log.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
-  "[owner]/[repo]/log/removals/index.astro": 5, // the shell's 2, the repository (2), and on a POST the ask (1) before the redirect
-  "[owner]/[repo]/log/removals/[id].astro": 6, // the shell's 2, the repository (2), then a GET's removal and its commit (2), or a POST's confirm (1)
+  "[owner]/[repo]/activity.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
+  "[owner]/[repo]/log/[...rest].ts": 2, // Activity's old address, sent on: the shell's 2 alone
+  "[owner]/[repo]/activity/removals/index.astro": 5, // the shell's 2, the repository (2), and on a POST the ask (1) before the redirect
+  "[owner]/[repo]/activity/removals/[id].astro": 6, // the shell's 2, the repository (2), then a GET's removal and its commit (2), or a POST's confirm (1)
   "[owner]/[repo]/pull/[n]/commits.astro": 9, // 5, +1 the last page (the newest), +1 the slice Load more opened
   "[owner]/[repo]/pull/[n]/files.astro": 9, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
   "[owner]/[repo]/pull/[n]/index.astro": 19, // at most, however much it holds: the shell's 2, the repository (2), the pull's page (1), its merge box, the decision held on it, GET pull, the other work on its files (4), its head's checks (2, and 1 their roll-up past 100), the people all of it names (1), its bodies as HTML (3), which other repositories it names (1), who may be assigned (1), and what someone said to it (1, left out beside a roll-up unless the viewer just sent it). run.ts's "where the work stands" drives all of it at once

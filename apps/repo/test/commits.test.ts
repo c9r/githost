@@ -1240,7 +1240,7 @@ describe("POST /commits", () => {
         status: 409,
         type: "conflict",
         message:
-          "other pushes to main kept landing first, so nothing was committed; try again",
+          "other pushes to main kept arriving first, so nothing was committed; try again",
       });
       expect(out.puts).toBe(puts);
       expect(out.judged).toEqual(

@@ -338,7 +338,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
   const done = (v: unknown): void => {
     if (typeof v === "object" && v !== null && "refuse" in v)
       throw new Error(
-        'too late to refuse: this has already happened. Use on("pre-receive", …) to refuse a push before it lands',
+        'too late to refuse: this has already happened. Use on("pre-receive", …) to refuse a push before it goes in',
       );
   };
 

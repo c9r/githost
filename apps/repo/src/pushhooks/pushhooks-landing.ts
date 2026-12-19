@@ -25,7 +25,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 
 const UNKNOWN_LANDER =
-  "githost doesn't know who landed register.ts: change it and land it again";
+  "githost doesn't know who put register.ts in place: change it and push or merge it again";
 
 /**
  * Why a file landed with this credential couldn't have its hooks start an agent, whoever it was; null:
@@ -36,18 +36,18 @@ function cannotStart(act: Acts.Def): string | null {
   const { kind, limited, scopes, refs, paths } = act.credential;
   if (act.accountId === null) return UNKNOWN_LANDER;
   if (kind === "connector")
-    return "register.ts was landed through a connected app, which can't start an agent: land it signed in, or with a full-access token";
+    return "register.ts was put in place through a connected app, which can't start an agent: push or merge it again signed in, or with a full-access token";
   if (kind === "signed-in" || kind === "session" || kind === "browser")
     return null;
   if (kind !== "token")
-    return "register.ts was landed with no one's own credential, so its hooks can't start an agent: land it signed in, or with a full-access token";
+    return "register.ts was put in place with no one's own credential, so its hooks can't start an agent: push or merge it again signed in, or with a full-access token";
   if (limited === false) return null;
   const narrowed = scopes !== null || refs.length > 0 || paths.length > 0;
   if (limited === undefined && !narrowed) return null;
   // An agent's grant narrows its act too, so one recorded before `limited` says nothing of its token.
   return limited === undefined && act.ownerId !== null
-    ? "githost didn't record whether the token register.ts was landed with could start an agent: change it and land it again"
-    : "register.ts was landed with a fine-grained token, which can't start an agent: land it signed in, or with a full-access token";
+    ? "githost didn't record whether the token register.ts was put in place with could start an agent: change it and push or merge it again"
+    : "register.ts was put in place with a fine-grained token, which can't start an agent: push or merge it again signed in, or with a full-access token";
 }
 
 /** What the registered mods may do here: what register.ts declares, or the default when it doesn't. */

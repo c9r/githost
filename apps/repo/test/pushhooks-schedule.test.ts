@@ -535,7 +535,7 @@ describe("a schedule runs as the repository's mods", () => {
         expect(run).toMatchObject({
           outcome: "skipped",
           agent: "ann/bot",
-          message: `didn't run: ann/bot, who landed register.ts, ${why}, and its schedules wait until that's lifted or someone else lands the file`,
+          message: `didn't run: ann/bot, who put register.ts in place, ${why}, and its schedules wait until that's lifted or someone else pushes or merges the file`,
         });
         standing.stopped = null;
         delete standing.ended;
@@ -558,7 +558,7 @@ describe("a schedule runs as the repository's mods", () => {
       expect(asked).toEqual([]);
       const [run] = PushHooksSql.selectRuns(access.context.sql, 1, null, true);
       expect(run?.outcome).toBe("skipped");
-      expect(run?.message).toContain("has no record of who landed register.ts");
+      expect(run?.message).toContain("has no record of who put register.ts in place");
       expect(wrote(access)).toEqual([]);
     });
   });

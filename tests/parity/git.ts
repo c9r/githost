@@ -578,7 +578,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:322",
+    system: "apps/repo/src/refs/refs-sql.ts:366",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -1837,7 +1837,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:500",
     check:
       'Asset name: characters outside [A-Za-z0-9._+@~-] become ".", all-dots refused, ≤255.',
-    system: "apps/repo/src/releases/releases-ops.ts:639",
+    system: "apps/repo/src/releases/releases-ops.ts:667",
     anchor: "name must be 1 to 255 characters",
     status: "different",
     how: "[G-release-15] As strong for what the rule guards: names keep `\"`, spaces and unicode (1..255, no / \\ or control characters), but Content-Disposition is escaped at output (releases-service.ts attachment()) and R2 keys use ids, so there's no header injection or traversal. `name=..` is accepted, though its browser_download_url is collapsed by clients, so it can't be downloaded by that link.",
@@ -1848,7 +1848,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:30",
     check: "Asset label ≤1000 chars.",
-    system: "apps/repo/src/releases/releases-ops.ts:645",
+    system: "apps/repo/src/releases/releases-ops.ts:673",
     anchor: "label must be at most 255 characters",
     status: "different",
     how: "[G-release-16] Stricter: a label is at most 255 characters, so a 300-character label gets 422 where main took up to 1000.",
@@ -1859,7 +1859,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/store.ts:43",
     check: "At most 1000 assets per release.",
-    system: "apps/repo/src/releases/releases-ops.ts:770",
+    system: "apps/repo/src/releases/releases-ops.ts:798",
     anchor: "countAssets(context.sql, releaseId) >= MAX_ASSETS",
     status: "same",
     how: "[G-release-17] ",
@@ -1871,7 +1871,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:758",
+    system: "apps/repo/src/releases/releases-ops.ts:786",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -1884,7 +1884,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8271",
     check:
       "Owner's storage plan: room reserved before any byte is stored, 403 when over.",
-    system: "apps/repo/src/releases/releases-ops.ts:742",
+    system: "apps/repo/src/releases/releases-ops.ts:770",
     anchor: "context.ports.tenant.reserve(",
     status: "same",
     how: "[G-release-19] PF2 fixed in bcca4cf72 (guards-1): an asset reserves its bytes at the owner's Tenant before anything is stored (403 past the plan), settled on completion and released on delete.",
@@ -1921,7 +1921,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:588",
     check:
       "Multipart: size an integer ≥0; part_size 5 MiB..64 MiB; part number 1..10000; part length 1..PART; parts only on a `starter` asset with an upload id.",
-    system: "apps/repo/src/releases/releases-ops.ts:929",
+    system: "apps/repo/src/releases/releases-ops.ts:957",
     anchor: "function partsTarget(",
     status: "different",
     how: "[G-release-22] An upload in parts (releases-ops.ts beginAsset, assetPart, completeAssetParts): its size 1 byte to 2 GiB (main ≥0), reserved at the begin as a single upload is; part_size answered as 64 MiB, and R2 holds every part but the last to one size of at least 5 MiB; a part number 1..10000 and a part's length 1..64 MiB, as main; parts only on an `uploading` asset with an upload id, as main, and only from its uploader. The complete refuses a size other than the one reserved (422, the asset removed), so parts can't store past the plan.",
@@ -2017,7 +2017,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:746",
     check:
       "Renaming an asset re-applies the name rule and per-release uniqueness.",
-    system: "apps/repo/src/releases/releases-ops.ts:618",
+    system: "apps/repo/src/releases/releases-ops.ts:646",
     anchor:
       'const asset = ReleasesSql.selectAsset(sql, assetId) ?? notFound("Asset");',
     status: "same",
@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:655",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:659",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:611",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:615",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:595",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:599",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -3020,7 +3020,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3557",
+    system: "apps/auth/src/session/session-ops.ts:3591",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -4914,7 +4914,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:312",
     check:
       "GET /repos/:o/:r/branches needs contents:read; per_page 1..100, clamped.",
-    system: "apps/repo/src/refs/refs-domain.ts:461",
+    system: "apps/repo/src/refs/refs-domain.ts:470",
     anchor: 'if (segment === "branches" && isPathEnd(rest)) {',
     status: "same",
     how: "[G-rest-134] api's GET branches (rest listBranchesOf) reaches the Repo's GET /refs/branches, which checks contents:read before it reads a branch; per_page above 100 is clamped to 100 by api (apps/api/src/rest/ci-ops.ts branchPageOf), page numbers kept as main's, with a Link next.",
@@ -4983,7 +4983,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:300",
     check: "GET archived-refs needs contents:read.",
-    system: "apps/repo/src/refs/refs-domain.ts:342",
+    system: "apps/repo/src/refs/refs-domain.ts:351",
     anchor: 'await can(access, "contents:write");',
     status: "different",
     how: "[G-rest-140] Stronger: contents:write, so a public repository's readers can't list what was force-pushed away. Checked at the Repo, not the router. refs.test.ts, tests/system/kept-removed.test.ts",
@@ -5563,7 +5563,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/code/routes.ts:642",
     check: "Legacy archive name must be <ref>.tar.gz or <ref>.zip.",
-    system: "apps/repo/src/code/code-ops.ts:1321",
+    system: "apps/repo/src/code/code-ops.ts:1335",
     anchor: 'if (format !== "zip" && format !== "tar.gz")',
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: an archive's format is tar.gz or zip, else 400; REST v3's tarball and zipball name the file <owner>-<name>-<ref>.",
@@ -5844,7 +5844,7 @@ const REST: readonly Row[] = [
     check: "merge_queue grouping HEADGREEN refused.",
     system: "apps/repo/src/protection/protection-http.ts:93",
     anchor:
-      "\"mergeQueue.grouping HEADGREEN isn't supported: each entry lands only on its own group's checks. Use ALLGREEN\",",
+      "\"mergeQueue.grouping HEADGREEN isn't supported: each entry merges only on its own group's checks. Use ALLGREEN\",",
     status: "same",
     how: "[G-rest-214] ",
     owner: "plat-actors",

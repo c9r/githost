@@ -186,7 +186,7 @@ async function receiveSchedule(
   if (act === undefined || lander === null) {
     // Nothing to wait for: no one who'd answer for it.
     const why =
-      "didn't run: githost has no record of who landed register.ts, who answers for it; land it again";
+      "didn't run: githost has no record of who put register.ts in place, who answers for it; push or merge it again";
     record(
       context,
       due,
@@ -205,7 +205,7 @@ async function receiveSchedule(
       ownerId: act.ownerId,
     });
     if (cut !== undefined) {
-      const why = `didn't run: ${sender}, who landed register.ts, ${cut}, and its schedules wait until that's lifted or someone else lands the file`;
+      const why = `didn't run: ${sender}, who put register.ts in place, ${cut}, and its schedules wait until that's lifted or someone else pushes or merges the file`;
       record(
         context,
         due,

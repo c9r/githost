@@ -389,7 +389,7 @@ offers its Move menu only there.
 
 **Merges and the merge queue** are judged on what the pull request changes: its merge base to its
 head, both sides of a rename. Merging (REST, GraphQL, the web, and auto-merge, as whoever turned
-it on) and entering the queue refuse with the same 403; an entry is judged again when it lands,
+it on) and entering the queue refuse with the same 403; an entry is judged again when it merges,
 on its enqueuer's grants then, and leaves the queue with the reason. Auto-merge refused this way
 turns itself off and says why. Past 10,000 changed paths, a path-limited merger is refused and
 asked for a smaller pull request. Only path-limited callers pay for the check: one engine call,

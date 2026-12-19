@@ -1067,7 +1067,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     // (start: {assignee}), its chain (1).
     subrequests: 9,
     summary:
-      "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
+      "A repository's mod asked to start this agent (githost-mod-start): started as whoever put its register.ts in place, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
   },
   {
     aspect: "session",
