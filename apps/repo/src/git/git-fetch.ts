@@ -74,7 +74,7 @@ async function lentFor(
   const keys = new Set<string>();
   for (const h of heads) {
     try {
-      for (const k of await ForksOps.borrowedFor(context, h.number))
+      for (const k of await ForksOps.borrowedFor(context, h.number, [h.oid]))
         keys.add(k);
     } catch (error) {
       if (!(error instanceof HttpError && error.status === 422)) throw error;

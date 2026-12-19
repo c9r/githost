@@ -10,7 +10,7 @@ import {
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Session from "./session.ts";
 
-type Method = "GET" | "POST" | "PUT";
+type Method = "POST";
 
 /** One call to the session at `ref`; a non-2xx answer is thrown as the HttpError it carries. */
 async function callSession(
@@ -52,41 +52,4 @@ async function seeSession(
   return (await callSession(access, ref, "POST", "/seen")).json<Session.Val>();
 }
 
-/** `PUT /bindings/:bindingId`. */
-async function putSessionBinding(
-  access: Session.DomainAccess,
-  ref: Session.BindingRef,
-  put: Session.BindingPut,
-): Promise<Session.BindingVal> {
-  return (
-    await callSession(
-      access,
-      ref,
-      "PUT",
-      "/bindings/" + encodeURIComponent(ref.bindingId),
-      put,
-    )
-  ).json<Session.BindingVal>();
-}
-
-/** `GET /bindings/:bindingId`. 404 `binding-not-found` when absent or expired. */
-async function getSessionBinding(
-  access: Session.DomainAccess,
-  ref: Session.BindingRef,
-): Promise<Session.BindingVal> {
-  return (
-    await callSession(
-      access,
-      ref,
-      "GET",
-      "/bindings/" + encodeURIComponent(ref.bindingId),
-    )
-  ).json<Session.BindingVal>();
-}
-
-export {
-  openSession as open,
-  seeSession as seen,
-  putSessionBinding as putBinding,
-  getSessionBinding as binding,
-};
+export { openSession as open, seeSession as seen };

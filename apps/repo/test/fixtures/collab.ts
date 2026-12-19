@@ -89,6 +89,7 @@ const pullTwoStored: Pulls.Stored = {
     repoId: REPOS.personRepo,
     goneAt: null,
   },
+  headCopy: null,
   base: { ref: "main", oid: MAIN, repoId: REPOS.personRepo },
   draft: false,
   maintainerCanModify: false,
@@ -395,6 +396,7 @@ const COLLAB_FIXTURES = {
       autoMerge: null,
       canMerge: false,
       canAutoMerge: false,
+      codeOwners: null,
     },
     // The gate is the world's (its approvals, its tip): checked by shape.
     match: ["allowed", "autoMerge", "canMerge", "canAutoMerge"],

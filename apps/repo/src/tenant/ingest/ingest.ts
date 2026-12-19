@@ -222,6 +222,18 @@ interface AccountRunEvent extends StreamEventBase {
   readonly session: string | null;
   /** What its live session is on (`owner/name#12`, `owner/name:path`), or null. */
   readonly goal: string | null;
+  /** What stopped it that nobody chose, or null. */
+  readonly stopped: AgentStopped | null;
+}
+
+/** What stopped an agent that nobody chose: auth decides it (session/ending.ts's causes). */
+interface AgentStopped {
+  readonly cause: string;
+  /** The one thing that would put it right: an account (an agent or its owner), or a machine. */
+  readonly about: { readonly kind: "account" | "runner"; readonly id: string };
+  readonly since: number;
+  /** When githost starts it again by itself, when that's known. */
+  readonly until: number | null;
 }
 
 /**
@@ -237,6 +249,13 @@ interface AccountSpendEvent extends StreamEventBase {
   readonly budget: number | null;
   readonly allotted: number;
   readonly exhaustedAt: number | null;
+  /**
+   * What the agent itself spent, wherever charged, as a running total from when auth began keeping
+   * it; null (or absent) from an Account that told before it did.
+   */
+  readonly own?: number | null;
+  /** When that total began; null: nothing spent since. */
+  readonly ownSince?: number | null;
 }
 
 /**
@@ -339,6 +358,12 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly refs: number;
   /** How many pull requests are open. */
   readonly openPulls: number;
+  /**
+   * Whether it's archived: its pull requests and issues leave the review lists that span
+   * repositories (readReviews' default). Absent from an event recorded before Repo sent it: the
+   * row keeps what it had.
+   */
+  readonly archived?: boolean;
 }
 
 /**
@@ -474,6 +499,7 @@ export type {
   AccountSessionEvent,
   AccountRunEvent,
   AccountSpendEvent,
+  AgentStopped,
   SessionMoment,
   SessionWhy,
   AccountChainEvent,

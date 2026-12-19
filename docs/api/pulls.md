@@ -149,8 +149,8 @@ repository (422 otherwise); at most 10.
 {"total_count", "+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"}}`.
 
 Bodies are Markdown. `Accept: application/vnd.github.html+json` (or `full+json`) on this read, on
-the comments list and on `GET …/pulls/:number` adds each one rendered, as `body_html`, as the site
-renders it.
+the comments list, on one comment (`GET …/issues/comments/:id`, a database comment or an issue
+file's) and on `GET …/pulls/:number` adds each one rendered, as `body_html`, as the site renders it.
 
 #### `PATCH /api/v3/repos/:owner/:repo/issues/:number`
 
@@ -303,14 +303,30 @@ so a push to it moves every one's head: opening or reopening one more is `422`.
 names that owner's fork of the same name. `"head_repo": "<owner>/<name>"` names any fork in
 this repository's fork network. You need read access to the fork (`422` if it doesn't exist,
 you can't read it, it isn't in the network, or it lacks the branch). The fork's commits are
-copied into this repository when the pull request opens (the engine's adopt, one call), so
-`refs/pull/<n>/head`, diffs, reviews and the merge all work here alone, and this repository
-never depends on the fork's storage. The response's `head` has `"label": "<owner>:<branch>"`,
+copied into this repository soon after the pull request opens (or, for one opened before githost made these copies, after it's next read), and after each push it follows, so
+`refs/pull/<n>/head`, diffs, reviews and the merge go on working here if the fork is deleted, its
+branch is, or the author loses access to it. Until a copy is made, the commits are read from the
+fork. A push to the fork never waits for the copy. The response's `head_copy` is
+`{"sha", "missing"}`: the last head copied here (`null` before the first), and why the present one
+can't be, or `null`:
+
+- `too_large`: the pull request's copies would pass 100 MB in all;
+- `repo_limit`: the author couldn't write to this repository when they opened the pull request, and it
+  already holds 100 MB of such copies, the most it takes;
+- `unreadable`: the author can't read the fork any longer;
+- `gone`: the fork no longer has the commits;
+- `failed`: they couldn't be copied.
+
+With one of these the pull request works only while its fork is there. The next push, or reopening
+the pull request, tries again. A head in this repository has no `head_copy`. If a private
+repository is made public, the commits copied from its forks' pull requests are public with it.
+
+The response's `head` has `"label": "<owner>:<branch>"`,
 `"user"` the fork's owner, and `"repo": {"full_name", "fork": true, …}`, and so does the
 `pull_request` event payload (`head.repo`). A push to the fork's branch re-syncs the pull
 request within seconds: the fork's `push` event names the branch's pull requests
 (`outgoing_pulls`, at most 3), platform's events router hands it to collab's queue, the new
-commits are adopted, and the pull request gets a new revision attributed to the pusher
+commits are copied here, and the pull request gets a new revision attributed to the pusher
 (`pull_request.synchronize`).
 Approvals of the old head are dismissed. A closed or merged pull request no longer follows its
 fork. Suggestions can't be applied to a fork's branch from here (`422`): apply them in the fork.
@@ -513,7 +529,10 @@ anyone who may merge can do this.
     runner, and the queue page says it's waiting;
   - its group conflicts (`MERGE_CONFLICT`).
 
-  The groups behind it are destroyed (`invalidated`) and rebuilt without it.
+  The groups behind it are destroyed (`invalidated`) and rebuilt without it. A group holds every
+  entry ahead of it, so while the group ahead is undecided a failed check may be that entry's
+  fault: the failed one waits, `UNMERGEABLE`, and leaves only once the group ahead passes. If the
+  group ahead fails instead, that entry leaves and this one is rebuilt without it.
 
 - **Other removals.**
   - **A new head** removes the entry; auto-merge stays on, so the new head enters when it's ready.

@@ -19,6 +19,7 @@ import migration0010 from "../../migrations/session/0010-remote-control-url.sql"
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
+import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -51,6 +52,8 @@ const sessionMigrations: readonly Migration[] = [
   },
   { aspect: "session", version: 12, name: "listed-folds", sql: migration0012 },
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
+  // Columns of SessionState: an aspect of its own, after the table it adds to.
+  { aspect: "session-stopped", version: 1, name: "stopped", sql: stopped0001 },
 ];
 
 const COLUMNS =
@@ -70,7 +73,8 @@ const SELECT =
   "FROM Session s LEFT JOIN SessionGuide g ON g.accountId = s.accountId AND g.session = s.id ";
 
 const STATE_COLUMNS =
-  "accountId, state, since, session, heardAt, prunedBefore, listedGeneration, listedDirty";
+  "accountId, state, since, session, heardAt, prunedBefore, listedGeneration, listedDirty, " +
+  "stopped, heldAt";
 
 const LIVE = "('starting', 'running', 'asleep')";
 
@@ -931,7 +935,7 @@ function ensureState(sql: SqlStorage, accountId: number): Session.StateRow {
     .exec(
       "INSERT INTO SessionState (" +
         STATE_COLUMNS +
-        ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0) ON CONFLICT (accountId) DO NOTHING " +
+        ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0, NULL, NULL) ON CONFLICT (accountId) DO NOTHING " +
         "RETURNING accountId",
       accountId,
     )
@@ -970,6 +974,37 @@ function writeCompact(
       compact.state,
       compact.since,
       compact.session,
+      accountId,
+    )
+    .toArray();
+}
+
+/** What its home is told stopped it (JSON), or null. */
+function setStopped(
+  sql: SqlStorage,
+  accountId: number,
+  stopped: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE SessionState SET stopped = ? WHERE accountId = ? RETURNING accountId",
+      stopped,
+      accountId,
+    )
+    .toArray();
+}
+
+/** Since when a spent budget keeps it from waking for what waits for it; null: nothing does. */
+function setHeld(
+  sql: SqlStorage,
+  accountId: number,
+  heldAt: number | null,
+): void {
+  ensureState(sql, accountId);
+  sql
+    .exec(
+      "UPDATE SessionState SET heldAt = ? WHERE accountId = ? RETURNING accountId",
+      heldAt,
       accountId,
     )
     .toArray();
@@ -1073,6 +1108,8 @@ export {
   selectState,
   setGoal,
   setResumed,
+  setHeld,
+  setStopped,
   setWakeRefused,
   markMomentTold,
   setWaitsUntil,

@@ -1060,6 +1060,10 @@ type SessionStateRow = {
   readonly prunedBefore: number | null;
   readonly listedGeneration: number;
   readonly listedDirty: number;
+  /** What its home was last told stopped it, as JSON. */
+  readonly stopped: string | null;
+  /** Since when a spent budget keeps it from waking for what waits for it. */
+  readonly heldAt: number | null;
 };
 
 /** A compact state's columns, as SessionState and SessionListed keep them. */

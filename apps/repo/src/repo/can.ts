@@ -65,6 +65,11 @@ interface CanParams {
   readonly deleted?: boolean | undefined;
   /** The write replaces the ref's tip with one that doesn't contain it (allow_force_pushes). */
   readonly force?: boolean | undefined;
+  /**
+   * A read for one who may merge into `ref` (the merge box): its `bypass` is whether they'd bypass
+   * the ref's rule as a merger, as pulls:merge answers it, without refusing a locked branch.
+   */
+  readonly merger?: boolean | undefined;
 }
 
 type CanSubjectKind =
@@ -126,6 +131,11 @@ interface CanAnswer {
   readonly pushes: boolean;
   /** Who they are here, and what their credential lets them do: what a write they make records. */
   readonly act: Acts.Def;
+  /**
+   * The principal's teams in the organization that owns the repository, as the Tenant answered
+   * (RoleAnswer.teams): what an approval keeps, for code owners. Empty when it wasn't asked.
+   */
+  readonly teams: readonly number[];
   /**
    * Which of issues and pull requests the caller's token or grant doesn't read here: an answer about
    * one that tells of the other leaves it out (IssuesOps.withhold). None on a public repository,
@@ -1151,13 +1161,36 @@ function mergeBypass(
       "a maintainer unlocks it in its protection rule (lock_branch)",
       "branch_protected",
     );
+  return bypassesRule(f, role, p) ? p.pattern : null;
+}
+
+/** Whether the caller may bypass rule `p` as a merger: listed, in a listed team, or an unenforced admin. */
+function bypassesRule(f: CanFacts, role: Role, p: ProtectionSummary): boolean {
   const id = f.subject.accountId;
   const teams = f.reach?.teams ?? [];
-  const bypass =
+  return (
     (id !== null && p.bypass.includes(id)) ||
     p.bypassTeams.some((t) => teams.includes(t)) ||
-    (role === "admin" && !p.enforceAdmins);
-  return bypass ? p.pattern : null;
+    (role === "admin" && !p.enforceAdmins)
+  );
+}
+
+/**
+ * CanParams.merger's answer: the pattern a writer would bypass merging into `ref`, read only (a
+ * locked branch is the gate's to say), or null.
+ */
+function mergerBypass(
+  access: Repo.ContextAccess,
+  f: CanFacts,
+  role: Role,
+  ref: string,
+): string | null {
+  if (rank(role) < rank("write")) return null;
+  const p = mostSpecific(
+    ref,
+    ProtectionSql.list(access.context.sql).map(protectionSummary),
+  );
+  return p === null || p.lock || !bypassesRule(f, role, p) ? null : p.pattern;
 }
 
 /**
@@ -1439,7 +1472,13 @@ async function canAs(
     rule.ref === undefined
       ? null
       : checkRef(access, f, role, rule, normalizePattern(ref), how);
-  const bypass = params.ref === undefined ? null : on(params.ref, params);
+  const bypass =
+    params.ref === undefined
+      ? null
+      : (on(params.ref, params) ??
+        (params.merger === true
+          ? mergerBypass(access, f, role, normalizePattern(params.ref))
+          : null));
   const skipped =
     bypass === null || params.ref === undefined || rule.ref !== "write"
       ? []
@@ -1469,6 +1508,7 @@ async function canAs(
     pushes,
     withheld,
     act: actOf(access, f, role),
+    teams: f.reach?.teams ?? [],
     on: (ref) => on(ref),
     refs: refScopes(f, false),
     paths: pathGate(pathScopes(f)),
