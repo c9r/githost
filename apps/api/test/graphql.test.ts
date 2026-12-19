@@ -1616,6 +1616,46 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     ]);
   });
 
+  it("locks with a reason and unlocks as gh does, the record's locked and activeLockReason after; a reason GitHub lacks is refused unwritten", async () => {
+    const w = world();
+    const lock = await gql(
+      w,
+      "mutation($input:LockLockableInput!){ lockLockable(input:$input){ lockedRecord{ locked activeLockReason } } }",
+      { input: { lockableId: ISSUE_ID, lockReason: "SPAM" } },
+    );
+    expect(answerOf(lock).errors).toEqual([]);
+    bounded(lock);
+    const unlock = await gql(
+      w,
+      "mutation($input:UnlockLockableInput!){ unlockLockable(input:$input){ unlockedRecord{ locked } } }",
+      { input: { lockableId: ISSUE_ID } },
+    );
+    expect(answerOf(unlock).errors).toEqual([]);
+    bounded(unlock);
+    const read = await gql(
+      w,
+      "query($id:ID!){ node(id:$id){ ...on Issue{ locked activeLockReason } } }",
+      { id: ISSUE_ID },
+    );
+    expect(answerOf(read).errors).toEqual([]);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path === "/issues/1/lock")
+        .map((s) => [s.method, s.body]),
+    ).toEqual([
+      ["PUT", { reason: "spam" }],
+      ["DELETE", null],
+    ]);
+    const before = repoCalls(w).length;
+    const odd = await gql(
+      w,
+      "mutation($input:LockLockableInput!){ lockLockable(input:$input){ clientMutationId } }",
+      { input: { lockableId: ISSUE_ID, lockReason: "BORING" } },
+    );
+    expect(answerOf(odd).errors.length).toBe(1);
+    expect(repoCalls(w).slice(before)).toEqual([]);
+  });
+
   it("adds labels in one write, and removes them by reading and replacing, one write however many", async () => {
     const w = world();
     const add = await gql(
@@ -2581,5 +2621,137 @@ describe("search, and gh pr status", () => {
     const r = await gql(w, query);
     expect(r.measured).toBe(0);
     expect(JSON.stringify(answerOf(r).errors)).toContain(says);
+  });
+});
+
+describe("projectsV2: an owner's and a repository's Projects (listedProjects)", () => {
+  // mona's Projects in the fake directory: 1 Board, 2 Secret plans (private, linked to
+  // acceptance/pin), 3 Old road (closed), 4 Alpha. acceptance's 1 is linked to pin too.
+  const outside = (): FakeWorld =>
+    fakeWorld({
+      repo: graphqlRepo,
+      project: graphqlProject,
+      tenant: (s) =>
+        s.path === "/projects/standing"
+          ? { status: 200, body: { standing: "outside" } }
+          : graphqlTenant(s),
+    });
+  const hubot = (w: FakeWorld) => ({
+    auth: "Bearer " + w.accounts.person.token,
+  });
+  const listed = async (
+    w: FakeWorld,
+    args: string,
+    as?: { readonly auth: string },
+  ) => {
+    const r = await gql(
+      w,
+      `{ user(login:"mona"){ projectsV2(${args}){ totalCount nodes{ number closed } pageInfo{ hasNextPage endCursor } } } }`,
+      {},
+      as,
+    );
+    bounded(r);
+    const { data, errors } = answerOf(r);
+    expect(errors).toEqual([]);
+    const c = (
+      data as {
+        user: {
+          projectsV2: {
+            totalCount: number;
+            nodes: { number: number; closed: boolean }[];
+            pageInfo: { hasNextPage: boolean; endCursor: string | null };
+          };
+        };
+      }
+    ).user.projectsV2;
+    return {
+      numbers: c.nodes.map((n) => n.number),
+      closed: c.nodes.filter((n) => n.closed).map((n) => n.number),
+      total: c.totalCount,
+      page: c.pageInfo,
+    };
+  };
+
+  it("lists open and closed together, newest number first by default, as GitHub does", async () => {
+    const w = world();
+    const got = await listed(w, "first: 10");
+    expect(got.numbers).toEqual([4, 3, 2, 1]);
+    expect(got.closed).toEqual([3]);
+    expect(got.total).toBe(4);
+    // The owner asking: its own Projects, no Tenant asked.
+    expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
+  });
+
+  it.each([
+    ["NUMBER", "ASC", [1, 2, 3, 4]],
+    ["NUMBER", "DESC", [4, 3, 2, 1]],
+    // Alpha, Board, Old road, Secret plans.
+    ["TITLE", "ASC", [4, 1, 3, 2]],
+    ["TITLE", "DESC", [2, 3, 1, 4]],
+    ["UPDATED_AT", "DESC", [2, 4, 3, 1]],
+    ["CREATED_AT", "ASC", [1, 2, 3, 4]],
+  ] as const)("honors orderBy %s %s", async (field, direction, numbers) => {
+    const got = await listed(
+      world(),
+      `first: 10, orderBy: {field: ${field}, direction: ${direction}}`,
+    );
+    expect(got.numbers).toEqual(numbers);
+  });
+
+  it("pages forward with no Project repeated or lost, in any order", async () => {
+    for (const [order, all] of [
+      ["", [4, 3, 2, 1]],
+      [", orderBy: {field: TITLE, direction: ASC}", [4, 1, 3, 2]],
+    ] as const) {
+      const w = world();
+      const one = await listed(w, "first: 3" + order);
+      expect(one.page.hasNextPage).toBe(true);
+      const two = await listed(
+        w,
+        `first: 3, after: "${String(one.page.endCursor)}"` + order,
+      );
+      expect(two.page.hasNextPage).toBe(false);
+      expect([...one.numbers, ...two.numbers]).toEqual(all);
+    }
+  });
+
+  it("refuses a cursor from the list before it took an order, rather than answer another page", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      `{ user(login:"mona"){ projectsV2(first: 2, after: "${btoa("P3").replace(/=+$/, "")}"){ nodes{ number } } } }`,
+    );
+    expect(JSON.stringify(answerOf(r).errors)).toContain(
+      "cursor from an older list of Projects",
+    );
+  });
+
+  it("hides a private Project from a stranger, and shows it to its owner", async () => {
+    const w = outside();
+    const stranger = await listed(w, "first: 10", hubot(w));
+    expect(stranger.numbers).toEqual([4, 3, 1]);
+    expect(stranger.total).toBe(3);
+    // hubot asked mona's Tenant, which said outside.
+    expect(w.sent.filter((s) => s.to === "tenant").length).toBe(1);
+    expect((await listed(w, "first: 10")).numbers).toEqual([4, 3, 2, 1]);
+  });
+
+  it("lists a repository's linked Projects: another owner's private one to that owner alone", async () => {
+    const repoList = async (w: FakeWorld, as?: { readonly auth: string }) => {
+      const r = await gql(
+        w,
+        '{ repository(owner:"acceptance",name:"pin"){ projectsV2(first: 10){ totalCount nodes{ title } } } }',
+        {},
+        as,
+      );
+      bounded(r);
+      expect(answerOf(r).errors).toEqual([]);
+      return JSON.stringify(answerOf(r).data);
+    };
+    const w = outside();
+    // mona isn't inside acceptance here, but Secret plans is her own.
+    expect(await repoList(w)).toContain("Secret plans");
+    expect(await repoList(w, hubot(w))).not.toContain("Secret plans");
+    expect(await repoList(w, hubot(w))).toContain('"totalCount":1');
   });
 });
