@@ -5215,6 +5215,81 @@ jobs:
   );
 
   await check(
+    "a review that was asked for says it was sent: approve and request changes, each sent directly and by finishing a pending review",
+    async () => {
+      await git(w, "fetch", "-q", remote, "main");
+      await git(w, "checkout", "-q", "-B", "asked", "FETCH_HEAD");
+      writeFileSync(join(w, "ASKED.md"), "One.\n");
+      await git(w, "add", "ASKED.md");
+      await git(w, "commit", "-qm", "Add notes to review");
+      await git(
+        w,
+        "push",
+        "-q",
+        remote,
+        "HEAD:refs/for/main%topic=asked",
+        "-o",
+        "title=Notes someone is asked to review",
+      );
+      const n = (
+        await api<Pull[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/pulls?state=open",
+        )
+      ).find((p) => p.title === "Notes someone is asked to review")?.number;
+      expect(n !== undefined, "the pull request to review");
+      const path = `/acceptance/atlas/pull/${n}`;
+      for (const pending of [false, true])
+        for (const [event, done] of [
+          ["REQUEST_CHANGES", pending ? "Review sent" : "Feedback sent."],
+          ["APPROVE", "Approved"],
+        ] as const) {
+          const what = `${event}${pending ? ", pending" : ""}`;
+          await hb.post(path, { action: "request_review", reviewer: "hale" });
+          if (pending)
+            await hb.post(`${path}/files`, {
+              action: "line-comment",
+              mode: "review",
+              path: "ASKED.md",
+              line: "1",
+              side: "RIGHT",
+              body: "One what?",
+            });
+          // Everything the page's own form sends, as a browser would.
+          const form =
+            (await hb.get(path)).html
+              .split('class="rf-form"')[1]
+              ?.split("</form>")[0] ?? "";
+          const hidden = Object.fromEntries(
+            [
+              ...form.matchAll(
+                /<input type="hidden" name="([^"]+)" value="([^"]*)"/g,
+              ),
+            ].map((m) => [m[1] ?? "", m[2] ?? ""]),
+          );
+          expect(
+            hidden["action"] === "review" && "pending" in hidden === pending,
+            `${what}: the form sends ${JSON.stringify(hidden)}`,
+          );
+          const r = await hb.post(path, {
+            ...hidden,
+            event,
+            body: "Say one what.",
+          });
+          expect(
+            said(r, "failed") === "" && said(r, "done").startsWith(done),
+            `${what}: ${r.location}`,
+          );
+          const { requested_reviewers: left } = await api<{
+            requested_reviewers: unknown[];
+          }>("GET", `/api/v3/repos/acceptance/atlas/pulls/${n}`);
+          expect(left.length === 0, `${what}: hale is still asked`);
+        }
+      await hb.post(path, { action: "close" });
+    },
+  );
+
+  await check(
     "Edit a file: two people with it open both keep their text; the same lines reopen the editor on both edits",
     async () => {
       await git(w, "fetch", "-q", remote, "main");
