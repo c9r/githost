@@ -628,7 +628,8 @@ function idsParam(url: URL, name: string): number[] | null {
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
  * `verticalGroupBy` override the saved view (empty: none); `layout` draws it as another layout
- * would; `sliceBy` (a field id, empty: none) and `slice`, which picks a slice value; `fieldSums`
+ * would; `visibleFields` are the fields its rows carry values of, in place of the view's;
+ * `sliceBy` (a field id, empty: none) and `slice`, which picks a slice value; `fieldSums`
  * (`count`, number field ids, comma-separated; empty: none); `perCell`;
  * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
@@ -671,6 +672,7 @@ function parseGridQuery(url: URL): Projects.GridQuery {
             }),
     groupBy: idsParam(url, "groupBy"),
     verticalGroupBy: idsParam(url, "verticalGroupBy"),
+    visibleFields: idsParam(url, "visibleFields"),
     perCell,
     slice: p.get("slice"),
     sliceBy:
