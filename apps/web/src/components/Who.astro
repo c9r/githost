@@ -14,6 +14,10 @@
  * Whom an agent acts for follows its name ("builder-7 for ines") only where it isn't obvious: not in
  * ines's own repositories, nor to ines or her agents (#392).
  *
+ * A program a person acted through follows their name, quiet and unlinked ("mona via agent-programs",
+ * githost#112): the person answers for it, so the mark and the link stay theirs, and a via is never a
+ * name of its own, so it can't pass for an agent.
+ *
  * @example <Who name="builder-7" kind="agent" showKind />
  * @example <Who name="rhea" kind="user" link={false} />
  */
@@ -34,6 +38,8 @@ interface Props {
   forWhom?: string | undefined;
   /** Whom an agent acts for when the page says so itself, beside the name: the name drops their prefix, as with forWhom. */
   saidFor?: string | undefined;
+  /** The program a person acted through, their token's name (githost#112): "mona via agent-programs". */
+  via?: string | undefined;
   /** Draw the mark. Off where the row already leads with the identity's critter (People). Default true. */
   mark?: boolean;
   /**
@@ -42,7 +48,7 @@ interface Props {
    */
   where?: string | undefined;
 }
-const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom: forProp, saidFor, mark = true, where = Astro.params.owner } = Astro.props;
+const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom: forProp, saidFor, via, mark = true, where = Astro.params.owner } = Astro.props;
 // githost[bot] and github-actions[bot] are names with no account: no page, and nobody's agent.
 const builtin = isBuiltinLogin(name);
 // Profiles need an account: signed out, a name is text. So is one no account answers to.
@@ -63,9 +69,12 @@ const shown = agent ? agentShown(name, owner) : name;
   {imported && <Label size="sm" class="kind-label" title="Wrote this before githost, brought in with the record.">imported</Label>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
   {agent && forWhom !== undefined && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
+  {!agent && via !== undefined && <span class="who-via" title={`named by ${name}'s token`}>via {via}</span>}
 </span>
 <style>
   /* For whom an agent acts: part of who it is, said quietly after its name. */
   .who-for { color: var(--fg-muted); font-weight: var(--fw-normal); white-space: nowrap; }
   .who-for a { color: var(--fg-default); font-weight: var(--fw-medium); }
+  /* The program a person acted through: quieter than the person, never a link. */
+  .who-via { color: var(--fg-muted); font-weight: var(--fw-normal); white-space: nowrap; }
 </style>

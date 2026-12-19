@@ -167,7 +167,7 @@ const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) :
   <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
   <div class="n-body">
     {kind !== undefined && t.actor !== null ? (
-      <p class="n-said-by">{t.unread && <span class="sr-only">Unread: </span>}<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /> {READY_WORDS[kind]} <a class="n-title" href={href}>{label}</a></p>
+      <p class="n-said-by">{t.unread && <span class="sr-only">Unread: </span>}<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} via={t.actor.via} /> {READY_WORDS[kind]} <a class="n-title" href={href}>{label}</a></p>
     ) : (
       <a class="n-title" href={href}>{t.unread && <span class="sr-only">Unread: </span>}{label}</a>
     )}
@@ -181,7 +181,7 @@ const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) :
     <p class="n-meta">
       {kind === undefined && what !== null && <span class="n-what">{what}</span>}
       {kind !== undefined && times > 1 && <span class="n-what">{times} times</span>}
-      {kind === undefined && t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
+      {kind === undefined && t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} via={t.actor.via} /></span>}
       {t.retired_mention && <span class="n-dot">meant for {t.retired_mention.login}, since retired</span>}
       {place !== null && <span class="n-dot n-where">{place}</span>}
       {at > 0 && <span class="n-dot"><Time at={at} /></span>}
