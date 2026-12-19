@@ -4192,7 +4192,11 @@ void describe("server rendering", () => {
         },
         redirect: "manual",
       });
-    assert.match(await get("/settings/runners"), /laptop/);
+    const runnersPage = await get("/settings/runners");
+    assert.match(runnersPage, /laptop/);
+    // A computer that took itself off is still said, with who removed it.
+    assert.match(runnersPage, /id="removed-h"[^>]*>Removed</);
+    assert.match(runnersPage, /old laptop[\s\S]*Removed itself/);
     const one = await get("/settings/runners/r1");
     // The queue's view, its agents named through the directory, and who registered it.
     assert.match(one, /acceptance\/scout/);
