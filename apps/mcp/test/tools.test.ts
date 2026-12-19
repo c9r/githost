@@ -1288,6 +1288,7 @@ function repoAnswer(s: Sent): Answer {
         commit: "c".repeat(40),
         blob: "e".repeat(40),
         merged: false,
+        unchanged: false,
       },
     };
   if (s.path === "/commits" && s.method === "POST")
@@ -2176,7 +2177,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
-      readers: "Whoever has a role in mona/kiosk can read it.",
+      readers: "People with access to mona/kiosk can read this.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
@@ -6136,6 +6137,88 @@ describe("the code tools", () => {
     expect(matches).toHaveLength(5);
     expect(String(at(matches[0], "fragment"))).toHaveLength(300);
     expect(at(out, "matches_truncated")).toBe(true);
+  });
+
+  it("search has the wiki's pages beside the files, read as the caller; with no wiki, or one unread, the files still answer", async () => {
+    const page = {
+      repo: "mona/kiosk.wiki",
+      path: "ops/Release-Process.md",
+      sha: "e".repeat(40),
+      language: "Markdown",
+      score: 1,
+      matches: [{ line: 3, text: "Ship the kiosk", ranges: [[9, 14]] }],
+      match_lines: 1,
+    };
+    const world = (wiki: Answer) =>
+      fakeWorld({
+        reads: (s) =>
+          at(s.body, "repo", "name") === "kiosk.wiki" ? wiki : answerFor(s),
+      });
+    const ask = async (
+      w: ReturnType<typeof fakeWorld>,
+      more: Readonly<Record<string, unknown>> = {},
+    ) =>
+      at(
+        (
+          await callTool(w, w.accounts.person.token, "search", {
+            repo: "mona/kiosk",
+            query: "kiosk OR booth",
+            ...more,
+          })
+        ).body,
+        "result",
+        "structuredContent",
+      );
+    const w = world({
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          total_count: 1,
+          incomplete_results: false,
+          items: [page],
+          indexed: "a".repeat(40),
+          behind: false,
+        },
+      },
+    });
+    const out = await ask(w);
+    expect(arrayAt(at(out, "items"))).toHaveLength(1);
+    expect(at(out, "wiki", "repo")).toBe("mona/kiosk.wiki");
+    const [found] = arrayAt(at(out, "wiki", "pages"));
+    expect(found).toMatchObject({
+      name: "Release-Process",
+      path: "ops/Release-Process.md",
+      matches: [{ line: 3, fragment: "Ship the kiosk", ranges: [[9, 14]] }],
+    });
+    expect(String(at(found, "page"))).toMatch(
+      /\/mona\/kiosk\/wiki\/Release-Process$/,
+    );
+    const asked = code(w).find(
+      (s) => at(s.body, "repo", "name") === "kiosk.wiki",
+    );
+    // The whole query is kept to pages, its OR included.
+    expect(String(at(asked?.body, "params", "q"))).toMatch(
+      /^\(kiosk OR booth\) extension:md /,
+    );
+    // A later page is the files' alone.
+    expect(at(await ask(w, { page: 2 }), "wiki")).toBeUndefined();
+
+    const none = await ask(
+      world({
+        status: 200,
+        body: { refused: "not-found", message: "Not Found" } satisfies Refused,
+      }),
+    );
+    expect(at(none, "wiki")).toBeUndefined();
+    expect(arrayAt(at(none, "items"))).toHaveLength(1);
+
+    const down = await ask(world({ status: 503, body: {} }));
+    expect(at(down, "wiki")).toEqual({
+      repo: "mona/kiosk.wiki",
+      unread: true,
+    });
+    expect(arrayAt(at(down, "items"))).toHaveLength(1);
   });
 });
 
