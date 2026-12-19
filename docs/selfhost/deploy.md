@@ -410,7 +410,8 @@ uploads every Worker and guards from the start. Once sign-in has held, it runs t
 ### The way back stops at the newest one-way migration
 
 A migration only adds when all it does is make tables, views, indexes, columns, or triggers that refuse nothing,
-and put rows in tables it made itself. Code from before it runs on as it did. Any other is one-way: it drops or
+and put rows in tables it made itself, or only reads (a bare `SELECT`) or sets a full-text index's option
+(`INSERT INTO t(t, rank) VALUES ('pgsz', …)`). Code from before it runs on as it did. Any other is one-way: it drops or
 renames something, or changes, deletes or adds rows in a table that was there. Once a release has applied
 one, Workers older than that release read data they don't expect. Going back is then only to
 versions at or after it; the way past is a restore from a backup taken before it. On 2026-12-17, main
