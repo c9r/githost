@@ -4,8 +4,10 @@
     "actor/2",
     "actor/3",
     "audit/1",
+    "issue-via/1",
     "repo/1",
     "repo/2",
+    "review-via/1",
     "wiki/1",
     "wiki-index/1",
     "wiki-index/2",
@@ -60,6 +62,8 @@
     "issue-counts/1",
     "issue-dependencies/1",
     "issue-links/1",
+    "issue-links/2",
+    "issue-via/1",
     "project-items/1",
     "project-items/2",
     "project-items/3",
@@ -170,6 +174,7 @@
     "packs/17",
     "packs/18",
     "packs/19",
+    "packs/20",
     "releases/1",
     "releases/2",
     "releases/3",
@@ -187,6 +192,7 @@
     "forks/5",
     "forks/6",
     "forks/7",
+    "forks/8",
     "fork-pull-heads/1",
     "imports/1",
     "imports/2",
@@ -212,6 +218,7 @@
     "objects/1",
     "repo-retention/1",
     "mirror/1",
-    "secret-scanning/1"
+    "secret-scanning/1",
+    "review-via/1"
   ]
 }
