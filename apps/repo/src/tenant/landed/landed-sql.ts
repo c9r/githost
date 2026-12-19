@@ -9,49 +9,72 @@ const landedMigrations: readonly Migration[] = [
   { aspect: "landed", version: 1, name: "landed", sql: migration0001 },
 ];
 
-/** One landing at `quarter`, added to a row's counts, which drop what's before `oldest`. */
-const ADDED =
-  "(SELECT json_group_object(key, value) FROM (SELECT key, value FROM json_each(quarters) " +
-  "WHERE CAST(key AS INTEGER) >= ?2 AND key <> ?1 UNION ALL " +
-  "SELECT ?1, 1 + COALESCE((SELECT value FROM json_each(quarters) WHERE key = ?1), 0)))";
+type CountsRow = { readonly quarters: string };
 
-/** Adds one landing to its outcome's row and its repository's. */
-function add(
+/** An outcome's counts as stored; undefined before its first landing. */
+function selectOutcome(
+  sql: SqlStorage,
+  repoId: number,
+  o: Pick<Landed.Outcome, "kind" | "number">,
+): string | undefined {
+  return sql
+    .exec<CountsRow>(
+      "SELECT quarters FROM landed WHERE repo_id = ? AND kind = ? AND number = ?",
+      repoId,
+      o.kind,
+      o.number,
+    )
+    .toArray()[0]?.quarters;
+}
+
+/** A repository's counts as stored; undefined before its first landing. */
+function selectRepo(sql: SqlStorage, repoId: number): string | undefined {
+  return sql
+    .exec<CountsRow>(
+      "SELECT quarters FROM landed_repos WHERE repo_id = ?",
+      repoId,
+    )
+    .toArray()[0]?.quarters;
+}
+
+/** An outcome's counts with a landing at `at` in them; the newest landing's pull request is its own. */
+function putOutcome(
   sql: SqlStorage,
   repoId: number,
   o: Landed.Outcome,
   at: number,
-  quarter: number,
-  oldest: number,
+  quarters: string,
 ): void {
   sql
     .exec(
-      "INSERT INTO landed (repo_id, kind, number, last_at, pull, quarters) " +
-        "VALUES (?3, ?4, ?5, ?6, ?7, json_object(?1, 1)) " +
+      "INSERT INTO landed (repo_id, kind, number, last_at, pull, quarters) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (repo_id, kind, number) DO UPDATE SET " +
         "pull = CASE WHEN excluded.last_at >= last_at THEN excluded.pull ELSE pull END, " +
-        "last_at = MAX(last_at, excluded.last_at), quarters = " +
-        ADDED +
-        " RETURNING repo_id",
-      String(quarter),
-      oldest,
+        "last_at = MAX(last_at, excluded.last_at), quarters = excluded.quarters RETURNING repo_id",
       repoId,
       o.kind,
       o.number,
       at,
       o.pull,
+      quarters,
     )
     .toArray();
+}
+
+function putRepo(
+  sql: SqlStorage,
+  repoId: number,
+  at: number,
+  quarters: string,
+): void {
   sql
     .exec(
-      "INSERT INTO landed_repos (repo_id, last_at, quarters) VALUES (?3, ?4, json_object(?1, 1)) " +
-        "ON CONFLICT (repo_id) DO UPDATE SET last_at = MAX(last_at, excluded.last_at), quarters = " +
-        ADDED +
-        " RETURNING repo_id",
-      String(quarter),
-      oldest,
+      "INSERT INTO landed_repos (repo_id, last_at, quarters) VALUES (?, ?, ?) " +
+        "ON CONFLICT (repo_id) DO UPDATE SET last_at = MAX(last_at, excluded.last_at), " +
+        "quarters = excluded.quarters RETURNING repo_id",
       repoId,
       at,
+      quarters,
     )
     .toArray();
 }
@@ -156,12 +179,15 @@ function removeRepo(sql: SqlStorage, repoId: number): void {
 
 export type { OutcomeRow };
 export {
-  add,
   any,
   landedMigrations as migrations,
   prune,
+  putOutcome,
+  putRepo,
   removeRepo,
   selectNewest,
+  selectOutcome,
   selectRanks,
+  selectRepo,
   selectRepos,
 };

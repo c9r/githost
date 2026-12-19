@@ -10,7 +10,27 @@ import * as LandedSql from "./landed-sql.ts";
 
 const quarterOf = (at: number): number => Math.floor(at / Landed.QUARTER_MS);
 
-/** `repo/landed`: one landing, counted in the quarter hour it happened. */
+/** A row's counts, `{"<quarter hour>": landings}`; empty for none, or for one that doesn't parse. */
+function countsOf(stored: string | undefined): [number, number][] {
+  const counts: unknown = stored === undefined ? null : JSON.parse(stored);
+  if (typeof counts !== "object" || counts === null) return [];
+  return Object.entries(counts).flatMap(([quarter, n]): [number, number][] =>
+    typeof n === "number" ? [[Number(quarter), n]] : [],
+  );
+}
+
+/** Stored counts with one more at `quarter`, without those before `oldest`. */
+function plusOne(
+  stored: string | undefined,
+  quarter: number,
+  oldest: number,
+): string {
+  const counts = new Map(countsOf(stored).filter(([q]) => q >= oldest));
+  counts.set(quarter, (counts.get(quarter) ?? 0) + 1);
+  return JSON.stringify(Object.fromEntries(counts));
+}
+
+/** `repo/landed`: one landing, counted in the quarter hour it happened, for its outcome and its repository. */
 function landed(
   context: Tenant.Context,
   repoId: number,
@@ -18,24 +38,25 @@ function landed(
   at: number,
   now: number,
 ): void {
-  LandedSql.add(
-    context.sql,
+  const { sql } = context;
+  const oldest = quarterOf(now - Landed.KEEP_MS);
+  const add = (stored: string | undefined): string =>
+    plusOne(stored, quarterOf(at), oldest);
+  LandedSql.putOutcome(
+    sql,
     repoId,
     outcome,
     at,
-    quarterOf(at),
-    quarterOf(now - Landed.KEEP_MS),
+    add(LandedSql.selectOutcome(sql, repoId, outcome)),
   );
+  LandedSql.putRepo(sql, repoId, at, add(LandedSql.selectRepo(sql, repoId)));
 }
 
-/** A row's counts since `from`, added into `into`. */
+/** A row's counts since `from`, added into `into` by when each quarter started. */
 function addUp(into: Map<number, number>, stored: string, from: number): void {
-  const counts: unknown = JSON.parse(stored);
-  if (typeof counts !== "object" || counts === null) return;
-  for (const [k, n] of Object.entries(counts)) {
-    const at = Number(k) * Landed.QUARTER_MS;
-    if (at >= from && typeof n === "number")
-      into.set(at, (into.get(at) ?? 0) + n);
+  for (const [quarter, n] of countsOf(stored)) {
+    const at = quarter * Landed.QUARTER_MS;
+    if (at >= from) into.set(at, (into.get(at) ?? 0) + n);
   }
 }
 
