@@ -59,7 +59,8 @@ export const readyOrder = (
 
 /**
  * An Inbox thread's kind, from its reason and subject: what Notifications lists as ready for you.
- * The account's own notices (reason `account`, no repository) are failures, an Incident above them.
+ * The account's own notices (an AccountNotice, or reason `account`, with no repository) are failures,
+ * an Incident above them.
  */
 export function threadKind(t: {
   readonly reason: string;
@@ -67,7 +68,12 @@ export function threadKind(t: {
   readonly repository: unknown;
 }): ReadyKind {
   if (t.subject.type === "Incident") return "incident";
-  if (t.repository === null && t.reason === "account") return "failure";
+  // The account's own notices, whatever their reason (a budget spent comes as reason "budget").
+  if (
+    t.repository === null &&
+    (t.subject.type === "AccountNotice" || t.reason === "account")
+  )
+    return "failure";
   switch (t.reason) {
     case "ci_activity":
       return "build";
