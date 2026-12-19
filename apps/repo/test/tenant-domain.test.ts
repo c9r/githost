@@ -74,6 +74,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   repo: TEST_KEYS.repoPrivate,
   api: TEST_KEYS.apiPrivate,
   mcp: TEST_KEYS.mcpPrivate,
+  web: TEST_KEYS.webPrivate,
 };
 
 /** The grant versions auth seals in the world: person's agent was narrowed to 3. */
@@ -4171,6 +4172,96 @@ describe("roles for api's reach read", () => {
         roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
       },
     );
+  });
+});
+
+describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
+  beforeEach(buildWorld);
+
+  const mentioned = (
+    owner: Account,
+    repoId: number,
+    agentId: number,
+    viewer: Account,
+    chain: readonly number[] = [A.person],
+  ): Promise<unknown> =>
+    ok(
+      tenantName(owner),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(repoId) +
+        "&agentId=" +
+        String(agentId) +
+        "&chain=" +
+        chain.join(","),
+      { kind: "service", iss, purpose: "reach", for: null, on: viewer },
+    );
+
+  it("says an agent works on a public repository only by a role it was given, not by its openness", async () => {
+    // personRepo is public: the stranger reads it, and no agent works there until it's let in.
+    const other = A.orgAgent;
+    const made = A.agent + 900;
+    for (const id of [other, made])
+      expect(
+        await mentioned("person", REPOS.personRepo, id, "stranger"),
+        String(id),
+      ).toEqual({ reads: true, works: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // Two words, and never its role, even to someone who only reads.
+    expect(
+      await mentioned("person", REPOS.personRepo, A.agent, "stranger"),
+    ).toEqual({ reads: true, works: true });
+  });
+
+  it("tells a reader of a private repository of an agent there, and an outsider nothing", async () => {
+    const at = (viewer: Account): Promise<unknown> =>
+      mentioned("org", REPOS.orgRepo, A.orgAgent, viewer);
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    expect(await at("member")).toEqual({ reads: true, works: true });
+    expect(await at("stranger")).toEqual({ reads: false, works: false });
+  });
+
+  it("knows an agent another agent made by the chain its Account gives", async () => {
+    const by = (chain: readonly number[]): Promise<unknown> =>
+      mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
+    const made = [A.agent, A.person];
+    expect(await by(made)).toEqual({ reads: true, works: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // It works where its maker does; by its person alone, nowhere until it's let in.
+    expect(await by(made)).toEqual({ reads: true, works: true });
+    expect(await by([A.person])).toEqual({ reads: true, works: false });
+  });
+
+  it("is a front's on a viewer's seal, never a principal's own", async () => {
+    const res = await call(
+      tenantName("org"),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(REPOS.orgRepo) +
+        "&agentId=" +
+        String(A.orgAgent) +
+        "&chain=",
+      as("person"),
+    );
+    expect(res.status).toBe(401);
   });
 });
 
