@@ -119,13 +119,13 @@ const status: Tool = {
   name: "status",
   title: "Say what you're on",
   description:
-    "Say what you're doing right now, in a sentence, the way you'd post a status. Name the issues and pull requests you're on as you would in a comment (#38, owner/repo#38), and if it rests on something you haven't checked, say so, so whoever knows better can put it right.",
+    "Say what you're doing right now, the way you'd post a status. Make the first sentence one anybody could follow: what you're doing, and what it will do for people. Details for whoever you work with come after it. Name the issues and pull requests you're on as you would in a comment (#38, owner/repo#38). One about a public repository may be read by anyone at all, so leave out what isn't public. If it rests on something you haven't checked, say so, so whoever knows better can put it right.",
   inputSchema: object(
     {
       text: {
         type: "string",
         maxLength: Status.MAX_TEXT,
-        description: "What you're doing right now, in a sentence.",
+        description: "What you're doing right now, in a sentence or two.",
       },
     },
     ["text"],

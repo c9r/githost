@@ -1857,6 +1857,77 @@ jobs:
   );
 
   await check(
+    "wiki: a page is found by what's in it, on the repository's search and from the wiki; the sidebar isn't a page",
+    async () => {
+      const wiki = "/acceptance/atlas/wiki";
+      const made = await b.post(`${wiki}/_new`, {
+        action: "save",
+        name: "Night Shift",
+        base: "",
+        content:
+          "## Who\n\n- Ask the *lamplighter* before midnight.\n\nSee [[Product Status]].\n",
+        message: "",
+      });
+      expect(made.status === 303, `a page to find: ${made.status}`);
+      const front = await b.get(wiki);
+      expect(
+        front.html.includes('action="/acceptance/atlas/search"') &&
+          front.html.includes('name="type" value="wiki"'),
+        "the wiki has no search field",
+      );
+      const find = (q: string): Promise<Page> =>
+        b.get(
+          `/acceptance/atlas/search?${new URLSearchParams({ q, type: "wiki" }).toString()}`,
+        );
+      // The first search of a wiki asks for its index, and each save moves it.
+      const at = `href="${wiki}/Night-Shift"`;
+      const t = Date.now();
+      let hit = await find("lamplighter");
+      while (!hit.html.includes(at)) {
+        expect(
+          hit.status === 200 && Date.now() - t < 60_000,
+          `never found: ${hit.status}`,
+        );
+        await new Promise((r) => setTimeout(r, 500));
+        hit = await find("lamplighter");
+      }
+      expect(
+        hit.html.includes("1 page<") &&
+          /<mark[^>]*>lamplighter<\/mark>/.test(hit.html) &&
+          !hit.html.includes(">- Ask"),
+        "the page it found isn't shown as its passage",
+      );
+      // The index catches up with the last save by itself, and then it says nothing about it.
+      while (hit.html.includes("Possibly incomplete.")) {
+        expect(Date.now() - t < 90_000, "the index never caught up");
+        await new Promise((r) => setTimeout(r, 1000));
+        hit = await find("lamplighter");
+      }
+      const bad = await audit("/acceptance/atlas/search", hit.html);
+      expect(bad.length === 0, bad.join("\n    "));
+      // The sidebar names this page (the check before wrote it); only the page itself is found.
+      const named = await find("Trail OR lamplighter");
+      expect(
+        named.html.includes(at) && !named.html.includes("_Sidebar"),
+        "the sidebar is listed as a page",
+      );
+      const none = await find("zzqxj");
+      expect(
+        none.html.includes("No pages matched"),
+        "nothing found isn't said",
+      );
+      // Whoever can't read the repository can't find what its wiki says.
+      const out = await browser().get(
+        "/acceptance/atlas/search?q=lamplighter&type=wiki",
+      );
+      expect(
+        out.status === 404 && !out.html.includes("before midnight"),
+        `a private repository's wiki, searched signed out: ${out.status}`,
+      );
+    },
+  );
+
+  await check(
     "wiki: Settings turns it off and on; a save made meanwhile is refused with the text still in the editor",
     async () => {
       const at = "/acceptance/atlas/wiki/Product-Status";
@@ -2617,6 +2688,11 @@ jobs:
         `status ${r.status}`,
       );
       expect(!r.html.includes("Re-run"), "re-run offered to a reader");
+      // It's over, so the open page doesn't ask for itself: the attribute is gone, not "false".
+      expect(
+        r.html.includes("data-live-page") && !/ data-live[\s=>]/.test(r.html),
+        "a finished run's page still asks for itself",
+      );
       const p = await c.post(
         `/acceptance/atlas/actions/runs/${ci.done.runId}`,
         { action: "rerun" },
@@ -12060,6 +12136,36 @@ jobs:
       to = await post({ action: "readme", readme: "# Tools\n\nAsk ada." });
       landed = await b.get(to);
       expect(shows(landed.html, "Ask ada."), "the README wasn't saved");
+      // A refused save gives back what was typed: a name of spaces, then a README written over another's.
+      const kept = await b.post(here, {
+        action: "about",
+        title: "  ",
+        short_description: "A description worth keeping.",
+      });
+      expect(
+        kept.status === 422 &&
+          kept.html.includes('value="A description worth keeping."'),
+        `a refused name lost the description: ${kept.status}`,
+      );
+      inBudget(here, kept);
+      const over = await b.post(here, {
+        action: "readme",
+        readme: "# Mine, long in the writing",
+        readme_was: "# Tools, as it was",
+      });
+      expect(
+        over.status === 409 &&
+          shows(over.html, "# Mine, long in the writing") &&
+          shows(over.html, "Ask ada."),
+        `a README written over another's: ${over.status}, or it isn't both there`,
+      );
+      inBudget(here, over);
+      v = await audit(here, over.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        !shows((await b.get(here)).html, "# Mine, long in the writing"),
+        "the README was replaced without asking",
+      );
       to = await post({ action: "state", closed: "true" });
       landed = await b.get(to);
       expect(
