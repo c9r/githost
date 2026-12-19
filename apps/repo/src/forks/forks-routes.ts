@@ -58,6 +58,9 @@ const FORKS_ROUTES: readonly Route[] = [
     path: "/forks/upstream",
     accepts: [anonymous, principal, COLLAB],
     subrequests: 4,
+    // can()'s roles and grants, the network row, the branch's ref, and the grant's live packs
+    // (kept few by repacking): nothing written.
+    rows: { read: 30, written: 0 },
     summary:
       "In a fork (?branch= → {parentId, branch, counts: {ahead, behind} | null}): how the branch stands against its parent's. can(contents:read) ≤2, the parent's loan of its keys and tip 1 (only while the caller reads the parent), the engine's compare 1 (none when the tips are the same). `counts` null where the caller can't read the parent or is signed out, or either has no such branch; 422 not a fork.",
   },
