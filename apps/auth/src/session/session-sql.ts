@@ -7,6 +7,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { ModelChoice, RunsOn, RunsOnFrom } from "@githost/lib/agent-model";
 import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
+import modelChoice0001 from "../../migrations/model-choice/0001-model-choice.sql";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
@@ -20,7 +21,6 @@ import migration0010 from "../../migrations/session/0010-remote-control-url.sql"
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
-import migration0014 from "../../migrations/session/0014-model-choice.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -53,7 +53,13 @@ const sessionMigrations: readonly Migration[] = [
   },
   { aspect: "session", version: 12, name: "listed-folds", sql: migration0012 },
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
-  { aspect: "session", version: 14, name: "model-choice", sql: migration0014 },
+  // Columns of Session: an aspect of its own, after the table it adds to.
+  {
+    aspect: "model-choice",
+    version: 1,
+    name: "model-choice",
+    sql: modelChoice0001,
+  },
 ];
 
 const COLUMNS =
