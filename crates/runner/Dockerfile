@@ -9,7 +9,8 @@ WORKDIR /src
 # copied here) moves when, and only when, one of those changes: its crate and the workspace crates it
 # depends on, whole. The workspace's other members are their manifests alone, each given an empty
 # lib.rs and main.rs, so cargo loads the workspace and the lockfile is unchanged (--locked); nothing
-# builds them. A member added to the workspace fails this build until it's named here.
+# builds them. vendor/russh, which the workspace patches in, is its manifest alone too. A member added
+# to the workspace, or a patch, fails this build until it is named here.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/engine/Cargo.toml crates/engine/Cargo.toml
 COPY crates/commit/Cargo.toml crates/commit/Cargo.toml
@@ -18,7 +19,8 @@ COPY crates/runner crates/runner
 COPY crates/wire crates/wire
 COPY crates/workflow crates/workflow
 COPY crates/source-hash.rs crates/source-hash.rs
-RUN for c in crates/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
+COPY vendor/russh/Cargo.toml vendor/russh/Cargo.toml
+RUN for c in crates/*/ vendor/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
 RUN cargo build --release --locked -p githost-job-runner
 
 FROM node:24-bookworm-slim AS node
