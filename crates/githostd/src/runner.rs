@@ -791,6 +791,14 @@ pub fn exports(vars: &[(String, String)]) -> String {
         .collect()
 }
 
+/// Why a job isn't answered (its result's `unanswered`, which only the record sees): this githostd was
+/// told to stop while the job waited for a clone. Any answer is the last word to githost, which would
+/// take an agent as retired and delete its saved folder in time, its work never pushed. Unanswered, the
+/// job goes to the next container, whose githostd still has the session; a stop is done as the
+/// container ends, and the folder stays saved.
+const LEFT_TO_NEXT: &str = "this githostd was stopped before the agent's clones were back from its saved \
+                       folder, so the job is left to the next one";
+
 /// How long a visit to the machine keeps an idle container up after the door was last used.
 /// The same window as the engine's life check for a container with a visit open.
 const VISIT_IDLE: Duration = Duration::from_secs(10 * 60);
@@ -3443,13 +3451,17 @@ impl Runner {
         }
     }
 
-    /// `clones_back` for a job that ends an agent: for ENDING_WAIT at most, and not once this githostd
-    /// is stopping.
-    fn clones_back_to_end(&self, path: &Path) -> Vec<PathBuf> {
+    /// `clones_back` for a job that ends an agent: for ENDING_WAIT at most. None, when this githostd was
+    /// told to stop with one that may still come: the job isn't answered (`LEFT_TO_NEXT`).
+    fn clones_back_to_end(&self, path: &Path) -> Option<Vec<PathBuf>> {
         let until = Instant::now() + ENDING_WAIT;
-        self.clones_back(path, || {
+        let left = self.clones_back(path, || {
             !self.stopping.load(Ordering::Relaxed) && Instant::now() < until
-        })
+        });
+        let wont = self.not_back.lock().unwrap_or_else(PoisonError::into_inner);
+        let cut_off = self.stopping.load(Ordering::Relaxed)
+            && left.iter().any(|p| !wont.contains_key(p));
+        (!cut_off).then_some(left)
     }
 
     /// Note what `plan_behind` left for the session, now that it's launched.
@@ -4101,7 +4113,7 @@ impl Runner {
             self.at_capacity_besides(old)?;
             self.check_disk()?;
             ended = self.end(old, Cause::Renewed, &why)?;
-            if ended["ok"] == json!(false) {
+            if ended["ok"] != json!(true) {
                 return Ok(ended);
             }
         }
@@ -4187,15 +4199,15 @@ impl Runner {
         let real = names.iter().fold(folder.clone(), |p, n| p.join(n));
         // Something in a clone that isn't back yet can go only once the clone is.
         let around = |p: &PathBuf| real != *p && real.starts_with(p);
-        if self.coming.as_ref().is_some_and(|c| c.paths().iter().any(around))
-            && self
-                .clones_back_to_end(&real)
-                .iter()
-                .any(around)
-        {
-            return Err(format!(
-                "{path} isn't removed: the clone it's in couldn't be put back from the saved memory"
-            ));
+        if self.coming.as_ref().is_some_and(|c| c.paths().iter().any(around)) {
+            let Some(left) = self.clones_back_to_end(&real) else {
+                return Ok(json!({ "unanswered": LEFT_TO_NEXT }));
+            };
+            if left.iter().any(around) {
+                return Err(format!(
+                    "{path} isn't removed: the clone it's in couldn't be put back from the saved memory"
+                ));
+            }
         }
         // A clone not back yet is let go, and never waited for: the disk may have no room for it.
         let mut bytes = 0;
@@ -4251,6 +4263,9 @@ impl Runner {
             )?,
             None => json!({ "ok": true }),
         };
+        if !v["unanswered"].is_null() {
+            return Ok(v);
+        }
         let folder = self
             .state
             .lock()
@@ -4272,7 +4287,9 @@ impl Runner {
             return Ok(v);
         }
         // Ended before this container came up: a clone put back after the folder went would stay.
-        let left = self.clones_back_to_end(&f.workdir);
+        let Some(left) = self.clones_back_to_end(&f.workdir) else {
+            return Ok(json!({ "unanswered": LEFT_TO_NEXT }));
+        };
         if !left.is_empty() {
             v["ok"] = json!(false);
             v["error"] = json!(format!(
@@ -4320,18 +4337,10 @@ impl Runner {
             }));
         }
         // Its work is in its clones, and a container that came up for this may still be putting them
-        // back. Cut off while it waits, it isn't ended: the next container is asked again.
-        let missing = self.clones_back_to_end(&s.workdir);
-        if !missing.is_empty() && self.stopping.load(Ordering::Relaxed) {
-            return Ok(json!({
-                "ok": false,
-                "swept": swept,
-                "error": format!(
-                    "{}'s clones weren't back from its saved folder before this githostd was stopped",
-                    s.agent.login
-                ),
-            }));
-        }
+        // back. Cut off while it waits, it isn't ended here.
+        let Some(missing) = self.clones_back_to_end(&s.workdir) else {
+            return Ok(json!({ "unanswered": LEFT_TO_NEXT, "swept": swept }));
+        };
         let uncounted = match &token {
             Ok(t) => self.settle_uncounted(&s, &t.token),
             Err(e) => json!({ "error": format!("no token to report with: {e}") }),
@@ -5473,6 +5482,9 @@ impl Runner {
                             return;
                         }
                         let mut v = me.answer(&job);
+                        if !v["unanswered"].is_null() {
+                            return;
+                        }
                         if v["ok"] == true
                             && job.agent.remote_control
                             && matches!(job.kind.as_str(), "start" | "resume" | "wake" | "fresh")

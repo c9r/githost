@@ -2210,6 +2210,49 @@ fn an_answer_lost_with_its_container_is_given_by_the_next_one() {
     }
 }
 
+/// Its container is told to stop while a retire waits for a clone: it says nothing, since any answer
+/// would be githost's last word on the agent, and the next container keeps the work.
+#[test]
+fn a_retire_cut_off_by_its_containers_stop_is_left_to_the_next_one() {
+    let fake = Fake::start();
+    let person = asleep_with_its_home_saved(&fake, "pia", unpushed());
+    let folder = person.join(".githostd/agents/pia");
+    fake.hold_disk(Some(folder.join(".work.githost-restoring")));
+    let job = json!({ "id": "j2", "kind": "retire", "agent": { "login": "pia", "name": "pia" }, "session": "s-pia", "by": "owner" });
+    fake.push_job(job.clone());
+    let c = Contained::start(&fake, &person);
+    half_way(&c, "pia");
+    let until = Instant::now() + Duration::from_secs(30);
+    while !fake.state.0.lock().unwrap().jobs.is_empty() {
+        assert!(Instant::now() < until, "the retire was never taken");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Long enough to be waiting for the clone.
+    std::thread::sleep(Duration::from_secs(2));
+    unsafe { libc::kill(c.child.id() as i32, libc::SIGTERM) };
+    c.sleeps();
+    let ack = "/api/runner/jobs/j2/ack";
+    assert!(fake.calls(ack).is_empty(), "{:?}", fake.calls(ack));
+
+    fake.hold_disk(None);
+    // The fake holds a take the first container left open for 5 s.
+    std::thread::sleep(Duration::from_secs(6));
+    std::fs::create_dir_all(&person).unwrap();
+    fake.push_job(job);
+    let c = Contained::start(&fake, &person);
+    let a = ack_of(&fake, "j2", 60);
+    assert_eq!((&a["ok"], &a["kept"][0]["result"]), (&json!(true), &json!("kept")), "{a}");
+    let bare = fake.bare("work");
+    let branch = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads/ended/pia"]);
+    assert_eq!(branch.lines().count(), 1, "{branch}");
+    for (file, text) in [("new.txt", "committed"), ("scratch.txt", "untracked")] {
+        assert_eq!(git(&bare, &["show", &format!("{branch}:{file}")]), text);
+    }
+    assert!(!folder.exists(), "kept, so its folder goes");
+    c.sleeps();
+    assert_eq!(fake.calls(ack).len(), 1, "answered once");
+}
+
 #[test]
 fn a_clone_that_cant_come_back_isnt_called_kept() {
     let fake = Fake::start();
