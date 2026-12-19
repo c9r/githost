@@ -477,7 +477,7 @@ const haltRunner = live === undefined ? null : (() => {
   {tab === "overview" && a !== null && (
     <div class="pf">
       <SinceLooked agent={login} />
-      {a.goal !== null && <GoalLine goal={a.goal} viewer={me.name} />}
+      {a.goal !== null && <GoalLine goal={a.goal} viewer={me.name} links={a.links} />}
       {confirm === "revoke" && !isSelf && !gone && (
         <Confirm id="revoke" level={2} title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}

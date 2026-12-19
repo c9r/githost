@@ -1134,12 +1134,23 @@ export async function agentProfile(
     tab === "overview" && saidWhere !== null && halted === null
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
-  // What its statuses name, each with its title and state: 1. Which of them the viewer sees is that
+  // What its statuses and its goal name, each with its title and state: 1. Which of them the viewer sees is that
   // read's own to say.
-  const linksRead = readStatusLinks(
-    s,
-    saidOn.map((st) => ({ text: st.text, issue: namedOn(st.issue) })),
-  );
+  const linksRead = readStatusLinks(s, [
+    // Its goal's issue first, which the goal's line names by its title.
+    ...(goal?.issue == null
+      ? []
+      : [
+          {
+            text: "",
+            issue:
+              "number" in goal.issue
+                ? { repo: goal.issue.repository, number: goal.issue.number }
+                : { repo: goal.issue.repository, path: goal.issue.path },
+          },
+        ]),
+    ...saidOn.map((st) => ({ text: st.text, issue: namedOn(st.issue) })),
+  ]);
   const readable = await readableOf(s, [
     ...rows.map((r) => r.repo),
     ...repoRows.map((r) => r.name),
