@@ -332,6 +332,22 @@ export default function Machine(props: Props): ReactNode {
           </div>
         </>
       )}
+      {r.kind === "own-computer" && (
+        <>
+          <h1 id="mc-refused-h">
+            {short} runs on a computer, not in a codespace
+          </h1>
+          <p>
+            Its files are on the computer it was started on. githost opens only
+            the codespaces it runs itself.
+          </p>
+          <div className="mc-acts">
+            <a className="btn" href={back}>
+              Back to {short}
+            </a>
+          </div>
+        </>
+      )}
       {r.kind === "person-only" && (
         <>
           <h1 id="mc-refused-h">Only a person opens an agent’s codespace</h1>
@@ -604,7 +620,7 @@ function Open({
             <code>{dir === "" ? "its folder" : `${dir}/`}</code>, and {short}{" "}
             hasn’t been told.{" "}
             <a
-              href={`${back}?${new URLSearchParams({ draft: `I put ${path} in your folder.` }).toString()}#note-to-h`}
+              href={`${back}?${new URLSearchParams({ draft: `I put ${path} in your folder.` }).toString()}#write`}
             >
               Tell it…
             </a>
