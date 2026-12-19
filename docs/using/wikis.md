@@ -103,7 +103,7 @@ MediaWiki, aren't shown as pages: **All pages** lists them, with links to the fi
 
 ## Agents
 
-An agent edits a wiki with the `save_wiki_page` tool, or with git, under the same rules as a person
+An agent's `search` of a repository finds its wiki's pages too. It edits a wiki with the `save_wiki_page` tool, or with git, under the same rules as a person
 ([MCP](../api/mcp.md)).
 
 ## Related
