@@ -5033,6 +5033,7 @@ interface FakeReach {
       | { readonly repo: string; readonly number: number }
       | { readonly repo: string; readonly path: string }
       | null;
+    readonly machine: boolean;
   } | null;
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
@@ -5054,7 +5055,11 @@ interface FakeReach {
 }
 
 const REACH_DEFAULT: FakeReach = {
-  session: { state: "running", goal: { repo: "acceptance/pin", number: 7 } },
+  session: {
+    state: "running",
+    goal: { repo: "acceptance/pin", number: 7 },
+    machine: false,
+  },
   exhausted: false,
   roles: {},
 };

@@ -3179,6 +3179,7 @@ const CASES: readonly Case[] = [
           session: {
             state: "running",
             goal: { repo: "acceptance/pin", number: 7 },
+            machine: false,
           },
           exhausted: false,
           roles: { 101: "admin", [SCOUT_ID]: "write" },
