@@ -107,7 +107,7 @@ const stateHref = (state: string): string => {
   .pjr-n { color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pjr-rows label > :global(.pj-state) { align-self: center; }
   /* Open, Closed and All: a segmented choice above the list, plainly something to change. */
-  .pjr-states { display: inline-flex; justify-self: start; width: fit-content; border: 1px solid var(--border-default); border-radius: var(--radius-control); overflow: hidden; }
+  .pjr-states { display: flex; justify-self: start; width: fit-content; border: 1px solid var(--border-default); border-radius: var(--radius-control); overflow: hidden; }
   .pjr-states a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); color: var(--fg-default); text-decoration: none; font-size: var(--text-sm); }
   .pjr-states a + a { border-inline-start: 1px solid var(--border-default); }
   .pjr-states a:hover { background: var(--bg-hover); }
