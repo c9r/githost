@@ -82,7 +82,7 @@ async function putTranscript(
 ): Promise<Response> {
   const body = TranscriptOps.parseCheckBody(await AccountOps.readJson(request));
   return AccountOps.json(
-    TranscriptOps.checkTranscript(access, session, body, Date.now()),
+    await TranscriptOps.checkTranscript(access, session, body, Date.now()),
   );
 }
 
