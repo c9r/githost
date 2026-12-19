@@ -424,7 +424,7 @@ export async function overlap(t: Helpers) {
   );
 
   await check(
-    "overlap: two agents of one person: the second hears at push, both are named in the event, nobody's notifications hear of it",
+    "overlap: two agents of one person: the second hears at push, its push is one feed row, nobody's notifications hear of it",
     async () => {
       const out = await branch("bot2/fix", bot2, ["src/geo.ts"]);
       // The line names the newest other push to the file; the API lists them all, bot/fix among them.
@@ -443,10 +443,10 @@ export async function overlap(t: Helpers) {
         (rows) => rows.some(ofBot),
         "bot2/fix's overlaps name bot/fix for ana",
       );
+      // One feed row for bot2's push, however many branches it began to overlap: it names the newest
+      // and counts the rest (the API above lists them all, bot/fix among them).
       const pair = (e: FeedEvent) =>
-        e.type === "overlap.found" &&
-        [e.payload.ref, e.payload.other_ref].sort(defaultOrder).join(" ") ===
-          "refs/heads/bot/fix refs/heads/bot2/fix";
+        e.type === "overlap.found" && e.payload.ref === "refs/heads/bot2/fix";
       const f = await poll(
         () =>
           ok<Feed>(
@@ -455,11 +455,11 @@ export async function overlap(t: Helpers) {
             as(pia),
           ),
         (r) => r.events.some(pair),
-        "bot/fix and bot2/fix's collab.overlap",
+        "bot2/fix's push in the feed",
       );
       // One event, one feed row for the pair, and no notice to either agent or to their person.
       const ev = f.events.filter(pair);
-      eq(ev.length, 1, "one overlap.found for the pair");
+      eq(ev.length, 1, "one overlap.found for bot2's push");
       for (const a of [bot, bot2]) {
         const told = await overlapThreads(a);
         eq(
