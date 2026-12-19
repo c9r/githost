@@ -1312,6 +1312,9 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
         !gus.join("slow").exists(),
         "a clone still coming is in the folder"
     );
+    // It's made where a save doesn't look (`not_saved`) and no session can write.
+    let making = r.home.join("clones/s-gus-1/slow");
+    assert!(making.exists(), "{} isn't there", making.display());
     let told = std::fs::read_to_string(r.home.join("claude/fake/roster.json")).unwrap();
     assert!(
         told.contains("cloning these for you now") && told.contains("slow.git into"),
@@ -1326,6 +1329,44 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
     }
     assert!(gus.join("slow/README.md").exists());
     assert!(!gus.join("slow.clone-failed").exists());
+    assert!(!making.exists());
+}
+
+/// On a person's computer nothing else clears the disk.
+#[test]
+fn a_clone_githostd_was_killed_in_is_cleared_when_it_starts_again() {
+    let fake = Fake::start();
+    fake.agent("ivy", "x");
+    let url = fake.repo("slow");
+    let mut r = start_runner(&fake, json!({}), json!({}));
+    struct Release<'a>(&'a Fake);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.release("slow");
+        }
+    }
+    fake.hold("slow");
+    let _release = Release(&fake);
+    fake.push_job(json!({ "id": "i1", "kind": "start", "agent": { "login": "ivy" }, "session": "s-ivy-1", "repos": [{ "url": url }] }));
+    fake.wait_held(60);
+    let making = r.home.join("clones/s-ivy-1/slow");
+    assert!(making.exists(), "{} isn't there", making.display());
+
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGKILL) };
+    let _ = r.child.wait();
+    assert!(
+        making.exists(),
+        "it went with githostd, so this shows nothing"
+    );
+    let home = r.home.clone();
+    r.home = PathBuf::from("/nonexistent-kept-for-the-restart");
+    let r = start_runner_in(home, &fake, json!({}), json!({}));
+    let until = Instant::now() + Duration::from_secs(30);
+    while r.home.join("clones").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!r.home.join("clones").exists());
+    assert!(r.home.join("sessions/s-ivy-1").exists());
 }
 
 #[test]
