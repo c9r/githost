@@ -5634,7 +5634,11 @@ jobs:
       // The page is still open from before that commit: hello.md isn't what it showed.
       r = await b.post(here, form(opened(page.html), { "hello.md": "Old.\n" }));
       expect(
-        r.status === 200 && r.html.includes("Someone changed notes/hello.md"),
+        // Who changed it, linked to the file as it is now (ada's own commit, just before).
+        r.status === 200 &&
+          /> changed <a href="[^"]*notes%2Fhello\.md"[^>]*>notes\/hello\.md<\/a>\s*<time/.test(
+            r.html,
+          ),
         `stale: ${r.status} ${r.location}`,
       );
       expect((await now("notes/hello.md")) === "Hello again.", "written over");
@@ -6119,6 +6123,34 @@ jobs:
           i.reactions.eyes === 1,
         `issue ${JSON.stringify({ c: i.comments, l: i.labels, a: i.assignees, r: i.reactions })}`,
       );
+      // Pressed again, it's taken back: the issue's own, and a comment's.
+      const reacted = async (target: string, on: boolean) => {
+        const { html } = await b.get(page);
+        const of = html.split(`name="target" value="${target}"`)[1] ?? "";
+        const button =
+          /value="(?:off:)?eyes"[^>]*aria-pressed="(true|false)"/.exec(
+            of.split("</form>")[0] ?? "",
+          );
+        expect(
+          button?.[1] === String(on),
+          `${target}: eyes should read pressed=${String(on)}: ${button?.[0]}`,
+        );
+      };
+      const comment = /name="target" value="(comment:\d+)"/.exec(
+        (await b.get(page)).html,
+      )?.[1];
+      expect(comment !== undefined, "the comment takes no reactions");
+      await b.post(page, { action: "react", target: comment, content: "eyes" });
+      for (const target of [`issue:${issueN}`, comment]) {
+        await reacted(target, true);
+        r = await b.post(page, {
+          action: "react",
+          target,
+          content: "off:eyes",
+        });
+        expect(said(r, "done") === "Reaction removed.", `${r.location}`);
+        await reacted(target, false);
+      }
       r = await b.post(page, { action: "close-not-planned", body: "" });
       i = await api<Issue>(
         "GET",
@@ -14820,14 +14852,73 @@ jobs:
       const v = await audit(at(then), page.html);
       expect(v.length === 0, v.join("\n    "));
       expect((await row()).includes(">Blocked<"), "the list says Blocked");
-      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
-      for (const bad of [then, "999999", "abc"]) {
+      // Refused: itself, no such number, not a number. Said beside the field, with what was typed
+      // still in it (the page answers the post itself), and a missing one named.
+      for (const [bad, why] of [
+        [then, ""],
+        ["#999999", "There&#39;s no issue #999999 here that you can see."],
+        ["0", ""],
+      ] as const) {
         const no = await mark(then, { side: "blocked_by", issue: bad });
+        const form =
+          no.html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
         expect(
-          (no.location ?? "").includes("failed="),
-          `blocked by ${bad}: ${no.status} ${no.location}`,
+          no.status === 422 &&
+            no.html.includes(`value="${bad}"`) &&
+            form.includes('class="side-err') &&
+            (why === "" ||
+              form.includes(why) ||
+              form.includes(why.replace("&#39;", "'"))),
+          `blocked by ${bad}: ${no.status} ${form.slice(0, 300)}`,
         );
       }
+      // By its title: words that fit one issue mark it; several are offered to choose from, and
+      // choosing marks that one; none is said, beside the field, with the words kept.
+      const third = await open("Index the archive");
+      // Titles are found through the cross-repository index, fed after the write: until it has them.
+      const one = await until(
+        () => mark(third, { side: "blocked_by", issue: "Choose the ind" }),
+        (r) => (r.location ?? "").includes("done="),
+        "the first issue found by its title",
+      );
+      expect(
+        (one.location ?? "").includes("done=") &&
+          (await side(third)).includes("Choose the index"),
+        `by title: ${one.status} ${one.location}`,
+      );
+      const choices = (html: string) =>
+        html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
+      const several = await until(
+        () => mark(then, { side: "blocked_by", issue: "index" }),
+        (r) => choices(r.html).includes(`name="pick" value="${third}"`),
+        "the new issue found by its title",
+      );
+      const offered = choices(several.html);
+      expect(
+        several.status === 422 &&
+          offered.includes(`name="pick" value="${third}"`) &&
+          offered.includes(`name="pick" value="${first}"`) &&
+          !offered.includes(`name="pick" value="${then}"`),
+        `several titles: ${several.status} ${offered.slice(0, 400)}`,
+      );
+      const chosen = await mark(then, {
+        side: "blocked_by",
+        issue: "index",
+        pick: third,
+      });
+      expect(
+        (chosen.location ?? "").includes("done=") &&
+          (await side(then)).includes("Index the archive"),
+        `choosing one: ${chosen.status} ${chosen.location}`,
+      );
+      await mark(then, { side: "blocked_by", issue: third, off: "1" });
+      const none = await mark(then, { side: "blocked_by", issue: "zzqx" });
+      expect(
+        none.status === 422 &&
+          none.html.includes('value="zzqx"') &&
+          /No other issue here has .zzqx. in its title/.test(none.html),
+        `no title: ${none.status}`,
+      );
       const reader = browser();
       await reader.post("/signin", {
         name: AGENT_LOGIN("critic"),

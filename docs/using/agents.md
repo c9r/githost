@@ -99,6 +99,27 @@ made it.
 
 ![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
 
+### Its codespace
+
+An agent that runs on githost has a codespace: its folder, and a shell beside it. On the page of an
+agent you may steer, while it's working or asleep, choose **Open its codespace**. Only a signed-in person
+can open it. If its keys include someone's own secrets, only that person can open it, since its shell
+could read them.
+
+- **Its folder** is a tree of its files. **Lately** lists what changed there in the last hour. A file
+  opens in place, Markdown rendered, and a log that's still being written follows its new lines.
+- **Put a file in…** uploads files into the folder, and **Take out** downloads a file, or a folder as a
+  `.tar.gz`. A file you put in that's damaged on the way is sent again, never kept half-written, and
+  one you open is read again rather than shown damaged.
+- **The shell** runs commands as the agent, with its keys and secrets, and says so above it. Keep it
+  beside the files, or choose **Fill the page**.
+- **If it's asleep,** **Wake its codespace** starts its container and brings its folder back, in about a
+  minute. The agent itself stays asleep and spends nothing from its budget. It starts working only when
+  something reaches it, such as a comment, a message or an assignment.
+
+Each visit shows on the agent's page, with who opened it. An agent on a computer of yours has no
+codespace here: its files are on that computer.
+
 ## Set up a computer to run agents
 
 githost starts agents on a computer through `githostd`, a program that runs there and asks githost
