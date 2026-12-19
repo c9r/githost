@@ -65,6 +65,7 @@ const EVER = [
   "watches",
   "webhooks",
   "wiki",
+  "wiki-index",
 ];
 
 const creates = (sql: string): string[] =>

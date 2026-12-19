@@ -52,7 +52,6 @@ fn mode_of(m: gix::objs::tree::EntryMode) -> String {
 
 /// One tree-to-tree diff in `git diff` form, appended to `cap`.
 fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mut Cap) -> Res<Result<(), TooLarge>> {
-    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
     use gix::object::tree::diff::ChangeDetached as C;
     let old_tree = match old {
         Some(id) => Some(g.find_tree(id)?),
@@ -136,9 +135,9 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
         let body = if is_binary(&od) || is_binary(&nd) {
             format!("{index}Binary files {a} and {b} differ\n")
         } else {
-            let input = InternedInput::new(od.as_slice(), nd.as_slice());
-            let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
-            format!("{index}--- {a}\n+++ {b}\n{}", hunks(&d, &input)?)
+            // GitHub's `.diff` is always the whole change, whitespace included.
+            let d = super::linediff::LineDiff::new(&od, &nd, super::linediff::Whitespace::Shown);
+            format!("{index}--- {a}\n+++ {b}\n{}", d.hunks()?)
         };
         if cap.push(body.as_bytes()).is_err() {
             return Ok(Err(TooLarge));
