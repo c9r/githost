@@ -4198,7 +4198,11 @@ void describe("server rendering", () => {
         },
         redirect: "manual",
       });
-    assert.match(await get("/settings/runners"), /laptop/);
+    const runnersPage = await get("/settings/runners");
+    assert.match(runnersPage, /laptop/);
+    // A computer that took itself off is still said, with who removed it.
+    assert.match(runnersPage, /id="removed-h"[^>]*>Removed</);
+    assert.match(runnersPage, /old laptop[\s\S]*Removed itself/);
     const one = await get("/settings/runners/r1");
     // The queue's view, its agents named through the directory, and who registered it.
     assert.match(one, /acceptance\/scout/);
@@ -4229,10 +4233,12 @@ void describe("server rendering", () => {
       "/settings/runners",
     );
     // Signed in with its full token, its tokens are its own to manage, as its page links to.
-    assert.equal(
-      (await asAgent("/settings/tokens", AGENT_SESSION)).status,
-      200,
-    );
+    const own = await asAgent("/settings/tokens", AGENT_SESSION);
+    assert.equal(own.status, 200);
+    // Its browser was opened by a token, which makes no token: no button to a form auth refuses, and why.
+    const ownHtml = await own.text();
+    assert.doesNotMatch(ownHtml, /Generate new token/);
+    assert.match(ownHtml, /A browser a token signed in makes no token/);
     const profile = await (await asAgent("/settings/profile")).text();
     assert.match(profile, /href="\/settings\/agents"/);
     assert.doesNotMatch(profile, /href="\/settings\/(tokens|runners)"/);
@@ -5096,7 +5102,7 @@ void describe("server rendering", () => {
       /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
     assert.match(
       triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
-      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach agents/,
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach an organization's agents/,
     );
     assert.ok(
       page.indexOf('id="people-read"') <

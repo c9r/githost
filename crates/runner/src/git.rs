@@ -91,7 +91,7 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, d
     let pack_dir = dir.join("pack");
     std::fs::create_dir_all(&pack_dir)?;
     let mut body = Vec::new();
-    body.extend(pkt(&format!("want {want} side-band-64k ofs-delta shallow no-progress agent=githost-runner\n")));
+    body.extend(pkt(&format!("want {want} side-band-64k ofs-delta shallow no-progress agent=githost-job-runner\n")));
     if depth > 0 {
         body.extend(pkt(&format!("deepen {depth}\n")));
     }
@@ -279,7 +279,7 @@ mod tests {
                 std::thread::sleep(Duration::from_secs(30));
             }
         });
-        let dir = std::env::temp_dir().join(format!("githost-runner-fetch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("githost-job-runner-fetch-{}", std::process::id()));
         let want = ObjectId::from_hex(b"29e042b336126709a09e3bef42f19126aa5e10d4").unwrap();
         let t = Instant::now();
         let r = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, t + Duration::from_secs(2), &Pulse::default());
