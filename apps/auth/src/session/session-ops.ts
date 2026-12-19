@@ -475,15 +475,24 @@ function recordRun(context: Account.Context, compact: Session.Compact): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream. No
- * call here.
+ * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream; or,
+ * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
   const { context } = access;
-  const { accountId, type, ownerId } = context.entity;
+  const { accountId, type, ownerId, retiredAt } = context.entity;
   if (type !== "Bot") throw notFound();
   requireActingFor(access, ownerId);
   context.storage.transactionSync(() => {
+    if (retiredAt !== null) {
+      StreamOps.record(
+        context,
+        { type: "account/retired", accountId },
+        retiredAt,
+      );
+      StreamOps.schedulePending(context, Date.now());
+      return;
+    }
     relist(context);
     recordRun(
       context,
