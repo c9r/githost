@@ -48,6 +48,16 @@ interface CrossRefsPort {
     number: number,
     source: CrossRefSource,
   ): Promise<"told" | "gone">;
+  /**
+   * Tell the other end of a sub-issue link across repositories (issues-subs.ts) that ours is gone, so
+   * it drops its own if it still names `from`: `end` "parent" is `to`'s listing of `from` as its
+   * sub-issue, "sub" its naming of `from` as its parent. One call; "gone", no such repository or issue.
+   */
+  dropSubLink(
+    to: { readonly repoId: number; readonly number: number },
+    end: "parent" | "sub",
+    from: { readonly repoId: number; readonly number: number },
+  ): Promise<"told" | "gone">;
 }
 
 export type {

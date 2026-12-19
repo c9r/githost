@@ -319,6 +319,7 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       "POST /issues/1/sub_issues",
       "PATCH /issues/1/sub_issues/priority",
       "DELETE /issues/1/sub_issue",
+      "GET /issues/2",
       "GET /issues/2/parent",
     ]);
   });
@@ -363,37 +364,61 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     ]);
   });
 
-  it("refuses a bare number, and another repository's issue, where an issue's id goes: no write", async () => {
+  it("refuses a bare number where an issue's id goes, and a blocker in another repository, alike for one hidden and one that isn't anywhere: no write", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
-    const refused = async (id: number) => {
+    const ROUTES = [
+      ["POST", "/sub_issues", (id: number) => ({ sub_issue_id: id })],
+      ["DELETE", "/sub_issue", (id: number) => ({ sub_issue_id: id })],
+      [
+        "PATCH",
+        "/sub_issues/priority",
+        (id: number) => ({ sub_issue_id: idOf(2), after_id: id }),
+      ],
+      ["POST", "/dependencies/blocked_by", (id: number) => ({ issue_id: id })],
+      ["DELETE", "/dependencies/blocked_by/", undefined],
+    ] as const;
+    const refused = async (id: number, which: readonly number[]) => {
       const says: unknown[] = [];
-      for (const [method, path, body] of [
-        ["POST", "/sub_issues", { sub_issue_id: id }],
-        ["DELETE", "/sub_issue", { sub_issue_id: id }],
-        [
-          "PATCH",
-          "/sub_issues/priority",
-          { sub_issue_id: idOf(2), after_id: id },
-        ],
-        ["POST", "/dependencies/blocked_by", { issue_id: id }],
-        ["DELETE", "/dependencies/blocked_by/" + String(id), undefined],
-      ] as const) {
-        const r = await call(w, method, PIN + "/issues/1" + path, {
-          auth,
-          body,
-        });
+      for (const i of which) {
+        const [method, path, body] = ROUTES[i] ?? ROUTES[0];
+        const r = await call(
+          w,
+          method,
+          PIN + "/issues/1" + path + (body === undefined ? String(id) : ""),
+          { auth, body: body?.(id) },
+        );
         expect(r.status, method + " " + path).toBe(422);
         says.push(field(r.body, "message"));
       }
       return says;
     };
-    for (const m of await refused(2)) expect(m).toContain("not its number");
-    // One that's there but can't be read (777), and one that isn't anywhere: the same words.
-    const hidden = await refused(issueId(777, 2));
-    expect(await refused(issueId(999_999, 2))).toEqual(hidden);
-    for (const m of hidden) expect(m).toContain("another repository");
+    for (const m of await refused(2, [0, 1, 2, 3, 4]))
+      expect(m).toContain("not its number");
+    // A sub-issue elsewhere is added only in a repository of this owner the caller can read; one
+    // that's there but hidden (777) and one that isn't anywhere get the same words.
+    const hidden = await refused(issueId(777, 2), [0, 3, 4]);
+    expect(await refused(issueId(999_999, 2), [0, 3, 4])).toEqual(hidden);
+    expect(hidden[0]).toContain("names no issue you can read");
+    for (const m of hidden.slice(1)) expect(m).toContain("another repository");
     expect(repoCalls(w)).toEqual([]);
+  });
+
+  it("drops and moves a sub-issue in another repository at the parent's end, naming it by its repository's id", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "DELETE", PIN + "/issues/1/sub_issue", {
+      auth,
+      body: { sub_issue_id: issueId(777, 5) },
+    });
+    await call(w, "PATCH", PIN + "/issues/1/sub_issues/priority", {
+      auth,
+      body: { sub_issue_id: issueId(777, 5), before_id: idOf(2) },
+    });
+    expect(repoCalls(w)).toEqual([
+      "DELETE /issues/1/sub-issues-elsewhere",
+      "PATCH /issues/1/sub_issues/priority",
+    ]);
   });
 
   it("answers an issue's events and timeline as GitHub's: a comment is `commented` with its author as actor", async () => {
