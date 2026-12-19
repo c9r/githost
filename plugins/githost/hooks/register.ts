@@ -1211,17 +1211,16 @@ export class Purse {
    */
   async askAgain(known: () => Promise<void>): Promise<void> {
     if (!this.waiting || this.asking || this.now() < this.askAt) return;
+    // The next ask's time is set first: an answer (hear) clears it.
+    this.asks++;
+    const wait = Math.min(HELD_ASK_MS, 1000 * 2 ** this.asks);
+    this.askAt = this.now() + wait * (1 - Math.random() / 2);
     this.asking = true;
     try {
       await known();
       await this.meter.flush();
     } finally {
       this.asking = false;
-      if (this.waiting) {
-        this.asks++;
-        const wait = Math.min(HELD_ASK_MS, 1000 * 2 ** this.asks);
-        this.askAt = this.now() + wait * (1 - Math.random() / 2);
-      }
     }
   }
 
@@ -1873,8 +1872,6 @@ export class Courier {
       // or nothing it uses would be reported.
       if ((!this.begun || this.session === undefined) && !(await this.begin()))
         return;
-      // The read may have just found a person's own session.
-      if (this.forPerson) return;
       // Nothing is taken until githost has said whose session this is: a failed read could be a
       // person's. Thrown, so the loop backs off as for any failure.
       if (this.session === undefined)
@@ -1918,6 +1915,8 @@ export class Courier {
    */
   async begin(): Promise<boolean> {
     await this.readSession();
+    // A person's own session: nothing to begin.
+    if (this.forPerson) return false;
     this.begun = await this.sayGoal();
     return this.begun;
   }

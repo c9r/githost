@@ -689,7 +689,8 @@ void describe("delivery, against githost's wire", () => {
     assert.equal(session.submitted, 0);
     // Read at last, an agent's session takes what waits.
     refuse = false;
-    for (let i = 0; i < 70 && session.submitted === 0; i++) await c.tick();
+    const sent = (): number => session.submitted;
+    for (let i = 0; i < 70 && sent() === 0; i++) await c.tick();
     assert.equal(session.submitted, 1);
   });
 
@@ -2071,8 +2072,9 @@ void describe("the budget", () => {
     assert.equal(await p.ask(false, wait, true), UNKNOWN);
     asked.length = 0;
     await pass(600);
-    assert.equal(asked[0], 11_000, "the first time, at once");
-    const gaps = asked.slice(1).map((a, i) => a - (asked[i] ?? 0));
+    const times: number[] = asked.slice(0);
+    assert.equal(times[0], 11_000, "the first time, at once");
+    const gaps = times.slice(1).map((a, i) => a - (times[i] ?? 0));
     assert.ok(Math.max(...gaps) <= HELD_ASK_MS, `gaps ${gaps.join(" ")}`);
     assert.ok(Math.min(...gaps.slice(5)) >= HELD_ASK_MS / 2);
     // Each second, it would have been 600.
