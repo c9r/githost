@@ -6718,7 +6718,13 @@ jobs:
         at: "merge",
         body: ask.replaceAll("&#96;", "`"),
       });
-      await saidInBox(r.location, "Comment posted");
+      await saidInBox(r.location, "You asked");
+      expect(
+        !(await b.get((r.location ?? "").replace(/#.*/, ""))).html.includes(
+          "Comment posted",
+        ),
+        "asking for a rebase is said twice: Comment posted, then You asked",
+      );
       page = await b.get(clashPath);
       expect(
         /You asked [^<]* to rebase/.test(box(page.html)) &&
