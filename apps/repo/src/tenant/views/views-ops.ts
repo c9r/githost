@@ -3,6 +3,7 @@
 // this Tenant's outbox. As a home: apply a sender's items once each, in order, and keep each
 // account's sources with what they signed last.
 import { isAgentId } from "@githost/directory/read";
+import * as ChainSince from "@githost/lib/chain-since";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -767,6 +768,34 @@ function requireAgentReader(
 }
 
 /**
+ * From when the caller may read what an agent was told and told others (MECHANISMS.md section 6): the
+ * agent itself and its person owner always, and its chain as it stands now, each from when they came to
+ * be above it (0: since it was made). Undefined for anyone else. Narrower than requireAgentReader, as
+ * auth's transcript read is: an organization's owner outside the chain doesn't, nor does any
+ * fine-grained token, whose permissions name repositories and never an agent's conversations.
+ */
+function wordsSince(
+  access: Tenant.ContextAccess,
+  accountId: number,
+): number | undefined {
+  const { sql, entity } = access.context;
+  const p = TenantAuth.principalOf(access);
+  if (p.token !== null) return undefined;
+  const agent = DirectorySql.selectAccount(sql, accountId);
+  if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId)
+    return undefined;
+  if (
+    p.id === accountId ||
+    (entity.kind === "User" && TenantAuth.isOwner(access, p))
+  )
+    return 0;
+  const chain = DirectorySql.selectChain(sql, accountId) ?? [];
+  return chain.includes(p.id) && keepsChain(access, p)
+    ? ChainSince.sinceOf(DirectorySql.selectSince(sql, accountId), p.id)
+    : undefined;
+}
+
+/**
  * `GET /views/activity`: an agent's activity, at its home: every event it acted in, here and at
  * any other Tenant, newest first, from what's kept (`retainedSince`, the feed's 90 days). Each is
  * the feed row as its Tenant kept it at the time; the reader re-checks that it still reads the
@@ -977,6 +1006,7 @@ export {
   receive,
   received,
   repoGone,
+  wordsSince,
   requireAgentReader,
   sources,
   retired,

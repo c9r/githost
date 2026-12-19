@@ -84,15 +84,29 @@ export async function commitPulls(
 ): Promise<{ number: number; merged: boolean }[]> {
   try {
     const { owner, name } = split(handle);
-    const [e, dir] = await Promise.all([s.env(), s.directory()]);
+    const dir = await s.directory();
     s.budget.spend("directory repo by name");
     const d = await repoByName(dir, owner, name);
     if (d === undefined) return [];
+    return await commitPullsOf(s, d.id, oid);
+  } catch {
+    return [];
+  }
+}
+
+/** The pull requests whose commits hold `oid`, in a repository already found (1 subrequest; none on a failed read). */
+export async function commitPullsOf(
+  s: Services,
+  repoId: number,
+  oid: string,
+): Promise<{ number: number; merged: boolean }[]> {
+  try {
+    const e = await s.env();
     const page = await s.withSeal((on) => {
       s.budget.spend("repo commit pulls");
       return PullsClient.commitPulls(
         { RepoDomain: e.RepoDomain, token: on ?? undefined },
-        d.id,
+        repoId,
         oid,
       );
     });
@@ -187,6 +201,9 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
     record: view.record,
     issue_files: view.issueFiles,
     has_wiki: view.repo.settings.hasWiki,
+    // Everyone who can read it may open its Agents page once an administrator says so; until then,
+    // those with a role in it.
+    agents_page: view.repo.settings.publicStatuses || view.inside,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };

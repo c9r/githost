@@ -7,6 +7,7 @@
 // Each write: the repository and the logins it names (1), the Repo object (1), the answer's names
 // (1).
 
+import { issueOf } from "@githost/github-shapes/ids";
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import {
   commentShape,
@@ -66,6 +67,9 @@ export const BOUNDS = {
   getParent: 3,
   addSubIssue: 3,
   removeSubIssue: 3,
+  listDependencies: 3,
+  addBlockedBy: 3,
+  removeBlockedBy: 3,
   reprioritizeSubIssue: 3,
   importIssue: 3,
   lockIssue: 2,
@@ -798,14 +802,33 @@ export async function assignIssue(
 
 // ---- sub-issues ----
 //
-// GitHub names a sub-issue by its `id`, which githost's issue shape gives as its number: so
-// `sub_issue_id`, `after_id` and `before_id` are numbers in this repository.
+// GitHub names a sub-issue by its `id`, so `sub_issue_id`, `after_id` and `before_id` are ids, which
+// say their repository too (github-shapes' issueId). It has to be the parent's, so far.
 
-/** A body's issue id: a positive whole number, required. */
-function issueIdOf(b: Body, key: string): number {
-  const n = count(b, key);
-  if (n === undefined) throw invalid(key + " is required");
-  return n;
+/**
+ * The number, in `repo`, of the issue an `id` names. A bare number is refused, or it would name this
+ * repository's issue of that number, whichever was meant. An issue elsewhere is refused unread, so
+ * the answer says nothing of whether it exists.
+ */
+function numberIn(repo: DirectoryRepo, key: string, id: number): number {
+  const named = issueOf(id);
+  if (named === undefined)
+    throw invalid(
+      key + " is an issue's id, as its JSON gives it, and not its number",
+    );
+  if (named.repoId !== repo.id)
+    throw invalid(
+      key +
+        " names an issue in another repository, which githost can't link to yet",
+    );
+  return named.number;
+}
+
+/** A body's issue id, required: its number in `repo`. */
+function issueIn(repo: DirectoryRepo, b: Body, key: string): number {
+  const id = count(b, key);
+  if (id === undefined) throw invalid(key + " is required");
+  return numberIn(repo, key, id);
 }
 
 /** The issue a write answers (the parent, as GitHub's sub-issue writes answer it), shaped. */
@@ -863,10 +886,10 @@ export async function addSubIssue(
   number: number,
   b: Body,
 ) {
-  const subIssue = issueIdOf(b, "sub_issue_id");
   const replaceParent = flag(b, "replace_parent") ?? false;
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
+  const subIssue = issueIn(repo, b, "sub_issue_id");
   return shapedIssue(
     deps,
     repo,
@@ -907,9 +930,9 @@ export async function removeSubIssue(
   number: number,
   b: Body,
 ) {
-  const subIssue = issueIdOf(b, "sub_issue_id");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
+  const subIssue = issueIn(repo, b, "sub_issue_id");
   return shapedIssue(
     deps,
     repo,
@@ -928,13 +951,17 @@ export async function reprioritizeSubIssue(
   number: number,
   b: Body,
 ) {
-  const subIssue = issueIdOf(b, "sub_issue_id");
-  const after = count(b, "after_id");
-  const before = count(b, "before_id");
-  if ((after === undefined) === (before === undefined))
+  const afterId = count(b, "after_id");
+  const beforeId = count(b, "before_id");
+  if ((afterId === undefined) === (beforeId === undefined))
     throw invalid("give one of after_id and before_id");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
+  const subIssue = issueIn(repo, b, "sub_issue_id");
+  const after =
+    afterId === undefined ? undefined : numberIn(repo, "after_id", afterId);
+  const before =
+    beforeId === undefined ? undefined : numberIn(repo, "before_id", beforeId);
   return shapedIssue(
     deps,
     repo,
@@ -943,6 +970,77 @@ export async function reprioritizeSubIssue(
       after,
       before,
     }),
+  );
+}
+
+// ---- dependencies ----
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/dependencies/blocked_by` and `…/blocking`: the issues that
+ * block it, or that it blocks, the latest linked first. 3 calls.
+ */
+export async function listDependencies(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  side: "blocked_by" | "blocking",
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof issueShape>>> {
+  const span = spanOf({ ...q, cursor: undefined });
+  const skip = q.cursor === undefined ? span.skip : idKeyOf(q);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listDependencies(
+    collab(deps),
+    repo.id,
+    number,
+    side,
+    { limit: span.limit, skip },
+  );
+  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  return {
+    items: page.items.map((i) => issueShape(s, i)),
+    next: page.next === null ? null : cursorOf("id", skip + span.limit),
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/issues/:number/dependencies/blocked_by {issue_id}`: the blocked issue
+ * after. `issue_id` is the blocker's `id`, as for sub-issues. 3 calls.
+ */
+export async function addBlockedBy(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const by = issueIn(repo, b, "issue_id");
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.addBlockedBy(collab(deps), repo.id, number, by),
+  );
+}
+
+/** `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. */
+export async function removeBlockedBy(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  id: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const by = numberIn(repo, "issue_id", id);
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.removeBlockedBy(collab(deps), repo.id, number, by),
   );
 }
 
@@ -1025,7 +1123,7 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? d.commitOid
       : d.event === "referenced" || d.event === "merged"
         ? d.commitOid
-        : d.event === "head_ref_force_pushed"
+        : d.event === "head_ref_force_pushed" || d.event === "head_ref_pushed"
           ? d.after
           : null;
   return {
@@ -1067,6 +1165,13 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
           issue_type: d.typeName === null ? null : { name: d.typeName },
           prev_issue_type: d.fromName === null ? null : { name: d.fromName },
         }
+      : {}),
+    // GitHub's REST documents no fields for these: ours, the other issue's number.
+    ...(d.event === "blocked_by_added" || d.event === "blocked_by_removed"
+      ? { blocking_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      : {}),
+    ...(d.event === "blocking_added" || d.event === "blocking_removed"
+      ? { blocked_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
       : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed"

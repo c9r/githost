@@ -20,9 +20,10 @@ import type {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
-import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as SecretScanningSql from "../src/secret-scanning/secret-scanning-sql.ts";
+import { PLACEHOLDER_MS } from "../src/secret-scanning/secret-scanning.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
@@ -357,7 +358,7 @@ async function drain(repoId: number): Promise<void> {
         await instance.alarm();
         const due = state.storage.sql
           .exec<{ n: number }>(
-            "SELECT COUNT(*) AS n FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ?",
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE scheduled <= ?",
             Date.now(),
           )
           .one().n;
@@ -710,6 +711,7 @@ describe("RepoService POST /git/receive", () => {
             object: B,
             commit: A,
             path: "config/env.txt",
+            line: 2,
           },
           { account: 9402, hash: H2, object: A, commit: A },
         ],
@@ -721,23 +723,82 @@ describe("RepoService POST /git/receive", () => {
       [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
       engine,
     );
-    expect(answer).toEqual({
-      report: {
-        unpack: "ok",
-        refs: [
-          {
-            ref: "refs/heads/main",
-            error: "secret scanning: holds a githost credential",
-          },
-        ],
-        messages: [
-          "githost: secret scanning refused this push: it holds githost credentials, and none of it was kept.",
-          `githost:   commit ${A.slice(0, 12)}: in config/env.txt`,
-          `githost:   commit ${A.slice(0, 12)}: in its message`,
-          "githost: if it's live, it's being revoked. Remove it from those commits (rewrite them), then push again.",
-        ],
+    // As GitHub's push protection refuses one (GH013): a block per token, its location, and a URL its pusher may
+    // allow it at, each with a placeholder of its own.
+    const report = (answer as { report: { refs: unknown; messages: string[] } })
+      .report;
+    expect(report.refs).toEqual([
+      {
+        ref: "refs/heads/main",
+        error: "push declined due to repository rule violations",
       },
+    ]);
+    const words = report.messages;
+    expect(words.slice(0, 8)).toEqual([
+      "error: GH013: Repository rule violations found for refs/heads/main.",
+      "",
+      "- GITHOST PUSH PROTECTION",
+      "  —————————————————————————————————————————",
+      "    Resolve the following violations before pushing again",
+      "",
+      "    - Push cannot contain secrets",
+      "",
+    ]);
+    expect(words).toContain(`         - commit: ${A.slice(0, 9)}`);
+    expect(words).toContain("           path: config/env.txt:2");
+    const unblock = words.filter((w) =>
+      w.includes(`/acme/${r.name}/security/secret-scanning/unblock-secret/`),
+    );
+    expect(unblock).toHaveLength(2);
+    expect(words.at(-1)).toBe("      If it's live, it's being revoked.");
+    const placeholders = unblock.map((w) => w.split("/").at(-1) ?? "");
+    for (const p of placeholders) expect(p).toMatch(/^[0-9A-Za-z]{27}$/);
+    // The pusher alone takes a placeholder's bypass, with GitHub's reason; anyone else hears 404.
+    const bypass = async (who: Principal, body: unknown) =>
+      domain(r.repoId).fetch(
+        "https://repo.local/secret-scanning/push-protection-bypasses",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: who })}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+    const first = placeholders[0] ?? "";
+    expect(
+      (await bypass(OTHER, { reason: "used_in_tests", placeholder_id: first }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await bypass(OWNER, { reason: "because", placeholder_id: first }))
+        .status,
+    ).toBe(422);
+    const taken = await bypass(OWNER, {
+      reason: "used_in_tests",
+      placeholder_id: first,
     });
+    expect(taken.status).toBe(200);
+    const takenBody = await taken.json<Record<string, unknown>>();
+    expect(takenBody["reason"]).toBe("used_in_tests");
+    expect(takenBody["token_type"]).toBe("githost_token");
+    expect(
+      Date.parse(String(takenBody["expire_at"])) - Date.now(),
+    ).toBeGreaterThan(2.9 * 60 * 60 * 1000);
+    // The pusher's next push carries that token's hash to the engine, which lets it through; push protection on.
+    // (A head this test doesn't look at below: the engine's answer here is the fake's, not a real push's.)
+    const again = fakeEngine((h) => stored(h, {}));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/again", old: ZERO_OID, new: A }],
+      again.engine,
+    );
+    const rule = again.calls[0]?.head.tokens;
+    expect(rule?.report).toBe(false);
+    expect(rule?.allow).toHaveLength(1);
+    expect([H1, H2]).toContain(rule?.allow[0]);
     // One message a holder, hashes only; a public repository is named to each.
     expect(sent).toEqual([
       {
@@ -756,6 +817,207 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")),
     ).toBeUndefined();
+  });
+
+  it("with push protection off (security_and_analysis), lands a push holding a githost token and still has it revoked", async () => {
+    const r = await repository("public");
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return QUEUED;
+      });
+    onTestFinished(() => spy.mockRestore());
+    const edited = await domain(r.repoId).fetch("https://repo.local/", {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: OWNER })}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        settings: { secretScanningPushProtection: false },
+      }),
+    });
+    expect(edited.status).toBe(200);
+    const H = "5".repeat(64);
+    // The engine, told to report, answers the token without refusing (no error).
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        tokens: [
+          {
+            account: 9401,
+            hash: H,
+            object: B,
+            commit: A,
+            path: "a.txt",
+            line: 2,
+          },
+        ],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    expect(calls[0]?.head.tokens).toEqual({ allow: [], report: true });
+    expect(JSON.stringify(answer)).not.toContain("GH013");
+    expect(
+      (await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")))?.oid,
+    ).toBe(A);
+    expect(sent).toEqual([
+      {
+        kind: "credential-leaked",
+        accountId: 9401,
+        hashes: [H],
+        where: `in a push to acme/${r.name}`,
+      },
+    ]);
+  });
+
+  it("keeps no githost token whose revocation couldn't be queued: no unblock URL, and neither a bypass nor push protection off lets it land", async () => {
+    const r = await repository("public");
+    const queue = vi.spyOn(env.CredentialLeakedQueue, "sendBatch");
+    onTestFinished(() => queue.mockRestore());
+    const down = () => queue.mockRejectedValue(new Error("queue down"));
+    const up = () => queue.mockResolvedValue(QUEUED);
+    const token = {
+      account: 9401,
+      hash: "6".repeat(64),
+      object: B,
+      commit: A,
+      path: "a.txt",
+      line: 2,
+    };
+    const update = [{ ref: "refs/heads/main", old: ZERO_OID, new: A }];
+    const pushing = async (answer: Parameters<typeof stored>[1]) => {
+      const { engine, calls } = fakeEngine((h) => stored(h, answer));
+      const said = JSON.stringify(
+        await push(await pushClaim(OWNER), r.name, update, engine),
+      );
+      return { said, rule: calls[0]?.head.tokens };
+    };
+    const refused = {
+      error: "this write holds githost credentials (1 found)",
+      stored: false,
+      tokens: [token],
+    };
+    const main = () =>
+      sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main"));
+    const placeholders = () =>
+      sql(r.repoId, (s) =>
+        s
+          .exec<{ placeholder: string }>(
+            "SELECT placeholder FROM push_bypasses",
+          )
+          .toArray()
+          .map((p) => p.placeholder),
+      );
+    const asOwner = async (method: string, path: string, body: unknown) =>
+      (
+        await domain(r.repoId).fetch("https://repo.local" + path, {
+          method,
+          headers: {
+            Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: OWNER })}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        })
+      ).status;
+
+    // Refused, and not queued: nothing to allow it by yet.
+    down();
+    const unsent = await pushing(refused);
+    expect(unsent.said).toContain("GH013");
+    expect(unsent.said).not.toContain("unblock-secret");
+    expect(await placeholders()).toEqual([]);
+
+    // Queued: the pusher takes its bypass. The queue is down again at the bypassed push, which isn't kept.
+    up();
+    expect((await pushing(refused)).said).toContain("unblock-secret");
+    const [placeholder] = await placeholders();
+    expect(
+      await asOwner("POST", "/secret-scanning/push-protection-bypasses", {
+        reason: "used_in_tests",
+        placeholder_id: placeholder,
+      }),
+    ).toBe(200);
+    down();
+    const bypassed = await pushing({ tokens: [token] });
+    expect(bypassed.rule).toEqual({ allow: [token.hash], report: false });
+    expect(bypassed.said).toContain("couldn't be sent to be revoked");
+    expect(await main()).toBeUndefined();
+
+    // The same with push protection off.
+    expect(
+      await asOwner("PATCH", "/", {
+        settings: { secretScanningPushProtection: false },
+      }),
+    ).toBe(200);
+    const off = await pushing({ tokens: [token] });
+    expect(off.rule?.report).toBe(true);
+    expect(off.said).toContain("couldn't be sent to be revoked");
+    expect(await main()).toBeUndefined();
+
+    // Queued, it lands.
+    up();
+    await pushing({ tokens: [token] });
+    expect((await main())?.oid).toBe(A);
+  });
+
+  it("prunes untaken placeholders past a day and taken bypasses past their expiry, a bounded number each, through the expiry index", async () => {
+    const r = await repository("public");
+    const now = Date.now();
+    const kept = await sql(r.repoId, (s) => {
+      const add = (
+        placeholder: string,
+        createdAt: number,
+        expireAt: number | null,
+      ) =>
+        s.exec(
+          "INSERT INTO push_bypasses (placeholder, hash, pusher, created_at, reason, bypassed_at, expire_at) VALUES (?, ?, 1, ?, ?, ?, ?)",
+          placeholder,
+          "7".repeat(64),
+          createdAt,
+          expireAt === null ? null : "used_in_tests",
+          expireAt === null ? null : createdAt,
+          expireAt,
+        );
+      for (let i = 0; i < 40; i++) add(`fresh${String(i)}`, now - 1000, null);
+      for (let i = 0; i < 20; i++)
+        add(`old${String(i)}`, now - PLACEHOLDER_MS - 1000, null);
+      for (let i = 0; i < 20; i++)
+        add(`expired${String(i)}`, now - 5 * 3600_000, now - 1000);
+      add("live", now - 1000, now + 3600_000);
+      SecretScanningSql.prune(s, now);
+      return s
+        .exec<{ placeholder: string }>("SELECT placeholder FROM push_bypasses")
+        .toArray()
+        .map((p) => p.placeholder.replace(/[0-9]+$/, ""));
+    });
+    const count = (kind: string) => kept.filter((k) => k === kind).length;
+    expect([
+      count("fresh"),
+      count("old"),
+      count("expired"),
+      count("live"),
+    ]).toEqual([40, 4, 4, 1]);
+    // Each half reads through push_bypasses_expiry, never the whole table.
+    const plans = await sql(r.repoId, (s) =>
+      [
+        "SELECT placeholder FROM push_bypasses WHERE expire_at IS NULL AND created_at < 0 LIMIT 1",
+        "SELECT placeholder FROM push_bypasses WHERE expire_at < 0 LIMIT 1",
+      ].map((q) =>
+        s
+          .exec<{ detail: string }>("EXPLAIN QUERY PLAN " + q)
+          .toArray()
+          .map((p) => p.detail)
+          .join("; "),
+      ),
+    );
+    for (const plan of plans) expect(plan).toContain("push_bypasses_expiry");
   });
 
   it("names a private repository only to the holder who pushed: anyone else hears it was a repository on githost (rev-auth)", async () => {
@@ -1580,11 +1842,11 @@ describe("RepoService POST /git/receive", () => {
           "SELECT pushed_at AS pushedAt FROM repo",
         )
         .one().pushedAt,
-      // What the payer's Tenant is sent for the push: the facts with pushedAt (from the ref write),
-      // then the feed row.
+      // What the payer's Tenant is sent for the push: the facts with pushedAt and that the default
+      // branch has no finished checks (from the ref write), then the feed row.
       replicated: s
         .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 2",
+          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 3",
         )
         .toArray()
         .map((r): unknown => JSON.parse(r.event))
@@ -1618,6 +1880,7 @@ describe("RepoService POST /git/receive", () => {
         refs: 1,
         openPulls: 0,
       },
+      { type: "repo/checks", checks: { state: "none" } },
       { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
     ]);
     await drain(r.repoId);
@@ -2188,7 +2451,7 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) => {
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
+        "INSERT INTO overlap_branches (ref, base_ref, head_oid, paths, agent_id, pushed_at) VALUES ('refs/heads/maps', 'main', '', 'src/map.ts', ?, ?)",
         OTHER_ID,
         Date.now() - 300_000, // pushed within the week: open work
       );
@@ -2224,10 +2487,10 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
         messages: [
-          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+          "also changing these files: maps, by octo/mapper, pushed 5 min ago: src/map.ts",
         ],
         link: {
-          text: "overlap: see maps compared with main",
+          text: "also changing these files: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
       },
@@ -2285,7 +2548,7 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) => {
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
+        "INSERT INTO overlap_branches (ref, base_ref, head_oid, paths, agent_id, pushed_at) VALUES ('refs/heads/maps', 'main', '', 'src/map.ts', ?, ?)",
         OTHER_ID,
         Date.now() - 300_000,
       );
@@ -2327,10 +2590,10 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/for/main", ok: true }],
         messages: [
-          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+          "also changing these files: maps, by octo/mapper, pushed 5 min ago: src/map.ts",
         ],
         link: {
-          text: "overlap: see maps compared with main",
+          text: "also changing these files: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
         links: [
@@ -2340,18 +2603,7 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
-  it("never cuts a name to fit a line: when goes first, then who", () => {
-    const tail = { who: ", by octo/mapper", when: ", pushed 5 min ago" };
-    const at = (n: number): string => "x".repeat(n);
-    expect(OverlapOps.fitted(at(100), tail)).toBe(
-      at(100) + ", by octo/mapper, pushed 5 min ago",
-    );
-    expect(OverlapOps.fitted(at(180), tail)).toBe(at(180) + ", by octo/mapper");
-    expect(OverlapOps.fitted(at(190), tail)).toBe(at(190));
-    expect(OverlapOps.fitted(at(250), tail)).toBe(at(199) + "…");
-  });
-
-  it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
+  it("names the newest of many other branches on its paths, and counts the rest", async () => {
     const names = Array.from(
       { length: 25 },
       (_, i) => `o${String(i).padStart(2, "0")}`,
@@ -2363,7 +2615,7 @@ describe("RepoService POST /git/receive", () => {
     await sql(r.repoId, (s) => {
       names.forEach((n, i) =>
         s.exec(
-          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
+          "INSERT INTO overlap_branches (ref, base_ref, head_oid, paths, agent_id, pushed_at) VALUES (?, 'main', '', 'src/map.ts', ?, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
           Date.now() - 330_000 + i, // within the week, o24 the newest
@@ -2387,12 +2639,16 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["o24", "o23", "o22", "o21"].map(
+        messages: [
           // No push of theirs kept a login here: only when.
-          (n) => `overlap: src/map.ts also changing on ${n}, pushed 5 min ago`,
-        ),
+          ...["o24", "o23", "o22"].map(
+            (n) =>
+              `also changing these files: ${n}, pushed 5 min ago: src/map.ts`,
+          ),
+          "also changing these files: 22 more branches",
+        ],
         link: {
-          text: "overlap: 20 other branches change them; the newest is o24 compared with main",
+          text: "also changing these files: see o24 compared with main",
           path: "/compare?base=main&head=o24",
         },
       },
@@ -3552,6 +3808,7 @@ describe("push hooks on a push", () => {
       tree: GITHOST_TREE,
       bundle: REGISTER,
       hooks: [{ module: "register.ts", ...HOOK, work: false }],
+      permissions: null,
     });
     expect(stored.day.count).toBe(1);
   });
@@ -4127,6 +4384,7 @@ describe("a stopped agent's push", () => {
           registration: {
             tree: "f".repeat(40),
             bundle: "e".repeat(40),
+            permissions: null,
             hooks: [
               {
                 module: "register.ts",

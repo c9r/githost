@@ -7,17 +7,14 @@ import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import {
-  appliedMigrations,
-  applyAspectMigrations,
-  type Migration,
-} from "@githost/lib/migrate";
+import { appliedMigrations, type Migration } from "@githost/lib/migrate";
 import { opened } from "../git/git.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { can, subjectOf, type Subject } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as ExportActor from "./export-actor.ts";
+import { migrateUnderExport } from "./export-migrate.ts";
 import * as ExportSql from "./export-sql.ts";
 import { NOT_EXPORTED } from "./export-tables.ts";
 import {
@@ -27,6 +24,7 @@ import {
   HOLD_MS,
   PEOPLE,
   PEOPLE_PAGE,
+  isRepositoryManifest,
   type Manifest,
   type Page,
 } from "./export.ts";
@@ -63,6 +61,12 @@ async function admin(access: Repo.ContextAccess): Promise<Subject> {
   }
   requireService(o, API_EXPORT);
   return (await can(access, "members:admin")).subject;
+}
+
+/** Whether an export or restore that `admin` let in is a site administrator's: the operator's backup. */
+function isOperators(access: Repo.ContextAccess): boolean {
+  const o = opened(access);
+  return o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose;
 }
 
 /** A pack's R2 key under packs/ with its storage key as `{key}`: a fork's lie under its network's. */
@@ -124,7 +128,7 @@ async function manifest(
   await admin(access);
   const open = ExportSql.select(access.context.sql, id) ?? noSuchExport();
   hold(access.context, id);
-  return open.manifest;
+  return isRepositoryManifest(open.manifest) ? open.manifest : noSuchExport();
 }
 
 /** A read of the open export `id`: its client is there, so it's held HOLD_MS again. */
@@ -202,48 +206,24 @@ function expire(context: Repo.Context, id: string): void {
   });
 }
 
-/**
- * The Domain's migrations, run under an open export snapshot where they can be: its triggers name
- * the columns they copy, so a migration that adds a column (nearly all of them) leaves it whole,
- * and a backup reading it through a deploy goes on. It's dropped only where it has to be: before
- * the migrations if its triggers are an older code's `*` copies (ExportSql.dropBeforeMigrating);
- * if a migration fails under it (a column its trigger names dropped), and then the migrations run
- * again without it; or after them if they left it short (ExportSql.keepAfterMigrating). An
- * upgrade never leaves a snapshot's triggers failing the repository's writes or its migrations.
- */
+/** The repository's migrations under an open snapshot (export-migrate.ts), its packs collected again once it's dropped. */
 function migrate(
   storage: DurableObjectStorage,
   list: readonly Migration[],
 ): void {
-  let dropped = storage.transactionSync(() =>
-    ExportSql.dropBeforeMigrating(storage.sql),
-  );
-  try {
-    applyAspectMigrations(storage, list);
-  } catch (error) {
-    // Each migration is its own transaction, so the one that failed left nothing behind.
-    if (!storage.transactionSync(() => ExportSql.hasSnapshot(storage.sql)))
-      throw error;
-    console.warn(
-      "export: a migration failed under a snapshot; dropping it and migrating again",
-      error,
-    );
-    storage.transactionSync(() => {
-      ExportSql.drop(storage.sql);
-    });
-    dropped = true;
-    applyAspectMigrations(storage, list);
-  }
-  const after = storage.transactionSync(() =>
-    ExportSql.keepAfterMigrating(storage.sql),
-  );
-  if (after === "kept")
-    console.log("export: a snapshot was kept through an upgrade");
-  if (!dropped && after !== "dropped") return;
-  storage.transactionSync(() => {
+  migrateUnderExport(storage, list, () => {
     CollectOps.rearm(storage.sql, Date.now());
   });
-  console.warn("export: a snapshot an upgrade outlived was dropped");
 }
 
-export { admin, drop, expire, hold, manifest, migrate, page, start };
+export {
+  admin,
+  drop,
+  expire,
+  hold,
+  isOperators,
+  manifest,
+  migrate,
+  page,
+  start,
+};

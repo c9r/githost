@@ -179,19 +179,7 @@ async function deleteCredentials(
  * full credential: a narrow one doesn't see the account's other tokens.
  */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
-  AccountOps.requireNotSession(access);
-  AccountOps.requireFullCredential(access);
-  await AccountOps.requireSelfOwnerOrAdmin(access);
-  const { context } = access;
-  const page = CredentialSql.list(
-    context.sql,
-    context.entity.accountId,
-    Date.now(),
-  );
-  return AccountOps.json({
-    tokens: page.tokens.filter((t) => t.kind === "p").map(CredentialOps.viewOf),
-    more: page.more,
-  });
+  return AccountOps.json(await CredentialOps.tokensOf(access));
 }
 
 /**
@@ -309,21 +297,24 @@ function postTokenExported(
       type: "forbidden",
       message: "Only api, acting for this account, records its exports",
     });
-  const repository: unknown = AccountOps.isRecord(body)
-    ? body["repository"]
-    : undefined;
-  if (
-    repository !== null &&
-    (typeof repository !== "number" ||
-      !Number.isSafeInteger(repository) ||
-      repository <= 0)
-  )
+  const id = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  const { repository, project }: Readonly<Record<string, unknown>> =
+    AccountOps.isRecord(body) ? body : {};
+  const what: Credential.ExportedByToken | undefined =
+    id(project) && repository === undefined
+      ? { project }
+      : project === undefined && (repository === null || id(repository))
+        ? { repository }
+        : undefined;
+  if (what === undefined)
     throw new HttpError({
       status: 422,
       type: "invalid",
-      message: "repository: a repository's id, or null for the accounts",
+      message:
+        "repository: a repository's id, or null for the accounts; or project: a Project's",
     });
-  CredentialOps.recordExport(context, tokenId, repository, Date.now());
+  CredentialOps.recordExport(context, tokenId, what, Date.now());
   return new Response(null, { status: 204 });
 }
 

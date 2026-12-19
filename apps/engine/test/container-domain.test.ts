@@ -193,6 +193,7 @@ void describe("ContainerDomain", () => {
         GITHOST_LOGIN_DOOR: "http://login.internal",
         GITHOST_CLAUDE: "key",
         GITHOSTD_TOKEN: "added-outside",
+        GITHOST_SIZE: "standard-1",
       },
     );
   });

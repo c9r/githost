@@ -134,7 +134,9 @@ type Referenced =
       /** The other repository's id, for a public one: its name is said with the number. */
       readonly repoId?: number | undefined;
     }
-  | { readonly from: "private" };
+  | { readonly from: "private" }
+  /** Or one that couldn't be checked as the thread was read; never stored. */
+  | { readonly from: "unchecked" };
 
 /** Which of a subject's texts was written: its kind on the wire (a delivery's `said`). */
 type WroteWhat = "comment" | "review_comment" | "review";
@@ -279,9 +281,17 @@ interface Chain {
   readonly version: number;
 }
 
+/** Why a repository isn't named: its reader can't read it now, or that couldn't be checked. */
+type Hidden = "unreadable" | "unchecked";
+
 interface Thread {
   readonly threadId: number;
   readonly repo: RepoRef | null;
+  /**
+   * Why a thread in a repository doesn't say which (`repo` is null): its reader can't read it now,
+   * or its Tenant couldn't be asked. Absent on every other thread, an account's own included.
+   */
+  readonly hidden?: Hidden | undefined;
   readonly subject: Subject;
   readonly reason: string;
   readonly unread: boolean;
@@ -318,6 +328,11 @@ interface ThreadsQuery {
   readonly place?: ThreadPlace | undefined;
   /** Only threads there for this reason. */
   readonly reason?: Reason | undefined;
+  /**
+   * Only what's ready for the reader (READY_FOR_YOU) and the account's own notices, messages aside:
+   * a page that puts these first reads them whole, however many newer threads there are.
+   */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
@@ -625,6 +640,17 @@ interface DecisionsQuery extends PageQuery {
   readonly repoIds: readonly number[];
 }
 
+/** A repository the principal watches, and since when: its copy of the Repo's row. */
+interface RepoSubscription {
+  readonly repoId: number;
+  readonly at: number;
+}
+
+interface SubscriptionsAnswer {
+  readonly subscriptions: readonly RepoSubscription[];
+  readonly next: string | null;
+}
+
 interface WatchesAnswer {
   readonly watches: readonly Watch[];
   readonly next: string | null;
@@ -730,6 +756,8 @@ export type {
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,
+  RepoSubscription,
+  SubscriptionsAnswer,
   WatchesAnswer,
   MutesAnswer,
   MutePut,
@@ -753,6 +781,7 @@ export type {
   NetChange,
   Involved,
   Delivery,
+  Hidden,
   Thread,
   ThreadsQuery,
   ThreadsAnswer,

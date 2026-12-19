@@ -10,6 +10,7 @@
 // The rows are read when the delivery is prepared, usually within a second of the event and up to
 // hours after it for a retry. What the event itself decides is the event's (asOf): an `opened`
 // issue is open, an `in_progress` job isn't finished, a `synchronize` is at the head it pushed.
+import { issueId } from "@githost/github-shapes/ids";
 import {
   checkRunPayload,
   checkSuitePayload,
@@ -496,14 +497,42 @@ async function subIssues(
   return (s) => {
     const repo = repositoryObject(s, context.entity);
     return {
-      parent_issue_id: parent.number,
+      parent_issue_id: issueId(s.repo.id, parent.number),
       parent_issue: issueShape(s, parent),
       parent_issue_repo: repo,
-      sub_issue_id: sub.number,
+      sub_issue_id: issueId(s.repo.id, sub.number),
       sub_issue: issueShape(s, sub),
       sub_issue_repo: repo,
     };
   };
+}
+
+/**
+ * GitHub's `issue_dependencies`: the blocked issue and its blocker whole. The event is on the blocked
+ * issue for blocked_by_*, with the blocker's repository beside it, and on the blocker for blocking_*,
+ * with the blocked issue's: this one either way. The other's number is in `issue`.
+ */
+async function issueDependencies(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Promise<Shaped> {
+  const { context } = access;
+  const here = Number(ev.subject.id);
+  const other = num(ev.payload, "issue");
+  if (other === undefined) return () => null;
+  const onBlocked = action.startsWith("blocked_by_");
+  const blocked = await issueNumbered(context, onBlocked ? here : other);
+  const blocking = await issueNumbered(context, onBlocked ? other : here);
+  if (blocked === undefined || blocking === undefined) return () => null;
+  return (s) => ({
+    blocked_issue_id: issueId(s.repo.id, blocked.number),
+    blocked_issue: issueShape(s, blocked),
+    blocking_issue_id: issueId(s.repo.id, blocking.number),
+    blocking_issue: issueShape(s, blocking),
+    [onBlocked ? "blocking_issue_repo" : "blocked_issue_repo"]:
+      repositoryObject(s, context.entity),
+  });
 }
 
 async function issueComment(
@@ -679,6 +708,7 @@ function deletedRelease(
     assets: [],
     createdAt,
     publishedAt: num(was, "publishedAt") ?? null,
+    neverLatest: false,
     version: "0",
   };
 }
@@ -966,6 +996,8 @@ async function shapedOf(
       return issues(access, ev, action);
     case "sub_issues":
       return subIssues(access, ev, action);
+    case "issue_dependencies":
+      return issueDependencies(access, ev, action);
     case "issue_comment":
       return issueComment(access, ev, w.action);
     case "pull_request":

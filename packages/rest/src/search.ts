@@ -25,14 +25,14 @@ import {
   reposByIds,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import { nodeId } from "@githost/github-shapes/ids";
+import { issueId, nodeId } from "@githost/github-shapes/ids";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import type { Account } from "@githost/github-shapes/users";
 import * as ReadsClient from "@githost/repo/reads";
 import type { Deps } from "./deps.ts";
 import { answered as codeAnswered } from "./code.ts";
 import { cloneUrl } from "./names.ts";
-import { issueQuery, repoQuery } from "./search-query.ts";
+import { issueQuery, repoQuery, type IssueQuery } from "./search-query.ts";
 
 /** repo: qualifiers one search takes, at most (main's MAX_REPO_QUALIFIERS). */
 export const MAX_REPO_QUALIFIERS = 5;
@@ -649,11 +649,67 @@ const PEOPLE = [
   "mentions",
   "commenter",
   "involves",
+  // user: or org:, the account owning the repository.
+  "owner",
 ] as const;
+
+const isMe = (login: string): boolean => login.toLowerCase() === "@me";
+
+/** The logins an issue search's qualifiers name, for the directory: @me is the caller's, not a login. */
+export const loginsIn = (q: IssueQuery): string[] =>
+  PEOPLE.map((k) => q[k]).filter((l): l is string => l !== null && !isMe(l));
+
+/**
+ * An issue search's qualifiers as repo's reviews read narrows by them, with the matches counted.
+ * `idOf` gives a login's account, null for one nobody has; undefined when such a login (or @me
+ * signed out) means nothing can match.
+ */
+export function narrowOf(
+  q: IssueQuery,
+  viewerId: number | undefined,
+  idOf: (login: string) => number | null,
+): ReadsClient.ReviewsQuery["narrow"] | undefined {
+  const ids = new Map<(typeof PEOPLE)[number], number>();
+  for (const k of PEOPLE) {
+    const login = q[k];
+    if (login === null) continue;
+    const id = isMe(login) ? (viewerId ?? null) : idOf(login);
+    if (id === null) return undefined;
+    ids.set(k, id);
+  }
+  return {
+    authorId: ids.get("author"),
+    involvedId: ids.get("assignee"),
+    noAssignee: q.noAssignee ? true : undefined,
+    requestedId: ids.get("requested"),
+    mentionedId: ids.get("mentions"),
+    commenterId: ids.get("commenter"),
+    involvesId: ids.get("involves"),
+    ownerId: ids.get("owner"),
+    labels: q.labels.length > 0 ? q.labels : undefined,
+    noLabel: q.noLabel ? true : undefined,
+    parent: q.parent?.number,
+    type: q.issueType ?? undefined,
+    hasParent: q.hasParent,
+    typed: q.typed,
+    subIssues: q.subIssues,
+    merged: q.merged,
+    draft: q.draft,
+    // GitHub's search includes archived repositories unless archived: says otherwise.
+    archived: q.archived ?? "any",
+    comments: q.comments,
+    updated: q.updated,
+    created: q.created,
+    closed: q.closed,
+    mergedAt: q.mergedAt,
+    count: true,
+  };
+}
 
 /**
  * GET /search/issues: issues and pull requests the caller reads, as web's search reads them (repo's
- * merged reviews, the query's qualifiers narrowing them), newest update first, or by `sort`'s
+ * merged reviews, the query's qualifiers narrowing them, user: and org: to an owner's repositories),
+ * newest update first, or by `sort`'s
  * column over the window read. repo: names the repositories to look in, at most
  * MAX_REPO_QUALIFIERS, each read to the page's end and merged; a signed-in caller naming one it
  * can't read is GitHub's 422, a stranger's 404. A qualifier it can't apply is refused. A login the
@@ -702,10 +758,7 @@ export async function searchIssues(
     return { owner, name };
   });
   applied(q.ignored);
-  const me = (l: string | null): boolean => l?.toLowerCase() === "@me";
-  const logins = PEOPLE.map((k) => q[k]).filter(
-    (l): l is string => l !== null && !me(l),
-  );
+  const logins = loginsIn(q);
   const none = { total_count: 0, incomplete_results: false, items: [] };
   const found =
     logins.length > 0 || named.length > 0
@@ -733,19 +786,15 @@ export async function searchIssues(
       }
     }),
   );
-  const idOf = (login: string | null): number | undefined | null =>
-    login === null
-      ? undefined
-      : me(login)
-        ? (deps.viewer?.accountId ?? null)
-        : (found?.accounts.get(login.toLowerCase())?.id ??
-          found?.agents.get(login.toLowerCase())?.id ??
-          null);
-  const ids = Object.fromEntries(PEOPLE.map((k) => [k, idOf(q[k])]));
-  // A login nobody has (or @me signed out) matches nothing.
-  if (Object.values(ids).some((v) => v === null)) return none;
-  const id = (k: (typeof PEOPLE)[number]): number | undefined =>
-    ids[k] ?? undefined;
+  const narrow = narrowOf(
+    q,
+    deps.viewer?.accountId,
+    (login) =>
+      found?.accounts.get(login.toLowerCase())?.id ??
+      found?.agents.get(login.toLowerCase())?.id ??
+      null,
+  );
+  if (narrow === undefined) return none;
   // A sort other than the read's own (newest update) orders the window read, so the window is
   // every result there can be (MAX_PER_PAGE), not just this page's end: with per_page=1 and
   // sort=comments, the first item is the most commented of them all, not the newest.
@@ -758,32 +807,7 @@ export async function searchIssues(
       kind: q.kind,
       q: q.words,
       repoId,
-      narrow: {
-        authorId: id("author"),
-        involvedId: id("assignee"),
-        noAssignee: q.noAssignee ? true : undefined,
-        requestedId: id("requested"),
-        mentionedId: id("mentions"),
-        commenterId: id("commenter"),
-        involvesId: id("involves"),
-        labels: q.labels.length > 0 ? q.labels : undefined,
-        noLabel: q.noLabel ? true : undefined,
-        parent: q.parent?.number,
-        type: q.issueType ?? undefined,
-        hasParent: q.hasParent,
-        typed: q.typed,
-        subIssues: q.subIssues,
-        merged: q.merged,
-        draft: q.draft,
-        // GitHub's search includes archived repositories unless archived: says otherwise.
-        archived: q.archived ?? "any",
-        comments: q.comments,
-        updated: q.updated,
-        created: q.created,
-        closed: q.closed,
-        mergedAt: q.mergedAt,
-        count: true,
-      },
+      narrow,
       cursor: null,
       limit: window,
     });
@@ -872,6 +896,7 @@ function issueShape(
     new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const pull = e.kind === "pull";
   return {
+    id: issueId(r.id, e.number),
     url: api + "/issues/" + String(e.number),
     repository_url: api,
     labels_url: api + "/issues/" + String(e.number) + "/labels{/name}",

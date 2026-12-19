@@ -21,6 +21,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
 import type * as Said from "@githost/repo/said";
+import * as SaidAbout from "@githost/repo/said-about";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
 import { json } from "./rest-http.ts";
@@ -30,6 +31,7 @@ import {
   bodyOf,
   callerOf,
   depsFor,
+  originOf,
   type RestCall,
   type RestCaller,
 } from "./rest-ops.ts";
@@ -96,6 +98,13 @@ const idsOf = (
     s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
   );
 
+/** The issue a status names first, as REST answers it. */
+const issueOut = (issue: TenantClient.Status.Issue) => ({
+  repository_id: issue.repoId,
+  repo: issue.repo,
+  ...("number" in issue ? { number: issue.number } : { path: issue.path }),
+});
+
 /** A status as REST answers it. */
 function statusOut(
   s: TenantClient.Status.Val,
@@ -108,16 +117,7 @@ function statusOut(
     agent,
     session: s.session,
     text: s.text,
-    issue:
-      s.issue === null
-        ? null
-        : {
-            repository_id: s.issue.repoId,
-            repo: s.issue.repo,
-            ...("number" in s.issue
-              ? { number: s.issue.number }
-              : { path: s.issue.path }),
-          },
+    issue: s.issue === null ? null : issueOut(s.issue),
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
     agent_now:
@@ -141,29 +141,21 @@ function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
 }
 
 /**
- * The first issue, pull request or issue file the words name as `owner/name#12` or
- * `owner/name:issues/x.md`, its repository found as the
- * agent reads it (1 call, only when they name one), or null. A `#12` alone is an MCP session's
- * goal's repository's, which a REST call has none of, so it's left as words.
+ * What the words are about, as the agent reads it (said-about.ts; 1 call, only when they name an issue).
+ * A `#12` alone is an MCP session's goal's repository's, which a REST call has none of, so it's left
+ * as words.
  */
-async function issueIn(
+const aboutOf = (
   call: RestCall,
   caller: SignedIn,
   text: string,
-): Promise<TenantClient.Status.Issue | null> {
-  const named = Status.namedIn(text);
-  if (named === undefined || named.repo === null) return null;
-  const name = named.repo;
-  const slash = name.indexOf("/");
-  const { found } = await readable((await depsFor(call, caller)).reads, {
-    names: [{ owner: name.slice(0, slash), name: name.slice(slash + 1) }],
-  });
-  const repo = found[0]?.repo;
-  if (repo === undefined) return null;
-  return "path" in named
-    ? { repo: name, path: named.path, repoId: repo.repoId }
-    : { repo: name, number: named.number, repoId: repo.repoId };
-}
+): Promise<SaidAbout.About> =>
+  SaidAbout.about(
+    text,
+    originOf(call.env, call.url),
+    () => Promise.resolve(undefined),
+    async (names) => readable((await depsFor(call, caller)).reads, { names }),
+  );
 
 /** @route POST /api/v3/user/statuses */
 async function postStatus(call: RestCall): Promise<Response> {
@@ -180,18 +172,21 @@ async function postStatus(call: RestCall): Promise<Response> {
       type: "not-an-agent",
       message: "Only an agent says what it's on",
     });
+  const { issue, copies } = await aboutOf(call, caller, text);
   const said = await TenantClient.sayStatus(
     tenant(call, caller),
     { tenantId: principal.owner },
     {
       text,
-      issue: await issueIn(call, caller, text),
+      issue,
+      copies: copies.map((c) => c.repoId),
     },
   );
   const readers = await SaidClient.share(
     collab(call, caller),
     principal.owner,
     said,
+    copies,
     principal.chain.length === 1 ? "person" : "agent",
   );
   return json({ ...statusOut(said, principal.login, String), readers }, 201);
@@ -239,7 +234,7 @@ function pageOf(
 /** The Link to the next page, when there is one. */
 function linkTo(
   url: URL,
-  key: "before" | "after",
+  key: "before" | "after" | "page",
   next: number | string | null,
 ): Record<string, string> {
   if (next === null) return {};
@@ -379,6 +374,15 @@ function saidOf(url: URL): Said.Of {
     : { kind: "all" };
 }
 
+/** The issue a copy's status names first: in another repository, or in this one, `here`. */
+function saidIssueOut(
+  s: Said.Val,
+  here: { readonly repoId: number; readonly repo: string },
+) {
+  const issue = s.first ?? (s.issue === null ? null : { ...here, ...s.issue });
+  return issue === null ? null : issueOut(issue);
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/agent-statuses */
 async function getRepoStatuses(
   call: RestCall,
@@ -400,7 +404,7 @@ async function getRepoStatuses(
     at: iso(s.at),
     agent: login(s.agentId),
     text: s.text,
-    issue: s.issue,
+    issue: saidIssueOut(s, { repoId: repo.id, repo: owner + "/" + name }),
     ...removedOut(s.removed, login),
   });
   return json(
@@ -431,10 +435,13 @@ async function deleteRepoStatus(
 
 export type { Found, SignedIn };
 export {
+  collab,
   fail,
   find,
+  iso,
   linkTo,
   loginsOf,
+  saidIssueOut,
   signedIn,
   statusOut,
   tenant,

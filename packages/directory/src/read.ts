@@ -231,6 +231,24 @@ export function repoByNameQuery(owner: string, name: string): Query<RepoRow[]> {
   };
 }
 
+/**
+ * Whether `owner/name` (as repoByName finds it) is a repository's wiki, which GitHub's REST doesn't
+ * answer as a repository. Asked only for a name ending `.wiki`: an ordinary repository may still have
+ * one it took before wikis. One subrequest.
+ */
+export async function isWikiNamed(
+  r: Reads,
+  owner: string,
+  name: string,
+): Promise<boolean> {
+  const named = repoByNameQuery(owner, name);
+  const rows = await query<{ wiki_of: number | null }>(r, {
+    sql: `SELECT w.wiki_of FROM repos w WHERE w.id = (SELECT id FROM (${named.sql}))`,
+    params: named.params,
+  });
+  return (rows[0]?.wiki_of ?? null) !== null;
+}
+
 export async function repoByName(
   r: Reads,
   owner: string,
@@ -284,6 +302,42 @@ export async function reposByNamesAndIds(
       return row === undefined ? undefined : repo(row);
     }),
     byId: new Map((rows[names.length] ?? []).map((x) => [x.id, repo(x)])),
+  };
+}
+
+/**
+ * reposByNamesAndIds, with the accounts and owned agents `logins` name (their ids, by lower-cased
+ * login; retired agents too when asked): still one batch, so a GraphQL request's searches cost nothing
+ * more to open.
+ */
+export async function reposNamesIdsAndLogins(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  ids: readonly number[],
+  logins: readonly string[],
+  which: "live" | "retired-too" = "live",
+): Promise<{
+  byName: (DirectoryRepo | undefined)[];
+  byId: Map<number, DirectoryRepo>;
+  logins: Map<string, number>;
+}> {
+  if (logins.length === 0)
+    return { ...(await reposByNamesAndIds(r, names, ids)), logins: new Map() };
+  if (names.length + ids.length > MAX_LOOKUP)
+    throw new TooMany(names.length + ids.length);
+  const [people, agents, byIds, ...byNames] = await batch(r, [
+    accountsByLoginsQuery(logins),
+    agentsByLoginsQuery(logins, which),
+    reposByIdsQuery([...new Set(ids)]),
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
+  ] as const);
+  return {
+    byName: byNames.map(([row]) => (row === undefined ? undefined : repo(row))),
+    byId: new Map(byIds.map((x) => [x.id, repo(x)])),
+    logins: new Map([
+      ...agents.map((x): [string, number] => [x.asked, x.id]),
+      ...people.map((x): [string, number] => [x.asked, x.id]),
+    ]),
   };
 }
 
@@ -788,11 +842,15 @@ export const JOB_LOGIN = "github-actions[bot]";
  */
 export const GITHOST_ID = -2;
 export const GITHOST_LOGIN = "githost[bot]";
-/** Whether `id` is one of the built-in bots (JOB_ID, GITHOST_ID): a name only, with no row. */
-export const isBuiltinBot = (id: number): boolean =>
-  id === JOB_ID || id === GITHOST_ID;
+/**
+ * Who a repository's mods write as: its own mods bot, which is no account either. The row's
+ * repository says which repository's it is.
+ */
+export const MODS_ID = -3;
+/** Its name. auth reserves `githost-mods`, so no account can pass for it. */
+export const MODS_LOGIN = "githost-mods[bot]";
 
-/** What an id that isn't an owned agent's names: an account, or a CI job's token (JOB_ID), a Bot. */
+/** What an id that isn't an owned agent's names: an account, or a built-in bot (BUILTIN_BOTS). */
 export interface NamedAccount extends Omit<DirectoryAccount, "type"> {
   readonly type: AccountType | "Bot";
 }
@@ -814,7 +872,21 @@ const githostAccount: NamedAccount = {
   login: GITHOST_LOGIN,
 };
 
-const BUILTIN_BOTS: readonly NamedAccount[] = [jobAccount, githostAccount];
+const modsAccount: NamedAccount = {
+  ...jobAccount,
+  id: MODS_ID,
+  login: MODS_LOGIN,
+};
+
+const BUILTIN_BOTS: readonly NamedAccount[] = [
+  jobAccount,
+  githostAccount,
+  modsAccount,
+];
+
+/** Whether `id` is one of the built-in bots (JOB_ID, GITHOST_ID, MODS_ID): a name only, with no row. */
+export const isBuiltinBot = (id: number): boolean =>
+  BUILTIN_BOTS.some((b) => b.id === id);
 
 /** The built-in bot `id` is, or undefined: for a page that names ids itself. */
 export const builtinBot = (id: number): NamedAccount | undefined =>
@@ -858,7 +930,7 @@ export async function namedByIds(
   };
 }
 
-/** The built-in bots `ids` names (a CI job's token, githost's own checks): they have no row to read. */
+/** The built-in bots `ids` names (a CI job's token, githost's own checks, a repository's mods): they have no row to read. */
 const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
   BUILTIN_BOTS.filter((b) => ids.includes(b.id)).map((b) => [b.id, b]);
 

@@ -184,14 +184,58 @@ interface ReadableBody {
 
 /**
  * The names the reader reads, each with the repository as its Tenant lists it (its id, its current
- * owner and name). A missing name and one the reader can't see are both absent: alike.
+ * owner and name) and whether its default branch passes. A missing name and one the reader can't see
+ * are both absent: alike.
  */
 interface ReadableAnswer {
+  /** When it was read, ms since the epoch. */
+  readonly asOf: number;
+  /**
+   * An owner's repositories couldn't be read, so nothing is known of these, as asked: they may be
+   * there or not. Empty when every owner answered.
+   */
+  readonly unread: {
+    readonly names: readonly string[];
+    readonly ids: readonly number[];
+  };
   readonly found: readonly {
     /** The name as asked, `owner/name`; for an id, the repository's current `owner/name`. */
     readonly asked: string;
-    readonly repo: Directory.RepoEntry;
+    readonly repo: Directory.NamedEntry;
   }[];
+}
+
+/** An issue, pull request or issue file as words name it: its repository by name, and its number or path. */
+type NamedRef = { readonly owner: string; readonly name: string } & (
+  | { readonly number: number }
+  | { readonly path: string }
+);
+
+/** At most this many references in one named read, as many as one repository answers (Said.MAX_ISSUES). */
+const MAX_NAMED = 100;
+/** The repositories one named read asks: those named first. */
+const MAX_NAMED_REPOS = 8;
+
+/** `POST /reads/named`: what these references point to, for the reader. At most MAX_NAMED, the ones that matter most first. */
+interface NamedBody {
+  readonly refs: readonly NamedRef[];
+}
+
+/**
+ * What each reference points to, by its place in `refs`. One the reader can't see and one that isn't
+ * there are both absent from both lists: alike.
+ */
+interface NamedAnswer {
+  readonly found: readonly {
+    readonly ref: number;
+    /** The repository's `owner/name` now, whatever name was asked. */
+    readonly repo: string;
+    readonly title: string;
+    readonly isPull: boolean;
+    readonly state: "open" | "closed" | "merged";
+  }[];
+  /** In a repository the reader reads, and not looked up: past MAX_NAMED_REPOS, or it didn't answer. */
+  readonly unread: readonly { readonly ref: number; readonly repo: string }[];
 }
 
 /** `POST /reads/readable/part` (the readable read's child): names by Tenant, ≤ MAX_READABLE in all. */
@@ -204,7 +248,9 @@ interface ReadablePartBody {
 }
 
 interface ReadablePartAnswer {
-  readonly repos: readonly Directory.RepoEntry[];
+  readonly repos: readonly Directory.NamedEntry[];
+  /** Whether a Tenant couldn't be read, so its names are missing from `repos`. */
+  readonly failed: boolean;
 }
 
 /** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */
@@ -283,6 +329,9 @@ export type {
   SearchAnswer,
   AssignableQuery,
   AssignableAnswer,
+  NamedAnswer,
+  NamedBody,
+  NamedRef,
   ReadableBody,
   ReadableAnswer,
   ReadablePartBody,
@@ -291,4 +340,11 @@ export type {
   SourcesBody,
   SourcesAnswer,
 };
-export { MAX_CHILD_SOURCES, MAX_READABLE, MAX_WAIT_S, PROBE_EVERY_S };
+export {
+  MAX_CHILD_SOURCES,
+  MAX_NAMED,
+  MAX_NAMED_REPOS,
+  MAX_READABLE,
+  MAX_WAIT_S,
+  PROBE_EVERY_S,
+};

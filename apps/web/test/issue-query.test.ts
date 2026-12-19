@@ -26,6 +26,7 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     typed: undefined,
     subIssues: undefined,
     repo: null,
+    owner: null,
     merged: undefined,
     draft: undefined,
     archived: undefined,
@@ -259,4 +260,27 @@ void test("a repository search takes in:, org:, user:, pushed: and sort:updated,
     repoQuery("in:readme org:-bad pushed:soon sort:stars").ignored,
     ["in:readme", "org:-bad", "pushed:soon", "sort:stars"],
   );
+});
+
+void test("user: and org: name the account owning the repository, one of them", () => {
+  const q = issueQuery("crash user:Geo", involved);
+  assert.deepEqual([q.owner, q.words, q.ignored], ["Geo", "crash", []]);
+  assert.equal(issueQuery("org:acme", involved).owner, "acme");
+  // One owner: a second, different one can't also apply.
+  assert.deepEqual(issueQuery("user:geo org:acme", involved).ignored, [
+    "org:acme",
+  ]);
+  assert.deepEqual(issueQuery("user:a/b", involved).ignored, ["user:a/b"]);
+});
+
+void test("gh's parentheses around what was typed aren't words; one typed in a word or in quotes is", () => {
+  const q = issueQuery(
+    "( author:geo/bot ) repo:geo/x state:open type:issue",
+    involved,
+  );
+  assert.equal(q.words, null);
+  assert.equal(q.author, "geo/bot");
+  assert.equal(issueQuery("( one two ) is:pr", involved).words, "one two");
+  assert.equal(issueQuery('f() "("', involved).words, 'f() "("');
+  assert.equal(repoQuery("( tool ) org:geo").words, "tool");
 });

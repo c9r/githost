@@ -71,6 +71,7 @@ void test("op=move reads its place and values; one that says nowhere is refused"
       values: [],
       field: 2,
       undo: false,
+      again: false,
     },
   );
   assert.deepEqual(
@@ -95,6 +96,7 @@ void test("op=move reads its place and values; one that says nowhere is refused"
       ],
       field: 2,
       undo: false,
+      again: false,
     },
   );
   const bottom = writeFormOf(
@@ -159,6 +161,7 @@ void test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a titl
         { fieldId: 2, raw: null },
         { fieldId: 3, raw: "2027-01-04" },
       ],
+      again: false,
     },
   );
   // clear=1 clears every field the form names.
@@ -180,6 +183,7 @@ void test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a titl
         { fieldId: 2, raw: null },
         { fieldId: 3, raw: null },
       ],
+      again: false,
     },
   );
   assert.ok(
@@ -245,6 +249,29 @@ void test("an outcome survives its redirect's address, Undo and all", () => {
   assert.equal(outcomeOf(new URLSearchParams("")), undefined);
 });
 
+void test("a write sent again after a lost answer is read as one, and its outcome survives the address", () => {
+  const read = writeFormOf(
+    form([
+      ["op", "move"],
+      ["item", "4"],
+      ["expect", "1700"],
+      ["after", ""],
+      ["again", "1"],
+    ]),
+  );
+  assert.ok("op" in read && read.op === "move" && read.again);
+  const o: Outcome = {
+    kind: "stood",
+    item: 4,
+    said: "“A” was changed by your first try, or by someone else.",
+    undo: undefined,
+  };
+  assert.deepEqual(
+    outcomeOf(new URLSearchParams({ done: outcomeParam(o) })),
+    o,
+  );
+});
+
 void test("a view's write is read from its form, and a bad one says why", () => {
   assert.deepEqual(
     writeFormOf(
@@ -267,6 +294,23 @@ void test("a view's write is read from its form, and a bad one says why", () => 
   assert.deepEqual(writeFormOf(form([["op", "view-save"]])), {
     op: "view-save",
   });
+  const move = (view: string, after: string) =>
+    writeFormOf(
+      form([
+        ["op", "view-move"],
+        ["view", view],
+        ["after", after],
+      ]),
+    );
+  assert.deepEqual(move("3", "1"), { op: "view-move", view: 3, after: 1 });
+  assert.deepEqual(move("3", "0"), { op: "view-move", view: 3, after: null });
+  for (const [view, after] of [
+    ["0", "1"],
+    ["3", ""],
+    ["3", "3"],
+    ["x", "1"],
+  ])
+    assert.ok("bad" in move(view ?? "", after ?? ""), `${view} ${after}`);
   assert.deepEqual(writeFormOf(form([["op", "view-delete"]])), {
     op: "view-delete",
   });
@@ -336,6 +380,29 @@ void test("a view's outcome rides the address back", () => {
   );
 });
 
+void test("a roadmap's date fields are made together: a start and a target, or the one that's named", () => {
+  const names = (...given: string[]) =>
+    writeFormOf(
+      form([
+        ["op", "field"],
+        ...given.map((n): [string, string] => ["name", n]),
+      ]),
+    );
+  assert.deepEqual(names("Start date", " Target date "), {
+    op: "field",
+    names: ["Start date", "Target date"],
+  });
+  assert.deepEqual(names("", "Target date"), {
+    op: "field",
+    names: ["Target date"],
+  });
+  assert.deepEqual(names("", " "), { bad: "a field needs a name" });
+  assert.deepEqual(names("Due", "due"), {
+    bad: "the two fields need different names",
+  });
+  assert.ok("bad" in names("One", "Two", "Three"));
+});
+
 void test("Add item names an issue or pull request by owner/repo#n or its address, else it's a draft", () => {
   assert.deepEqual(itemRefOf("harbor/host#12"), {
     owner: "harbor",
@@ -381,5 +448,66 @@ void test("Add item names an issue or pull request by owner/repo#n or its addres
       values: [],
       field: undefined,
     },
+  );
+});
+
+void test("Add selected items names one repository and its numbers, each once, at most 50", () => {
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "add-batch"],
+        ["repo", "rhea/harbor"],
+        ["n", "3"],
+        ["n", "5"],
+        ["n", "3"],
+        ["v", "2:f75ad846"],
+      ]),
+    ),
+    {
+      op: "add-batch",
+      owner: "rhea",
+      repo: "harbor",
+      numbers: [3, 5],
+      values: [{ fieldId: 2, key: "f75ad846" }],
+    },
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add-batch"],
+          ["repo", "harbor"],
+          ["n", "1"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add-batch"],
+          ["repo", "rhea/harbor"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add-batch"],
+          ["repo", "rhea/harbor"],
+          ["n", "x"],
+        ]),
+      ),
+  );
+  const many = Array.from({ length: 51 }, (_, i): [string, string] => [
+    "n",
+    String(i + 1),
+  ]);
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([["op", "add-batch"], ["repo", "rhea/harbor"], ...many]),
+      ),
   );
 });

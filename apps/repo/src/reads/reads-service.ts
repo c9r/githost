@@ -43,6 +43,7 @@ import * as DirectoryCursor from "../tenant/directory/directory-cursor.ts";
 import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
 import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
+import * as SaidClient from "../said/said-client.ts";
 import * as RankClient from "../rank/rank-client.ts";
 import type { FactStores } from "../fact-stores.ts";
 import * as ReadsClient from "./reads-client.ts";
@@ -50,6 +51,8 @@ import * as Merge from "./reads-merge.ts";
 import type * as Reads from "./reads.ts";
 import {
   MAX_CHILD_SOURCES,
+  MAX_NAMED,
+  MAX_NAMED_REPOS,
   MAX_READABLE,
   MAX_WAIT_S,
   PROBE_EVERY_S,
@@ -851,8 +854,8 @@ async function assignablePage(
 /**
  * The repositories each group's Tenant lists for the reader (null, a stranger), by name, on the reader's seal: each
  * Tenant's by-name read (≤ MAX_CHILD_SOURCES calls), or past that the groups split among at most
- * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing: its names read
- * as unreadable, never as readable.
+ * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing, and `failed` says
+ * so: its names read as unknown, never as readable.
  */
 async function readableParts(
   env: Env,
@@ -876,7 +879,10 @@ async function readableParts(
         ),
       ),
     );
-    return { repos: answers.flatMap((a) => a.repos) };
+    return {
+      repos: answers.flatMap((a) => a.repos),
+      failed: answers.some((a) => a.failed),
+    };
   }
   const token = await sealFor(env, reader, "resolve");
   const answers = await Promise.all(
@@ -891,11 +897,14 @@ async function readableParts(
         ).repos;
       } catch (error) {
         console.error("reads: t" + String(g.tenantId) + " failed", error);
-        return [];
+        return null;
       }
     }),
   );
-  return { repos: answers.flat() };
+  return {
+    repos: answers.flatMap((a) => a ?? []),
+    failed: answers.includes(null),
+  };
 }
 
 /**
@@ -914,7 +923,9 @@ async function readable(
   const ids = [...new Set(body.ids ?? [])];
   if (body.names.length + ids.length > MAX_READABLE)
     contract("At most " + String(MAX_READABLE) + " names and ids");
-  if (body.names.length === 0 && ids.length === 0) return { found: [] };
+  const asOf = Date.now();
+  if (body.names.length === 0 && ids.length === 0)
+    return { asOf, found: [], unread: { names: [], ids: [] } };
   const directory = reads(env.directory);
   const { byName, byId } = await DirectoryRead.reposByNamesAndIds(
     directory,
@@ -950,25 +961,158 @@ async function readable(
     names.add(r.name);
     groups.set(tenantId, names);
   }
-  const { repos } = await readableParts(env, ports, reader, {
+  const { repos, failed } = await readableParts(env, ports, reader, {
     groups: [...groups].map(([tenantId, names]) => ({
       tenantId,
       names: [...names],
     })),
   });
   const readableById = new Map(repos.map((r) => [r.repoId, r]));
-  const found: { asked: string; repo: Directory.RepoEntry }[] = [];
+  const found: { asked: string; repo: Directory.NamedEntry }[] = [];
+  // Everything not found once an owner failed, a missing name too: which of them exist isn't told.
+  const unread: { names: string[]; ids: number[] } = { names: [], ids: [] };
   body.names.forEach((n, i) => {
     const row = byName[i];
     const repo = row === undefined ? undefined : readableById.get(row.id);
-    if (repo !== undefined) found.push({ asked: n.owner + "/" + n.name, repo });
+    const asked = n.owner + "/" + n.name;
+    if (repo !== undefined) found.push({ asked, repo });
+    else if (failed) unread.names.push(asked);
   });
   for (const id of ids) {
     const repo = byId.has(id) ? readableById.get(id) : undefined;
     if (repo !== undefined)
       found.push({ asked: repo.ownerLogin + "/" + repo.name, repo });
+    else if (failed) unread.ids.push(id);
   }
-  return { found };
+  return { asOf, found, unread };
+}
+
+/**
+ * `POST /reads/named`: the issues and pull requests the references point to, as they stand. Which
+ * repositories the reader reads is the readable read's to say; each of the first MAX_NAMED_REPOS then
+ * answers for its own on the reader's seal (1 call each). A stranger reads public ones. A repository that refuses the reader, one
+ * they can't see and an issue that isn't there all leave the reference out, alike.
+ */
+async function named(
+  env: Env,
+  ports: ReadsPorts,
+  reader: Reader | null,
+  { refs }: Reads.NamedBody,
+): Promise<Reads.NamedAnswer> {
+  const keyOf = (r: { readonly owner: string; readonly name: string }) =>
+    (r.owner + "/" + r.name).toLowerCase();
+  const names = new Map(
+    refs.map((r) => [keyOf(r), { owner: r.owner, name: r.name }]),
+  );
+  const { found } = await readable(env, ports, reader, {
+    names: [...names.values()],
+  });
+  const repos = new Map(found.map((f) => [f.asked.toLowerCase(), f.repo]));
+  // By id, since two names may be one repository's: its old one and its new one.
+  const asks = new Map<
+    number,
+    { readonly repo: string; readonly refs: number[] }
+  >();
+  refs.forEach((r, i) => {
+    const repo = repos.get(keyOf(r));
+    if (repo === undefined) return;
+    const ask = asks.get(repo.repoId);
+    if (ask === undefined)
+      asks.set(repo.repoId, {
+        repo: repo.ownerLogin + "/" + repo.name,
+        refs: [i],
+      });
+    else ask.refs.push(i);
+  });
+  const token = asks.size === 0 ? "" : await sealFor(env, reader, "named");
+  const issueOf = (i: number) => {
+    const r = refs[i];
+    return r === undefined
+      ? []
+      : ["number" in r ? { number: r.number } : { path: r.path }];
+  };
+  const keyOfIssue = (
+    x: { readonly number: number } | { readonly path: string },
+  ) => ("number" in x ? "#" + String(x.number) : x.path);
+  const answers = await Promise.all(
+    [...asks].map(async ([repoId, ask], n): Promise<Reads.NamedAnswer> => {
+      const unread = ask.refs.map((ref) => ({ ref, repo: ask.repo }));
+      if (n >= MAX_NAMED_REPOS) return { found: [], unread };
+      try {
+        const now = new Map(
+          (
+            await SaidClient.issues(
+              { RepoDomain: env.RepoDomain, token },
+              repoId,
+              ask.refs.flatMap(issueOf),
+            )
+          ).map((x) => [keyOfIssue(x.issue), x]),
+        );
+        return {
+          found: ask.refs.flatMap((ref) =>
+            issueOf(ref).flatMap((issue) => {
+              const x = now.get(keyOfIssue(issue));
+              return x === undefined
+                ? []
+                : [
+                    {
+                      ref,
+                      repo: ask.repo,
+                      title: x.title,
+                      isPull: x.isPull,
+                      state: x.state,
+                    },
+                  ];
+            }),
+          ),
+          unread: [],
+        };
+      } catch (error) {
+        if (
+          error instanceof HttpError &&
+          error.status >= 400 &&
+          error.status < 500
+        )
+          return { found: [], unread: [] };
+        console.error("reads: r" + String(repoId) + " failed", error);
+        return { found: [], unread };
+      }
+    }),
+  );
+  return {
+    found: answers.flatMap((a) => a.found),
+    unread: answers.flatMap((a) => a.unread),
+  };
+}
+
+function namedBodyOf(v: unknown): Reads.NamedBody {
+  const refs: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "refs") : undefined;
+  if (!Array.isArray(refs) || refs.length < 1 || refs.length > MAX_NAMED)
+    return contract("refs must be a list of 1 to " + String(MAX_NAMED));
+  return {
+    refs: refs.map((r: unknown): Reads.NamedRef => {
+      const get = (k: string): unknown =>
+        typeof r === "object" && r !== null ? Reflect.get(r, k) : undefined;
+      const owner = get("owner");
+      const name = get("name");
+      const number = get("number");
+      const path = get("path");
+      if (
+        typeof owner !== "string" ||
+        typeof name !== "string" ||
+        owner === "" ||
+        name === ""
+      )
+        return contract("each reference is {owner, name, number or path}");
+      if (typeof path === "string" && path !== "") return { owner, name, path };
+      return typeof number === "number" &&
+        Number.isSafeInteger(number) &&
+        number > 0
+        ? { owner, name, number }
+        : contract("each reference is {owner, name, number or path}");
+    }),
+  };
 }
 
 function readableBodyOf(v: unknown): Reads.ReadableBody {
@@ -1436,6 +1580,11 @@ async function routeReadsService(
     }
     const reader = readerOrStranger(opened, FRONTS, "reads");
     return json(await readable(env, ports, reader, readableBodyOf(body)));
+  }
+  if (segment === "named" && method === "POST") {
+    const reader = readerOrStranger(opened, FRONTS, "reads");
+    const body: unknown = await request.json();
+    return json(await named(env, ports, reader, namedBodyOf(body)));
   }
   if (segment === "sources" && method === "POST") {
     const reader = readerOf(opened, ["repo"], "sources");

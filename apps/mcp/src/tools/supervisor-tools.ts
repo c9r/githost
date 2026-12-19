@@ -466,6 +466,7 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     effort: s.effort,
     model_from: s.modelFrom,
     effort_from: s.effortFrom,
+    ran: s.ran ?? null,
     ...(s.resumes !== null
       ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.freshWhy }
       : {}),
@@ -900,23 +901,27 @@ async function grantView(
 // ---- start, set_goal, stop, renew ----
 
 const MODEL = {
-  type: "string",
+  type: ["string", "null"],
   description:
-    'The model it runs on from this start on, as its harness names it (Claude Code: "claude-opus-5-5", "claude-sonnet-5-5"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `model`, else yours.',
+    'The model it runs on from this start on, as its harness names it (Claude Code: "claude-opus-5-5", "claude-sonnet-5-5"). Left out, it keeps the one chosen for it; null chooses none. With none chosen, its role\'s file\'s `model`, else yours.',
 } as const;
 const EFFORT = {
-  type: "string",
+  type: ["string", "null"],
   description:
-    'How hard it thinks from this start on, as its harness names it (Claude Code: "low", "medium", "high", "xhigh", "max"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `effort`, else yours.',
+    'How hard it thinks from this start on, as its harness names it (Claude Code: "low", "medium", "high", "xhigh", "max"). Left out, it keeps the one chosen for it; null chooses none. With none chosen, its role\'s file\'s `effort`, else yours.',
 } as const;
 
 /** A start's or renew's model and effort, or why they aren't right. */
 function runsOnOf(
   a: Record<string, unknown>,
-): { readonly model?: string; readonly effort?: string } | string {
+):
+  | { readonly model?: string | null; readonly effort?: string | null }
+  | string {
   const { model, effort } = a;
-  if (model !== undefined && !isModelName(model)) return MODEL_SAID;
-  if (effort !== undefined && !isEffortName(effort)) return EFFORT_SAID;
+  if (model !== undefined && model !== null && !isModelName(model))
+    return MODEL_SAID;
+  if (effort !== undefined && effort !== null && !isEffortName(effort))
+    return EFFORT_SAID;
   return {
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
@@ -944,7 +949,8 @@ const startAgent: Tool = {
       message: MESSAGE,
       runner: {
         type: "string",
-        description: "A runner's id, to choose it yourself.",
+        description:
+          "A runner's id, or \"githost\" for a container of githost's, to choose it yourself.",
       },
       role: ROLE,
       program: PROGRAM,
@@ -1396,7 +1402,7 @@ const reassign: Tool = {
   name: "reassign",
   title: "Hand a report to another",
   description:
-    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. `to` reads its messages and transcripts from then on, not the ones before. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
   inputSchema: object(
     {
       agent: {
@@ -1446,7 +1452,7 @@ const adopt: Tool = {
   name: "adopt",
   title: "Take an agent as your report",
   description:
-    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, and you may fund, steer, stop and set it. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
+    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, you may fund, steer, stop and set it, and you read its messages from then on, and the transcripts of conversations it starts afresh from then on, not the ones before (`renew_agent` starts one). Whoever it answered to is told. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
   inputSchema: object(
     {
       agent: {
@@ -1480,7 +1486,8 @@ const adopt: Tool = {
         creator: ctx.principal.login,
         chain_length: adopted.chain.length,
       },
-      report.login + " answers to you now.",
+      report.login +
+        " answers to you now. You read its messages from now on, and the transcripts of conversations it starts afresh from now on, not the ones before: `renew_agent` starts one. Whoever it answered to is told.",
     );
   },
 };
@@ -1794,7 +1801,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole). The command signs in as you (`$GITHOST_TOKEN`, or else git's credential for githost), and githost checks you may read it as it's downloaded: there's no link that opens it to anyone else.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1810,7 +1817,7 @@ const transcript: Tool = {
       save: {
         type: "boolean",
         description:
-          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
+          "Save the whole transcript to a file instead: answers the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -1851,33 +1858,35 @@ const transcript: Tool = {
     }
     const id = session;
     if (a.save === true) {
-      const link = await ctx.call("auth", (token) =>
-        SessionClient.linkWholeTranscript(
-          at(ctx, token),
-          { accountId: report.id },
-          id,
-        ),
-      );
+      // No link or key: the download is the caller's own request, checked as it's made
+      // (requirements.md, "Every mechanism": a transcript is its agent's, its owner's and its
+      // chain's only, so a pasted URL reads nothing and losing access ends it at once).
       const url =
         ctx.links +
         "/api/v3/users/" +
         report.login +
         "/sessions/" +
         id +
-        "/transcript.jsonl?key=" +
-        encodeURIComponent(link.key);
+        "/transcript.jsonl";
       const file = id + ".jsonl";
+      // The caller's token never appears here: GITHOST_TOKEN when it's set, else git's credential
+      // for githost (a githostd session's helper, which hands out the session's own token).
+      const credential =
+        "t=${GITHOST_TOKEN:-$(printf 'url=" +
+        ctx.links +
+        "\\n\\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')}; ";
       return toolResult(
         false,
         {
           agent: report.login,
           session: id,
           url,
-          expires_at: iso(link.until),
           file,
           // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
           command:
-            "for i in $(seq 60); do c=$(curl -sS -o " +
+            credential +
+            // On curl's stdin: its arguments are any process's on that machine to read.
+            `for i in $(seq 60); do c=$(printf 'header = "Authorization: Bearer %s"' "$t" | curl -sS -K - -o ` +
             file +
             " -w '%{http_code}' '" +
             url +
@@ -1889,9 +1898,7 @@ const transcript: Tool = {
           id +
           " to " +
           file +
-          ". The link opens it until " +
-          (iso(link.until) ?? "") +
-          ".",
+          ", downloaded as you.",
       );
     }
     const page = await ctx.call("auth", (token) =>

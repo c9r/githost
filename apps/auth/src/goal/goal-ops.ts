@@ -248,7 +248,9 @@ function viewFor(access: Account.ContextAccess): Goal.View {
         ? null
         : {
             sentence,
-            body,
+            body: SessionOps.readsBrief(access, goal.setBy, goal.setAt)
+              ? body
+              : null,
             issue,
             state,
             stateAt: goal.stateAt,
@@ -292,7 +294,14 @@ async function history(
   );
   const acts = rows.slice(0, limit);
   return {
-    acts,
+    // A goal's body is the brief its session hears first: read as the session's message is.
+    acts: acts.map((act) =>
+      act.kind !== "set" ||
+      act.goal === null ||
+      SessionOps.readsBrief(access, act.by, act.at)
+        ? act
+        : { ...act, goal: { ...act.goal, body: null } },
+    ),
     next: rows.length > limit ? (acts.at(-1)?.seq ?? null) : null,
   };
 }

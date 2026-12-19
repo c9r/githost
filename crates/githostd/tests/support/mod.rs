@@ -76,8 +76,21 @@ pub struct State {
     pub read_only: BTreeSet<String>,
     /// Repositories (`<name>.git`) whose pushes are answered 413, as a push too big for githost is.
     pub too_large: BTreeSet<String>,
+    /// Jobs whose answers are lost: the reply is cut off before its status, and the call is
+    /// recorded as `LOST`.
+    pub lose_acks: BTreeSet<String>,
+    /// What each socket to `/api/runner/channel` is handed as it's accepted, a list a connection.
+    /// With none left, the socket is refused (404), as by a githost that has none.
+    pub sockets: VecDeque<Vec<serde_json::Value>>,
+    /// Sockets accepted, and how many of those to close, oldest first.
+    pub accepted: usize,
+    pub close: usize,
     /// Where it says it serves MCP, when something does; else [`MCP_URL`].
     pub mcp_url: Option<String>,
+    /// What an agent's containers saved (`/disk`), each object with its version.
+    pub disk: BTreeMap<String, (Vec<u8>, u64)>,
+    /// While this folder is there, a pack's read waits: a clone half way back (`hold_disk`).
+    pub disk_hold: Option<PathBuf>,
 }
 
 /// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
@@ -210,6 +223,13 @@ impl Fake {
         self.state.0.lock().unwrap().held
     }
 
+    /// Hold every read of a saved pack made while `folder` is there, until `None`.
+    pub fn hold_disk(&self, folder: Option<PathBuf>) {
+        let (m, cv) = &*self.state;
+        m.lock().unwrap_or_else(|e| e.into_inner()).disk_hold = folder;
+        cv.notify_all();
+    }
+
     /// Wait until a git request is waiting on a hold.
     pub fn wait_held(&self, secs: u64) {
         let (m, cv) = &*self.state;
@@ -322,6 +342,33 @@ fn json(rq: tiny_http::Request, status: u16, v: serde_json::Value) {
     );
 }
 
+/// A runner's socket: `jobs` pushed at once, its first ping answered, and closed when `until` returns.
+fn socket(rq: tiny_http::Request, jobs: Vec<serde_json::Value>, until: impl FnOnce()) {
+    use tungstenite::{Message, WebSocket, protocol::Role};
+    let key = rq
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Sec-WebSocket-Key"))
+        .map(|h| h.value.to_string())
+        .unwrap();
+    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let answer = tiny_http::Response::empty(101).with_header(
+        tiny_http::Header::from_bytes("Sec-WebSocket-Accept", accept.as_bytes()).unwrap(),
+    );
+    let stream = rq.upgrade("websocket", answer);
+    let mut ws = WebSocket::from_raw_socket(stream, Role::Server, None);
+    for job in jobs {
+        let frame = serde_json::json!({ "kind": "job", "job": job }).to_string();
+        ws.send(Message::text(frame)).unwrap();
+    }
+    if ws.read().is_ok() {
+        let _ = ws.send(Message::text("pong"));
+    }
+    until();
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
 fn handle(
     mut rq: tiny_http::Request,
     st: &Arc<(Mutex<State>, Condvar)>,
@@ -333,7 +380,10 @@ fn handle(
     let path = path.to_string();
     let method = rq.method().to_string();
     let mut body = Vec::new();
-    rq.as_reader().read_to_end(&mut body).unwrap();
+    // An upgrade's body is the whole connection, which ends only when the socket does.
+    if path != "/api/runner/channel" {
+        rq.as_reader().read_to_end(&mut body).unwrap();
+    }
 
     if path == "/api/runner" {
         if bearer(&rq).as_deref() != Some(runner_token) {
@@ -359,6 +409,24 @@ fn handle(
             serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null)
         };
         let (m, cv) = &**st;
+        if rest == "channel" {
+            let mut g = m.lock().unwrap();
+            let Some(jobs) = g.sockets.pop_front() else {
+                drop(g);
+                return json(rq, 404, serde_json::json!({"error": "no channel"}));
+            };
+            g.calls.push(("SOCKET".into(), path.clone(), v.clone()));
+            g.accepted += 1;
+            let n = g.accepted;
+            cv.notify_all();
+            drop(g);
+            return socket(rq, jobs, || {
+                let mut g = m.lock().unwrap();
+                while g.close < n {
+                    g = cv.wait(g).unwrap();
+                }
+            });
+        }
         if rest == "jobs/take" {
             let wait = v["wait"].as_u64().unwrap_or(0).min(5);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
@@ -381,6 +449,19 @@ fn handle(
             }
         }
         let mut g = m.lock().unwrap();
+        let acked = rest
+            .strip_prefix("jobs/")
+            .and_then(|r| r.strip_suffix("/ack"));
+        if acked.is_some_and(|id| g.lose_acks.contains(id)) {
+            g.calls.push(("LOST".into(), path.clone(), v.clone()));
+            cv.notify_all();
+            drop(g);
+            // Cut off mid-reply: nothing in it says whether githost heard. (Dropping the request
+            // would answer 500, and its writer alone leaves the connection open.)
+            let mut w = rq.into_writer();
+            let _ = w.write_all(b"cut off\r\n\r\n").and_then(|()| w.flush());
+            return;
+        }
         g.calls.push((method.clone(), path.clone(), v.clone()));
         cv.notify_all();
         // Keep githost's view of the sessions, as the runner queue does.
@@ -466,6 +547,58 @@ fn handle(
             return json(rq, 200, serde_json::json!({"stop": [], "unknown": []}));
         }
         return json(rq, 200, serde_json::json!({}));
+    }
+
+    // An agent's saved memory, as the gateway answers it for its container: R2's conditional writes.
+    if let Some(name) = path.strip_prefix("/disk/") {
+        if bearer(&rq).as_deref() != Some(runner_token) {
+            return json(rq, 401, serde_json::json!({"error": "runner token"}));
+        }
+        let header = |k: &str| {
+            let h = rq.headers().iter().find(|h| h.field.to_string().eq_ignore_ascii_case(k));
+            h.map(|h| h.value.to_string())
+        };
+        let (m, cv) = &**st;
+        let mut g = m.lock().unwrap();
+        let version = g.disk.get(name).map(|(_, v)| *v);
+        match method.as_str() {
+            "GET" if name.is_empty() => {
+                let names: Vec<String> = g.disk.keys().cloned().collect();
+                drop(g);
+                return json(rq, 200, serde_json::json!({"names": names, "cursor": null}));
+            }
+            "GET" => {
+                while name.starts_with("pack-") && g.disk_hold.as_ref().is_some_and(|p| p.exists()) {
+                    g = cv.wait(g).unwrap();
+                }
+                let Some((b, v)) = g.disk.get(name).cloned() else {
+                    drop(g);
+                    return respond(rq, 404, "text/plain", vec![]);
+                };
+                drop(g);
+                let tag = tiny_http::Header::from_bytes("ETag", v.to_string()).unwrap();
+                let _ = rq.respond(tiny_http::Response::from_data(b).with_header(tag));
+            }
+            "PUT" => {
+                let lost = (header("if-none-match").is_some() && version.is_some())
+                    || header("if-match").is_some_and(|t| Some(t) != version.map(|v| v.to_string()));
+                if lost {
+                    drop(g);
+                    return respond(rq, 412, "text/plain", vec![]);
+                }
+                let v = version.unwrap_or(0) + 1;
+                g.disk.insert(name.to_string(), (body, v));
+                drop(g);
+                let tag = tiny_http::Header::from_bytes("ETag", v.to_string()).unwrap();
+                let _ = rq.respond(tiny_http::Response::empty(200).with_header(tag));
+            }
+            _ => {
+                g.disk.remove(name);
+                drop(g);
+                respond(rq, 204, "text/plain", vec![]);
+            }
+        }
+        return;
     }
 
     // A session's usage, on that session's own token (`tok-<session>-<n>`), as auth's

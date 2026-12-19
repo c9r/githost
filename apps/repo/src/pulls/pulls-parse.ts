@@ -239,6 +239,8 @@ function parsePullQuery(url: URL, repoId: number): Pulls.Query {
             ref: headRef,
           },
     base: q.get("base") ?? undefined,
+    numbers: Parse.queryNumbers(url),
+    status: q.get("status") === "true",
     sort: Parse.queryOneOf(url, "sort", ["created", "updated"]),
     direction: Parse.queryOneOf(url, "direction", ["asc", "desc"]),
     cursor: q.get("cursor") ?? undefined,

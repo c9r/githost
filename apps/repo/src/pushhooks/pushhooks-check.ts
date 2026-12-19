@@ -5,6 +5,9 @@
 // repo holds them here, and nothing the sandbox answers is trusted further than this file says.
 import {
   isHookEvent,
+  MODS_PERMISSIONS,
+  type ModsPermissions,
+  permissionsProblem,
   scheduleProblem,
   startProblem,
   type StartPick,
@@ -111,9 +114,12 @@ function hookProblem(h: unknown): string | null {
  * The hooks register() answered, checked and copied field by field (nothing else carried), or why
  * they can't be registered.
  */
-export function checkRegistered(
-  got: unknown,
-): Omit<RegisteredHook, "module">[] | { error: string } {
+export function checkRegistered(got: unknown):
+  | {
+      hooks: Omit<RegisteredHook, "module">[];
+      permissions: ModsPermissions | null;
+    }
+  | { error: string } {
   if (!isObject(got)) return { error: "the runtime answered nothing" };
   if (typeof got.error === "string")
     return { error: got.error.slice(0, MESSAGE_CHARS) };
@@ -154,7 +160,17 @@ export function checkRegistered(
     return {
       error: `ref globs come to ${total} characters; at most ${REF_GLOBS_TOTAL} over every hook`,
     };
-  return out;
+  if (got.permissions === undefined) return { hooks: out, permissions: null };
+  const p = permissionsProblem(got.permissions);
+  if (p !== null) return { error: p };
+  // Copied name by name, so nothing else the sandbox put there is kept.
+  const given = got.permissions as ModsPermissions;
+  return {
+    hooks: out,
+    permissions: Object.fromEntries(
+      MODS_PERMISSIONS.map((k) => [k, given[k] ?? "none"]),
+    ),
+  };
 }
 
 /** A stored registration's problem (one written before these checks), or null. */

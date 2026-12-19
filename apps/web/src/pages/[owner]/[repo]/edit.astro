@@ -26,6 +26,7 @@ import { blobPath, comparePath, repoParam, treePath } from "../../../lib/format"
 import { load } from "../../../lib/page";
 import { bodies } from "../../../lib/repo/collab";
 import { blobId, type Eol, eolOf, toEditor, toFile } from "../../../lib/repo/file-text";
+import { isMarkdown, offeredMessage } from "../../../lib/repo/file-names";
 import { commitOffer, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, saveFile, targetOf, tipOf } from "../../../lib/repo/file-writes";
 import { repoPage } from "../../../lib/repo/page";
 
@@ -49,7 +50,6 @@ if (!creating && asked === "") return Astro.redirect(treePath(name, branch), 303
 const dir = creating ? asked : asked.split("/").slice(0, -1).join("/");
 const was = creating ? "" : (asked.split("/").at(-1) ?? "");
 const offer = commitOffer(repo.protected, branch);
-const markdown = (n: string) => /\.(md|markdown|mdown|mkdn|mkd)$/i.test(n);
 const code = await s.code();
 
 let fields = freshFields(me.name, offer.direct);
@@ -156,6 +156,8 @@ if (posted) {
 }
 const title = creating ? "New file" : `Editing ${was}`;
 const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, asked);
+/** Who else saved, as the overlap notice names them. */
+const other = overlap === undefined ? "" : overlap.mine ? "You" : (overlap.by?.name ?? "Someone");
 ---
 <Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
   <div class="stack">
@@ -165,18 +167,24 @@ const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, a
     ) : stop !== undefined ? (
       <Flash variant="attention" title="This file can't be edited here.">{stop === "binary" ? "It's a binary file." : "It's over 1 MiB, too large to edit in the browser."} Change it with git.</Flash>
     ) : (
-      <form method="post" class="stack edit-form" data-edit-form data-login={me.name} data-posted={posted ? "" : undefined}>
+      <form method="post" class="stack edit-form" data-edit-form data-was={creating ? "" : asked} data-login={me.name} data-posted={posted ? "" : undefined}>
         {/* Enter in a field commits: a form's first submit button decides, and that would be Edit. */}
         <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true" data-commit>Commit</button>
         {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
         {gone && <Flash variant="attention" title="Not committed yet." focus>{asked} was deleted or moved while you were editing it. Your text is below: committing now creates the file again.</Flash>}
-        {overlap !== undefined && <OverlapNotice by={overlap.by} mine={overlap.mine} passages={overlap.passages} href={blobPath(name, branch, asked)} />}
+        {overlap !== undefined && (
+          <OverlapNotice by={overlap.by} passages={overlap.passages} labels={[overlap.mine ? "Committed" : "Theirs", "Yours"]} href={blobPath(name, branch, asked)} link="Open the file as it is now">
+            <strong>Not committed yet.</strong> {overlap.passages.length === 0
+              ? `${other} changed this file again while your commit was on its way. The editor has both edits: check it, then commit.`
+              : `${other} changed this file while you were editing it${overlap.mine ? " here" : ""}, in ${overlap.passages.length === 1 ? "a place" : `${overlap.passages.length} places`} you changed too. The editor has both edits, with your text where they overlap. Make it say what it should, then commit.`}
+          </OverlapNotice>
+        )}
         <div data-draft-notice hidden><Flash variant="default" title="Your unsaved text is back.">You typed this here earlier and didn't commit it. <button type="button" class="btn btn-sm" data-draft-discard>Discard it</button></Flash></div>
         {mixed && <Flash variant="default" title="Mixed line endings.">This file mixes Windows and Unix line endings. Committing from here makes them all {eol === "crlf" ? "Windows (CRLF)" : "Unix (LF)"}.</Flash>}
         <input type="hidden" name="base" value={base} />
         <input type="hidden" name="eol" value={eol} />
-        <FileEditor repo={name} branch={branch} dir={dir} name={fileName} content={content} preview={preview} markdown={markdown(fileName === "" ? was : fileName)} />
-        <CommitBox branch={branch} direct={offer.direct} fields={fields} fallback={creating ? `Create ${fileName === "" ? "new file" : fileName}` : `Update ${was}`} cancel={cancel} />
+        <FileEditor repo={name} branch={branch} dir={dir} name={fileName} content={content} preview={preview} markdown={isMarkdown(fileName === "" ? was : fileName)} />
+        <CommitBox branch={branch} direct={offer.direct} fields={fields} fallback={offeredMessage(creating ? "" : asked, dir, fileName)} cancel={cancel} />
       </form>
     )}
   </div>
@@ -184,6 +192,7 @@ const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, a
 <script>
   // Keeps what's typed in this tab until it's committed, for whoever typed it (lib/edit-draft.ts).
   import * as Draft from "../../../lib/edit-draft";
+  import { isMarkdown, offeredMessage } from "../../../lib/repo/file-names";
   const form = document.querySelector<HTMLFormElement>("[data-edit-form]");
   const login = form?.dataset["login"];
   if (form && login !== undefined) {
@@ -228,6 +237,24 @@ const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, a
     } catch {
       // No storage: nothing was kept.
     }
+    // The file's name decides whether there's a Preview, how its text wraps, and the message offered.
+    const tabs = form.querySelector<HTMLElement>("[data-text-tabs]");
+    const named = (): void => {
+      const was = form.dataset["was"] ?? "";
+      const name = read("name");
+      const summary = control("summary");
+      if (summary !== null) summary.placeholder = offeredMessage(was, read("dir"), name);
+      const text = form.querySelector<HTMLTextAreaElement>("#fe-content");
+      const prose = isMarkdown(name === "" ? was : name);
+      // Prose wraps and code doesn't.
+      if (prose) text?.removeAttribute("wrap");
+      else text?.setAttribute("wrap", "off");
+      // While the preview is shown, its way back to the text stays.
+      if (tabs !== null && text?.hidden === false)
+        tabs.hidden = !prose;
+    };
+    named();
+    control("name")?.addEventListener("input", named);
     save(false);
     form.addEventListener("input", () => {
       clearTimeout(timer);

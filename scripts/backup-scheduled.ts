@@ -92,6 +92,7 @@ mkdirSync(dir, { recursive: true });
 const failureOf = (f: Failure): BackupFailure => ({
   what:
     f.repo ??
+    (f.project === undefined ? undefined : `Project ${f.project}`) ??
     (f.accounts === true ? "accounts" : (f.team ?? f.account ?? "backup")),
   error: f.error,
 });
@@ -160,7 +161,7 @@ const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
 log(
-  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, ${b.gone.length} deleted during the run, ${b.storeDamaged.length} with packs damaged in githost's own store, in ${Math.round((Date.now() - t0) / 1000)} s`,
+  `exported ${b.done.length} repositories, ${b.projects?.length ?? 0} Projects and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, ${b.gone.length} deleted during the run, ${b.storeDamaged.length} with packs damaged in githost's own store, in ${Math.round((Date.now() - t0) / 1000)} s`,
 );
 // Which, and why, are the report's: an error names its repository.
 log(`disk: ${gib(start.free - disk(dir).free)} exported`);

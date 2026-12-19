@@ -56,7 +56,6 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
-import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -76,8 +75,8 @@ const PAGE = 30;
 const MAX_PAGE = 100;
 /** A session's id, as auth mints them. */
 const SESSION_ID = /^[0-9a-f]{20}$/;
-/** A runner's id. */
-const RUNNER_ID = /^[0-9a-f]{16}$/;
+/** A runner's id, or `githost` for a container of githost's. */
+const RUNNER_ID = /^(?:[0-9a-f]{16}|githost)$/;
 /** A repository, `owner/name`. */
 const REPO = /^[^/\s]+\/[^/\s]+$/;
 /** A role: the file roles/<role>.md in its program. */
@@ -315,6 +314,8 @@ function sessionOut(
     effort: s.effort,
     model_from: s.modelFrom,
     effort_from: s.effortFrom,
+    // What its newest answer really ran on; absent from an auth older than it: nobody has said.
+    ran: s.ran ?? null,
     failed: failedOut(s.failed),
     ending: endingOut(s, login),
     role: s.guide?.role ?? null,
@@ -395,7 +396,10 @@ function runnerOf(b: Record<string, unknown>): string | null {
   const v = b["runner"];
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && RUNNER_ID.test(v)) return v;
-  throw fail(422, "runner is a runner's id");
+  throw fail(
+    422,
+    "runner is a runner's id, or \"githost\" for a container of githost's",
+  );
 }
 
 /** `repos`: the repositories the runner clones; undefined when left out (the goal's). */
@@ -480,15 +484,15 @@ function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
   throw fail(422, "size is one of " + agentSizesSaid());
 }
 
-/** The model and effort from this start on (lib's agent-model.ts); each left out, as it was chosen. */
+/** The model and effort from this start on (lib's agent-model.ts): null chooses none; left out, as it was. */
 function modelOf(b: Record<string, unknown>): {
-  readonly model?: string;
-  readonly effort?: string;
+  readonly model?: string | null;
+  readonly effort?: string | null;
 } {
-  const model = b["model"] ?? undefined;
-  const effort = b["effort"] ?? undefined;
-  if (model !== undefined && !isModelName(model)) throw fail(422, MODEL_SAID);
-  if (effort !== undefined && !isEffortName(effort))
+  const { model, effort } = b;
+  if (model !== undefined && model !== null && !isModelName(model))
+    throw fail(422, MODEL_SAID);
+  if (effort !== undefined && effort !== null && !isEffortName(effort))
     throw fail(422, EFFORT_SAID);
   return {
     ...(model === undefined ? {} : { model }),
@@ -758,13 +762,11 @@ async function modelRoute(call: RestCall, login: string): Promise<Response> {
   if (call.request.method !== "PUT") throw notAllowed();
   const b = await bodyOf(call.request);
   const r = await resolve(call, login, true);
-  const { model, effort } = modelOf(b);
-  const chosen = await SessionClient.setSessionModel(access(call, r), ref(r), {
-    ...(b["model"] === null ? { model: null } : {}),
-    ...(b["effort"] === null ? { effort: null } : {}),
-    ...(model === undefined ? {} : { model }),
-    ...(effort === undefined ? {} : { effort }),
-  });
+  const chosen = await SessionClient.setSessionModel(
+    access(call, r),
+    ref(r),
+    modelOf(b),
+  );
   return json({ model: chosen.model, effort: chosen.effort });
 }
 
@@ -857,18 +859,14 @@ async function wholeTranscript(
   login: string,
   id: string,
 ): Promise<Response> {
-  const key = call.url.searchParams.get("key");
-  const whole =
-    key === null
-      ? await (async () => {
-          const r = await resolve(call, login, false);
-          return await SessionClient.getWholeTranscript(
-            access(call, r),
-            ref(r),
-            id,
-          );
-        })()
-      : await linkedTranscript(call, login, id, key);
+  // Only as the caller, checked as they ask (auth's requireReader): there's no key or link that
+  // opens a transcript to anyone else.
+  const r = await resolve(call, login, false);
+  const whole = await SessionClient.getWholeTranscript(
+    access(call, r),
+    ref(r),
+    id,
+  );
   if (!whole.ready)
     return json(
       {
@@ -897,42 +895,6 @@ async function wholeTranscript(
     if (v !== null) headers.set(name, v);
   }
   return new Response(whole.response.body, { headers });
-}
-
-/**
- * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
- * the authority in place of a caller: the agent by its login (1), then auth's whole read on
- * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
- */
-async function linkedTranscript(
-  call: RestCall,
-  login: string,
-  id: string,
-  key: string,
-): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
-  const caller = await callerOf(call, READ_METER);
-  const found = [
-    ...(
-      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
-    ).values(),
-  ][0];
-  if (found === undefined) throw notFound();
-  const token = await serviceClaim(
-    call.env.SERVICE_KEYS,
-    {
-      callee: "auth",
-      purpose: "transcript-link",
-      acting: { kind: "anonymous" },
-      rid: caller.rid,
-    },
-    caller.now,
-  );
-  return await SessionClient.getWholeTranscript(
-    { AccountDomain: call.env.AccountDomain, token },
-    { accountId: found.id },
-    id,
-    key,
-  );
 }
 
 /** How long a whole transcript's downloader waits before asking again, in seconds. */

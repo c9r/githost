@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 
+/// Kept in a file for each session, and read by `githostd guard`. A session outlives an upgrade of
+/// githostd, so a file an older version wrote has to mean the same to a newer one.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Walls {
     /// Not read, nor anything in them, but for `read`.
@@ -292,11 +294,50 @@ const KEPT_FILES: [&str; 5] = [
     "state.json",
 ];
 
+/// Whether an agent's shell could put something else at `path`: it's in the agents' folders or
+/// githostd's, or in the temporary folder Claude Code lets every session's shell write
+/// (`/tmp/claude`, or `/tmp/claude-<uid>`). By the path's own words, or where its folder leads.
+pub fn agents_can_write(path: &Path, home: &Path, root: &Path) -> bool {
+    let real = path.parent().and_then(|d| d.canonicalize().ok());
+    [Some(path), real.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|p| {
+            let shared = ["/tmp", "/private/tmp"].iter().any(|t| {
+                p.strip_prefix(t).is_ok_and(|rest| {
+                    rest.iter()
+                        .next()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("claude"))
+                })
+            });
+            shared
+                || [home, root]
+                    .iter()
+                    .any(|d| p.starts_with(d) || d.canonicalize().is_ok_and(|d| p.starts_with(d)))
+        })
+}
+
+/// Claude Code's shared scratch folders, kept out of every session's shell. On Linux its sandbox
+/// mounts them into each session the same, whatever `denyRead`/`allowRead` and `CLAUDE_CODE_TMPDIR`
+/// say, and its shell doesn't need them: each session has its own temporary folder. On a Mac its
+/// shell keeps its own working files there (2.1.348), so they stay.
+pub fn shared_tmp() -> Vec<String> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let uid = unsafe { libc::getuid() };
+    vec!["/tmp/claude".to_string(), format!("/tmp/claude-{uid}")]
+}
+
 /// In a session's environment: a file named with `@` isn't read into the message.
 pub const NO_MENTIONS: (&str, &str) = ("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1");
 
 /// The settings' hook: asks `githostd guard` before every tool call. Claude Code goes on with the
 /// call when a hook fails in any way but exiting 2, or takes too long, so every failure is made that.
+///
+/// A running session keeps this command, and asks whichever githostd is installed by then. Change
+/// `guard` or `--rules` and the sessions an older version started have every call refused: go on
+/// answering the old form too.
 pub fn hooks(exe: &str, rules: &str) -> Value {
     json!({ "PreToolUse": [{ "hooks": [{
         "type": "command",
@@ -476,6 +517,26 @@ pub fn project(workdir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_can_write_its_folders_and_claude_codes_temporary_one() {
+        let top = std::env::temp_dir().join(format!("githostd-writes-{}", crate::util::uuid()));
+        let (home, root) = (top.join("home"), top.join("agents"));
+        for d in [&home, &root] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(&root, top.join("aka")).unwrap();
+        let can = |p: &Path| agents_can_write(p, &home, &root);
+        assert!(can(&root.join("a/githostd")));
+        assert!(can(&home.join("tmp/s/githostd")));
+        assert!(can(&top.join("aka/githostd")), "where its folder leads");
+        assert!(can(Path::new("/tmp/claude/githostd")));
+        assert!(can(Path::new("/private/tmp/claude-501/x/githostd")));
+        assert!(!can(Path::new("/opt/homebrew/bin/githostd")));
+        // Homebrew's own folder on Linux, the same on every machine.
+        assert!(!can(Path::new("/home/linuxbrew/.linuxbrew/bin/githostd"))); // paths-ok
+        std::fs::remove_dir_all(&top).unwrap();
+    }
 
     /// Whether a set, without its brackets, has `c` in it.
     fn in_set(set: &[char], c: char) -> bool {

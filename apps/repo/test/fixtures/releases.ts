@@ -31,6 +31,7 @@ const one: Releases.Val = {
   assets: [],
   createdAt: AT,
   publishedAt: AT,
+  neverLatest: false,
 };
 
 const draft: Releases.Val = {
