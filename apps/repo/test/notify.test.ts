@@ -734,3 +734,87 @@ describe("the teams an edit newly mentions", () => {
     expect(added("```\n@acme/core\n```\n@acme/web")).toEqual(["core"]);
   });
 });
+
+describe("what an edit costs, by how many hold the old words", () => {
+  /**
+   * The request's own turn: the edit and its ingest's first page (PAGE of 25 recipients). The rest
+   * waits on the queue a page a turn, so a larger audience means more queued turns, never a costlier
+   * request. Rows are SQLite's own count, every statement the turn ran.
+   */
+  async function editOn(subscribers: number): Promise<{
+    read: number;
+    written: number;
+    pages: number;
+  }> {
+    return withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Busy" }, mentions: [] },
+        T0,
+      ).number;
+      const ids = Array.from({ length: subscribers }, (_, i) => 200_000 + i);
+      for (let i = 0; i < ids.length; i += 500)
+        IssuesSql.subscribe(sql, n, ids.slice(i, i + 500), "manual", T0);
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "The old words.", mentions: [] },
+        T0 + 1,
+      );
+      // The comment reaches everyone first, so the edit has words to take back.
+      recordAll(access);
+      const after = EventsSql.lastSeq(sql);
+      const pagesBefore = queued(access).filter(
+        (q) => q.type === "notify/participant-page",
+      ).length;
+      const cursors: {
+        readonly rowsRead: number;
+        readonly rowsWritten: number;
+      }[] = [];
+      const exec = sql.exec.bind(sql);
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const c = exec(query, ...bindings);
+        cursors.push(c);
+        return c;
+      }) as typeof sql.exec;
+      try {
+        IssuesOps.editComment(
+          access,
+          owner,
+          { commentId, body: "The new words.", mentions: [] },
+          T0 + 2,
+        );
+        recordAll(access, after);
+      } finally {
+        sql.exec = exec;
+      }
+      return {
+        read: cursors.reduce((s, c) => s + c.rowsRead, 0),
+        written: cursors.reduce((s, c) => s + c.rowsWritten, 0),
+        pages:
+          queued(access).filter((q) => q.type === "notify/participant-page")
+            .length - pagesBefore,
+      };
+    });
+  }
+
+  it("costs the request the same turn for 1,000 and 10,000, only more queued pages", async () => {
+    const ten = await editOn(10);
+    const thousand = await editOn(1_000);
+    const tenThousand = await editOn(10_000);
+    console.log(
+      `edit, request turn: 10 → ${String(ten.read)} R / ${String(ten.written)} W, ${String(ten.pages)} pages queued; ` +
+        `1,000 → ${String(thousand.read)} R / ${String(thousand.written)} W, ${String(thousand.pages)} queued; ` +
+        `10,000 → ${String(tenThousand.read)} R / ${String(tenThousand.written)} W, ${String(tenThousand.pages)} queued`,
+    );
+    // A page is queued, not run: one queued message, whatever the audience.
+    expect(tenThousand.pages).toBe(thousand.pages);
+    // The same rows within a few, whatever the audience past a page.
+    expect(Math.abs(tenThousand.read - thousand.read)).toBeLessThanOrEqual(10);
+    expect(
+      Math.abs(tenThousand.written - thousand.written),
+    ).toBeLessThanOrEqual(10);
+  });
+});

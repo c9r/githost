@@ -121,7 +121,10 @@ function parseRuleWrite(body: unknown): Protection.RuleWrite {
     );
   if (teams.some((t) => t.length === 0 || t.length > 100))
     invalid("bypassTeams: each slug is 1 to 100 characters");
+  const from =
+    b["from"] === undefined ? undefined : Parse.str(b["from"], "from");
   return {
+    ...(from === undefined ? {} : { from }),
     reviews: parseReviews(optObject(b, "reviews")),
     checks: parseChecks(optObject(b, "checks")),
     enforceAdmins: optFlag(b, "enforceAdmins"),

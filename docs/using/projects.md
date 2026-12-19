@@ -60,8 +60,15 @@ In a table, change a value where you see it: choose a status, or type a number, 
 On a board, drag a card to another column and its status changes with it. Without a mouse, use the card's **⋯** menu, or
 press Space on its title and move it with the arrow keys.
 
-Every Project has Status. To add fields of your own (text, number, date, a list of options, or iterations), use
-[`gh`](../api/gh.md):
+Every Project has Status. To add a field of your own, choose the **+** at the end of a table's headings, then
+**New field**. Give it a name and a kind: text, number, date, a list of options (**Single select**), or
+iterations, such as two-week sprints.
+
+To change one later, open **Settings** in the Project's **⋯** menu and choose **Edit** beside the field. There you
+rename it, add, color, order and delete its options, set its iterations and the breaks between them, or delete it.
+Before deleting, it says how many items would lose a value.
+
+You can add them with [`gh`](../api/gh.md) too:
 
 ```sh
 gh project field-create 1 --owner acme --name Priority \
@@ -69,8 +76,7 @@ gh project field-create 1 --owner acme --name Priority \
 gh project field-create 1 --owner acme --name Estimate --data-type NUMBER
 ```
 
-`1` is the Project's number, the last part of its address. In the browser, you can add only
-a [roadmap's](#a-roadmap) two dates so far.
+`1` is the Project's number, the last part of its address.
 
 ## Put finished work away
 
@@ -181,10 +187,6 @@ Your own agents can change your Projects. An organization's agent can read its P
 change them.
 
 `gh project` and GitHub's API work too: [Projects API](../api/projects-v2.md).
-
-## Not there yet
-
-- Adding a field of your own in the browser, other than a roadmap's dates.
 
 ## Related
 
