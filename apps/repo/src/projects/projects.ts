@@ -652,6 +652,11 @@ type FramedWorkflows = Framed & {
   readonly role: ProjectRole;
   readonly workflows: readonly WorkflowVal[];
   readonly autoArchive: AutoArchiveVal;
+  /**
+   * Auto-archive stands paused: the Project has more than MAX_COPIED_ITEMS open items, which it
+   * can't yet match a filter against. Null when it runs.
+   */
+  readonly autoArchivePaused: string | null;
   /** Only those whose repository the caller reads. */
   readonly autoAdds: readonly AutoAddVal[];
 };
@@ -1350,7 +1355,12 @@ interface Framed {
 
 type FramedField = Framed & { readonly field: FieldVal };
 /** How many items, archived ones too, have a value in a field: what deleting it would lose. */
+/** The most values GET /fields/:id/use counts, so its rows don't grow with the Project: past it,
+ *  `used` is this and a page says "or more". */
+const FIELD_USE_COUNTED = 1_000;
+
 interface FieldUse {
+  /** Items with a value in it, counted up to FIELD_USE_COUNTED. */
   readonly used: number;
   /** By option or iteration id, where the field has them; one no item has isn't here. */
   readonly usedBy: Readonly<Record<string, number>>;
@@ -1389,6 +1399,21 @@ const MAX_FIELDS = 50;
 const MAX_OPTIONS = 50;
 /** The most items a Project holds, archived included (GitHub's 50,000). */
 const MAX_ITEMS = 50_000;
+/**
+ * The most open items a Project filters, sorts by a field, groups, sums, charts or auto-archives
+ * from: those work from a copy of its open items kept in memory (projects-sql.ts selectLiveItems),
+ * which at 50,000 took 3.5 s and some 60 MB. Past this, they answer `tooLarge` (or, in the
+ * background, stand paused) until a stored index serves them; views in the Project's order work.
+ */
+const MAX_COPIED_ITEMS = 10_000;
+
+/** What a read that needs the copy says past MAX_COPIED_ITEMS. */
+const tooLarge = (open: number): string =>
+  "This Project has " +
+  open.toLocaleString("en-US") +
+  " open items. Filtering, sorting by a field, grouping and sums need at most " +
+  MAX_COPIED_ITEMS.toLocaleString("en-US") +
+  " for now. Views in the Project's order work.";
 /** The most issues one POST /items/batch adds (GitHub's Add item from repository). */
 const MAX_BATCH_ADD = 50;
 /** The longest title and body, GitHub's: an issue's. */
@@ -1530,6 +1555,8 @@ export type {
   ValueSet,
 };
 export {
+  MAX_COPIED_ITEMS,
+  tooLarge,
   WORKFLOWS,
   ARCHIVE_EVERY,
   ARCHIVE_SOON,
@@ -1559,6 +1586,7 @@ export {
   MAX_ITEM_LINKED,
   MAX_ITEM_REVIEWERS,
   MAX_ITEMS,
+  FIELD_USE_COUNTED,
   MAX_BATCH_ADD,
   MAX_OPTIONS,
   MAX_PAGE,
