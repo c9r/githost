@@ -14,7 +14,7 @@ import PageHeader from "../../../components/PageHeader.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { owners as ownersOf } from "../../../lib/account/new-repo";
-import { forkPath, repoParam, repoPath } from "../../../lib/format";
+import { forkPath, refName, repoParam, repoPath } from "../../../lib/format";
 import { makeFork } from "../../../lib/repo/forks";
 import { repoPage } from "../../../lib/repo/page";
 
@@ -56,7 +56,7 @@ if (Astro.request.method === "POST") {
   }
 }
 if (!owners.includes(into)) into = me.name;
-const branch = found.detail.defaultBranch;
+const branch = found.detail.defaultBranch === null ? null : refName(found.detail.defaultBranch);
 ---
 <Layout title={`Fork · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
   <PageHeader title="Create a new fork">
@@ -93,6 +93,8 @@ const branch = found.detail.defaultBranch;
   .fk-name > .field { flex: 1 1 12rem; min-width: 0; }
   .fk-name select, .fk-name input { width: 100%; }
   .fk-slash { padding-bottom: var(--space-2); color: var(--fg-muted); font-size: var(--text-lg); }
+  /* Stacked on a phone, the two fields read top to bottom: no slash left hanging at a line's end. */
+  @media (max-width: 30rem) { .fk-slash { display: none; } }
   .fk-check { display: flex; gap: var(--space-2); align-items: baseline; }
   .fk-check-d { display: block; }
 </style>
