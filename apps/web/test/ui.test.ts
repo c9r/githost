@@ -4761,6 +4761,29 @@ void describe("server rendering", () => {
         );
       }
     }
+    // Asleep with something against it, it says what, and what starts it again; never "nothing to do".
+    const refused = await (
+      await get("/agents/ada/builder-1/sessions/s6")
+    ).text();
+    assert.match(
+      refused,
+      /Asleep: Claude refused its last turn\. A comment, a message or an assignment starts it again\./,
+    );
+    assert.doesNotMatch(refused, /nothing for it to do now/);
+    const limited = await (
+      await get("/agents/ada/builder-1/sessions/s7")
+    ).text();
+    assert.match(
+      limited,
+      /Asleep: out of Claude usage\. It starts again by itself <time/,
+    );
+    // On a person's own machine nothing here wakes it, so the page doesn't offer to.
+    const there = await (await get("/agents/ada/builder-1/sessions/s8")).text();
+    assert.match(
+      there,
+      /Asleep: Claude Code isn(&#39;|')t open on its machine, and githost can(&#39;|')t start it there\./,
+    );
+    assert.doesNotMatch(there, /value="wake"/);
     // Just funded and resumed (the Fund form's redirect says when), scout reads Working, in its
     // header and its session's row, never Out of budget beside a Wake; an old one doesn't.
     const stateOf = (html: string): string =>

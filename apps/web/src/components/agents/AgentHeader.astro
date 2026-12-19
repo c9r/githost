@@ -17,7 +17,7 @@ import type { AgentState } from "../../lib/account/agent-state";
 import type { Started } from "../../lib/started";
 import StartedBy from "../sessions/StartedBy.astro";
 import { agentPath, orgPath, profilePath, sessionPath, sessionsPath } from "../../lib/format";
-import { goalHref, goalWords, usd, type AgentSession, type Budget } from "../../lib/sessions";
+import { closedThere, goalHref, goalWords, usd, type AgentSession, type Budget } from "../../lib/sessions";
 import Button from "../Button.astro";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
@@ -85,7 +85,9 @@ const steer = canAct && !gone;
 // Done for now, its machine may be shut down: opening its page is reaching for it, so the page
 // starts it, by the same start a message makes (githost#145, projects/architecture/liveness.md).
 // For whoever may steer it, the page's script posts the wake as it opens, and Wake beside its state does the same by hand.
-const asleep = state.live && state.state === "done" && live !== undefined && live.state === "asleep";
+// One whose last turn was refused starts the same way; one out of budget waits to be funded, and nothing
+// here starts one on a person's own machine.
+const asleep = state.live && state.state !== "running" && state.next !== "fund" && live !== undefined && live.state === "asleep" && !closedThere(live);
 // Working: on its goal, in the person's terms.
 const goal = state.label === "Working" && live !== undefined ? live.goal : null;
 const working = goal === null ? null : { words: goalWords(goal), href: goalHref(goal) };
@@ -194,7 +196,8 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
     </div>
   </div>
 </header>
-{steer && !halted && asleep && (
+{/* On its Claude limit, a wake as the page opens would only be refused again: githost starts it when the limit resets. */}
+{steer && !halted && asleep && state.next !== "wait" && (
   <form method="post" action={sessionsPath(login)} data-wake-on-open hidden>
     <input type="hidden" name="session" value={live.id} />
     <input type="hidden" name="action" value="wake" />

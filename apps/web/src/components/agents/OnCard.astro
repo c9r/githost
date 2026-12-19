@@ -20,7 +20,7 @@ import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
 import { issueFilePath } from "../../lib/record";
 import { REACH, type AgentState } from "../../lib/account/agent-state";
 import type { SaidTo } from "../../lib/said-to";
-import type { AgentSession } from "../../lib/sessions";
+import { closedThere, type AgentSession } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
@@ -69,10 +69,12 @@ const lines = [
 // or unfunded one reads it when that's put right, said as that.
 const now = Date.now();
 const pending = lines.find((n) => n.heard === null && (status === null || status.at < n.at));
-const stopped = shown.label === "Stopped" || shown.state === "failed";
-const unfunded = shown.state === "exhausted";
+const stopped = shown.label === "Stopped" || (shown.state === "failed" && !shown.live);
+const unfunded = shown.next === "fund";
+const waits = shown.next === "wait";
+const closed = closedThere(live);
 // Only between turns is githost bringing it back: working, it's acting already.
-const reaching = pending !== undefined && !stopped && !unfunded && shown.state === "done";
+const reaching = pending !== undefined && !stopped && !unfunded && !waits && !closed && (shown.state === "done" || shown.state === "failed");
 const late = reaching && now - pending.at >= REACH.worstMs;
 const pendingWords = (at: number): string => (now - at < REACH.typicalMs ? "Received" : "Received · on its way");
 const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
@@ -84,7 +86,7 @@ const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${o
 const next =
   !canAct || !showState ? null
   : shown.next === "fund" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
-  : shown.next === "restart" ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
+  : shown.next === "restart" && !shown.live ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
   : null;
 // Not live (stopped, done, failed): its status is what it said last, not what it's on now.
 const last = !shown.live && status !== null;
@@ -110,7 +112,7 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   ) : (
     <p class="on-none">{short} {gone ? "never said what it was on" : "hasn't said what it's on yet"}.</p>
   )}
-  {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.</p>}
+  {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.{shown.until != null && <> It starts again by itself <Time at={shown.until} />.</>}</p>}
   {lines.length > 0 && (
     <ul class="on-notes" aria-label={`Said to ${short} lately`}>
       {lines.map((n) => (
@@ -119,6 +121,8 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
           <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />{n.on !== null && <>, on <a href={n.on.href}>{n.on.name}</a></>}{n.words !== "" && <>: {n.words}</>} {n === pending ? (
             stopped ? <span class="on-heard">It reads this when it's started again.</span>
             : unfunded ? <span class="on-heard">It reads this once it's funded.</span>
+            : waits ? <span class="on-heard">It reads this once its Claude usage is back.</span>
+            : closed ? <span class="on-heard">It reads this when Claude Code is opened there.</span>
             : reaching && !late ? <span class="on-heard" data-reaching={String(n.at)} data-typical={String(REACH.typicalMs)} data-worst={String(REACH.worstMs)} role="status">{pendingWords(n.at)}</span>
             : <span class="on-heard is-not">Not heard yet</span>
           ) : <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>{n.heard.session !== null ? <a href={sessionPath(login, n.heard.session)}>Heard</a> : "Heard"} <Time at={n.heard.at} /></>}</span>}</p>

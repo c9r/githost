@@ -310,13 +310,36 @@ function sessions(): Record<
     goal: { repo: "acceptance/atlas", number: Number(id.slice(1)) + 10 },
     ...extra,
   });
-  const s3 = waiting("s3", { state: "asleep", since: at - 1_800_000 });
+  const s3 = waiting("s3", {
+    state: "asleep",
+    since: at - 1_800_000,
+    wakeRefused: null,
+    waitsUntil: null,
+  });
+  // Asleep with something against it: its last turn refused, and its owner's Claude usage spent.
+  const s6 = waiting("s6", {
+    state: "asleep",
+    wakeRefused: "its last turn failed: API Error: 529 overloaded",
+    waitsUntil: null,
+  });
+  const s7 = waiting("s7", {
+    state: "asleep",
+    wakeRefused: null,
+    waitsUntil: Date.UTC(2099, 0, 1),
+  });
+  // Asleep on ada's own machine, where Claude Code isn't open.
+  const s8 = waiting("s8", {
+    state: "asleep",
+    runner: "machine:0b5e2a4c",
+    wakeRefused: null,
+    waitsUntil: null,
+  });
   const s4 = waiting("s4", { unheardAt: at - 900_000 });
   const s5 = waiting("s5", {});
   const budget = SESSION_FIXTURES.budgetView.answer.state;
   return {
     [`a${String(AGENT + 1)}`]: {
-      byId: { s1, s2, s3, s4 },
+      byId: { s1, s2, s3, s4, s6, s7, s8 },
       budget: SESSION_FIXTURES.budgetView.answer,
     },
     // scout's one session waits for budget: its $5 spent.
