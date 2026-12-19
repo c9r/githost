@@ -812,9 +812,15 @@ void describe("server rendering", () => {
     );
     const res = await fetch(`${base}/agents/tree`, { headers });
     assert.equal(res.status, 200);
-    // Her organizations (2), the tree, the statuses, which of their repositories she reads, plus the shell's.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 8);
+    // Her organizations (2), the team, which of their repositories she reads, plus the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 7);
     const page = await res.text();
+    // Words however old; where she may not read them, that, and never that there are none.
+    assert.match(page, /Reading\./);
+    assert.match(
+      page,
+      />fold-diacritics-in-lookups<\/a>(?:(?!<\/li>)[\s\S])*You can(?:'|&#39;)t see this agent(?:'|&#39;)s statuses/,
+    );
     assert.match(page, /<h1[^>]*>Who started whom</);
     // Depth first, each under the one that started it: helper and ledger-bot in a list inside
     // builder-1's item, fold-diacritics-in-lookups in one inside helper's.
@@ -850,7 +856,7 @@ void describe("server rendering", () => {
         .status,
       404,
     );
-    // A cursor auth refuses reads from the top.
+    // A cursor that's no place in the tree reads from the top.
     const stale = await fetch(`${base}/agents/tree?after=zz`, { headers });
     assert.equal(stale.status, 200);
     assert.match(await stale.text(), />builder-1</);
