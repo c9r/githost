@@ -63,7 +63,7 @@ describe("REST v3 webhooks", () => {
     });
   });
 
-  it("refuses a hook that isn't web, or without config or its url, before any Domain (G-499, G-500, G-504)", async () => {
+  it("refuses a hook that isn't web, or without config or its url, once the Repo says the caller may (G-499, G-500, G-504)", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
     const refused: [unknown, string][] = [
@@ -86,7 +86,23 @@ describe("REST v3 webhooks", () => {
       const r = await call(w, "POST", PIN + "/hooks", { auth, body });
       expect([r.status, field(r.body, "message")]).toEqual([422, message]);
     }
-    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+    // Each refusal asked the Repo for the hooks (hooks:admin, as the write is) and wrote nothing.
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual(refused.map(() => "GET /webhooks"));
+  });
+
+  it("answers a caller the Repo refuses with its refusal, whatever the body, as GitHub does (401 or 404 before 422)", async () => {
+    const w = fakeWorld();
+    for (const [method, path, body] of [
+      ["POST", "/hooks", {}],
+      ["POST", "/hooks", { config: { content_type: "xml" } }],
+      ["PATCH", "/hooks/1", { name: "email" }],
+      ["PATCH", "/hooks/1/config", { url: 1 }],
+    ] as const) {
+      const r = await call(w, method, PIN + path, { body });
+      expect([method, path, r.status]).toEqual([method, path, 404]);
+    }
   });
 
   it("reads, changes, pings, deletes, and pages the deliveries, on the caller's seal", async () => {

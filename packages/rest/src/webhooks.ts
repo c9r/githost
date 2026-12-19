@@ -49,6 +49,25 @@ async function found(
   return d;
 }
 
+/**
+ * A body read for a write, after the caller is known to be allowed it, as GitHub answers: 401 signed out,
+ * 404 to a reader without hooks:admin, and only then 422 for what's wrong in the body. A body that reads
+ * goes on to the write, whose own call decides; one that doesn't asks Repo for the hooks (the same
+ * hooks:admin) and answers with its refusal if it has one, so still one Repo call.
+ */
+async function bodyOf<T>(
+  deps: Deps,
+  d: DirectoryRepo,
+  read: () => T,
+): Promise<T> {
+  try {
+    return read();
+  } catch (e) {
+    await Client.listHooks(deps.collab, d.id);
+    throw e;
+  }
+}
+
 const shaping = (deps: Deps, d: DirectoryRepo): Shaping => ({
   origin: deps.origin,
   repo: { id: d.id, owner: d.owner, name: d.name },
@@ -129,8 +148,8 @@ export async function createHook(
   name: string,
   b: Body,
 ) {
-  const write = writeOf(b, true);
   const d = await found(deps, owner, name);
+  const write = await bodyOf(deps, d, () => writeOf(b, true));
   return hookShape(
     shaping(deps, d),
     await Client.createHook(deps.collab, d.id, write),
@@ -159,8 +178,8 @@ export async function updateHook(
   hookId: number,
   b: Body,
 ) {
-  const write = writeOf(b, false);
   const d = await found(deps, owner, name);
+  const write = await bodyOf(deps, d, () => writeOf(b, false));
   return hookShape(
     shaping(deps, d),
     await Client.updateHook(deps.collab, d.id, hookId, write),
@@ -196,8 +215,8 @@ export async function updateHookConfig(
   hookId: number,
   b: Body,
 ) {
-  const write = configOf(b);
   const d = await found(deps, owner, name);
+  const write = await bodyOf(deps, d, () => configOf(b));
   return hookShape(
     shaping(deps, d),
     await Client.updateHook(deps.collab, d.id, hookId, write),

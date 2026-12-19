@@ -12,6 +12,7 @@ import migration0006 from "../../migrations/credential/0006-ending.sql";
 import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import migration0008 from "../../migrations/credential/0008-audit.sql";
 import migration0009 from "../../migrations/credential/0009-browser.sql";
+import migration0010 from "../../migrations/credential/0010-browser-token.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
@@ -43,6 +44,12 @@ const credentialMigrations: readonly Migration[] = [
   // After the audit log's own tables (the Domain's list has them first).
   { aspect: "credential", version: 8, name: "audit", sql: migration0008 },
   { aspect: "credential", version: 9, name: "browser", sql: migration0009 },
+  {
+    aspect: "credential",
+    version: 10,
+    name: "browser-token",
+    sql: migration0010,
+  },
 ];
 
 const TOKEN_COLUMNS =
@@ -516,7 +523,8 @@ function selectSessionToken(
     .toArray()[0];
 }
 
-const BROWSER_COLUMNS = "accountId, hash, session, next, createdAt, expiresAt";
+const BROWSER_COLUMNS =
+  "accountId, hash, session, next, createdAt, expiresAt, token, grantVersion";
 
 /** Expired browser codes or sessions one insert deletes, at most. */
 const PRUNE_BROWSER = 20;
@@ -549,13 +557,15 @@ function insertBrowser(
         table +
         " (" +
         BROWSER_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?)",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       row.accountId,
       row.hash,
       row.session,
       row.next,
       row.createdAt,
       row.expiresAt,
+      row.token,
+      row.grantVersion,
     )
     .toArray();
 }

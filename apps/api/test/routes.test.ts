@@ -48,6 +48,7 @@ import * as GitObjects from "@githost/rest/git-objects";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
+import * as AdminOwners from "../src/admin/admin-owners.ts";
 import * as OrgV3 from "../src/rest/org-v3-ops.ts";
 import * as ProjectsOps from "../src/rest/projects-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
@@ -1840,6 +1841,18 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       "/api/admin/orgs/:org/members/:login",
       "/api/admin/orgs/acceptance/members/mona",
       { role: "member" },
+    ],
+    [
+      "GET",
+      "/api/admin/orgs/without-owner",
+      "/api/admin/orgs/without-owner",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/admin/accounts/:login/owns-alone",
+      "/api/admin/accounts/mona/owns-alone",
+      undefined,
     ],
     [
       "GET",
@@ -5622,6 +5635,9 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
+      "GET /api/admin/orgs/without-owner": 4 + AdminOwners.BOUNDS.settled,
+      "GET /api/admin/accounts/:login/owns-alone":
+        5 + AdminOwners.BOUNDS.settled,
       "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
