@@ -48,7 +48,7 @@ const differs = theirs === undefined ? [] : ([["Tag", theirs.tag, fields.tag], [
     <input type="hidden" name="tag_was" value={was.tag} />
     <input type="hidden" name="target_was" value={was.target} />
     <input type="hidden" name="name_was" value={was.name} />
-    <textarea name="body_was" hidden>{was.body.startsWith("\n") ? `\n${was.body}` : was.body}</textarea>
+    <input type="hidden" name="body_was" value={was.body} />
     <input type="hidden" name="prerelease_was" value={was.prerelease ? "on" : ""} />
     <input type="hidden" name="latest_was" value={was.latest ? "on" : ""} />
   </>}

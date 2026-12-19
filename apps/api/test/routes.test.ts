@@ -223,6 +223,8 @@ const issuesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
+/** An export or a restore of a Project, as the admin routes take its id. */
+const PROJECT_HANDLE = "00000000-0000-4000-8000-000000000002";
 const R_ = "/api/v3/repos/:owner/:repo";
 
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
@@ -2608,6 +2610,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/api/admin/projects", "/api/admin/projects?limit=500"],
+      [
+        "POST",
+        "/api/admin/projects/:id/export",
+        "/api/admin/projects/7/export",
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export/tables/:table",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}/tables/fields?after=0`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      ["POST", "/api/admin/projects/restore", "/api/admin/projects/restore"],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/tables/:table",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/tables/fields`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/commit",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/commit`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/repositories/:repo",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/repositories/501`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/restore/:restore",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}`,
+      ],
+    ] as const
+  ).map(([method, route, path]): Case => ({
+    method,
+    route,
+    name: "a site administrator not yet verified, on the instance's Projects",
+    exact: false,
+    async run() {
+      // Every call to the Project or RepoService answers, so the route goes as far as it can.
+      const ok = () => ({
+        status: 200,
+        body: {
+          id: PROJECT_HANDLE,
+          tables: [],
+          restore: PROJECT_HANDLE,
+          staged: 0,
+          rows: 0,
+          repositories: [],
+          columns: [],
+          next: null,
+        },
+      });
+      const w = fakeWorld({ project: ok, service: ok });
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.admin.token,
+        ...(method === "POST"
+          ? { body: { manifest: {}, columns: [], rows: [] } }
+          : {}),
+      });
+      return w;
+    },
+  })),
   ...(["/api/admin/repos", "/api/admin/export/accounts"] as const).map(
     (route) => ({
       method: "GET",
@@ -5303,6 +5380,16 @@ describe("each route's subrequest bound", () => {
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
       "GET /api/admin/backup": 5,
+      "GET /api/admin/projects": 5,
+      "POST /api/admin/projects/:id/export": 6,
+      "GET /api/admin/projects/:id/export/:export": 5,
+      "GET /api/admin/projects/:id/export/:export/tables/:table": 5,
+      "DELETE /api/admin/projects/:id/export/:export": 5,
+      "POST /api/admin/projects/restore": 5,
+      "POST /api/admin/projects/:id/restore/:restore/tables/:table": 5,
+      "POST /api/admin/projects/:id/restore/:restore/commit": 5,
+      "POST /api/admin/projects/:id/restore/:restore/repositories/:repo": 5,
+      "DELETE /api/admin/projects/:id/restore/:restore": 5,
       "POST /api/admin/backup": 5,
       "GET /api/admin/instance": 5,
       "POST /api/admin/instance/deploy": 5,

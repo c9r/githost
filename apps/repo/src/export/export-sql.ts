@@ -24,8 +24,9 @@ import {
   PAGE_ROWS,
   PEOPLE,
   SEQUENCES,
-  type Manifest,
+  type IdKind,
   type Page,
+  type Snapshot,
   type Table,
 } from "./export.ts";
 
@@ -64,11 +65,22 @@ function userTables(sql: SqlStorage): UserTable[] {
   }));
 }
 
+/** What a snapshot holds of one kind of object: each exported table's id columns, and why the rest stay. */
+interface Classes {
+  readonly exported: Readonly<Record<string, Readonly<Record<string, IdKind>>>>;
+  readonly notExported: Readonly<Record<string, string>>;
+  /** Queries for the account ids its rows hold elsewhere than in an id column (in JSON), one column each. */
+  readonly peopleIn?: readonly string[];
+}
+
+/** The repository's (export-tables.ts); a Project's are its own (projects/projects-export.ts). */
+const REPOSITORY: Classes = { exported: EXPORTED, notExported: NOT_EXPORTED };
+
 /** The tables the Domain has that the classification names neither way (export-tables.ts). */
-function unclassified(sql: SqlStorage): string[] {
+function unclassified(sql: SqlStorage, classes = REPOSITORY): string[] {
   return userTables(sql)
     .map((t) => t.name)
-    .filter((t) => !(t in EXPORTED) && !(t in NOT_EXPORTED));
+    .filter((t) => !(t in classes.exported) && !(t in classes.notExported));
 }
 
 function columnsOf(sql: SqlStorage, t: string): string[] {
@@ -194,13 +206,14 @@ type Top = number | "copied";
 function snapshot(
   sql: SqlStorage,
   carry: boolean,
+  classes = REPOSITORY,
 ): {
   tables: Table[];
   tops: Record<string, Top>;
   unlisted: Record<string, number>;
 } {
   drop(sql);
-  const unnamed = new Set(unclassified(sql));
+  const unnamed = new Set(unclassified(sql, classes));
   const unlisted: Record<string, number> = {};
   const tables: Table[] = [];
   const tops: Record<string, Top> = {};
@@ -212,7 +225,7 @@ function snapshot(
         .one().n;
       continue;
     }
-    const named = unknown ? {} : EXPORTED[t.name];
+    const named = unknown ? {} : classes.exported[t.name];
     if (named === undefined) continue;
     const columns = columnsOf(sql, t.name);
     // Only the id columns the table has: reading one it lacks fails the export. Those are said.
@@ -283,6 +296,11 @@ function snapshot(
       ...(missing.length > 0 ? { missing_ids: missing } : {}),
     });
   }
+  for (const ids of classes.peopleIn ?? [])
+    sql.exec(
+      `INSERT OR IGNORE INTO export_people (account_id) SELECT id FROM (SELECT id FROM (${ids})) WHERE id > ?`,
+      GHOST_ID,
+    );
   // AUTOINCREMENT counters: a restored repository mustn't reuse an id the export had used.
   sql.exec(
     `CREATE TABLE ${q(copied(SEQUENCES))} AS SELECT name, seq FROM sqlite_sequence`,
@@ -319,7 +337,7 @@ function snapshot(
 /** Record the snapshot's manifest and moment, and pin its packs (`r2` keys) against collection. */
 function insertExport(
   sql: SqlStorage,
-  m: Manifest,
+  m: Snapshot,
   tops: Readonly<Record<string, Top>>,
   until: number,
 ): void {
@@ -345,7 +363,7 @@ function holdExport(sql: SqlStorage, id: string, until: number): void {
 }
 
 interface OpenExport {
-  readonly manifest: Manifest;
+  readonly manifest: Snapshot;
   readonly tops: Readonly<Record<string, Top>>;
   readonly until: number;
 }
@@ -362,7 +380,7 @@ function selectExport(sql: SqlStorage, id: string): OpenExport | undefined {
   const manifest: unknown = JSON.parse(row.manifest);
   const tops: unknown = JSON.parse(row.tops);
   // Written by insertExport from these types: anything else is a broken row, and no export.
-  if (!isManifest(manifest) || !isTops(tops)) return undefined;
+  if (!isSnapshot(manifest) || !isTops(tops)) return undefined;
   return { manifest, tops, until: row.until };
 }
 
@@ -370,7 +388,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A manifest as insertExport wrote it: its id, format, tables and packs are what's read back. */
-function isManifest(v: unknown): v is Manifest {
+function isSnapshot(v: unknown): v is Snapshot {
   return (
     isObject(v) &&
     typeof v.id === "string" &&
@@ -397,7 +415,7 @@ function isTops(v: unknown): v is Record<string, Top> {
 }
 
 /** Whether the migrations applied now are still those the snapshot was taken under. */
-function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
+function sameMigrations(sql: SqlStorage, m: Snapshot): boolean {
   return [...appliedMigrations(sql)].sort().join() === m.migrations.join();
 }
 
@@ -575,7 +593,7 @@ function selectPeople(sql: SqlStorage, after: number, limit: number): number[] {
 /** The packs the open snapshot pins: collection leaves them be until it ends. */
 const PINNED = "NOT EXISTS (SELECT 1 FROM export_pins x WHERE x.key = g.key)";
 
-export type { OpenExport, Top };
+export type { Classes, OpenExport, Top };
 export {
   exportMigrations as migrations,
   PINNED,
@@ -590,6 +608,7 @@ export {
   selectPage,
   selectPeople,
   snapshot,
+  copied,
   unclassified,
   userTables,
 };
