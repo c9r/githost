@@ -129,8 +129,13 @@ interface IssueFile {
   readonly path: string;
   /** The branch it's on when that isn't the default one; null for the default branch. */
   readonly branch: string | null;
-  /** Its author as git names them, whether or not they have an account. */
+  /**
+   * Who it's credited to by name: whoever githost saw push its commit (record/record-credit.ts), as
+   * their commit names them where that's them; "ghost" where githost saw no push.
+   */
   readonly author: string | null;
+  /** What its commit's author line names, where that isn't who pushed it: a claim, never the author. */
+  readonly claimed?: string | undefined;
   /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
   readonly assignees: readonly string[];
   /** An issue's board column, its front matter's state as written ("doing"); null for a comment. */

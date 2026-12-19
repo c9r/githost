@@ -477,12 +477,21 @@ export function pullOf(
  * never the account id 0.
  */
 function openerOf(i: Issues.Val, who: People): Subject["author"] {
+  // An issue file's commit can name someone other than who pushed it: a claim, said as one.
+  const claimed =
+    i.file?.claimed === undefined ? {} : { claimed: i.file.claimed };
   if (i.author.accountId === NOBODY) {
     const named =
       i.file?.author ??
       i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
       null;
-    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+    return {
+      login: null,
+      name: named ?? "ghost",
+      kind: null,
+      pushed_by: null,
+      ...claimed,
+    };
   }
   const author = who(i.author.accountId);
   return {
@@ -490,6 +499,7 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
     name: author.login,
     kind: author.type === "Bot" ? "agent" : "user",
     pushed_by: null,
+    ...claimed,
   };
 }
 

@@ -44,6 +44,8 @@ interface Props {
   note?: string | undefined;
   /** When it was last edited, if after it was written: a muted "· edited" after the time. */
   edited?: string | null | undefined;
+  /** Who last edited it, when that isn't `user`: "· edited by ines". */
+  editedBy?: string | undefined;
   /** The ⋯ menu's links (the page with `editing` or `deleting` set), for someone who may change it.
       An issue's opening body has Edit only: it goes with its issue, never on its own. */
   actions?: { edit: string; remove?: string | undefined } | undefined;
@@ -58,8 +60,12 @@ interface Props {
   imported?: { from: ImportedFrom; commits: string } | undefined;
   /** The agents it mentions that the viewer may see heard (lib/collab.ts heardBy): a line at its foot says which have heard it, and when. */
   heard?: Mentioned[] | undefined;
+  /** What its commit's author line names, where that isn't who githost saw push it (`user`), and
+      whether githost saw a push at all. githost knows `user` pushed it, not that they wrote it, so
+      the head says "pushed this", whatever `verb` is, and a line under it names the claim. */
+  claimed?: { name: string; pushed: boolean } | undefined;
 }
-const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [], imported, heard = [] } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, editedBy, actions, editing, deleting, reach = [], imported, heard = [], claimed } = Astro.props;
 // Why an imported part names whom it does, after "Imported from <identity>'s commit <sha>".
 const credited = imported === undefined ? null : ({
   push: "which they pushed themselves.",
@@ -88,10 +94,10 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited</span>}</span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{claimed?.pushed === true ? "pushed this" : verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited{editedBy !== undefined && <> by {editedBy}</>}</span>}</span></p>
       {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
           carries the tone: a "changes requested" badge beside the verb said it again. */}
-      {isAuthor && <Label size="sm">Author</Label>}
+      {isAuthor && claimed === undefined && <Label size="sm">Author</Label>}
       {note !== undefined && <Label size="sm">{note}</Label>}
       {actions !== undefined && editing === undefined && (
         <Menu label={`Actions on ${user.login}'s comment`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible" class="comment-menu">
@@ -102,6 +108,13 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         </Menu>
       )}
     </header>
+    {claimed !== undefined && imported === undefined && (
+      <p class="comment-imported comment-claimed">
+        {claimed.pushed
+          ? <>Its commit names <span class="comment-identity">{claimed.name}</span> as author.</>
+          : <>githost didn't see who pushed this. Its commit names <span class="comment-identity">{claimed.name}</span> as author.</>}
+      </p>
+    )}
     {/* Provenance only where it says something: an issue file its author pushed themselves is simply
         theirs, so it says nothing; another credit names the identity by its name, never its address. */}
     {imported !== undefined && imported.from.credit !== "push" && (

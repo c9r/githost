@@ -3121,7 +3121,13 @@ export class RepoDomain {
         kind: string,
         title: string,
         body: string,
-        added: ReturnType<typeof by>,
+        added: Omit<ReturnType<typeof by>, "author"> & {
+          author: {
+            accountId: number;
+            name: string;
+            claimed?: { accountId: number | null; name: string };
+          };
+        },
         blob: string,
       ) => ({
         path,
@@ -3157,7 +3163,17 @@ export class RepoDomain {
           "issue",
           roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
-          by(ADA, "Ada", now - 4 * H),
+          roadmap
+            ? {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada pushed it; its commit names someone else.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Lin Q." },
+                },
+              }
+            : by(ADA, "Ada", now - 4 * H),
           oid(0xc1),
         ),
         decision: null,
@@ -3747,6 +3763,10 @@ export class RepoDomain {
                 path,
                 branch: null,
                 author: null,
+                // One's commit names someone other than Ada, who pushed it.
+                ...(card.text.includes("title: Backslash escapes")
+                  ? { claimed: "Lin Q." }
+                  : {}),
                 assignees: [],
                 column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
                 truncated: false,
