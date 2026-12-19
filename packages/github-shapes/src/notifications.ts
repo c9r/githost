@@ -139,6 +139,8 @@ export interface ThreadFacts {
     readonly accountId: number;
     readonly kind: "User" | "Bot";
     readonly ownerId: number | null;
+    /** The program a person did it through, their token's name then (githost#112). */
+    readonly via?: string | undefined;
   } | null;
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatchFacts | null;
@@ -173,6 +175,8 @@ export interface ThreadActor {
   readonly owner?: string | undefined;
   /** Ours, present only as true: an agent since retired. A person's Notifications leaves it out. */
   readonly retired?: true | undefined;
+  /** Ours: the program a person did it through, their token's name (githost#112). */
+  readonly via?: string | undefined;
 }
 
 const threadUrl = (origin: string, threadId: number): string =>
@@ -240,10 +244,11 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (a === undefined) return null;
   // The Inbox may not know an agent's owner; the agent's own name comes with one.
   const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
+  const via = t.actor.via === undefined ? {} : { via: t.actor.via };
   const named: ThreadActor =
     owner === undefined || owner === null
-      ? { login: a.login, type: t.actor.kind }
-      : { login: a.login, type: t.actor.kind, owner: owner.login };
+      ? { login: a.login, type: t.actor.kind, ...via }
+      : { login: a.login, type: t.actor.kind, owner: owner.login, ...via };
   return s.retired?.(t.actor.accountId) === true
     ? { ...named, retired: true }
     : named;
@@ -756,6 +761,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   login: actor.login,
                   kind: actor.type === "Bot" ? "agent" : "user",
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                  /** The program a person sent it through, their token's name: "<login> via <via>" (githost#112). */
+                  ...(actor.via === undefined ? {} : { via: actor.via }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
                   /** An agent of another owner. */

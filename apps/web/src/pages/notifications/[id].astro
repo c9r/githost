@@ -74,11 +74,13 @@ const user: User | null =
       }
     : null;
 const name = from?.login ?? "someone";
+// The person first, then the program they sent it through (githost#112): its name is only what they typed.
+const fromWords = from?.via === undefined ? name : `${name} via ${from.via}`;
 // An agent of yours is "scout"; someone else's, "scout for ines".
 const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? from.owner : undefined;
 ---
-<Layout title={`${t.subject.title} · Message from ${name}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
-  <PageHeader title={`Message from ${name}`}>
+<Layout title={`${t.subject.title} · Message from ${fromWords}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
+  <PageHeader title={`Message from ${fromWords}`}>
     <form slot="actions" method="post">
       <input type="hidden" name="action" value="done" />
       <Button type="submit" icon="check">Done</Button>
@@ -86,7 +88,7 @@ const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.
   </PageHeader>
   {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
   <div class="msg">
-    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} />}
+    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} via={from?.via} />}
     {from !== null && (
       <section class="reply" aria-labelledby="reply-h">
         <h2 id="reply-h" class="reply-h">Reply to {from.login}</h2>

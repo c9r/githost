@@ -139,6 +139,25 @@ async function listTokens(
   return response.json<Credential.TokenList>();
 }
 
+/**
+ * `GET /apps/:appId`: a person's named token as GitHub's app (githost#112), for api under
+ * S(api, apps); a 404 (HttpError) for an id no token shows as a program's.
+ */
+async function getApp(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  appId: number,
+): Promise<Credential.App> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/apps/" + String(appId),
+    null,
+  );
+  return await response.json<Credential.App>();
+}
+
 /** `POST /tokens`: make a token; its text is shown once. */
 async function createToken(
   access: Client.AccountAccess,
@@ -395,6 +414,7 @@ export {
   browserCode,
   endSession,
   listTokens,
+  getApp,
   listTokenAgents,
   addTokenAgent,
   tellEnding,

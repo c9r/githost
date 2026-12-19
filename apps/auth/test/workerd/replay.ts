@@ -257,6 +257,7 @@ async function storeToken(
         openedBy: null,
         madeBy: null,
         madeWith: null,
+        ownHands: false,
         createdAt: now,
       });
       if (shape.revoked)

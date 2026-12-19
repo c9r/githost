@@ -1220,6 +1220,39 @@ describe("can: an agent's grant", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it("shows queued work (canStill) as done through the program it was armed through, and only then", async () => {
+    const shown = async (armed: Partial<Acts.Credential>): Promise<unknown> => {
+      const answers: Answer[] = [];
+      await decideCounted(
+        {
+          claims: person(PERSON),
+          action: "contents:read",
+          reach: { role: "write" },
+          armed,
+          tell: (answer) => answers.push(answer),
+        },
+        "canStill",
+      );
+      const answer = answers[0];
+      if (answer === undefined) throw new Error("it was refused");
+      return [
+        answer.subject.via,
+        answer.subject.viaApp,
+        Acts.actorOf(answer.act),
+      ];
+    };
+    expect(await shown({ via: "deploys", viaApp: 4242 })).toEqual([
+      "deploys",
+      4242,
+      expect.objectContaining({ via: "deploys", viaApp: 4242 }),
+    ]);
+    expect(await shown({})).toEqual([
+      null,
+      null,
+      { accountId: PERSON, ownerId: null },
+    ]);
+  });
+
   it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {
     // A merge queue landing as the agent that enqueued: no seal now, only what its act recorded.
     const queued = (

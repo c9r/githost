@@ -66,6 +66,7 @@ import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TimelineOps from "./rest/timeline-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
+import * as AppsOps from "./rest/apps-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
@@ -585,6 +586,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       : await get(() => PrincipalsOps.getAgentGrant(call, b, c));
   if (s.length === 2 && a === "users" && b !== undefined)
     return await get(() => RestOps.getUser(call, b));
+  if (s.length === 2 && a === "apps" && b !== undefined)
+    return await get(() => AppsOps.getApp(call, b));
   // An agent's reach, its `owner/name` one segment (%2F) or two.
   if (s.length === 3 && a === "users" && b !== undefined && c === "reach")
     return await get(() => ReachOps.getReach(call, b));

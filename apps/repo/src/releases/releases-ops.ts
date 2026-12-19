@@ -14,7 +14,7 @@
 // Interleaving: each write's can() awaits (the Tenant); its transaction re-reads every row it
 // depends on.
 import * as ActsSql from "../acts/acts-sql.ts";
-import type * as Acts from "../acts/acts.ts";
+import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { reachOf } from "../objects/objects-own.ts";
 import * as RecordEvent from "../events/record.ts";
@@ -232,10 +232,7 @@ function releaseEvent(
     {
       type,
       // A job's too, by the id its other writes have.
-      actor:
-        act.accountId === null
-          ? null
-          : { accountId: act.accountId, ownerId: act.ownerId },
+      actor: Acts.actorOf(act),
       subject: { kind: "release", id: String(r.releaseId) },
       payload: {
         releaseId: r.releaseId,

@@ -359,6 +359,7 @@ async function restore(
     RESTORED_TOKEN,
     now,
     CredentialOps.giverOf(access),
+    false,
   );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
