@@ -45,7 +45,12 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 13, name: "agent-ids-int", sql: migration0013 },
   { aspect: "views", version: 14, name: "mention-words", sql: migration0014 },
   { aspect: "views", version: 15, name: "ended-branches", sql: migration0015 },
-  { aspect: "views", version: 16, name: "agent-reach-kept", sql: migration0016 },
+  {
+    aspect: "views",
+    version: 16,
+    name: "agent-reach-kept",
+    sql: migration0016,
+  },
 ];
 
 // ---- a home's sources ----

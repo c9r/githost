@@ -68,7 +68,10 @@ interface Given {
 }
 
 /** The kept parts of `ids`' counts, one row each; an agent with none has been given nothing. */
-function selectGiven(sql: SqlStorage, ids: readonly number[]): Map<number, Given> {
+function selectGiven(
+  sql: SqlStorage,
+  ids: readonly number[],
+): Map<number, Given> {
   const out = new Map<number, Given>();
   if (ids.length === 0) return out;
   for (const r of sql
