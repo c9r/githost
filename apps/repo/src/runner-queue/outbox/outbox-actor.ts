@@ -106,6 +106,7 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
     remoteControlUrl: m.remoteControlUrl,
     ran: m.ran,
     ...(m.incident === null ? {} : { incident: m.incident }),
+    ...(m.cut === null || m.cut === undefined ? {} : { cut: m.cut }),
     kept:
       m.kept?.map((k) => ({
         repo: k.repo,

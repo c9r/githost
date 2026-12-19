@@ -80,6 +80,7 @@ async function receiveAccountMessage(
     case "session/line":
     case "session/stop":
     case "session/waited":
+    case "session/cut":
     case "session/rested":
     case "session/retire":
       return await SessionActor.receive(access, message);

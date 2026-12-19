@@ -42,6 +42,17 @@ interface SessionWaitedMessage {
   readonly attempt?: number | undefined;
 }
 
+/**
+ * Wake a session its machine stopped under, in the middle of its turn, to carry on, unless something
+ * holds the agent; `how`: what its runner said; `attempt`: failures before it.
+ */
+interface SessionCutMessage {
+  readonly type: "session/cut";
+  readonly session: string;
+  readonly how: string;
+  readonly attempt?: number | undefined;
+}
+
 /** Wake a session at the time it asked for as it rested; `attempt`: failures before it. */
 interface SessionRestedMessage {
   readonly type: "session/rested";
@@ -78,6 +89,7 @@ type SessionMessage =
   | SessionLineMessage
   | SessionStopMessage
   | SessionWaitedMessage
+  | SessionCutMessage
   | SessionRestedMessage
   | SessionRetireMessage;
 
@@ -107,6 +119,11 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
     kind: "must-not-be-lost",
     why: "Scheduled for when its owner's Claude limit resets: an agent asleep on it is woken only by this, since its Inbox's wakes are held until then. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good ends the wait.",
     cost: 1,
+  },
+  "session/cut": {
+    kind: "must-not-be-lost",
+    why: "Queued as a session its machine stopped under goes to sleep: nothing new waits for it, so nothing else wakes it, and its person sees an agent asleep mid-task. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good is let go.",
+    cost: 2,
   },
   "session/rested": {
     kind: "must-not-be-lost",
@@ -139,6 +156,8 @@ async function receiveSessionMessage(
       return await SessionOps.tellStop(access.context, message);
     case "session/waited":
       return await SessionOps.tellWaited(access.context, message);
+    case "session/cut":
+      return await SessionOps.tellCut(access.context, message);
     case "session/rested":
       return await SessionOps.tellRested(access.context, message);
     case "session/retire":
@@ -153,6 +172,7 @@ export type {
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,
   SessionWaitedMessage as WaitedMessage,
+  SessionCutMessage as CutMessage,
   SessionRestedMessage as RestedMessage,
   SessionRetireMessage as RetireMessage,
 };

@@ -41,9 +41,11 @@ function cutOff(
 
 /**
  * Its runner says the machine stopped in the middle of the session's turn (`machine-stopped`): a
- * person's computer shut down under it, its githostd with it, and the new githostd found it so. Its
- * runner is up again, so its wake is taken there. Undefined for an unknown session (404); one that
- * isn't running is already settled, and moves no further.
+ * person's computer shut down under it, its githostd with it, and the new githostd found it so. Asleep,
+ * saying how (`cut`), for the agent's Account to wake it: only that knows what holds the agent (a stop,
+ * a spent budget, a goal done or cleared), and its wake reaches this runner as any other does. The
+ * MAX_CUTS-th in a row is asleep, failed, and not woken. Not found: a 404. One that isn't running
+ * is already settled, and moves no further.
  */
 function stopped(
   context: Ctx.Context,
@@ -53,17 +55,36 @@ function stopped(
   readonly found: boolean;
   readonly moved: RunnerQueue.QueueSession | undefined;
 } {
-  const s = SessionsSql.selectSession(context.sql, id);
+  const { sql } = context;
+  const s = SessionsSql.selectSession(sql, id);
   if (s === undefined) return { found: false, moved: undefined };
-  if (s.state !== "running" || JobsSql.inFlight(context.sql, s.id))
+  if (s.state !== "running" || JobsSql.inFlight(sql, s.id))
     return { found: true, moved: undefined };
-  return { found: true, moved: cut(context, s, MACHINE_STOPPED, now) };
+  const cuts = SessionsSql.setCuts(
+    sql,
+    s.id,
+    now - s.since >= RAN_WELL_MS ? 1 : s.cuts + 1,
+  );
+  return {
+    found: true,
+    moved: SessionsOps.moveSession(
+      context,
+      s.id,
+      "asleep",
+      now,
+      cuts < MAX_CUTS
+        ? { cut: MACHINE_STOPPED }
+        : {
+            why: `failed: stopped ${String(cuts)} times in a row while it worked, the last time because ${MACHINE_STOPPED}`,
+          },
+    ),
+  };
 }
 
 /** How a session's machine stopped under it, as its runner says it. */
 const MACHINE_STOPPED = "its machine stopped in the middle of its turn";
 
-/** One running session cut off: asleep, and woken to carry on unless it's been cut MAX_CUTS in a row. */
+/** One running session of a container cut off: asleep, and woken to carry on unless it's been cut MAX_CUTS in a row. */
 function cut(
   context: Ctx.Context,
   s: SessionsSql.SessionRow,
@@ -103,8 +124,7 @@ function cut(
     },
     now,
   );
-  // A container is asked up for it; a computer's githostd is there, and takes it.
-  if (context.entity.kind === "container") BootActor.queueAsk(context, now);
+  BootActor.queueAsk(context, now);
   return m;
 }
 

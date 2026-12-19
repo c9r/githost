@@ -32,6 +32,8 @@ interface MoveOptions {
   readonly ran?: RanOn | undefined;
   /** The cause it shares with other moves: one runner report ending several sessions. */
   readonly incident?: string | undefined;
+  /** Asleep because its machine stopped under its turn, and how: its Account wakes it (cut-ops.ts). */
+  readonly cut?: string | undefined;
 }
 
 function tellOf(
@@ -54,6 +56,7 @@ function tellOf(
       remoteControlUrl: s.remoteControlUrl,
       ran: SessionsSql.ranOfRow(s.ran),
       incident: o.incident ?? null,
+      cut: o.cut,
     },
     now,
   );

@@ -142,6 +142,12 @@ interface InboundSessionMovedMessage {
    * hear one line for them all (program#393 journey 6). Absent for a move of its own.
    */
   readonly incident?: string | undefined;
+  /**
+   * Asleep because its machine stopped in the middle of its turn, and how: the agent's Account wakes
+   * it to carry on, unless something holds it (a stop, a spent budget, a goal done or cleared).
+   * Absent for any other move.
+   */
+  readonly cut?: string | undefined;
 }
 
 /**
@@ -463,7 +469,11 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
     (v["incident"] === undefined ||
       (typeof v["incident"] === "string" &&
         v["incident"] !== "" &&
-        v["incident"].length <= INCIDENT_MAX))
+        v["incident"].length <= INCIDENT_MAX)) &&
+    (v["cut"] === undefined ||
+      (typeof v["cut"] === "string" &&
+        v["cut"] !== "" &&
+        v["cut"].length <= INCIDENT_MAX))
   );
 }
 

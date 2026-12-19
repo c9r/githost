@@ -935,6 +935,7 @@ async function enqueueWake(
   access: RunnerAccess,
   session: Session.Val,
   by: Pick<Principal, "id" | "login">,
+  cut?: string,
 ): Promise<void> {
   const { context } = access;
   // A session on a person's own machine has no runner githost can ask: it wakes when they resume it.
@@ -950,6 +951,7 @@ async function enqueueWake(
         agent: jobAgentOf(context, agent),
         session: session.id,
         by: by.login,
+        ...(cut === undefined ? {} : { cut }),
       },
       agentId: agent.accountId,
       ownerId: agent.ownerId,
@@ -4299,6 +4301,47 @@ async function tellWaited(
     );
 }
 
+/**
+ * The agent's own queue, as a session its machine stopped under goes to sleep (session/cut): woken to
+ * carry on, the wake saying how it stopped, so the agent checks its work first. Not when anything holds
+ * it: it ran, slept on a limit or ended since, the agent was stopped, its goal is done or cleared (there
+ * is nothing to carry on with), or its budget is spent (held, as any wake is, till it's funded).
+ */
+async function tellCut(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly how: string;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  if (
+    live === undefined ||
+    live.id !== message.session ||
+    live.state !== "asleep" ||
+    live.waitsUntil !== null ||
+    StopOps.factOf(context) !== null
+  )
+    return;
+  const goal = GoalSql.select(context.sql, agent.accountId);
+  if (goal !== undefined && !Goal.isHeld(goal.state)) return;
+  const woken = await wakeFromQueue(context, live, "session/cut", message.how);
+  if (woken === "later") {
+    const attempt = (message.attempt ?? 0) + 1;
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/cut", session: live.id, how: message.how, attempt },
+      {
+        priority: Queue.PRIORITY_FOREGROUND,
+        scheduled: Date.now() + Session.listedRetryMs(attempt),
+      },
+    );
+  }
+}
+
 /** A spent budget keeps the agent asleep though something waits for it: its home counts it from now. */
 function heldBack(context: Account.Context, now: number): void {
   const { accountId } = context.entity;
@@ -4317,6 +4360,7 @@ async function wakeFromQueue(
   context: Account.Context,
   live: Session.Val,
   what: string,
+  cut?: string,
 ): Promise<"woken" | "refused" | "later"> {
   const agent = context.entity;
   try {
@@ -4325,10 +4369,12 @@ async function wakeFromQueue(
       heldBack(context, Date.now());
       return "refused";
     }
-    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
-      id: agent.accountId,
-      login: agent.login,
-    });
+    await enqueueWake(
+      { context, rid: crypto.randomUUID() },
+      live,
+      { id: agent.accountId, login: agent.login },
+      cut,
+    );
     return "woken";
   } catch (error) {
     console.error(what + ": waking", agent.accountId, error);
@@ -4580,6 +4626,13 @@ async function sessionMoved(
         context.sql,
         { type: "session/waited", session: ref.id },
         { priority: Queue.PRIORITY_FOREGROUND, scheduled: until },
+      );
+    // Its machine stopped under its turn: woken to carry on, unless something holds it (tellCut).
+    if (after?.state === "asleep" && until === null && body.cut !== undefined)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "session/cut", session: ref.id, how: body.cut },
+        { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
       );
     recompact(context);
     // Ended: its transcript is kept its days from now.
@@ -5154,6 +5207,7 @@ export {
   tellRetire,
   tellLine,
   tellStop,
+  tellCut,
   tellWaited,
   turnRan,
   tellListed,
