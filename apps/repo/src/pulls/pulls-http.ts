@@ -11,7 +11,7 @@ import type { Env } from "../cloudflare.ts";
 import {
   DEFAULT_LIMIT,
   json,
-  mustAssign,
+  mustReach,
   noContent,
   openedOf,
   readBody,
@@ -412,7 +412,8 @@ async function routePulls(
       );
       const acting = await writerOrJob(access, "pulls:write");
       const mode = route.method === "POST" ? "add" : "remove";
-      if (mode === "add") await mustAssign(access, "reviewers", accounts);
+      if (mode === "add")
+        await mustReach(access, "reviewers", accounts, "reviewers");
       return json(
         tx(() => {
           const p = PullsOps.requestReviewers(

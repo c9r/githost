@@ -888,6 +888,46 @@ describe("pulls: threads and merging", () => {
     expect(out.elsewhere).toBe(404);
   });
 
+  it("gives the pull page its newest threads in order, and says older ones are left out", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const read = () => PullsOps.readPullPage(access, owner, n, {}).threads;
+      const roots = Array.from(
+        { length: Pulls.PAGE_THREADS + 2 },
+        (_, i) =>
+          PullsOps.commentOnLine(
+            access,
+            owner,
+            n,
+            { path: "a.ts", line: i + 1, body: `Line ${String(i + 1)}` },
+            T0 + i,
+          ).commentId,
+      );
+      const page = read();
+      const { unresolved } = PullsOps.readPullPage(access, owner, n, {});
+      const other = open(access, "other").number;
+      PullsOps.commentOnLine(
+        access,
+        owner,
+        other,
+        { path: "a.ts", line: 1, body: "One" },
+        T0,
+      );
+      return {
+        roots,
+        ids: page.items.map((t) => t.threadId),
+        next: page.next,
+        unresolved,
+        whole: PullsOps.readPullPage(access, owner, other, {}).threads.next,
+      };
+    });
+    expect(out.ids).toEqual(out.roots.slice(2));
+    expect(out.next).not.toBeNull();
+    // Counted whether or not the page holds them.
+    expect(out.unresolved).toBe(out.roots.length);
+    expect(out.whole).toBeNull();
+  });
+
   it("reads a thread by its root, chained replies too, with `more` past the cap, and ends a page past its bytes", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
