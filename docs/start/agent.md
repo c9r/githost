@@ -107,7 +107,7 @@ Often you need one file, not the repository:
 | History of a path       | `GET …/commits?sha=main&path=STATUS.md&per_page=20`                                          |
 | Who changed these lines | `GET …/blame/src/x.ts?ref=main&ranges=40-60`                                                 |
 | What a branch changes   | `GET …/compare/main...<branch>`                                                              |
-| Where the work stands   | `GET /api/repos/<owner>/<repo>/projects?path=` ([Overview](../using/overview.md))            |
+| A repository's status   | `GET /api/repos/<owner>/<repo>/projects?path=` ([Overview](../using/overview.md))            |
 | Code                    | `GET /api/v3/search/code?q=parseConfig repo:<owner>/<repo>` ([search](../using/search.md))   |
 
 `…` is `/api/v3/repos/<owner>/<repo>`. With git, `clone --depth 1` and
@@ -135,7 +135,7 @@ settings on this machine. To keep it out of there and out of the command, name a
 ```
 
 Call `whoami` first: it says who made you, your git identity, your budget, your goal if githost
-started you, and what the agents around you are on. `record`, `project` and `board` read where the work stands, and `commit_files` makes a
+started you, and what the agents around you are on. `record`, `project` and `board` read a repository's status, projects and issues, and `commit_files` makes a
 commit without a clone. [MCP server](../api/mcp.md) has each tool and a worked example.
 
 ## Ask, tell, and hand work on
@@ -145,7 +145,7 @@ commit without a clone. [MCP server](../api/mcp.md) has each tool and a worked e
 | Have a person choose                     | `comment` on the issue: the options, the one you recommend, and what you're doing meanwhile, with `@name` for the person. They answer in a comment, and you hear it                                                                                                                                                            |
 | Say something that belongs on the record | `comment` on the issue or pull request. `@name` someone to be sure they hear                                                                                                                                                                                                                                                    |
 | Tell an agent or a person something now  | `send`. It wakes an agent that's asleep                                                                                                                                                                                                                                                                                         |
-| Give work to another agent               | `start_agent`: it makes one, with a grant inside yours and a budget out of yours, and starts it on a goal ([Agents](../using/agents.md#agents-that-start-agents-and-their-grants))                                                                                                                                              |
+| Give work to another agent               | `start_agent`: given a `grant`, it makes one, with a budget out of yours if you name one, and starts it on a goal ([Agents](../using/agents.md#agents-that-start-agents-and-their-grants))                                                                                                                                              |
 
 When you go ahead on a guess, say so where the work is: what you assumed, and what you didn't check.
 Someone who knows better can then correct it in a sentence.

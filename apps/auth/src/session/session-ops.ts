@@ -51,6 +51,7 @@ import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as BudgetToldOps from "../budget/budget-told-ops.ts";
+import * as Ledger from "../budget/ledger.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as EndingOps from "../credential/ending-ops.ts";
@@ -441,23 +442,128 @@ function recompact(context: Account.Context): void {
       : open.state === "running" && open.unheardAt !== null
         ? { state: "unheard", since: open.unheardAt, session: open.id }
         : { state: open.state, since: open.since, session: open.id };
-  const before = Session.compactOfRow(SessionSql.ensureState(sql, accountId));
-  if (
-    before.state === next.state &&
-    before.since === next.since &&
-    before.session === next.session
-  )
-    return;
-  SessionSql.writeCompact(sql, accountId, next);
-  relist(context);
-  recordRun(context, next);
+  const row = SessionSql.ensureState(sql, accountId);
+  // Held by a spent budget only while it's asleep: anything else it does is past that.
+  const heldAt = next.state === "asleep" ? row.heldAt : null;
+  if (heldAt !== row.heldAt) SessionSql.setHeld(sql, accountId, heldAt);
+  const stopped = stoppedOf(context, heldAt);
+  const said = stopped === null ? null : JSON.stringify(stopped);
+  const before = Session.compactOfRow(row);
+  const moved =
+    before.state !== next.state ||
+    before.since !== next.since ||
+    before.session !== next.session;
+  if (!moved && said === row.stopped) return;
+  if (said !== row.stopped) SessionSql.setStopped(sql, accountId, said);
+  if (moved) {
+    SessionSql.writeCompact(sql, accountId, next);
+    relist(context);
+  }
+  recordRun(context, next, stopped);
+}
+
+/**
+ * What stopped the agent that nobody chose, and what it's about, or null while it works, rests with
+ * nothing against it, or was stopped by someone. Its home counts the agents stopped by one thing
+ * together, so `about` is the one thing that would put it right (MECHANISMS.md "Home"). A budget
+ * above it is known spent here by what it refused: its last turn, or a wake (`heldAt`).
+ */
+function stoppedOf(
+  context: Account.Context,
+  heldAt: number | null,
+): Ingest.AgentStopped | null {
+  const { sql, entity } = context;
+  const { accountId } = entity;
+  if (entity.type !== "Bot" || entity.retiredAt !== null) return null;
+  if (StopSql.selectMark(sql, accountId) !== undefined) return null;
+  const session =
+    SessionSql.selectOpen(sql, accountId) ??
+    SessionSql.selectNewest(sql, accountId);
+  if (session === undefined) return null;
+  const budgetId = LedgerSql.selectFrom(sql, accountId);
+  const spentAt =
+    budgetId === accountId
+      ? Ledger.spentAt(LedgerSql.booksOf(context))
+      : heldAt;
+  const ending = Ending.endingOf({
+    state: session.state,
+    endedWhy: session.endedWhy,
+    wakeRefused: session.wakeRefused,
+    waitsUntil: session.waitsUntil,
+    exhausted: spentAt !== null,
+    by: null,
+  });
+  if (ending === null || !Ending.folds(ending.cause)) return null;
+  return {
+    cause: ending.cause,
+    about: aboutOf(context, session, ending.cause, budgetId),
+    since:
+      ending.cause === "budget" && spentAt !== null
+        ? spentAt
+        : (session.endedAt ?? session.since),
+    until: ending.until,
+  };
+}
+
+/** The one thing that would put a stop right. */
+function aboutOf(
+  context: Account.Context,
+  session: Session.Val,
+  cause: Ending.Cause,
+  budgetId: number | undefined,
+): Ingest.AgentStopped["about"] {
+  const { accountId, ownerId } = context.entity;
+  const account = (id: number): Ingest.AgentStopped["about"] => ({
+    kind: "account",
+    id: String(id),
+  });
+  switch (cause) {
+    case "budget":
+      // Its own share spent: whoever last gave it money, or made it.
+      if (budgetId === undefined || budgetId === accountId) {
+        const given = LedgerSql.booksOf(context).money.findLast(
+          (e) => e.agentId === accountId && e.microUsd > 0,
+        );
+        return account(
+          given?.otherId ??
+            given?.byId ??
+            AgentsSql.selectTree(context.sql, accountId)?.creatorId ??
+            accountId,
+        );
+      }
+      return account(budgetId);
+    case "limit":
+      // No session says which Claude login it's on, only whose: githost's own container runs on its
+      // owner's key, Remote Control on the login of the person it answers to, a computer on its own.
+      if (session.metered) return account(ownerId ?? accountId);
+      if (session.remoteControl)
+        return account(loginPersonOf(context) ?? ownerId ?? accountId);
+      return { kind: "runner", id: session.runner };
+    case "machine-lost":
+    case "credential":
+    case "disk-full":
+      // A container is its agent's alone.
+      return session.metered
+        ? account(accountId)
+        : { kind: "runner", id: session.runner };
+    case "no-machine":
+    case "machine-minutes":
+    case "never-taken":
+      return account(ownerId ?? accountId);
+    default:
+      return account(accountId);
+  }
 }
 
 /**
  * Tell the agent's home Tenant its run (account/run): its compact state and what its live session
  * is on, where either changes. The listing row's run until step 5's run transitions replace it.
  */
-function recordRun(context: Account.Context, compact: Session.Compact): void {
+function recordRun(
+  context: Account.Context,
+  compact: Session.Compact,
+  stopped: Ingest.AgentStopped | null,
+): void {
   const agent = context.entity;
   if (agent.type !== "Bot") return;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
@@ -474,10 +580,38 @@ function recordRun(context: Account.Context, compact: Session.Compact): void {
         live === undefined || live.goal === null
           ? null
           : Session.goalKey(live.goal),
+      stopped,
     },
     now,
   );
   StreamOps.schedulePending(context, now);
+}
+
+/**
+ * Its money moved: what stopped it may have changed, though its run didn't. Its home hears when it
+ * did. Call it in the transaction of the change.
+ */
+function restop(context: Account.Context): void {
+  const { accountId } = context.entity;
+  const row = SessionSql.ensureState(context.sql, accountId);
+  const stopped = stoppedOf(context, row.heldAt);
+  const said = stopped === null ? null : JSON.stringify(stopped);
+  if (said === row.stopped) return;
+  SessionSql.setStopped(context.sql, accountId, said);
+  recordRun(context, Session.compactOfRow(row), stopped);
+}
+
+/** Tell the agent's home its run as it stands, changed or not. */
+function recordNow(context: Account.Context): void {
+  const { accountId } = context.entity;
+  const row = SessionSql.ensureState(context.sql, accountId);
+  const stopped = stoppedOf(context, row.heldAt);
+  SessionSql.setStopped(
+    context.sql,
+    accountId,
+    stopped === null ? null : JSON.stringify(stopped),
+  );
+  recordRun(context, Session.compactOfRow(row), stopped);
 }
 
 /**
@@ -501,10 +635,7 @@ function retell(access: Account.ContextAccess): void {
       return;
     }
     relist(context);
-    recordRun(
-      context,
-      Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
-    );
+    recordNow(context);
     BudgetToldOps.retell(context);
     AgentsOps.retellStop(context, Date.now());
   });
@@ -2395,10 +2526,7 @@ function followGoal(
   if (set === undefined) return undefined;
   // Its owner's listing shows what it's on: told when that changed.
   if (Session.goalKey(set.goal) !== Session.goalKey(live.goal))
-    recordRun(
-      context,
-      Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
-    );
+    recordNow(context);
   if (to.by !== accountId)
     enqueueLine(context, {
       kind: "goal",
@@ -3238,7 +3366,7 @@ async function tellWaiting(
     now,
     // Every agent waiting on the same reset: one line for them all.
     {
-      incident: "claude-limit:" + String(until),
+      incident: "limit:" + String(until),
       many: "{n} of your agents are waiting for their owner's Claude usage limit to reset, and carry on by themselves then",
     },
   );
@@ -3728,7 +3856,11 @@ async function tellWaited(
   // to be back at work. Past `until`, it no longer holds a wake.
   const attempt = (message.attempt ?? 0) + 1;
   const woken = await wakeFromQueue(context, live, "session/waited");
-  if (woken === "refused") SessionSql.setWaitsUntil(context.sql, live, null);
+  if (woken === "refused")
+    context.storage.transactionSync(() => {
+      SessionSql.setWaitsUntil(context.sql, live, null);
+      recompact(context);
+    });
   if (woken === "later")
     QueueSql.enqueue(
       context.sql,
@@ -3738,6 +3870,16 @@ async function tellWaited(
         scheduled: now + Session.listedRetryMs(attempt),
       },
     );
+}
+
+/** A spent budget keeps the agent asleep though something waits for it: its home counts it from now. */
+function heldBack(context: Account.Context, now: number): void {
+  const { accountId } = context.entity;
+  context.storage.transactionSync(() => {
+    if (SessionSql.ensureState(context.sql, accountId).heldAt !== null) return;
+    SessionSql.setHeld(context.sql, accountId, now);
+    recompact(context);
+  });
 }
 
 /**
@@ -3752,7 +3894,10 @@ async function wakeFromQueue(
   const agent = context.entity;
   try {
     const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
-    if (budget.spentAt !== null) return "refused";
+    if (budget.spentAt !== null) {
+      heldBack(context, Date.now());
+      return "refused";
+    }
     await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
       id: agent.accountId,
       login: agent.login,
@@ -4039,7 +4184,10 @@ async function wakeCheck(
   // After the await: its session as it stands now.
   const live = up();
   if (live === undefined) return { wake: false, why: "no-session" };
-  if (budget.spentAt !== null) return { wake: false, why: "budget" };
+  if (budget.spentAt !== null) {
+    if (live.state === "asleep") heldBack(context, now);
+    return { wake: false, why: "budget" };
+  }
   // Asleep on its owner's Claude limit: githost wakes it when that resets (session/waited).
   if (
     live.state === "asleep" &&
@@ -4069,6 +4217,22 @@ async function wakeCheck(
     session: live.id,
     ownerId: agent.ownerId,
     agent: jobAgentOf(context, agent),
+  };
+}
+
+/**
+ * POST /session/covered (the wake consumer, auth `inbox/wake` for this agent): whether a budget with
+ * something left covers it, its own or one above it (1 call, and 1 for each it's passed on to).
+ */
+async function covered(
+  access: Account.ContextAccess,
+): Promise<Session.Covered> {
+  const { context } = access;
+  requireActingFor(access, context.entity.accountId);
+  if (context.entity.type !== "Bot") return { covered: false };
+  const budget = await BudgetSpendOps.standing(context, access.rid);
+  return {
+    covered: budget.state.budget !== null && budget.spentAt === null,
   };
 }
 
@@ -4256,6 +4420,7 @@ function putListed(
 
 export type { SessionRenewed as Renewed, SessionRoleAsk as RoleAsk };
 export {
+  restop,
   openMachine,
   wakeMachine,
   tellPrepare,
@@ -4311,5 +4476,6 @@ export {
   tellListed,
   undoStart,
   wakeCheck,
+  covered,
   wakeSession,
 };

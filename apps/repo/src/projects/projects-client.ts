@@ -386,14 +386,17 @@ async function patchView(
 
 /**
  * A ViewPatch on the wire (projects-parse.ts parseViewPatch): what it leaves (null) is absent, and
- * the slice is bare, so a null there is "clear it", never "leave it".
+ * the slice and the place are bare, so a null there is "clear it" and "first", never "leave it".
  */
 function viewPatchBody(p: Projects.ViewPatch): Record<string, unknown> {
-  const { sliceBy, ...rest } = p;
-  const body: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rest)) if (v !== null) body[k] = v;
-  if (sliceBy !== null) body["sliceBy"] = sliceBy.field;
-  return body;
+  const { sliceBy, after, ...rest } = p;
+  return {
+    ...Object.fromEntries<unknown>(
+      Object.entries(rest).filter(([, v]) => v !== null),
+    ),
+    ...(sliceBy === null ? {} : { sliceBy: sliceBy.field }),
+    ...(after === null ? {} : { after: after.viewNumber }),
+  };
 }
 
 async function deleteView(
@@ -529,7 +532,7 @@ async function viewItems(
   projectId: number,
   number: number,
   q: Projects.ViewItemsQuery,
-): Promise<Projects.FramedItems> {
+): Promise<Projects.FramedViewItems> {
   const p = new URLSearchParams({ first: String(q.first) });
   if (q.after !== null) p.set("after", q.after);
   return (
@@ -539,7 +542,7 @@ async function viewItems(
       "GET",
       "/views/" + seg(number) + "/items?" + p.toString(),
     )
-  ).json<Projects.FramedItems>();
+  ).json<Projects.FramedViewItems>();
 }
 
 export type { ItemWrite };

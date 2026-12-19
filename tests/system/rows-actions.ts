@@ -422,11 +422,225 @@ const RUNNING: readonly [string, () => Promise<unknown>][] = [
   ],
 ];
 
+// ---- a database Project, as an agent organizes one (docs/api/projects-v2.md) ----
+
+/** One GraphQL call as `token`: its data, or a throw naming its errors. */
+async function gql(token: string, query: string): Promise<unknown> {
+  const answer = await rest("POST", "/api/graphql", token, { query });
+  const errors = field(answer, "errors");
+  if (errors !== undefined)
+    throw new Error(`graphql: ${JSON.stringify(errors).slice(0, 400)}`);
+  return field(answer, "data");
+}
+
+/** What came back from each Projects action's first run, for whoever reads the walk. */
+const walked: string[] = [];
+const said = (what: string, v: unknown): unknown => {
+  walked.push(`${what}: ${JSON.stringify(v)}`);
+  return v;
+};
+
+const viewerId = String(
+  field(await gql(person, "{viewer{id}}"), "viewer", "id"),
+);
+const shopId = String(
+  field(
+    await gql(person, `{repository(owner:"${PERSON}",name:"shop"){id}}`),
+    "repository",
+    "id",
+  ),
+);
+const made = await gql(
+  person,
+  `mutation{createProjectV2(input:{ownerId:"${viewerId}",title:"Launch",repositoryId:"${shopId}"}){projectV2{id number}}}`,
+);
+const projectId = String(field(made, "createProjectV2", "projectV2", "id"));
+const projectNumber = Number(
+  field(made, "createProjectV2", "projectV2", "number"),
+);
+const fieldId = async (q: string, ...path: string[]): Promise<string> =>
+  String(field(await gql(person, q), ...path));
+const priority = await fieldId(
+  `mutation{createProjectV2Field(input:{projectId:"${projectId}",dataType:SINGLE_SELECT,name:"Priority",singleSelectOptions:[{name:"P0",color:RED,description:""},{name:"P1",color:YELLOW,description:""}]}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}`,
+  "createProjectV2Field",
+  "projectV2Field",
+  "id",
+);
+const points = await fieldId(
+  `mutation{createProjectV2Field(input:{projectId:"${projectId}",dataType:NUMBER,name:"Points"}){projectV2Field{... on ProjectV2Field{id}}}}`,
+  "createProjectV2Field",
+  "projectV2Field",
+  "id",
+);
+const due = await fieldId(
+  `mutation{createProjectV2Field(input:{projectId:"${projectId}",dataType:DATE,name:"Due"}){projectV2Field{... on ProjectV2Field{id}}}}`,
+  "createProjectV2Field",
+  "projectV2Field",
+  "id",
+);
+const boardView = String(
+  field(
+    await gql(
+      person,
+      `mutation{createProjectV2View(input:{projectId:"${projectId}",name:"Board",layout:BOARD_LAYOUT}){projectV2View{id}}}`,
+    ),
+    "createProjectV2View",
+    "projectV2View",
+    "id",
+  ),
+);
+const VIEW_READ =
+  "name layout filter groupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name}}} sortByFields(first:5){nodes{direction field{... on ProjectV2Field{name}}}} sliceByField{... on ProjectV2SingleSelectField{name}} fieldSums{count fields{... on ProjectV2Field{name}}} roadmap{zoom targetField{... on ProjectV2Field{name}}}";
+const projectsPath = `/api/v3/users/${PERSON}/projectsV2/${String(projectNumber)}`;
+let flip = false;
+const firstRun = new Set<string>();
+const once = (name: string, v: unknown): unknown => {
+  if (firstRun.has(name)) return v;
+  firstRun.add(name);
+  return said(name, v);
+};
+
+const me: Agent = { name: PERSON, token: person };
+const at = { owner: PERSON, number: projectNumber };
+const added = await tool(me, "project_add_item", { ...at, title: "Plan it" });
+said("MCP project_add_item (a draft)", added);
+const itemId = Number(field(added, "item", "item"));
+let estimate = 0;
+
+const PROJECTS: readonly [string, () => Promise<unknown>][] = [
+  [
+    "MCP projects (a person's)",
+    async () => {
+      const listed = await tool(me, "projects", { owner: PERSON });
+      // The person's own private Project shows to them (their Tenant says they're its owner).
+      const shown = field(listed, "projects");
+      if (!Array.isArray(shown) || shown.length === 0)
+        throw new Error("projects: " + JSON.stringify(listed));
+      return once("MCP projects", listed);
+    },
+  ],
+  [
+    "MCP project_view (a view's first page)",
+    async () =>
+      once(
+        "MCP project_view (view 2)",
+        await tool(me, "project_view", { ...at, view: 2 }),
+      ),
+  ],
+  [
+    "MCP project_set_item (Priority and Points by name)",
+    async () => {
+      estimate++;
+      return once(
+        "MCP project_set_item",
+        await tool(me, "project_set_item", {
+          ...at,
+          item: itemId,
+          values: { Priority: "P0", Points: estimate },
+        }),
+      );
+    },
+  ],
+  [
+    "MCP project_save_view (group, sort, sums, moved first)",
+    async () =>
+      once(
+        "MCP project_save_view",
+        await tool(me, "project_save_view", {
+          ...at,
+          view: 1,
+          group_by: "Priority",
+          sort: [{ field: "Points", direction: "desc" }],
+          sums: { fields: ["Points"], count: true },
+          after: 0,
+        }),
+      ),
+  ],
+  [
+    "MCP project_add_item (a draft)",
+    () => tool(me, "project_add_item", { ...at, title: "Another" }),
+  ],
+  [
+    "updateProjectV2View, a view saved whole (group, sort, slice, sums, roadmap)",
+    async () => {
+      flip = !flip;
+      return once(
+        "updateProjectV2View",
+        await gql(
+          person,
+          `mutation{updateProjectV2View(input:{viewId:"${boardView}",filter:"${flip ? "is:open" : "is:issue"}",configuration:{groupByFieldIds:["${priority}"],sortByFields:[{fieldId:"${points}",direction:DESC}],sliceByFieldId:"${priority}",fieldSums:{fieldIds:["${points}"],count:true},roadmap:{zoom:QUARTER,targetFieldId:"${due}"}}}){projectV2View{${VIEW_READ}}}}`,
+        ),
+      );
+    },
+  ],
+  [
+    "updateProjectV2ViewPosition (a view moved first)",
+    async () =>
+      once("updateProjectV2ViewPosition, then the views' order", [
+        await gql(
+          person,
+          `mutation{updateProjectV2ViewPosition(input:{projectId:"${projectId}",viewId:"${boardView}"}){projectV2View{name}}}`,
+        ),
+        await gql(
+          person,
+          `{node(id:"${projectId}"){... on ProjectV2{views(first:10){nodes{name}}}}}`,
+        ),
+      ]),
+  ],
+  [
+    "REST GET …/projectsV2/:n/views",
+    async () =>
+      once(
+        "GET views (names, group_by, slice_by)",
+        (
+          (await rest("GET", projectsPath + "/views", person)) as {
+            name: string;
+            group_by: unknown;
+            slice_by: unknown;
+          }[]
+        ).map((v) => [v.name, v.group_by, v.slice_by]),
+      ),
+  ],
+  [
+    "REST PATCH …/projectsV2/:n/views/:v (slice cleared, moved after view 1)",
+    async () =>
+      once(
+        "PATCH view 2 {slice_by: null, after: 1}",
+        field(
+          await rest("PATCH", projectsPath + "/views/2", person, {
+            slice_by: null,
+            after: 1,
+          }),
+          "slice_by",
+        ),
+      ),
+  ],
+  [
+    "repository.projectsV2 (a repository's Projects)",
+    async () =>
+      once(
+        "repository.projectsV2",
+        await gql(
+          person,
+          `{repository(owner:"${PERSON}",name:"shop"){projectsV2(first:10){totalCount nodes{number title}}}}`,
+        ),
+      ),
+  ],
+];
+
 const rows: string[] = [
   "| Action | Read | Written | What it reached (invocations per action) |",
   "|---|--:|--:|---|",
 ];
-for (const [name, act] of [...RUNNING, ...ACTIONS]) {
+// ACTIONS=projects prices only the Projects actions; any other value, the actions whose name has it.
+const ONLY = process.env.ACTIONS;
+const priced =
+  ONLY === "projects"
+    ? PROJECTS
+    : [...RUNNING, ...ACTIONS, ...PROJECTS].filter(
+        ([name]) => ONLY === undefined || name.includes(ONLY),
+      );
+for (const [name, act] of priced) {
   await act(); // warm: a first use's own costs (a cache's fill) aren't the action's
   await alarmsQuiet(BASE);
   const since = await traceNow(BASE);
@@ -435,14 +649,31 @@ for (const [name, act] of [...RUNNING, ...ACTIONS]) {
   const uses = await readRows(BASE, since);
   const read = uses.reduce((s, u) => s + u.read, 0) / REPEAT;
   const written = uses.reduce((s, u) => s + u.written, 0) / REPEAT;
-  const reached = new Map<string, number>();
-  for (const u of uses)
-    reached.set(useKey(u), (reached.get(useKey(u)) ?? 0) + 1);
+  // Each object and route reached: how often per action, and its rows read per action, so a
+  // reader sees where an action's rows go, and the costliest statement there.
+  const reached = new Map<
+    string,
+    { count: number; read: number; top: Map<string, number> }
+  >();
+  for (const u of uses) {
+    const r = reached.get(useKey(u)) ?? { count: 0, read: 0, top: new Map() };
+    r.count++;
+    r.read += u.read;
+    for (const t of u.top) r.top.set(t.sql, (r.top.get(t.sql) ?? 0) + t.read);
+    reached.set(useKey(u), r);
+  }
   const what = [...reached]
-    .sort(([, a], [, b]) => b - a)
-    .map(
-      ([k, c]) => `${k}${c === REPEAT ? "" : ` ×${(c / REPEAT).toFixed(1)}`}`,
-    )
+    .sort(([, a], [, b]) => b.read - a.read)
+    .map(([k, r]) => {
+      const [sql, most] = [...r.top].sort(([, a], [, b]) => b - a)[0] ?? [];
+      return (
+        `${k}${r.count === REPEAT ? "" : ` ×${(r.count / REPEAT).toFixed(1)}`} ` +
+        `${String(Math.round(r.read / REPEAT))} R` +
+        (process.env.ROWS_DETAIL === "1" && sql !== undefined
+          ? ` (most: ${String(Math.round((most ?? 0) / REPEAT))} R in \`${sql.replace(/\|/g, "/")}\`)`
+          : "")
+      );
+    })
     .join("; ");
   rows.push(
     `| ${name} | ${String(Math.round(read))} | ${String(Math.round(written))} | ${what} |`,
@@ -452,6 +683,7 @@ for (const [name, act] of [...RUNNING, ...ACTIONS]) {
   );
 }
 console.log(rows.join("\n"));
+if (walked.length > 0) console.log("\nWhat came back:\n" + walked.join("\n"));
 rmSync(tmp, { recursive: true, force: true });
 serve.kill("SIGTERM");
 await idp.close();

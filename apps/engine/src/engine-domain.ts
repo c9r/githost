@@ -16,6 +16,7 @@ import type { IssuerKeys } from "@githost/lib/claims";
 import { readPrivateRing } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { Schema } from "@githost/lib/migrate";
 import type { EngineEnv } from "./cloudflare.ts";
 import * as Uploads from "./uploads.ts";
 import type { EgressProps } from "./egress.ts";
@@ -861,8 +862,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     put: (total) => this.ctx.storage.kv.put("ingested", total),
   });
 
+  /** The uploads table (uploads.ts), checked once per wake; made by the first upload. */
+  private readonly uploads: Schema;
+
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
+    this.uploads = new Schema(ctx.storage, Uploads.migrations);
     const c = this.container();
     if (c?.running === true)
       void ctx.blockConcurrencyWhile(async () => {
@@ -890,20 +895,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * at `until` unless uploadEnded comes first.
    */
   async ownUpload(key: string, uploadId: string, until: number): Promise<void> {
-    Uploads.ensureUploads(this.ctx.storage.sql);
+    this.uploads.build();
     Uploads.ownUpload(this.ctx.storage.sql, key, uploadId, until);
     await this.armUploads();
   }
 
   /** An upload completed or was aborted: nothing left to abort. */
   uploadEnded(uploadId: string): void {
-    Uploads.ensureUploads(this.ctx.storage.sql);
+    if (!this.uploads.built()) return;
     Uploads.forgetUpload(this.ctx.storage.sql, uploadId);
   }
 
   /** How many uploads this repository's Container has open (tests). */
   ownedUploads(): number {
-    Uploads.ensureUploads(this.ctx.storage.sql);
+    if (!this.uploads.built()) return 0;
     return Uploads.ownedUploads(this.ctx.storage.sql);
   }
 
@@ -914,7 +919,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    */
   async sweepUploads(now: number): Promise<number | undefined> {
     const sql = this.ctx.storage.sql;
-    Uploads.ensureUploads(sql);
+    if (!this.uploads.built()) return undefined;
     const due = Uploads.dueUploads(sql, now, Uploads.UPLOAD_SWEEP);
     for (const u of due) {
       try {
@@ -1817,7 +1822,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /adopt: what `head` reaches in another repository of the network (`source`, its live packs
    * `from`) and this one's tips (`have`) don't, stored as one pack at `key` (forks.rs adopt). On a
    * push grant that writes this repository, for a key under its prefix; the grant's scope reads
-   * the source's packs (`from` among its keys, none the target's own), so its egress reaches them.
+   * the source's packs (`from` among its keys), so its egress reaches them. The source may list
+   * packs of the target's that the target has since repacked: those are read as the source's.
    */
   private async adopt(body: unknown, keys: IssuerKeys): Promise<Response> {
     const v = await this.verified(body, keys, "adopt");
@@ -1851,7 +1857,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       !strings(from) ||
       // The grant's keys decide what's read; `source` only names whose cache to look in first. A
       // fork of a fork lists packs of every repository above it, and may have none of its own.
-      !from.every((k) => !k.startsWith(`${repo}/`) && v.scope.keys.includes(k))
+      !from.every((k) => v.scope.keys.includes(k))
     )
       throw new HttpError({
         status: 403,

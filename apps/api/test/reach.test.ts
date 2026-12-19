@@ -77,8 +77,8 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ]);
   });
 
-  it("answers anyone who reads the repository it works on the same; one who can't learns nothing", async () => {
-    for (const role of ["write", "read"] as const) {
+  it("tells whoever writes there, where the agent has a role, and one who can't read it nothing", async () => {
+    for (const role of ["write", "admin"] as const) {
       const w = world({
         roles: { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: role },
       });
@@ -134,6 +134,30 @@ describe("GET /api/v3/users/:agent/reach", () => {
     // Given a role there, or to someone who reads its sessions, it's told.
     expect((await at("mona/scout", { roles })).status).toBe(200);
     expect((await at("mona/scout", { sees: [HUBOT] })).status).toBe(200);
+  });
+
+  it("tells someone outside the same whatever is so: no state, funder or goal", async () => {
+    for (const over of [
+      {},
+      { exhausted: true },
+      { session: null },
+      { session: { state: "asleep" as const, goal: null } },
+    ])
+      for (const there of [
+        { roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "read" } },
+        { open: true, roles: { [MONA]: "admin", [SCOUT_ID]: "read" } },
+      ] as const) {
+        const w = world({ ...over, ...there });
+        const r = await call(w, "GET", PATH, {
+          auth: "Bearer " + w.accounts.person.token,
+        });
+        expect(r.body).toEqual({
+          login: "mona/scout",
+          state: "uncertain",
+          owner: "mona",
+        });
+        expect(w.subrequests()).toBeLessThanOrEqual(bound);
+      }
   });
 
   it("elsewhere names no goal and fetches no title; exhausted and stopped say so", async () => {
