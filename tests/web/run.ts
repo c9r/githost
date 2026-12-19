@@ -12606,6 +12606,14 @@ jobs:
           !shows(seen.html, "Link a project"),
         `a stranger's tab: ${seen.status}`,
       );
+      // With none linked, a stranger is told what shows here, not to link what they can't.
+      const strangerBare = await stranger.get("/pt-org/bare/projects");
+      expect(
+        /once they(?:'|&#39;|&#x27;)re linked to it\. <a /.test(
+          strangerBare.html,
+        ),
+        "the empty tab's words for a stranger, and the space before its link",
+      );
       inBudget(tab, seen);
       // The empty state, with Link a project for a writer, which offers the owner's open Projects.
       const barePath = "/pt-org/bare/projects";
@@ -12907,14 +12915,89 @@ jobs:
         `a search: ${titles(searched.html).join(", ")}`,
       );
       inBudget(searchPath, searched);
-      // A stranger is asked to sign in, as on a Project's own page. Someone signed in from outside
-      // the org sees its public ones, and no New project.
-      const signedOut = await browser().get(list);
+      // A visitor, signed out, sees the public ones alone, counted alone, and opens them; a private
+      // one answers as one that doesn't exist, and a Project's other pages ask for sign-in.
+      const visitor = browser();
+      const signedOut = await visitor.get(list);
       expect(
-        signedOut.status === 303 &&
-          (signedOut.location ?? "").startsWith("/signin"),
-        `a stranger's list: ${signedOut.status} ${signedOut.location}`,
+        signedOut.status === 200 &&
+          titles(signedOut.html).join() === "Zebra roadmap,alpha tasks" &&
+          />Open<[\s\S]*?>2<[\s\S]*?>Closed<[\s\S]*?>0</.test(signedOut.html) &&
+          !shows(signedOut.html, "New project"),
+        `a visitor's list: ${signedOut.status} ${titles(signedOut.html).join(", ")}`,
       );
+      inBudget(list, signedOut);
+      v = await audit(list, signedOut.html);
+      expect(v.length === 0, v.join("\n    "));
+      for (const words of ["is:private", "Bulk"]) {
+        const none = await visitor.get(
+          `${list}?query=${encodeURIComponent(`is:open ${words}`)}`,
+        );
+        expect(
+          none.status === 200 &&
+            titles(none.html).length === 0 &&
+            !/>Open<[\s\S]*?>[1-9]\d*<[\s\S]*?>Closed</.test(rows(none.html)),
+          `a visitor's search for ${words} says there are private ones`,
+        );
+      }
+      const opened = await visitor.get(`${list}/${zebra}`);
+      const first1 = await visitor.get(`${list}/${zebra}/views/1`);
+      expect(
+        opened.status === 302 &&
+          first1.status === 200 &&
+          shows(first1.html, "Zebra roadmap") &&
+          !shows(first1.html, "Add item"),
+        `a public Project for a visitor: ${opened.status}, ${first1.status}`,
+      );
+      inBudget(`${list}/${zebra}/views/1`, first1);
+      v = await audit(`${list}/${zebra}/views/1`, first1.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The Project made just before "alpha tasks" is a private one; 9999 is none.
+      for (const end of ["", "/views/1"]) {
+        const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
+        const missing = await visitor.get(`${list}/9999${end}`);
+        // Only the address asked for may differ: never a number replaced wherever it's written.
+        const said = (p: Page, n: number) =>
+          p.html
+            .replaceAll(`projects/${n}`, "projects/N")
+            .replaceAll(`projects%2F${n}`, "projects%2FN");
+        const [one, two] = [said(hidden, alpha - 1), said(missing, 9999)];
+        const at = one.split("").findIndex((c, i) => c !== two[i]);
+        expect(
+          hidden.status === 404 &&
+            missing.status === 404 &&
+            hidden.calls === missing.calls &&
+            one === two,
+          `a private Project${end} for a visitor differs from a missing one: ${hidden.status}/${hidden.calls} and ${missing.status}/${missing.calls}; ${JSON.stringify(one.slice(Math.max(0, at - 80), at + 120))} against ${JSON.stringify(two.slice(Math.max(0, at - 80), at + 120))}`,
+        );
+      }
+      for (const end of ["settings", "workflows", "copy"]) {
+        const asks = await visitor.get(`${list}/${zebra}/${end}`);
+        expect(
+          asks.status === 303 && (asks.location ?? "").startsWith("/signin"),
+          `${end} for a visitor: ${asks.status}`,
+        );
+      }
+      // Made private, it's gone from a visitor's next request.
+      const { organization: held } = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${zebra}){id}}}`);
+      const setPublic = (on: boolean) =>
+        gql(
+          `mutation{updateProjectV2(input:{projectId:${JSON.stringify(held.projectV2.id)},public:${on}}){projectV2{id}}}`,
+        );
+      await setPublic(false);
+      expect(
+        titles((await visitor.get(list)).html).join() === "alpha tasks" &&
+          (await visitor.get(`${list}/${zebra}/views/1`)).status === 404,
+        "a Project made private still shows to a visitor",
+      );
+      await setPublic(true);
+      expect(
+        (await visitor.get("/pl-org")).html.includes(`href="${list}"`),
+        "an organization's profile doesn't lead a visitor to its Projects",
+      );
+      // Someone signed in from outside the org sees its public ones, and no New project.
       const stranger = browser();
       await stranger.post("/signin", {
         name: AGENT_LOGIN("critic"),
