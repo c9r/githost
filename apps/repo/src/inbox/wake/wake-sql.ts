@@ -67,12 +67,14 @@ function stoppedListening(sql: SqlStorage, at: number): void {
  * WAKE_TRIES), never again at once. One said to a session still running is said again after the
  * first backoff, or sooner for something new.
  * auth said it's gone, so it isn't told again (gone_at 0).
+ * A session put to sleep before it ever listened (its first take failed, say) took nothing: what
+ * waits, however old, is unheard, so it's woken for it, on the same backoff.
  */
 function slept(sql: SqlStorage, at: number, quietMs: number): void {
   sql
     .exec(
-      "UPDATE wake SET took_at = MIN(COALESCE(took_at, ?), ?), gone_at = 0 WHERE id = 1 RETURNING id",
-      at - quietMs,
+      "INSERT INTO wake (id, took_at, sent_at, tries, said, took_pending, gone_at) VALUES (1, 0, NULL, 0, NULL, 0, 0) " +
+        "ON CONFLICT (id) DO UPDATE SET took_at = MIN(COALESCE(wake.took_at, ?1), ?1), gone_at = 0 RETURNING id",
       at - quietMs,
     )
     .toArray();

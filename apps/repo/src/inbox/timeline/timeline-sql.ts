@@ -76,6 +76,7 @@ function recordedOf(v: unknown): Timeline.Recorded | undefined {
     toKind,
     text,
     session,
+    via,
     steering,
   } = v;
   if (
@@ -89,6 +90,8 @@ function recordedOf(v: unknown): Timeline.Recorded | undefined {
     !isKind(toKind) ||
     typeof text !== "string" ||
     (session !== null && typeof session !== "string") ||
+    // Absent in a row kept before it was carried: as null.
+    (via !== undefined && via !== null && typeof via !== "string") ||
     typeof steering !== "boolean"
   )
     return undefined;
@@ -103,6 +106,7 @@ function recordedOf(v: unknown): Timeline.Recorded | undefined {
     toKind,
     text,
     session,
+    via: typeof via === "string" && via !== "" ? via : null,
     steering,
   };
 }

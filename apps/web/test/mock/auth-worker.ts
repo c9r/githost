@@ -76,7 +76,7 @@ function verifiedAgent(): Credential.Verified {
       type: "Bot",
       ownerId: 101,
     },
-    viewer: { siteAdmin: false, signedIn: true },
+    viewer: { siteAdmin: false, signedIn: false }, // only a person signs in: an agent's browser a token opened
   };
 }
 

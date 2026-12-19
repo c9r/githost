@@ -20,7 +20,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 
 | Endpoint                                                                                         |                                                                                                                           |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `GET …/projectsV2`                                                                               | The owner's projects, newest first. Private ones only to the owner's people. `q` matches titles.                          |
+| `GET …/projectsV2`                                                                               | The owner's projects, open and closed, newest first. Private ones only to the owner's people. `q` matches titles.         |
 | `GET …/projectsV2/{number}`                                                                      | A project.                                                                                                                |
 | `GET`, `POST …/projectsV2/{number}/fields`                                                       | Its fields; add a text, number, date, single select or iteration field.                                                   |
 | `GET …/projectsV2/{number}/fields/{field_id}`                                                    | A field.                                                                                                                  |
@@ -75,7 +75,12 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
 `POST /api/graphql` answers GitHub's `ProjectV2` and its parts:
 
 - `user(login)`, `organization(login)` and `viewer` each have `projectV2(number)` and `projectsV2`.
-  So does `repository` (its linked projects). `node(id)` takes a project's id or one of its parts'.
+  So does `repository` (its linked projects). `projectsV2` lists open and closed projects together,
+  in `orderBy`'s order (`NUMBER`, `TITLE`, `CREATED_AT` or `UPDATED_AT`), newest number first by
+  default. `node(id)` takes a project's id or one of its parts'.
+  A repository's list shows a private project linked there to the project's owner's people, and,
+  when another account owns it, only to that account itself. Where githost differs: on GitHub, that
+  other organization's members see it there too.
   `resource(url)` takes an issue's or a pull request's URL.
 - `ProjectV2` has `fields`, `field(name)`, `items`, `views` and `view(number)`. A view has its
   `layout`, `filter`, `fields` (the visible ones), `groupByFields`, `verticalGroupByFields`,
@@ -124,7 +129,6 @@ Where githost differs:
 - Multi-select fields, team links and a draft's assignees aren't served yet.
 - An iteration field's full history of completed iterations isn't listed yet: `completedIterations`
   shows the last 3, plus any that an item names.
-- `projectsV2` lists by number, newest first, whatever `orderBy` asks.
 - A project with more than 10,000 open items can't yet filter, sort by a field, group, sum or chart.
   Those answer 422, saying how many open items it has. Views in the project's own order still work
   at any size, and auto-archive stands paused, saying so on the project's Workflows page. They work

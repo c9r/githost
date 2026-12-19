@@ -37,6 +37,9 @@ const mayFull = agent === null && Astro.locals.me?.kind === "user";
 const mayBackup = mayFull && Astro.locals.me?.admin === true;
 // Their own tokens are made only by a person signed in themselves (auth refuses any token, 403).
 const mayMake = !mayFull || Astro.locals.me?.signedIn === true;
+// An agent's browser was opened by a token, and a session a token opened makes no token (auth's
+// refuseOpenedMaking, 403): it makes its own with the token itself, from the API, so the page offers none.
+const agentBrowser = agent === null && Astro.locals.me?.kind === "agent" && Astro.locals.me.signedIn !== true;
 const DAYS = [7, 30, 90, 365] as const;
 const NEVER = "never";
 /** What no expiration means for whoever keeps the token, beside the choice and where it's checked. */
@@ -134,7 +137,7 @@ try {
   tokens = [];
   Astro.response.status = 403;
 }
-const showForm = !ownersOnly && !reviewing && (Astro.url.searchParams.get("new") === "1" || formError !== null || editing) && created === null;
+const showForm = !ownersOnly && !reviewing && ((Astro.url.searchParams.get("new") === "1" && !agentBrowser) || formError !== null || editing) && created === null;
 if (showForm && mayMake && orgs.length === 0) orgs = await ownedOrgs();
 const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
 const confirming = confirmId ? tokens.find((t) => t.id === confirmId && !t.revokedAt) : undefined;
@@ -162,13 +165,15 @@ const endAfter = (days: number) => now + days * 86_400_000;
     <Fragment slot="description">
       {agent !== null ? (
         <>Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than <a href={agentPath(agent)}>{agent}</a> may do.</>
+      ) : agentBrowser ? (
+        <>Your tokens for git and the API. A browser a token signed in makes no token, so a leaked one leads to nothing more: make one with your token itself, from the API (<a href="/docs/using/access#personal-access-tokens-pats">how</a>).</>
       ) : mayFull ? (
         "Tokens for git and the API. A fine-grained token reaches only the repositories and permissions you give it; a full-access token can do everything you can."
       ) : (
         "Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than your account may do."
       )}
     </Fragment>
-    {!showForm && !created && !reviewing && <Button slot="actions" variant="primary" href={withQ({ new: "1" })}>Generate new token</Button>}
+    {!showForm && !created && !reviewing && !agentBrowser && <Button slot="actions" variant="primary" href={withQ({ new: "1" })}>Generate new token</Button>}
   </PageHeader>
 
   <div class="stack-lg">
@@ -265,7 +270,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
               <div class="field">
                 <label for="token-name">Name</label>
                 <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" value={typed.name} placeholder="ci-deploy, laptop, review-bot" aria-describedby="token-name-hint" />
-                <span class="hint" id="token-name-hint">What it's for, so you know what breaks if you revoke it.</span>
+                <span class="hint" id="token-name-hint">The program it's for. Whoever can see what it does sees this name after yours, as in “via ci-deploy”. It also tells you what breaks if you revoke it.</span>
               </div>
               <div class="field">
                 <label for="token-expires">Expiration</label>

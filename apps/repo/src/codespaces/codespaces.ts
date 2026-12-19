@@ -36,26 +36,43 @@ type StandInShape = KnownKeys.Shape;
  */
 const LOGIN_NAME = SecretNames.LOGIN_NAME;
 
-/** A level's object, by GitHub's word for it: whose secrets they are. */
+/**
+ * A level's object, by GitHub's word for it: whose secrets they are. `actions`: an organization's Actions
+ * secrets (GitHub's /orgs/:org/actions/secrets), kept by the same rules in an object of their own (`o<id>`),
+ * their values sealed under DATA_KEYS so the repository's CI can open them for a job, where a Codespaces
+ * secret's opens only in the engine.
+ */
 type Scope =
   | { readonly kind: "repository"; readonly repoId: number }
-  | { readonly kind: "account"; readonly accountId: number };
+  | {
+      readonly kind: "account";
+      readonly accountId: number;
+      readonly actions?: true;
+    };
 
-/** The keys object a scope's secrets are in, which is also what their boxes are bound to. */
+/**
+ * The keys object a scope's secrets are in, which is also what their boxes are bound to. A repository's purge
+ * empties its r<id>. Nothing deletes an account yet; whatever comes to must empty both its a<id> and its o<id>.
+ */
 const scopeName = (scope: Scope): string =>
   scope.kind === "repository"
     ? "r" + String(scope.repoId)
-    : "a" + String(scope.accountId);
+    : (scope.actions === true ? "o" : "a") + String(scope.accountId);
 
-/** The scope a keys object's name says, or undefined for a name of neither form. */
+/** The scope a keys object's name says, or undefined for a name of none of these forms. */
 function scopeOf(name: string): Scope | undefined {
-  const m = /^([ra])([1-9]\d*)$/.exec(name);
+  const m = /^([rao])([1-9]\d*)$/.exec(name);
   const id = Number(m?.[2]);
   if (m === null || !Number.isSafeInteger(id)) return undefined;
   return m[1] === "r"
     ? { kind: "repository", repoId: id }
-    : { kind: "account", accountId: id };
+    : m[1] === "o"
+      ? { kind: "account", accountId: id, actions: true }
+      : { kind: "account", accountId: id };
 }
+
+/** DATA_KEYS' use for an organization's Actions secret's value, bound to the organization's id. */
+const ACTIONS_USE = "githost org actions secret v1";
 
 /** What a value's box is sealed for: its level, its id and its name, so it opens nowhere else. */
 const boxContext = (scope: Scope, name: string): string =>
@@ -242,6 +259,7 @@ export type {
 };
 export {
   EXPORT_PAGE,
+  ACTIONS_USE,
   LOGIN_NAME,
   MAX_SECRETS,
   MAX_SECRET_BYTES,

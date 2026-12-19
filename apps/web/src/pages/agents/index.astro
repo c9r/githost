@@ -12,7 +12,7 @@ import Blankslate from "../../components/Blankslate.astro";
 import ListState from "../../components/ListState.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
-import { goalAnswer } from "../../lib/account/goal-call";
+import { goalAnswer } from "../../lib/account/goal-row";
 import { myOrgs } from "../../lib/account/orgs";
 import { readSpoke, readStopped, type Whose } from "../../lib/account/spoke";
 import { readStatusLinks } from "../../lib/status-links";
@@ -45,7 +45,7 @@ const [page, stopped] = await Promise.all([
   before === undefined && !isAgent && org?.role !== "member" ? readStopped(services) : null,
 ]);
 const rows = page?.rows ?? [];
-const links = await readStatusLinks(services, rows.flatMap((r) => (r.said === null ? [] : [r.said])));
+const links = await readStatusLinks(services, rows.flatMap((r) => [...(r.said === null ? [] : [r.said]), ...(r.goal === null ? [] : [{ text: r.goal.sentence, issue: null }])]));
 
 const self = me?.name?.toLowerCase() ?? "";
 const mayActOn = (owner: string) => owner.toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === owner.toLowerCase());

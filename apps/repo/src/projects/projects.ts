@@ -428,10 +428,13 @@ interface LinkedPull {
   readonly draft: boolean;
 }
 
-/** A reviewer's word on a pull request: asked and not yet given, or the latest verdict they gave. */
-type ReviewWord = "requested" | "approved" | "changes_requested";
+/**
+ * A reviewer's word on a pull request: asked and not yet given, the latest verdict they gave, or,
+ * with no verdict, that they commented (GitHub's Reviewers field counts everyone who reviewed).
+ */
+type ReviewWord = "requested" | "approved" | "changes_requested" | "commented";
 
-/** Who a pull request asks to review it, or who has approved it or asked for changes. */
+/** Who a pull request asks to review it, or who has reviewed it: approved, asked for changes, or commented. */
 interface Reviewer {
   readonly person: ProjectPerson;
   readonly word: ReviewWord;
@@ -1355,7 +1358,12 @@ interface Framed {
 
 type FramedField = Framed & { readonly field: FieldVal };
 /** How many items, archived ones too, have a value in a field: what deleting it would lose. */
+/** The most values GET /fields/:id/use counts, so its rows don't grow with the Project: past it,
+ *  `used` is this and a page says "or more". */
+const FIELD_USE_COUNTED = 1_000;
+
 interface FieldUse {
+  /** Items with a value in it, counted up to FIELD_USE_COUNTED. */
   readonly used: number;
   /** By option or iteration id, where the field has them; one no item has isn't here. */
   readonly usedBy: Readonly<Record<string, number>>;
@@ -1581,6 +1589,7 @@ export {
   MAX_ITEM_LINKED,
   MAX_ITEM_REVIEWERS,
   MAX_ITEMS,
+  FIELD_USE_COUNTED,
   MAX_BATCH_ADD,
   MAX_OPTIONS,
   MAX_PAGE,

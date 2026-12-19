@@ -157,6 +157,26 @@ const PAGES: readonly (readonly [
   ["/settings/notifications?edit=d1", "Notifications"],
   ["/settings/notifications?confirm=remove&id=d1", "Notifications"],
   ["/orgs/acceptance/settings", "General"],
+  ["/settings/codespaces", "Codespaces secrets"],
+  ["/settings/codespaces?confirm=delete&name=NPM_TOKEN", "Codespaces secrets"],
+  [
+    "/settings/codespaces/secrets/new?name=ANTHROPIC_API_KEY&held=1&repo=acceptance/atlas&thread=acceptance/atlas%233",
+    "New Codespaces secret",
+  ],
+  [
+    "/settings/codespaces/secrets/DEPLOY_TOKEN/edit?already=1",
+    "Update Codespaces secret",
+  ],
+  ["/orgs/acceptance/settings/secrets/actions", "Actions secrets"],
+  [
+    "/orgs/acceptance/settings/secrets/codespaces/new",
+    "New Codespaces organization secret",
+  ],
+  ["/acceptance/atlas/settings/secrets/codespaces", "Codespaces secrets"],
+  [
+    "/acceptance/atlas/settings/secrets/actions/NPM_TOKEN",
+    "Update Actions repository secret",
+  ],
   ["/orgs/acceptance/settings/member-privileges", "Member privileges"],
   ["/orgs/acceptance/teams/core", "Acceptance"],
   ["/orgs/acceptance/invitation", "Invitation to acceptance"],
@@ -624,9 +644,10 @@ void describe("server rendering", () => {
       on,
       /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
+    // One sent through a program of theirs says so, quietly after them (githost#112).
     assert.match(
       on,
-      /Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
+      /You<\/strong> <span class="on-via"[^>]*>via agent-programs<\/span>, <time[^>]*>[^<]*<\/time>: Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
     );
     assert.match(
       on,
@@ -691,6 +712,11 @@ void describe("server rendering", () => {
     assert.match(
       page,
       /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./,
+    );
+    // What its grant lets it start agents on (#236), beside what it may use.
+    assert.match(
+      page,
+      /class="ah-uses"[^>]*>Can start agents on Sonnet 5\.5 and Haiku 5\.5, up to high effort\./,
     );
     assert.match(
       page,
@@ -4192,7 +4218,11 @@ void describe("server rendering", () => {
         },
         redirect: "manual",
       });
-    assert.match(await get("/settings/runners"), /laptop/);
+    const runnersPage = await get("/settings/runners");
+    assert.match(runnersPage, /laptop/);
+    // A computer that took itself off is still said, with who removed it.
+    assert.match(runnersPage, /id="removed-h"[^>]*>Removed</);
+    assert.match(runnersPage, /old laptop[\s\S]*Removed itself/);
     const one = await get("/settings/runners/r1");
     // The queue's view, its agents named through the directory, and who registered it.
     assert.match(one, /acceptance\/scout/);
@@ -4223,10 +4253,12 @@ void describe("server rendering", () => {
       "/settings/runners",
     );
     // Signed in with its full token, its tokens are its own to manage, as its page links to.
-    assert.equal(
-      (await asAgent("/settings/tokens", AGENT_SESSION)).status,
-      200,
-    );
+    const own = await asAgent("/settings/tokens", AGENT_SESSION);
+    assert.equal(own.status, 200);
+    // Its browser was opened by a token, which makes no token: no button to a form auth refuses, and why.
+    const ownHtml = await own.text();
+    assert.doesNotMatch(ownHtml, /Generate new token/);
+    assert.match(ownHtml, /A browser a token signed in makes no token/);
     const profile = await (await asAgent("/settings/profile")).text();
     assert.match(profile, /href="\/settings\/agents"/);
     assert.doesNotMatch(profile, /href="\/settings\/(tokens|runners)"/);
@@ -5077,12 +5109,20 @@ void describe("server rendering", () => {
       ["admin", "write", "read"],
     );
     assert.doesNotMatch(page, /pp-role/);
+    // An agent's row says it's one, as the issue timeline does; a person's doesn't.
+    const rowOf = (login: string) =>
+      new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(page)?.[0] ?? "";
+    assert.match(
+      rowOf("acceptance/triage"),
+      /class="[^"]*kind-label[^"]*"[^>]*>agent</,
+    );
+    assert.doesNotMatch(rowOf("ada"), /kind-label/);
     // An org's agent whose grant holds it below the role it was added with says both, and which won.
     const triage =
       /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
     assert.match(
       triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
-      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach agents/,
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach an organization's agents/,
     );
     assert.ok(
       page.indexOf('id="people-read"') <
@@ -5345,14 +5385,17 @@ void describe("server rendering", () => {
       part("builder-1"),
       /Says it&#39;s done: Atlas&#39;s index loads|Says it's done: Atlas's index loads/,
     );
+    // Each answer asks its reason, which the agent reads and the goal keeps.
     assert.match(
       part("builder-1"),
-      /name="verdict" value="done"[\s\S]*Not yet…/,
+      /Done…[\s\S]*name="verdict" value="done"[\s\S]*What shows it(&#39;|')s done\?[\s\S]*name="reason"[\s\S]*Not yet…[\s\S]*name="verdict" value="not_yet"/,
     );
     assert.match(
       part("builder-1"),
       /<input type="hidden" name="agent" value="1099511627777"/,
     );
+    // The goal as she saw it, so an answer never settles one set since.
+    assert.match(part("builder-1"), /name="version" value="3"/);
     assert.doesNotMatch(
       part("builder-1"),
       /hasn&#39;t answered yet|hasn't answered yet/,
@@ -5365,8 +5408,8 @@ void describe("server rendering", () => {
     assert.match(part("ledger-bot"), /Two refunds are still missing\./);
     assert.doesNotMatch(part("ledger-bot"), /name="verdict"/);
     assert.doesNotMatch(part("quiet"), /class="gl/);
-    // "Done" goes to auth and back to the row, opened; "Not yet" with no reason asks for one; an
-    // answer auth refuses says so on the row.
+    // "Done" goes to auth with its reason and back to the row, opened; an answer with no reason asks
+    // for one; an answer auth refuses says so on the row.
     const answer = (fields: Record<string, string>) =>
       fetch(`${base}/agents`, {
         method: "POST",
@@ -5378,11 +5421,22 @@ void describe("server rendering", () => {
       agent: String(2 ** 40 + 1),
       login: "ada/builder-1",
       verdict: "done",
+      reason: "It loads in 0.4 s on the big index.",
     });
     assert.equal(done.status, 303);
     assert.equal(
       done.headers.get("location"),
       "/agents?answered=ada%2Fbuilder-1#a-builder-1",
+    );
+    const bareDone = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "done",
+    });
+    assert.equal(bareDone.status, 200);
+    assert.match(
+      await bareDone.text(),
+      /<details class="gl-not" open[\s\S]*Say what shows it/,
     );
     const bare = await answer({
       agent: String(2 ** 40 + 1),
@@ -5399,9 +5453,64 @@ void describe("server rendering", () => {
       agent: String(2 ** 40 + 5),
       login: "ada/ledger-bot",
       verdict: "done",
+      reason: "Balanced.",
     });
     assert.equal(refused.status, 200);
     assert.match(await refused.text(), /That answer didn(&#39;|')t go through/);
+    // Her own agents' goals change in place, whether or not a session is live: ledger-bot is
+    // stopped, so it starts on a goal set now when it's next started. A change keeps its brief.
+    assert.match(
+      part("ledger-bot"),
+      /<summary class="btn btn-sm"[^>]*>Change goal…<\/summary>/,
+    );
+    assert.match(
+      part("ledger-bot"),
+      /name="action" value="goal-set"[\s\S]*name="keep" value="1"/,
+    );
+    assert.match(
+      part("ledger-bot"),
+      /ledger-bot starts on this when it(&#39;|')s next started\./,
+    );
+    assert.match(part("builder-1"), /name="verdict"/);
+    const changed = await answer({
+      action: "goal-set",
+      agent: String(2 ** 40 + 5),
+      login: "ada/ledger-bot",
+      sentence: "The March and April ledgers balance",
+      keep: "1",
+    });
+    assert.equal(changed.status, 303);
+    assert.equal(
+      changed.headers.get("location"),
+      "/agents?answered=ada%2Fledger-bot#a-ledger-bot",
+    );
+    // No words is the form again, open, saying so; a goal it may not set says it didn't go through.
+    const blank = await (
+      await answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "  ",
+        keep: "1",
+      })
+    ).text();
+    assert.match(
+      blank,
+      /<details class="gl-not gl-set" open[\s\S]*Say what it(&#39;|')s for, in a sentence\./,
+    );
+    const theirs = await (
+      await answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "Refused, as the test asks",
+        keep: "1",
+      })
+    ).text();
+    assert.match(
+      theirs,
+      /That didn(&#39;|')t go through: it may not be yours to set now\./,
+    );
     // A stop ada chose is said as hers, and nothing went wrong.
     assert.match(
       part("quiet"),
@@ -6310,6 +6419,70 @@ void describe("server rendering", () => {
       where(gone),
       /withdrawn, has expired, or was already answered/,
     );
+  });
+
+  void test("a new secret never takes a name that's set, and a link asking for one opens its form", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const save = (path: string, name: string, more = {}) =>
+      fetch(base + path, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          action: "save",
+          sealing: "1",
+          name,
+          encrypted_value: "sealed",
+          key_id: "1",
+          visibility: "all",
+          ...more,
+        }),
+      });
+    for (const [list, form, edit] of [
+      [
+        "/settings/codespaces",
+        "/settings/codespaces/secrets/new",
+        "/settings/codespaces/secrets/NPM_TOKEN/edit",
+      ],
+      ...["/orgs/acceptance", "/acceptance/atlas"].flatMap((at) =>
+        ["actions", "codespaces"].map((kind) => {
+          const page = `${at}/settings/secrets/${kind}`;
+          return [page, `${page}/new`, `${page}/NPM_TOKEN`] as const;
+        }),
+      ),
+    ] as const) {
+      const taken = await save(form, "npm_token");
+      assert.equal(taken.status, 409, form);
+      const html = await taken.text();
+      assert.match(html, /NPM_TOKEN is already set here\./, form);
+      assert.ok(html.includes(`href="${edit}?already=1"`), form);
+      const free = await save(form, "OTHER_TOKEN");
+      assert.equal(free.status, 303, form);
+      assert.ok(
+        (free.headers.get("location") ?? "").startsWith(`${list}?`),
+        form,
+      );
+      const asked = await fetch(
+        `${base}${form}?name=NPM_TOKEN&thread=acceptance/atlas%233`,
+        { redirect: "manual", headers: { cookie } },
+      );
+      assert.equal(asked.status, 303, form);
+      assert.equal(
+        asked.headers.get("location"),
+        `${edit}?already=1&thread=acceptance%2Fatlas%233`,
+      );
+    }
+    // A link asking for held back, where the form doesn't offer it, still leaves a form that saves.
+    const login = await save(
+      "/settings/codespaces/secrets/new",
+      "REMOTE_CONTROL_CREDENTIALS_JSON",
+      { asks_held: "1", agents: "selected" },
+    );
+    assert.equal(login.status, 303);
   });
 
   void test("Watching lists the viewer's Inbox watches by repository, and unwatches one in its repository", async () => {
