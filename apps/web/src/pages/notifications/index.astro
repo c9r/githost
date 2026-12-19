@@ -624,7 +624,11 @@ const self = here();
       position: static;
       gap: var(--space-3);
     }
+    /* The row scrolls in itself. Positioned, so each count's hidden " unread" (.sr-only, absolute)
+       is placed and clipped in it: unpositioned, they sat past the page's edge, out of the row's
+       scroll, and made a page with 20 repositories 4,000 px wide. */
     .nt-nav ul {
+      position: relative;
       flex-direction: row;
       overflow-x: auto;
       gap: var(--space-2);

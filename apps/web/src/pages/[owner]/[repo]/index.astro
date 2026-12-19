@@ -33,7 +33,7 @@ import { recentPushes } from "../../../lib/propose";
 import { people } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
 import { readRootRecord, rootRecord } from "../../../lib/repo/project-overview";
-import { forkOf } from "../../../lib/repo/forks";
+import { forkOf, forkShown } from "../../../lib/repo/forks";
 import { recordPeople } from "../../../lib/repo/record-summary";
 import { proposedTips } from "../../../lib/repo/ref-log";
 
@@ -88,7 +88,7 @@ const note = flash(Astro.url);
   {own !== null ? (
     <RecordHome repo={name} record={own.record} statusHtml={own.statusHtml} seenAt={own.seenAt} watches={own.watches} planHtml={own.planHtml} board={own.board} canWrite={viewerCan(repo, "contents:write")}>
       <Fragment slot="before">
-        {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+        {note !== null && !(forkShown(fork) && Astro.url.searchParams.get("at") === "sync") && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
         <ForkStanding repo={repo} fork={fork} back={back} />
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
@@ -105,7 +105,7 @@ const note = flash(Astro.url);
   ) : (
     <div class="cols">
       <div class="stack-lg main">
-        {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+        {note !== null && !(forkShown(fork) && Astro.url.searchParams.get("at") === "sync") && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
         <ForkStanding repo={repo} fork={fork} back={back} />
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {reading && <p class="small muted reading" role="status">Reading the status and projects from the latest push: reload in a moment.</p>}
