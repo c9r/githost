@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// The unit tests a change can affect, by file: what a push to main runs (.github/workflows/gate.yml).
+// The unit tests written for what a change touches: what a push to main runs (.github/workflows/gate.yml).
 //
 //   node scripts/affected.ts [--list]
 //
-// A test file is affected when a file changed since $GATE_BASE is one it imports, however far, across
-// packages too. Type-only imports don't count: the type check covers them. What a test reaches without
-// importing it (its Worker's own entry, a file it reads by path) isn't seen here; the nightly run of
-// every suite covers that. --list prints the files and runs nothing. Node built-ins only.
+// A test file runs when it changed since $GATE_BASE, or imports a file that did, across packages too.
+// Following imports further reaches most of the tests from any widely shared file, for little: each
+// change's pull request ran the suites it reaches, and every suite runs at night. --list prints the
+// files and runs nothing. Node built-ins only.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
@@ -66,12 +66,12 @@ for (const file of files) {
 
 const TEST = /^((?:apps|packages)\/[^/]+)\/(test\/.*\.test\.[cm]?tsx?)$/;
 
-/** The tests that import any of `changed`, however far. */
+/** The tests among `changed`, and the tests that import one of them. */
 export function affected(changed: readonly string[]): string[] {
-  // A Set's iteration reaches what is added to it on the way, so this follows every importer.
-  const seen = new Set(changed);
-  for (const f of seen) for (const i of importers.get(f) ?? []) seen.add(i);
-  return [...seen]
+  const reached = new Set(
+    changed.flatMap((f) => [f, ...(importers.get(f) ?? [])]),
+  );
+  return [...reached]
     .filter((f) => TEST.test(f) && existsSync(join(root, f)))
     .sort();
 }
@@ -91,18 +91,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const key = `${dir} ${vitest ? "vitest" : "node"}`;
     runs.set(key, [...(runs.get(key) ?? []), file]);
   }
-  let failed = false;
+  const failed: string[] = [];
   for (const [key, list] of runs) {
     const [dir = "", runner] = key.split(" ");
     const cmd =
       runner === "vitest"
         ? ["pnpm", "exec", "vitest", "run", ...list]
         : ["node", "--test", "--test-reporter=spec", ...list];
-    const { status } = spawnSync(cmd[0] ?? "", cmd.slice(1), {
-      cwd: join(root, dir),
-      stdio: "inherit",
-    });
-    failed ||= status !== 0;
+    const { status, stdout } = spawnSync(
+      "sh",
+      ["-c", 'exec "$@" 2>&1', "sh", ...cmd],
+      { cwd: join(root, dir), encoding: "utf8", maxBuffer: 1 << 28 },
+    );
+    if (status === 0) process.stdout.write(stdout);
+    else failed.push(stdout);
   }
-  process.exit(failed ? 1 : 0);
+  // Failures last, where the gate's summary of the log shows them.
+  for (const out of failed) process.stdout.write(out);
+  process.exitCode = failed.length > 0 ? 1 : 0;
 }

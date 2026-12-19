@@ -3350,6 +3350,7 @@ export class RepoDomain {
           ],
           total: 1,
         },
+        unresolved: 1,
         threads: {
           items: [
             {

@@ -92,15 +92,17 @@ async function writerOrJob(
 
 /**
  * Main's check of whom a write names: each must be someone the Tenant says it may name here (POST
- * /reach/roles, 1; none when nobody is named). `assignable`, for assignees and reviewers: never an
- * organization; one who writes, or a member who reads. `people`, for whom a decision asks: a
- * person or an agent who reads this repository. 422 naming those who aren't.
+ * /reach/roles, 1; none when nobody is named). `assignable`, for assignees: never an organization;
+ * one who writes, or a member who reads. `people`, for whom a decision asks: a person or an agent
+ * who reads this repository. `reviewers`: a person or an agent given any role here, read included,
+ * as GitHub asks readers for reviews; a public repository's openness gives nobody a role, so a
+ * stranger isn't asked. 422 naming those who aren't.
  */
 async function mustReach(
   access: Repo.ContextAccess,
   field: string,
   ids: readonly Repo.AccountId[] | undefined,
-  only: "assignable" | "people",
+  only: "assignable" | "people" | "reviewers",
 ): Promise<void> {
   if (ids === undefined || ids.length === 0) return;
   const { entity, ports } = access.context;
@@ -108,7 +110,9 @@ async function mustReach(
   const answer = await ports.tenant.roles(entity.tenantId, {
     repos: [entity.repoId],
     accounts: asked,
-    [only]: true,
+    ...(only === "reviewers"
+      ? { people: true, granted: true }
+      : { [only]: true }),
   });
   const ok = new Set(answer.roles.map((r) => r.accountId));
   const refused = asked.filter((id) => !ok.has(id));
@@ -120,13 +124,15 @@ async function mustReach(
         field +
         ": " +
         refused.map((id) => "account " + String(id)).join(", ") +
-        (only === "assignable"
-          ? " cannot be assigned in this repository"
-          : " isn't a person or agent who reads this repository"),
+        {
+          assignable: " cannot be assigned in this repository",
+          people: " isn't a person or agent who reads this repository",
+          reviewers: " isn't a person or agent with access to this repository",
+        }[only],
     });
 }
 
-/** Assignees and requested reviewers: mustReach's `assignable`. */
+/** Assignees: mustReach's `assignable`. */
 const mustAssign = (
   access: Repo.ContextAccess,
   field: string,
