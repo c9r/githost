@@ -11614,21 +11614,34 @@ jobs:
         `a stranger's post: ${post.status} ${post.location ?? ""}`,
       );
 
-      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429. The
-      // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
-      // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
+      // 600 page views a minute per client address (PageLimiter; an IPv6 /64 is one client), then
+      // 429. The limiter counts in fixed one-minute windows, so 1,200 views can straddle a boundary
+      // unlimited (600 and 600); 1,300 put at least 650 in one window, as long as they take under a
+      // minute. A repository that isn't there is charged as any repository's page, and is quick.
       let limited: Response | null = null;
-      for (let i = 0; i < 130 && limited === null; i++) {
-        const res = await fetch(BASE + R, {
-          headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
+      const began = Date.now();
+      let views = 0;
+      let refusal = "";
+      for (; views < 1300 && limited === null; views++) {
+        const res = await fetch(`${BASE}/nobody-here/nothing-here`, {
+          headers: {
+            "cf-connecting-ip": `2001:db8:1:2::${views.toString(16)}`,
+          },
           redirect: "manual",
         });
-        await res.text();
-        if (res.status === 429) limited = res;
+        const body = await res.text();
+        if (res.status === 429) {
+          limited = res;
+          refusal = body;
+        }
       }
       expect(
         limited !== null,
-        "130 views from one /64 in a minute weren't limited",
+        `${views} views from one /64 in ${Math.round((Date.now() - began) / 1000)} s weren't limited`,
+      );
+      expect(
+        refusal.includes("Signed in, you have a limit of your own"),
+        "the 429 page doesn't say signing in gives a limit of one's own",
       );
       expect(
         limited.headers.get("retry-after") === "60",
