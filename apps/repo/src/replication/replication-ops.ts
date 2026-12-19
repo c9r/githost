@@ -188,7 +188,9 @@ function put(
   sends: Send | readonly Send[],
   now: number,
 ): void {
-  const asked = Array.isArray(sends) ? sends : [sends as Send];
+  const asked: readonly Send[] = Array.isArray(sends)
+    ? (sends as readonly Send[])
+    : [sends as Send];
   if (asked.length === 0) return;
   const repo = RepoSql.select(context.sql);
   if (repo === undefined) return;
