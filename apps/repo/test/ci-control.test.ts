@@ -61,6 +61,8 @@ const ownerAnswer: CanAnswer = {
     kind: "user",
     chain: [],
     app: null,
+    via: null,
+    viaApp: null,
   },
   pushes: true,
   withheld: [],

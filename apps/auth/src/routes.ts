@@ -179,6 +179,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "GET",
+    path: "/apps/:appId",
+    accepts: [service(["api"], "apps")],
+    subrequests: 0,
+    // One token, by its app id's index (CredentialSql.selectByAppId).
+    rows: { read: 10, written: 0 },
+    summary:
+      "A person's named token as GitHub's app, by the random app id its acts carry (githost#112): its name, to api for whoever holds its slug; a 404 for an id no token shows as a program's, the same as one no token has.",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
     path: "/tokens",
     accepts: [principal],
     subrequests: 2,
@@ -1036,9 +1047,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/codespace/start",
     accepts: [principal, service(FRONTS, "machine")],
-    subrequests: 5,
+    subrequests: 3,
     summary:
-      "GitHub's codespace start: POST /machine/wake (an `open` job, 1), then GET /codespace (its rule 2), Starting until its runner says it's up. 409 `no-machine` with no live session.",
+      "GitHub's codespace start: GET /machine's rule (2), 404 while it has no codespace, then POST /machine/wake's (an `open` job, 1) and its codespace, Starting until its runner says it's up. 409 `no-machine` with no live session.",
     // Measured: 30 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
     rows: { read: 34, written: 6 },
   },
@@ -1047,9 +1058,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/codespace/stop",
     accepts: [principal, service(FRONTS, "machine")],
-    subrequests: 5,
+    subrequests: 3,
     summary:
-      "GitHub's codespace stop: by GET /machine's rule (2), never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then GET /codespace (its rule 2), ShuttingDown until its container is gone.",
+      "GitHub's codespace stop: by GET /machine's rule (2), 404 while it has no codespace, as a read; never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then its codespace, ShuttingDown until its container is gone.",
     // Measured: 26 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
     rows: { read: 30, written: 6 },
   },

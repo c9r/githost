@@ -2325,7 +2325,7 @@ function beforeOf(
       const v = had.values.find((x) => x.fieldId === fieldId);
       return { fieldId, value: v === undefined ? null : valueSetOf(v) };
     }),
-    after: ProjectsSql.itemBefore(ctx.sql, had.itemId),
+    after: ProjectsSql.itemBefore(ctx.sql, had),
   };
 }
 

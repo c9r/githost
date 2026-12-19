@@ -292,9 +292,20 @@ function collab(ctx: ToolContext, token: string): CollabAccess {
   return { RepoDomain: ctx.bindings.RepoDomain, token };
 }
 
+/**
+ * The program a person did it through, beside their login: `via`, their personal token's name then
+ * ("mona via agent-programs", githost#112). Nothing for what they did themselves, or an agent's.
+ */
+function viaField(a: { readonly via?: string | undefined } | null): {
+  readonly via?: string;
+} {
+  return a?.via === undefined ? {} : { via: a.via };
+}
+
 export type { Resolved };
 
 export {
+  viaField,
   UNREAD,
   COLLAB_PURPOSE,
   EDIT,

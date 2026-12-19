@@ -3,7 +3,7 @@
 //   node scripts/prebuild.ts <dir>
 //   GITHOST_PREBUILT=<dir> pnpm serve:system
 //
-// <dir> gets githost-engine and githost-runner, and apps/<worker>/.cloudflare/output for every
+// <dir> gets githost-engine and githost-job-runner, and apps/<worker>/.cloudflare/output for every
 // Worker the system runs. They are copies, so serves started from them don't queue on the
 // checkout's build lock, and a later build in the checkout (unit's `astro build`, tests/serve's
 // cold engine) changes nothing under them. scripts/gate.ts builds here once for all its suites.
@@ -15,7 +15,7 @@ import { all, buildNative, buildWasm, lock, stopBuilds } from "./build.ts";
 import { buildSystem, systemRoles } from "./system.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const BINARIES = ["githost-engine", "githost-runner"] as const;
+const BINARIES = ["githost-engine", "githost-job-runner"] as const;
 
 /** Where each system Worker's Build Output is, under the checkout or a prebuilt directory. */
 const outputs = (): string[] =>
