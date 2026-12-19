@@ -2726,7 +2726,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:86",
       check:
         "GET /users/:agent/reach: anonymous 401; the viewer must be able to contents:read ?repo (authorize + can, honoring token/grant narrowing), else 404.",
-      system: "packages/rest/src/reach.ts:157",
+      system: "packages/rest/src/reach.ts:164",
       anchor:
         "if (!reads || !(agentView.sees || (works && within))) throw notFound();",
       status: "different",
@@ -2761,7 +2761,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:114",
       check:
         "Reach names the goal (and reads its title) only when the goal is in ?repo, which the viewer can read; a goal elsewhere isn't named.",
-      system: "packages/rest/src/reach.ts:172",
+      system: "packages/rest/src/reach.ts:179",
       anchor: 'if (g !== null && "repo" in g && lc(g.repo) === lc(full)) {',
       status: "same",
       how: "",
