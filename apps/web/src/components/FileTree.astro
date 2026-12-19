@@ -7,6 +7,7 @@
  *
  * @example <FileTree files={[{ path: "src/a.ts", status: "modified", additions: 3, deletions: 1 }]} />
  */
+import LineCounts from "./LineCounts.astro";
 import Icon from "./Icon.astro";
 import { counted } from "../lib/format";
 export interface TreeFile { path: string; status: string; additions: number; deletions: number; threads?: number }
@@ -28,7 +29,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
   <div class="ftree-head">
     <p class="ftree-title">{counted(total, "file")} changed{note}</p>
     {/* The sums are the listed files': past them, the line says so rather than pass for the whole change. */}
-    <p class="ftree-sum"><span class="adds">+{adds.toLocaleString("en-US")}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels.toLocaleString("en-US")}<span class="sr-only"> lines removed</span></span>{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
+    <p class="ftree-sum">{adds + dels > 0 ? <LineCounts adds={adds} dels={dels} grouped /> : "No lines changed"}{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
     <slot name="more" />
   </div>
   {/* On a phone the list folds under its summary (a few files stay open): the diffs come first.
@@ -44,7 +45,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
           <a href={`#${idPrefix}${i}`}>
             <span class:list={["ft-st", `ft-${st}`]} title={f.status}>{st}<span class="sr-only"> ({f.status})</span></span>
             <span class="ft-path"><span class="ft-name">{f.path.slice(cut + 1)}</span>{cut > 0 && <span class="ft-dir">{f.path.slice(0, cut)}</span>}</span>
-            <span class="ft-meta">{!!f.threads && <span class="ft-nt"><Icon name="comment" size={12} />{f.threads}<span class="sr-only"> {f.threads === 1 ? "thread" : "threads"}</span></span>}<span class="adds">+{f.additions}</span><span class="dels">−{f.deletions}</span></span>
+            <span class="ft-meta">{!!f.threads && <span class="ft-nt"><Icon name="comment" size={12} />{f.threads}<span class="sr-only"> {f.threads === 1 ? "thread" : "threads"}</span></span>}{f.additions > 0 && <span class="adds">+{f.additions}</span>}{f.deletions > 0 && <span class="dels">−{f.deletions}</span>}</span>
           </a>
         </li>
       );

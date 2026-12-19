@@ -32,6 +32,7 @@
     "./queue-ops": "./src/queue-ops.ts",
     "./row-meter": "./src/row-meter.ts",
     "./audit": "./src/audit.ts",
+    "./causes": "./src/causes.ts",
     "./audit-sql": "./src/audit-sql.ts",
     "./claims": "./src/claims.ts",
     "./creator-path": "./src/creator-path.ts",
