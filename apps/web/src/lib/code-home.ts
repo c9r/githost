@@ -206,6 +206,7 @@ export async function codeHomeData(
   const s = Astro.locals.services;
   const empty = found.view.empty;
   const code = await s.code();
+  const branch = asked ?? found.detail.defaultBranch ?? "";
   // Asked for no ref, a 404 is a repository with nothing pushed yet: no tree.
   const orEmpty = <T>(p: Promise<T>): Promise<T | null> =>
     p.catch((e: unknown) => {
@@ -222,11 +223,7 @@ export async function codeHomeData(
       empty ? null : code.readme(name, { ref: asked }),
       // Each entry's last commit, one bounded engine walk; the list does without it if it fails.
       empty ? null : code.treeCommits(name, { ref: asked }).catch(() => null),
-      forkOf(
-        s,
-        found,
-        refName(asked ?? found.detail.defaultBranch ?? "") || null,
-      ),
+      forkOf(s, found, branch === "" ? null : refName(branch)),
     ]),
   );
   if (data instanceof Response) return data;
