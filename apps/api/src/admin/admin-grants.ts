@@ -5,6 +5,9 @@
 //   PUT /api/admin/repos/<owner%2Fname>/grants/<login> {role, refs?, paths?}
 //     → 200 {name, role, permission, refs, paths, restore: true}
 //   PUT … {role: null}: an agent the backup says was shut out is again → 200 {name, role: null, restore: true}
+//   PUT … {role, giverRoot: "owner/name"}: an agent's grant an agent of its own tree gave, so it still
+//     counts as its maker in a required review (access.giver_root); 422 for a giver that isn't the
+//     agent or an agent above it, since the agent would then count as someone it isn't
 //
 // The grant is written as the backup holds it, with no invitation: a person restored to a
 // repository they were a collaborator of, or another owner's agent, gets the grant back at once.
@@ -24,6 +27,7 @@
 import {
   accountsByLoginsQuery,
   agentsByLoginsQuery,
+  inOwnTreeQuery,
   primary,
   reads,
   repoByNameQuery,
@@ -44,6 +48,10 @@ const MAX_LOGIN = 201;
 
 const badRequest = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
+};
+
+const unprocessable = (message: string): never => {
+  throw new HttpError({ status: 422, type: "contract", message });
 };
 
 const notFound = (message: string): never => {
@@ -86,9 +94,23 @@ function pathsOf(v: unknown): readonly string[] | null {
   return typeof p === "string" ? badRequest(p) : p;
 }
 
-async function readGrant(
-  request: Request,
-): Promise<TenantClient.Reach.RestorePut> {
+/** A restored grant as asked, its giver still a login. */
+type AskedGrant =
+  | (TenantClient.Reach.GrantPut & { readonly giverRoot: string | null })
+  | { readonly role: null };
+
+/** The giver's login, `owner/name`, or null for a person; 400 for anything else. */
+function giverLoginOf(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "string" &&
+    v.length > 0 &&
+    v.length <= MAX_LOGIN &&
+    repoNameOf(v) !== undefined
+    ? v
+    : badRequest("giverRoot must be an agent's owner/name, or null");
+}
+
+async function readGrant(request: Request): Promise<AskedGrant> {
   let v: unknown;
   try {
     v = await request.json();
@@ -96,12 +118,16 @@ async function readGrant(
     return badRequest("body must be a JSON object");
   }
   if (!isRecord(v)) return badRequest("body must be a JSON object");
-  const unknown = unknownFields(v, ["role", "refs", "paths"]);
+  const unknown = unknownFields(v, ["role", "refs", "paths", "giverRoot"]);
   if (unknown !== undefined) return badRequest(unknown);
   if (v["role"] === null) {
-    if (v["refs"] !== undefined || v["paths"] !== undefined)
+    if (
+      v["refs"] !== undefined ||
+      v["paths"] !== undefined ||
+      v["giverRoot"] !== undefined
+    )
       return badRequest(
-        "role null shuts an agent out: it takes no refs or paths",
+        "role null shuts an agent out: it takes no refs, paths or giverRoot",
       );
     return { role: null };
   }
@@ -109,6 +135,7 @@ async function readGrant(
     role: roleOf(v["role"]),
     refs: refsOf(v["refs"]),
     paths: pathsOf(v["paths"]),
+    giverRoot: giverLoginOf(v["giverRoot"]),
   };
 }
 
@@ -143,15 +170,28 @@ async function putRestoredGrant(
 
   const directory = reads(call.env.directory);
   const isAgent = login.includes("/");
+  const giverLogin = grant.role === null ? null : grant.giverRoot;
+  if (giverLogin !== null && !isAgent)
+    return unprocessable("only an agent's grant has an agent as its giver");
   const [repos, accounts, agents] = await primary(directory, [
     repoByNameQuery(named.owner, named.name),
     accountsByLoginsQuery(isAgent ? [] : [login]),
-    agentsByLoginsQuery(isAgent ? [login] : []),
+    agentsByLoginsQuery(
+      isAgent ? (giverLogin !== null ? [login, giverLogin] : [login]) : [],
+    ),
   ] as const);
   const repo = repos[0];
   if (repo === undefined) return notFound("Not Found");
   const person = accounts[0];
-  const agent = agents[0];
+  const agent = agents.find(
+    (g) => g.asked.toLowerCase() === login.toLowerCase(),
+  );
+  const giver =
+    giverLogin === null
+      ? undefined
+      : agents.find((g) => g.asked.toLowerCase() === giverLogin.toLowerCase());
+  if (giverLogin !== null && giver === undefined)
+    return unprocessable("giverRoot names no agent here");
   const grantee =
     person !== undefined
       ? person.type === "Organization" || person.retired_at !== null
@@ -164,9 +204,14 @@ async function putRestoredGrant(
   if (grant.role === null && !isAgent)
     return badRequest("only an agent is shut out: role can't be null");
 
-  const [tenants] = await primary(directory, [
+  const [tenants, inTree] = await primary(directory, [
     repoTenantQuery(repo.id),
+    inOwnTreeQuery(giver === undefined ? [] : [[grantee.id, giver.id]]),
   ] as const);
+  if (giver !== undefined && inTree.length === 0)
+    return unprocessable(
+      "giverRoot must be the agent or an agent above it, by who made each",
+    );
   await TenantClient.restoreAccess(
     {
       TenantDomain: call.env.TenantDomain,
@@ -184,7 +229,14 @@ async function putRestoredGrant(
     { tenantId: tenants[0]?.tenant ?? repo.owner_id },
     repo.id,
     grantee.id,
-    grant,
+    grant.role === null
+      ? grant
+      : {
+          role: grant.role,
+          refs: grant.refs,
+          paths: grant.paths,
+          ...(giver !== undefined ? { giverRoot: giver.id } : {}),
+        },
   );
   if (grant.role === null)
     return Response.json({ name: grantee.login, role: null, restore: true });
