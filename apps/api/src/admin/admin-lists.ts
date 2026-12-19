@@ -99,7 +99,7 @@ async function getAccountsExport(call: AdminCall): Promise<Response> {
     await recordBackupExport(
       call.env,
       { adminId: caller.principal.id, token: caller.token },
-      null,
+      { repository: null },
       req,
     );
   const page = await exportAccounts(
@@ -120,4 +120,4 @@ async function getAccountsExport(call: AdminCall): Promise<Response> {
   );
 }
 
-export { getAccountsExport, getInstanceRepos };
+export { getAccountsExport, getInstanceRepos, limitOf, pageOf };
