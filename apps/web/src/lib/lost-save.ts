@@ -2,11 +2,13 @@
 // back as the page it should have. The card is already drawn where it was dropped, so without a word
 // on the page it looks saved. Each reason comes with the one step that helps.
 
-/** What the post came back as; null when nothing did. */
+import { NOT_SAVED } from "./changeover.ts";
+
+/** What the post came back as (a fetch Response has both). */
 export interface Answer {
   /** Where it ended up: fetch follows the redirect to the sign-in page. */
   url: string;
-  status: number;
+  headers: Pick<Headers, "get">;
 }
 
 export interface Lost {
@@ -30,8 +32,9 @@ export function lostSave(answer: Answer | null, here: string): Lost {
       step: "Sign in again",
       href: `/signin?${new URLSearchParams({ next: here, again: "1" }).toString()}`,
     };
-  // A deploy under way refuses a write before doing any of it (pages/500.astro).
-  if (answer.status === 503)
+  // Only when githost says so: any other 503 may be Cloudflare's, or the page drawn after a write
+  // that was saved.
+  if (answer.headers.get(NOT_SAVED) === "updating")
     return {
       why: "githost is updating, so this wasn't saved. Try again in a minute or two.",
       ...reload,
