@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
+  branchProblem,
   childArgs,
   cantGoBack,
   codeMigrationsIn,
@@ -246,6 +247,46 @@ void describe("onlyAdds", () => {
     void it(`stops at ${JSON.stringify(sql.slice(0, 60))}`, () => {
       assert.equal(onlyAdds(sql), false);
     });
+});
+
+void describe("off the branch", () => {
+  void it("passes a commit on origin's main", () => {
+    assert.equal(branchProblem(git, fix, "main"), undefined);
+    assert.equal(branchProblem(git, base, "main"), undefined);
+  });
+  void it("passes a fix off main whose migrations main has as they are", () => {
+    sh(origin, "checkout", "-q", "-b", "code-fix", fix);
+    put(origin, "apps/repo/src/fix.ts", "export const fixed = 1;\n");
+    const codeFix = commit(origin, "code only");
+    sh(origin, "checkout", "-q", "main");
+    sh(clone, "fetch", "-q", "origin", "code-fix");
+    assert.equal(branchProblem(git, codeFix, "main"), undefined);
+  });
+  void it("refuses one off main that carries a migration main lacks, naming it", () => {
+    sh(clone, "fetch", "-q", "origin", "shared");
+    const why = branchProblem(git, shared, "main") ?? "";
+    assert.match(why, /isn't on origin's main/);
+    assert.match(why, /packages\/lib\/migrations\/actor\/0002-rebuilt\.sql/);
+    assert.equal(branchProblem(git, shared, "shared"), undefined);
+  });
+  void it("refuses one whose migration main has with other SQL", () => {
+    sh(origin, "checkout", "-q", "-b", "renumbered", base);
+    put(
+      origin,
+      "apps/repo/migrations/feed/0002-gone.sql",
+      "CREATE TABLE other (id INTEGER);\n",
+    );
+    const other = commit(origin, "same number, other SQL");
+    sh(origin, "checkout", "-q", "main");
+    sh(clone, "fetch", "-q", "origin", "renumbered");
+    assert.match(
+      branchProblem(git, other, "main") ?? "",
+      /apps\/repo\/migrations\/feed\/0002-gone\.sql/,
+    );
+  });
+  void it("says it can't tell when the branch isn't there", () => {
+    assert.match(branchProblem(git, fix, "no-such") ?? "", /can't tell/);
+  });
 });
 
 void describe("the floor", () => {
