@@ -367,6 +367,10 @@ function browser(session = "", also = "") {
     get cookie() {
       return cookie;
     },
+    /** Become `session`'s browser: a session its person signed in to, not one a token opened. */
+    adopt(session: string) {
+      cookie = `githost_session=${session}`;
+    },
     get bookmark() {
       return bookmark;
     },
@@ -1142,6 +1146,17 @@ jobs:
       "session cookie set, and it isn't the long-lived token",
     );
   });
+  // A session a token opened can't change an agent's access, budget or goal, make one, or add a
+  // computer (auth's OWN_PRESS): ada does those, as a person does, in a session she signed in to
+  // herself, through the IdP by an administrator's one-time link.
+  {
+    const { url } = await api<{ url: string }>(
+      "POST",
+      "/api/admin/signin/links",
+      { auth: `Bearer ${adaClaimed.session}`, body: { login: "ada" } },
+    );
+    b.adopt((await signInByLink(BASE, url, "ada", "ada")).session);
+  }
 
   await check(
     "signed in, the docs' header is the app's own (bell and avatar)",
