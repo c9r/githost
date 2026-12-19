@@ -84,10 +84,10 @@ const o = named.org;
 const repos = found.repoPage;
 // An organization's profile is public, as on GitHub and as GET /api/v3/orgs/<org> answers anyone:
 // someone outside it who reads none of its repositories still sees its name, description and age.
-// A stranger (signed out) sees the org's public face: Overview is its only tab.
+// A stranger (signed out) sees the org's public face: Overview, and its public Projects.
 // Just made on /organizations/new, the base role asked for refused: success, one thing left to do.
 const madeBaseRead = Astro.url.searchParams.get("made") === "base-read" && o.viewerRole === "owner";
-const tabs = orgTabs(o.login, o.viewerRole).filter((t) => Astro.locals.me !== null || t.key === "overview").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
+const tabs = orgTabs(o.login, o.viewerRole).filter((t) => Astro.locals.me !== null || t.key === "overview" || t.key === "projects").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
 const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
 // The Tenant's count, where it's every repository the viewer reaches: a public count can be smaller
 // than what someone with outside grants lists.
