@@ -48,6 +48,7 @@ import * as GitObjects from "@githost/rest/git-objects";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
+import * as AdminOwners from "../src/admin/admin-owners.ts";
 import * as OrgV3 from "../src/rest/org-v3-ops.ts";
 import * as ProjectsOps from "../src/rest/projects-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
@@ -1254,7 +1255,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "PUT",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("main")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     {
       conditions: { ref_name: { include: ["refs/heads/rel/*"], exclude: [] } },
       rules: [{ type: "non_fast_forward" }],
@@ -1263,7 +1264,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "DELETE",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("rel/*")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     undefined,
   ],
 ];
@@ -1753,6 +1754,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
+  ["/api/v3/apps/:slug", "/api/v3/apps/agent-programs-2u-1"],
   ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
   ["/api/v3/user/repos", "/api/v3/user/repos"],
   ["/api/v3/user/orgs", "/api/v3/user/orgs"],
@@ -1840,6 +1842,18 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       "/api/admin/orgs/:org/members/:login",
       "/api/admin/orgs/acceptance/members/mona",
       { role: "member" },
+    ],
+    [
+      "GET",
+      "/api/admin/orgs/without-owner",
+      "/api/admin/orgs/without-owner",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/admin/accounts/:login/owns-alone",
+      "/api/admin/accounts/mona/owns-alone",
+      undefined,
     ],
     [
       "GET",
@@ -4419,6 +4433,7 @@ const CASES: readonly Case[] = [
               type: "User",
               avatar_url: ORIGIN + "/avatars/acceptance",
             },
+            via: "agent-programs",
             to: {
               login: "mona/scout",
               type: "Bot",
@@ -5085,6 +5100,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      // auth's app at the person's account, the person from the directory (apps-ops.ts).
+      "/api/v3/apps/:slug": 3 + 2,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborator.BOUNDS.getCollaborator,
@@ -5622,6 +5639,9 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
+      "GET /api/admin/orgs/without-owner": 4 + AdminOwners.BOUNDS.settled,
+      "GET /api/admin/accounts/:login/owns-alone":
+        5 + AdminOwners.BOUNDS.settled,
       "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,

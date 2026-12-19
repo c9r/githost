@@ -179,7 +179,12 @@ function launched(s: unknown): unknown[] {
 
 let runner: ReturnType<typeof spawn> | undefined;
 try {
-  const { token } = await claimFirstAdminSession(BASE, code, PERSON);
+  // Its browser session too: only the person, signed in, lets others start agents on their computer.
+  const { token, session: signedIn } = await claimFirstAdminSession(
+    BASE,
+    code,
+    PERSON,
+  );
   await must("POST", "/api/v3/user/repos", token, {
     name: "program",
     auto_init: true,
@@ -292,7 +297,7 @@ try {
       "login",
     ),
   );
-  await must("PUT", `/api/v3/user/runners/${id}/allowed/${lead}`, token);
+  await must("PUT", `/api/v3/user/runners/${id}/allowed/${lead}`, signedIn);
   // A grant only narrows: the lead reaches the program, and names it in its own grants, as a collaborator.
   await must(
     "PUT",
@@ -452,9 +457,125 @@ try {
   });
   console.log("    its maker's notification: " + heard);
 
+  console.log(
+    "\n## A lead whose grant limits what it starts agents on (#236, REST, its session's start_agent)",
+  );
+  const caps = {
+    models: ["claude-sonnet-5-5", "claude-haiku-5-5"],
+    max_effort: "high",
+  };
+  const capped = String(
+    field(
+      await must("POST", "/api/v3/user/agents", token, {
+        name: "capped",
+        grant: { ...grant({ agents: "write" }), ...caps },
+      }),
+      "login",
+    ),
+  );
+  expect(
+    "its grant, read back",
+    field(await must("GET", `/api/v3/agents/${capped}/grant`, token), "grant"),
+    {
+      ...grant({ agents: "write" }),
+      refs: null,
+      paths: null,
+      expires_at: null,
+      make_repositories: false,
+      ...caps,
+    },
+  );
+  await must("PUT", `/api/v3/user/runners/${id}/allowed/${capped}`, signedIn);
+  await must(
+    "PUT",
+    `/api/v3/repos/${repos[0]}/collaborators/${encodeURIComponent(capped)}`,
+    token,
+    { permission: "push" },
+  );
+  // What it gives is held to the choice its person made for it, the cap included.
+  const within = (agent: string, more: object): object => ({
+    name: "start_agent",
+    args: {
+      agent,
+      grant: { ...grant(), ...caps },
+      message: "go",
+      runner: id,
+      ...more,
+    },
+  });
+  script(capped, {
+    calls: [
+      within("past", { model: "claude-opus-5-5" }),
+      within("alias", { model: "sonnet" }),
+      within("too-hard", { model: "claude-haiku-5-5", effort: "max" }),
+      within("inside", { model: "claude-sonnet-5-5", effort: "high" }),
+      within("filled", {}),
+    ],
+  });
+  await tool(token, "start_agent", {
+    agent: capped,
+    message: "lead",
+    runner: id,
+  });
+  const cappedSaid = join(home, "agents", capped, ".githost-calls.jsonl");
+  const cappedCalls = await until("the capped lead's calls", () => {
+    const lines = existsSync(cappedSaid)
+      ? readFileSync(cappedSaid, "utf8").trim().split("\n")
+      : [];
+    return Promise.resolve(lines.length < 5 ? undefined : lines);
+  });
+  const refused = cappedCalls.map((l) => field(JSON.parse(l), "refused"));
+  for (const r of refused) console.log("    " + String(r).slice(0, 300));
+  expect(
+    "refused: past, alias, too-hard; started: inside, filled",
+    refused.map((r) => r !== null),
+    [true, true, true, false, false],
+  );
+  expect(
+    "the refusal names what's allowed",
+    String(refused[0]).includes(
+      "model: claude-opus-5-5 (yours: Sonnet 5.5 (claude-sonnet-5-5), Haiku 5.5 (claude-haiku-5-5))",
+    ),
+    true,
+  );
+  s = await settled(token, `${PERSON}/inside`);
+  expect("inside, by REST", ranOn(s), [
+    "claude-sonnet-5-5",
+    "high",
+    "chosen",
+    "chosen",
+  ]);
+  expect("the harness was given", launched(s), ["claude-sonnet-5-5", "high"]);
+  // Nothing chosen: it's filled in from its maker, which runs on Opus, past the cap.
+  s = await until("filled ends", async () => {
+    const now = field(
+      await must("GET", sessions(`${PERSON}/filled`), token),
+      "sessions",
+      0,
+    );
+    return field(now, "state") === "ended" ? now : undefined;
+  });
+  console.log("    " + String(field(s, "ended_why")));
+  expect(
+    "filled in past the cap, it ends failed saying so",
+    String(field(s, "ended_why")).includes("model: claude-opus-5-5"),
+    true,
+  );
+  // A person isn't held to it: what they choose is theirs.
+  expect(
+    "a person chooses Opus at max for it",
+    (
+      await rest("PUT", `/api/v3/users/${PERSON}/inside/model`, token, {
+        model: "claude-opus-5-5",
+        effort: "max",
+      })
+    ).status,
+    200,
+  );
+
   console.log("\n## Rows, each use of these");
   const keep =
-    /AccountDomain (POST \/session$|PUT \/session\/model|GET \/session\/runs-on|GET \/session\/list|POST \/session\/moved|message session\/prepare)/;
+    /AccountDomain (POST \/session$|PUT \/session\/model|GET \/session\/runs-on|GET \/session\/list|POST \/session\/moved|message session\/prepare|GET \/grant|POST \/agents)/;
   console.log(
     table(
       summarize(await readRows(BASE, since)).filter((x) => keep.test(x.key)),

@@ -16,6 +16,7 @@ import * as ProjectsClient from "@githost/repo/projects-client";
 import {
   COLORS,
   CUSTOM_TYPES,
+  FIELD_USE_COUNTED,
   MAX_OPTIONS,
   type CustomFieldType,
   type FieldIteration,
@@ -80,6 +81,12 @@ export const fieldPath = (base: string, id: number): string =>
 /** `n` of something, in words. */
 export const many = (n: number, one: string, more = one + "s"): string =>
   n === 1 ? `1 ${one}` : `${String(n)} ${more}`;
+
+/** How many items have a value, as GET /fields/:id/use counts them: up to FIELD_USE_COUNTED, then "or more". */
+export const used = (n: number, one: string, more = one + "s"): string =>
+  n >= FIELD_USE_COUNTED
+    ? `${FIELD_USE_COUNTED.toLocaleString("en-US")} or more ${more}`
+    : many(n, one, more);
 
 const DAY = 86_400_000;
 const at = (day: string): number => Date.parse(day + "T00:00:00Z");
@@ -147,7 +154,7 @@ const failedWith = (e: unknown): HttpError => {
   return e;
 };
 
-async function used(
+async function readUse(
   s: Services,
   projectId: number,
   fieldId: number,
@@ -169,7 +176,7 @@ export async function fieldPage(
   const base = projectBase(route, found.number);
   const here = fieldPath(base, Number(field));
   try {
-    const read = await used(s, found.id, Number(field));
+    const read = await readUse(s, found.id, Number(field));
     return isCustom(read.field) ? { read, base, here } : undefined;
   } catch (e) {
     const { status } = failedWith(e);
@@ -533,7 +540,7 @@ export async function fieldWrite(
   const op = text(form, "op");
   let read: FramedFieldUse | undefined;
   try {
-    const now = (read = await used(s, found.id, id));
+    const now = (read = await readUse(s, found.id, id));
     if (!isCustom(now.field)) return undefined;
     if (op === "delete") {
       await onProject(s, "project field delete", (a) =>

@@ -861,6 +861,23 @@ main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
 }
+/* Under the header on every page an agent reads as itself (AgentLine.astro): a quiet strip in the
+   header's own family, so it reads as where you are, not as a warning. First in <main>, so it sits in a
+   landmark (axe: region). */
+.agent-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  border-bottom: 1px solid var(--border-muted);
+  background: var(--bg-accent-subtle);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.agent-line strong {
+  color: var(--fg-default);
+}
 .page > .archived-banner {
   margin-bottom: var(--space-4);
 }

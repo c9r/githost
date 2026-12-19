@@ -74,6 +74,8 @@ const row: Credential.Row = {
   openedBy: null,
   madeBy: 101,
   madeWith: "token",
+  ownHands: 0,
+  appId: null,
 };
 
 void describe("fromRow", () => {

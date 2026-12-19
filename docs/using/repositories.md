@@ -85,8 +85,11 @@ Whoever may write can change a branch's files from its pages:
 - **Add:** **Add file** beside a folder's files makes a new one, or uploads ones you choose or drop.
   A file with the same name as one there replaces it, and the page says so first.
 
-Each change is one commit by you, of at most 1 MiB, on the branch or on a new one for a pull request. A
-protected branch takes only the second. If someone else changed the file while you were editing, changes
+Each change is one commit by you, on the branch or on a new one for a pull request. A protected
+branch takes only the second. An edit in the editor is at most 1 MiB. An upload is at most 100 files
+of up to 25 MiB each, as on GitHub: each file is sent on its own when you commit, and the page says
+which one it's on. Without JavaScript, an upload is at most 1 MiB in all. A larger file goes in with
+git. If someone else changed the file while you were editing, changes
 to other lines are merged, and where you both changed the same lines, the editor shows both so you
 can settle them. Nobody's text is written over.
 
