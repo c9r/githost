@@ -16,6 +16,8 @@ import {
   type Principal as ClaimsPrincipal,
   type Stopped as ClaimsStopped,
   type Token as ClaimsToken,
+  viaAppOf,
+  viaOf,
 } from "@githost/lib/claims";
 import {
   isAgentId,
@@ -97,6 +99,13 @@ interface CanSubject {
   readonly chain: readonly Repo.AccountId[];
   /** The app a person's connection acts through, by the name they approved; null for anyone else. */
   readonly app: string | null;
+  /**
+   * The program a person acts through, their personal token's name (lib's viaOf, githost#112): what
+   * they do is shown as "mona via agent-programs". Null for anyone else. It grants nothing.
+   */
+  readonly via: string | null;
+  /** The app id that program is shown with (lib's viaAppOf); null with `via`. */
+  readonly viaApp: number | null;
 }
 
 /**
@@ -252,6 +261,8 @@ const NO_ONE: CanSubject = {
   kind: "anonymous",
   chain: [],
   app: null,
+  via: null,
+  viaApp: null,
 };
 
 /**
@@ -277,6 +288,8 @@ function subjectOf(access: Pick<Repo.ContextAccess, "claims">): CanSubject {
         kind: c.kind,
         chain: c.chain,
         app: c.credential.kind === "connector" ? c.credential.app : null,
+        via: viaOf(c) ?? null,
+        viaApp: viaAppOf(c) ?? null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -978,6 +991,7 @@ function actOf(access: Repo.ContextAccess, f: CanFacts, role: Role): Acts.Def {
     paths: pathScopes(f)
       .filter((p) => p.except !== true)
       .map(({ source, paths }) => ({ source, paths })),
+    ...viaFrom(c),
   };
   if (c?.kind === "job")
     return {
@@ -1023,6 +1037,7 @@ function actOfMaker(c: ClaimsPrincipal): Acts.Def {
         c.token?.paths == null
           ? []
           : [{ source: "this token", paths: c.token.paths }],
+      ...viaFrom(c),
     },
     session: c.session,
   };
@@ -1031,6 +1046,14 @@ function actOfMaker(c: ClaimsPrincipal): Acts.Def {
 /** Which credential it was: a token by its id, a connected app by its name; null for any other. */
 const credentialIdOf = (c: ClaimsPrincipal["credential"]): string | null =>
   c.kind === "token" ? c.id : c.kind === "connector" ? c.app : null;
+
+/** The program a person acts through, as an act's credential keeps it (lib's viaOf). */
+const viaFrom = (
+  c: Claims | undefined,
+): Pick<Acts.Credential, "via" | "viaApp"> =>
+  c !== undefined && "credential" in c
+    ? Acts.viaIn({ via: viaOf(c), viaApp: viaAppOf(c) })
+    : {};
 
 function credentialKindOf(c: Claims | undefined): Acts.CredentialKind {
   if (c === undefined) return "none";
@@ -1335,6 +1358,9 @@ function canStill(
             ? "agent"
             : "user",
       app: Acts.appOf(act),
+      // What it does now is shown as they arranged it, through the same program.
+      via: act.credential.via ?? null,
+      viaApp: act.credential.viaApp ?? null,
       chain: act.chain,
     },
     action,

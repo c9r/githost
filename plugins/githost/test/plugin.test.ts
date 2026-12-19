@@ -252,6 +252,31 @@ void describe("the message", () => {
     );
   });
 
+  void test("a person's message through a program names the person, then the program (githost#112)", () => {
+    const line = said("c9r", "user", "Keep the sandbox.");
+    const d = parseDelivery({
+      delivery: {
+        id: "m10",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...line, from: { ...line.from, via: "agent-programs" } },
+          { ...said("c9r", "user", "Drop the sandbox."), thread: "m-c9r-own" },
+        ],
+      },
+    });
+    const [program, own] = d?.lines ?? [];
+    assert.ok(program?.message !== undefined && own?.message !== undefined);
+    assert.equal(
+      renderMessage(program.message).split("\n")[0],
+      "- Message from c9r via agent-programs (a program, for your person):",
+    );
+    assert.equal(
+      renderMessage(own.message).split("\n")[0],
+      "- Message from c9r (your person):",
+    );
+  });
+
   void test("a message: its sender labeled, every line of its text quoted, spacing kept", () => {
     const d = parseDelivery({
       delivery: {
