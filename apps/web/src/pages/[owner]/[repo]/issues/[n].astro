@@ -28,7 +28,7 @@ import SideSubscribe from "../../../../components/collab/SideSubscribe.astro";
 import SideParticipants from "../../../../components/collab/SideParticipants.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf, type IssueEvent, heardBy } from "../../../../lib/collab";
-import { after, failure, issueAction, refusedDependency, type RefusedDependency } from "../../../../lib/collab-forms";
+import { after, failure, issueAction, refusedRelationship, type RefusedRelationship } from "../../../../lib/collab-forms";
 import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { bodies, dependenciesOf, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
@@ -62,7 +62,7 @@ const place = { repoId: found.repoId, full: repo.name };
 
 // A relationship refused as it was typed (a number that isn't an issue here, say) is said beside its
 // field, with what was typed: the POST is answered with the page (docs/contributing/ui.md).
-let refusedDep: RefusedDependency | null = null;
+let refusedDep: RefusedRelationship | null = null;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
@@ -77,7 +77,7 @@ if (Astro.request.method === "POST") {
       Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "issues", detail: repo, openPulls: found.openPulls } };
       return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));
     }
-    refusedDep = refusedDependency(form, e);
+    refusedDep = refusedRelationship(form, e);
     if (refusedDep === null) return Astro.redirect(after(here, { failed: failure(e) }), 303);
     Astro.response.status = 422;
   }
