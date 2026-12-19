@@ -225,6 +225,7 @@
     "repo-retention/1",
     "mirror/1",
     "secret-scanning/1",
-    "review-via/1"
+    "review-via/1",
+    "approvers/1"
   ]
 }
