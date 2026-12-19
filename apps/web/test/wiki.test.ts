@@ -72,6 +72,13 @@ void test("routes: a page, its views, the wiki's own; anything else is none", ()
     view: "recent",
     arg: undefined,
   });
+  assert.deepEqual(routeOf(`_compare/${"a".repeat(40)}`), {
+    name: "Home",
+    view: "change",
+    arg: "a".repeat(40),
+  });
+  assert.equal(routeOf("_compare/abc123"), null);
+  assert.equal(routeOf("_compare"), null);
   assert.deepEqual(routeOf("_new"), {
     name: "Home",
     view: "new",
