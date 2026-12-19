@@ -74,6 +74,10 @@
     "TenantDomain scan: SELECT tenant_id AS tenantId, kind, epoch, created_at AS createdAt FROM tenant LIMIT 1": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
     "TenantDomain scan: SELECT type_id AS typeId, name, description, color, is_enabled AS isEnabled, created_at AS createdAt, updated_at AS updatedAt FROM issue_types ORDER BY type_id": "to sweep",
     "TenantDomain sort: SELECT repo_id AS repoId, bytes FROM usage_repos WHERE bytes > 0 ORDER BY bytes DESC, repo_id LIMIT ?": "to sweep",
-    "RepoDomain sort: SELECT p.key, (p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))) AS judged, (p.judged = 0 AND p.seq > ?2) AS fresh FROM packs p LEFT JOIN pack_live l ON l.key = p.key WHERE p.key IN (SELECT value FROM json_each(?1)) ORDER BY p.seq": "sorts only the packs a merge names (the keys given, a handful), not the table; sorting in code would drop it (pack-upkeep's)"
+    "RepoDomain sort: SELECT p.key, (p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))) AS judged, (p.judged = 0 AND p.seq > ?2) AS fresh FROM packs p LEFT JOIN pack_live l ON l.key = p.key WHERE p.key IN (SELECT value FROM json_each(?1)) ORDER BY p.seq": "sorts only the packs a merge names (the keys given, a handful), not the table; sorting in code would drop it (pack-upkeep's)",
+    "ProjectDomain scan: SELECT * FROM fields": "to sweep",
+    "ProjectDomain scan: SELECT field_id, option_id, name, color, description, position FROM field_options": "to sweep",
+    "TenantDomain scan: SELECT account_id AS id FROM agent_reach_marks ORDER BY account_id LIMIT ?": "to sweep",
+    "TenantDomain sort: SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ?1 UNION SELECT g.repo_id FROM team_members AS m JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?1 UNION SELECT repo_id FROM received_grants WHERE account_id = ?1) AS h WHERE (?2 IS NULL OR h.repo_id IN (SELECT value FROM json_each(?2))) AND NOT EXISTS (SELECT 1 FROM shut_out so WHERE": "to sweep"
   }
 }

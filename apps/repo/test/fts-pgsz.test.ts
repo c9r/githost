@@ -83,7 +83,11 @@ describe("FTS5 pages at 64000 bytes", () => {
             "involved_fts",
             "CREATE VIRTUAL TABLE involved_fts USING fts5(title)",
             pgsz,
-            (i) => ["INSERT INTO involved_fts (rowid, title) VALUES (?, ?)", i, words(i, 8)],
+            (i) => [
+              "INSERT INTO involved_fts (rowid, title) VALUES (?, ?)",
+              i,
+              words(i, 8),
+            ],
           );
         return {
           reviews: {
