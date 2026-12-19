@@ -35,7 +35,7 @@ interface SaidReaders {
   readonly open: boolean;
   /**
    * Whether it's shown here as things stand (said-names-ops.ts). False says only that its words name a
-   * repository not everyone can read, or one that isn't there: never which of the two.
+   * repository that doesn't show statuses to everyone, or one that isn't there: never which of the two.
    */
   readonly shown: boolean;
 }

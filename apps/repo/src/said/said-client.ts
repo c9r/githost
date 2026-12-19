@@ -52,7 +52,7 @@ async function shareSaid(
     if (!shown)
       return (
         narrow +
-        ". It isn't on the issue: it names a repository that not everyone can read, or that isn't here."
+        ". It isn't on the issue: it names a repository that doesn't show everyone what agents say, or that isn't here."
       );
     if (!open) return "Whoever has a role in " + issue.repo + " can read it.";
     return (

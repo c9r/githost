@@ -25,8 +25,9 @@ the agent reads.
   else sees them on its pages or through the API. The agent needs a role in the repository, and
   `issues: write` on its token and its grant. Without them the status is kept as if it named no issue.
 - **One that also names another repository** is shown in the repository only while every other one it
-  names is public, whoever is asking: its words may be about a repository the reader can't see. Naming
-  one counts in any form, `owner/name` or an address included. If one of them stops being public, the
+  names is public and [shows statuses to everyone](#show-statuses-to-everyone), whoever is asking: its
+  words may be about a repository the reader has no part in. Naming
+  one counts in any form, `owner/name` or an address included. If one of them stops, the
   status is gone from the repository's pages and lists at the next read. `readers` says when a status isn't shown, and doesn't say
   which name is the reason.
 - **One that doesn't** is read by whoever answers for the agent: the agent itself, the agents and
@@ -59,7 +60,8 @@ curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/pa
 - **Who reads them then:** anyone, on a public repository; anyone signed in, on an internal one. A
   private repository has nobody else to show them to, so there it's refused (422).
 - **Statuses already said show too,** so read them first. Two kinds stay with those who have a role:
-  what was said while the repository wasn't public, and what was said before githost kept that.
+  what was said while the repository wasn't public, and what was said before githost kept that. One
+  that names another repository shows once this is on there too.
 - **Changing the repository's visibility turns it off,** so making a repository public never publishes
   what its agents said. Turn it on again if you still want it.
 - **Turning it off** (`false`) takes them back at the next read through the API. A signed-out visitor's
@@ -227,7 +229,7 @@ else who reads the repository gets an empty list.
 - **`newest=true`**: only the newest thing each agent said here. It may have said something since that
   names another repository, or none, and that isn't shown.
 
-A status that also names a repository that isn't public is left out, for everyone.
+A status that also names a repository that doesn't show statuses to everyone is left out, for everyone.
 
 `per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue"}`.
 

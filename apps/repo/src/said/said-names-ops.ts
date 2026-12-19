@@ -1,18 +1,19 @@
 // Whether a status may be shown on this repository's pages: only while every other repository its
-// words name is public. Someone who reads this one may not read the other, and the words may be about
-// it, so the rule is the same for every reader, whoever they are.
+// words name is public and shows everyone what agents say about it. Someone who reads this one may not
+// read the other, or have a role there, and the words may be about it, so the rule is the same for
+// every reader, whoever they are.
 //
 // What the words named is kept by id from when they were said: a repository can be renamed and its old
-// name taken by another. Whether each is public is asked of its owner's Tenant at every read, never
-// kept, so nothing has to arrive for a repository going private to take the words down. Anything that
-// can't be told is not public.
+// name taken by another. Whether each does is asked of its owner's Tenant at every read, never
+// kept, so nothing has to arrive here for a change there to take the words down. Anything that can't be
+// told is a no.
 import * as DirectoryRead from "@githost/directory/read";
 import type * as Repo from "../repo/repo.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import { MAX_NAMES, reposNamedIn } from "./said-names.ts";
 
-/** The most Tenants one read asks. A repository of any other owner counts as not public. */
+/** The most Tenants one read asks. A repository of any other owner counts as one that doesn't. */
 const MAX_TENANTS = 4;
 
 /** The other repositories a status names, by id; "hidden" for one that's never shown. */
@@ -57,10 +58,10 @@ async function namesOf(
 }
 
 /**
- * Which of `ids` are public now, in their order, as each owner's Tenant has it: the directory's read of
- * whose they are (1) and each Tenant (1, at most MAX_TENANTS). One that can't answer says nothing is.
+ * Which of `ids` show everyone what agents say about them now, as each owner's Tenant has it: the directory's read of
+ * whose they are (1) and each Tenant (1, at most MAX_TENANTS). One that can't answer says none does.
  */
-async function publicAmong(
+async function openAmong(
   context: Repo.Context,
   ids: readonly number[],
 ): Promise<ReadonlySet<number>> {
@@ -82,19 +83,19 @@ async function publicAmong(
   }
   if (of.size === 0) return new Set();
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
-    sub: { kind: "service", purpose: "public", anonymous: true },
+    sub: { kind: "service", purpose: "shown", anonymous: true },
     rid: crypto.randomUUID(),
   });
   const answers = await Promise.all(
     [...of].map(async ([tenantId, held]) => {
       try {
-        return await TenantClient.publicRepos(
+        return await TenantClient.shownRepos(
           { TenantDomain: env.TenantDomain, token },
           { tenantId },
           held,
         );
       } catch (error) {
-        console.error("said: which are public, t" + String(tenantId), error);
+        console.error("said: which are shown, t" + String(tenantId), error);
         return [];
       }
     }),
@@ -103,4 +104,4 @@ async function publicAmong(
 }
 
 export type { SaidNames as Names };
-export { MAX_TENANTS, namesOf, publicAmong };
+export { MAX_TENANTS, namesOf, openAmong };

@@ -7,7 +7,7 @@
 // Who may read one: whoever has a role here, which being public doesn't give. Anyone else who reads the
 // issues reads them only while an administrator has said so (the setting publicStatuses), and then
 // only what was said while the repository was already theirs to read. And for everyone, only while every
-// other repository its words name is public (said-names-ops.ts). One that isn't is answered as one that
+// other repository its words name shows them to everyone too (said-names-ops.ts). One that isn't is answered as one that
 // isn't here. A removal still finds it.
 //
 // Removing is judged where it's asked for and done in both places, the other one first. So a failure
@@ -26,7 +26,7 @@ import * as SaidNamesOps from "./said-names-ops.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
-/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then whether each is public (5). */
+/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then whether each shows them (5). */
 async function keep(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -102,7 +102,7 @@ async function shownAmong(
   context: Repo.Context,
   all: readonly SaidNamesOps.Names[],
 ): Promise<(names: SaidNamesOps.Names) => boolean> {
-  const open = await SaidNamesOps.publicAmong(
+  const open = await SaidNamesOps.openAmong(
     context,
     all.flatMap((names) => (names === "hidden" ? [] : names)),
   );
