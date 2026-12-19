@@ -43,6 +43,10 @@ from a repository**. Pick the repository, write a filter such as `is:issue label
 Its issues and pull requests that match are added as they open or change. Ones already there are added
 the next time they change.
 
+To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
+`is:closed updated:<@today-2w` to start with, at once and then every few hours. They're kept in
+**Archived items**, where one you restore stays until the filter no longer matches it.
+
 ## Set its fields
 
 In a table, change a value where you see it: choose a status, or type a number, some text or a date.
@@ -173,7 +177,6 @@ change them.
 ## Not there yet
 
 - Adding a field of your own in the browser, other than a roadmap's dates.
-- Archiving items automatically.
 
 ## Related
 
