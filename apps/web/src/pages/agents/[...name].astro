@@ -23,7 +23,6 @@ import StatusText from "../../components/StatusText.astro";
 import { namesIssue } from "../../lib/status-refs";
 import PullRows from "../../components/agents/PullRows.astro";
 import SaidToYou from "../../components/agents/SaidToYou.astro";
-import SaidToNote from "../../components/agents/SaidToNote.astro";
 import SinceLooked from "../../components/agents/SinceLooked.astro";
 import { MERGED_SHOWN, PULLS_READ, pullsShown } from "../../lib/account/agent-pulls";
 import { writeToAgent } from "../../lib/account/write-to";
@@ -293,7 +292,7 @@ const tabs = [
 const revoked = a?.revoked === true;
 // Revoked or retired, nothing it holds works: no credentials to manage, nothing to revoke.
 const gone = revoked || retired !== null;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [] : retired === null && revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
+const labels = everywhere ? [{ text: "administrator" }] : [];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -346,8 +345,8 @@ const on = a === null || a.stream === null ? null : (() => {
 const fundedParam = Number(Astro.url.searchParams.get("funded") ?? "");
 const fundedAt = Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam : null;
 // Stopped (githost#146) is the agent's own state, whatever its machine is doing: "Stopped by <who> ·
-// <when>", and nothing else, until it's started again.
-const st: AgentState = retired === null && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
+// <when>", and nothing else, until it's started again; revoked or retired since, that's what it is.
+const st: AgentState = !gone && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
 // Its pull requests, open then merged (lib/account/agent-pulls.ts). Its work below leaves out what
 // these say.
@@ -460,12 +459,7 @@ const haltRunner = live === undefined ? null : (() => {
         </Confirm>
       )}
       {on !== null && (
-        <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
-          {a.saidTo !== null && a.saidTo.length > 0 && (
-            <ul class="said-list" aria-label={`What you said to ${short} in comments`}>
-              {a.saidTo.map((x) => <li><SaidToNote said={x} agent={login} /></li>)}
-            </ul>
-          )}
+        <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} comments={a.saidTo ?? []} before={on.before} live={live}>
           {a.saidTo === null && <p class="pf-quiet">What you said to {short} in comments couldn't be read just now.</p>}
           {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} inCard />}
         </OnCard>
@@ -810,7 +804,6 @@ const haltRunner = live === undefined ? null : (() => {
   )}
 </ProfileLayout>
 <style>
-  .said-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
   .sess-form-h { margin: 0; font-size: var(--text-md); }
   .sess-list { list-style: none; margin: 0; padding: 0; }
   /* A dollar amount: the $ sits inside the field's left edge, so the number typed reads as money. */

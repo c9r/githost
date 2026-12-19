@@ -632,6 +632,10 @@ export function peoplePath(repo: string, after?: string | null): string {
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }
+/** New branch, from `from`, going on to its files: the branches page's form (the branch picker's link). */
+export function newBranchPath(repo: string, from: string): string {
+  return `${branchesPath(repo)}?${new URLSearchParams({ new: "1", next: "files", from })}`;
+}
 
 /** The Tags page: tags newest first, each with its commit and release. */
 export const tagsPath = (repo: string) => `${repoPath(repo)}/tags`;
