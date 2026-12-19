@@ -61,7 +61,7 @@ function firstPage(a: ToolArgs): ToolResult | undefined {
   if (typeof page === "string") return badArguments(page);
   if (page !== undefined && page > 1)
     return badArguments(
-      "page: only the first page is served until paging by cursor lands; read and mark threads to see the next ones",
+      "page: only the first page is served until paging by cursor is built; read and mark threads to see the next ones",
     );
   return undefined;
 }
