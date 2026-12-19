@@ -73,8 +73,16 @@ ${on("linux")}
     bin.install "${program}"
   end
 
+  def caveats
+    <<~EOS
+      It runs agents with Claude Code 2.1.348 or later, signed in on this computer.
+      Next, at a terminal: ${program} join
+      Before brew uninstall, run ${program} leave, which saves the agents' unpushed work.
+    EOS
+  end
+
   test do
-    assert_match "usage", shell_output("#{bin}/${program} 2>&1", 2)
+    assert_equal "${program} #{version}", shell_output("#{bin}/${program} --version").strip
   end
 end
 `;

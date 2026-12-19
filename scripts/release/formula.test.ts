@@ -30,6 +30,17 @@ test("each kind of computer gets its own archive and sum", () => {
   }
 });
 
+test("it says what to do next, and tries the version it installed", () => {
+  const f = formula("githost-runner", "0.1.0", sums);
+  assert.match(f, /^\s+Next, at a terminal: githost-runner join$/m);
+  assert.match(f, /run githost-runner leave/);
+  assert.ok(
+    f.includes(
+      'assert_equal "githost-runner #{version}", shell_output("#{bin}/githost-runner --version").strip',
+    ),
+  );
+});
+
 test("nothing but a plain name, version and sum gets into it", () => {
   assert.throws(() => formula('x"; system("x")', "0.1.0", sums), /name/);
   assert.throws(() => formula("githost-runner", "v0.1.0", sums), /version/);

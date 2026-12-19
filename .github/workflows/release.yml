@@ -145,4 +145,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "runner-v$VERSION" dist/* --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$PROGRAM $VERSION" --notes "Runs githost's agents on your own computer. How to install it, what it changes and how to remove it: https://githost.ai/docs/using/agents"
+            --title "$PROGRAM $VERSION" --notes "Runs githost's agents on your own computer. How to install it, what it changes and how to remove it: https://githost.ai/docs/using/agents#set-up-a-computer-to-run-agents"
