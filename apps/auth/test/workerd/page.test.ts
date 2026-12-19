@@ -215,6 +215,7 @@ describe("GET /page", () => {
       wake: true,
       stop: true,
       fund: true,
+      give: false,
       revoke: true,
     };
     const none = {
@@ -223,6 +224,7 @@ describe("GET /page", () => {
       wake: false,
       stop: false,
       fund: false,
+      give: false,
       revoke: false,
     };
     const callers: readonly (readonly [string, string, Page.May])[] = [
@@ -232,11 +234,11 @@ describe("GET /page", () => {
         all,
       ],
       ["itself", await sealOf(agent), none],
-      // A deputy runs it, but funds an agent only out of its own budget and revokes none.
+      // A deputy runs it, and funds it out of its own budget, not from outside; it revokes none.
       [
         "a deputy",
         await sealOf(deputy),
-        { ...all, fund: false, revoke: false },
+        { ...all, fund: false, give: true, revoke: false },
       ],
       ["an agent beside it", await sealOf(sibling), none],
       ["an administrator", await principalSeal("admin", "session"), all],

@@ -48,7 +48,7 @@ async function mayOf(
   access: Account.ContextAccess,
   now: number,
 ): Promise<Page.May> {
-  const [goal, start, wake, stop, fund, revoke] = await Promise.all([
+  const [goal, start, wake, stop, fund, give, revoke] = await Promise.all([
     allows(() => SessionOps.requireMayRun(access, "set the goal of", now)),
     allows(async () => {
       const by = await StopOps.standingOf(access, "start", now);
@@ -58,9 +58,10 @@ async function mayOf(
     allows(() => SessionOps.requireMayRun(access, "wake", now)),
     allows(() => StopOps.standingOf(access, "stop", now)),
     allows(() => BudgetOps.requireFunder(access)),
+    allows(() => BudgetOps.requireAgentFunder(access, now)),
     allows(() => TreeOps.requireRevoker(access)),
   ]);
-  return { goal, start, wake, stop, fund, revoke };
+  return { goal, start, wake, stop, fund, give, revoke };
 }
 
 /** ?sessions=&ledger=&tokens=1: a page of each when not said. The ops refuse a number past theirs. */

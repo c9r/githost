@@ -45,8 +45,13 @@ interface PageMay {
   readonly wake: boolean;
   /** PUT /stop and DELETE /stop. */
   readonly stop: boolean;
-  /** POST /budget/fund. An agent funds one out of its own budget instead (PUT /budget/children/:id). */
+  /** POST /budget/fund: a person, or someone above it, adds money. */
   readonly fund: boolean;
+  /**
+   * PUT /budget/children/:id at the caller: an agent hands it some of the budget it spends from (the
+   * agent that made it, or a deputy of its organization).
+   */
+  readonly give: boolean;
   /** POST /revoke. */
   readonly revoke: boolean;
 }
