@@ -14,6 +14,7 @@ const OWN = new Set([
   "purge",
   "pitr",
   "roles",
+  "facts",
   "agent-work",
   "hand-back",
   "transfer",

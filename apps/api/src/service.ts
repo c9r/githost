@@ -82,7 +82,7 @@ import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { exportReader } from "./admin/instance-export.ts";
 import { apiMaxSubrequests } from "./routes.ts";
-import { planLimitResponse } from "./rest/rest-http.ts";
+import { mediaTypeFor, planLimitResponse } from "./rest/rest-http.ts";
 import { stampCredential } from "./rest/credential-http.ts";
 import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
@@ -508,6 +508,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "stops")
+    return await get(() => UserAgents.getHomeStops(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "spend")
+    return await get(() => UserAgents.getHomeSpend(call));
   // Deleted repositories: listed by owner, restored or deleted for good by id.
   if (s.length === 2 && a === "user" && b === "deleted-repos")
     return await get(() => DeletedRepos.getUserDeletedRepos(call));
@@ -2552,6 +2556,9 @@ async function handleApiRequest(
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
+  // GitHub's media type names the param the caller asked for (html, full, a preview's).
+  if (out.headers.has("X-GitHub-Media-Type"))
+    out.headers.set("X-GitHub-Media-Type", mediaTypeFor(read));
   stampCredential(read, out.headers);
   // Charged as `read`, the request the routes saw.
   console.log(JSON.stringify(requestLine(read, out.status)));

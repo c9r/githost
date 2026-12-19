@@ -7,6 +7,7 @@
 //
 // A proposal's head moves only by another such push; it shows as refs/pull/<n>/head (git fetch,
 // the API's head.ref), and CI and the merge read it as they read any pull's head oid.
+import * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
@@ -78,7 +79,12 @@ function propose(
     moveProposal(
       access,
       acting,
-      { number: open, head: p.head, pastPaths: p.pastPaths },
+      {
+        number: open,
+        head: p.head,
+        pastPaths: p.pastPaths,
+        addsToHead: false,
+      },
       now,
     );
   if (p.description !== null)
@@ -94,12 +100,20 @@ function propose(
 /**
  * Move proposal `move.number`'s head to `move.head` as `acting`, in the caller's transaction: a new revision
  * against the base's tip now (main's newRevision), approvals as the base's rule says, and the
- * comments the change outdates. A refs/for push's update, and an applied suggestion's.
+ * comments the change outdates. A refs/for push's update, and a commit githost makes on the proposal
+ * (an applied suggestion).
  */
 function moveProposal(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
-  move: Pick<PullsOps.HeadMove, "number" | "head" | "pastPaths">,
+  move: Pick<PullsOps.HeadMove, "number" | "head" | "pastPaths"> & {
+    /**
+     * githost made the commit on top of the proposal's head, for whoever asked: it carries all the
+     * proposal changes, so it's held to the limits of whoever brought that head as well as theirs,
+     * and its runs get secrets only if that head's would. A push's is its pusher's own to vouch for.
+     */
+    readonly addsToHead: boolean;
+  },
   now: number,
 ): void {
   const { context } = access;
@@ -119,7 +133,12 @@ function moveProposal(
       head,
       base,
       forced: false,
-      act: acting.act,
+      act: move.addsToHead
+        ? Acts.heldTo(
+            acting.act,
+            PullsSql.selectHeadAct(sql, number, row.headOid) ?? Acts.nobody,
+          )
+        : acting.act,
       pastPaths: move.pastPaths,
       changedPaths: [],
       keepApprovals:

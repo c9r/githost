@@ -1,14 +1,14 @@
 # The gate as githost's required check, on a githost instance that lands githost through its own
 # merge queue (program repo: projects/selfhost/LANDING-ON-GITHOST.md).
 #
-#   pull_request: the suites the change can make fail (scripts/gate.ts --plan, from the pull
-#                 request's base): typecheck, lint and format always, and the unit tests of the
-#                 packages it touches and of those that depend on them. A page is two machines.
+#   pull_request: what the change bears on (scripts/check.ts): the format and lint of its files, the
+#                 types of the packages it touches and of those that import what it changed, and the
+#                 nearest tests. One machine, a couple of minutes. A landing runs the same.
 #   merge_group:  typecheck, lint and format on the merged result: what two changes that each passed
 #                 most often break together, in about three minutes. Tests aren't run again there.
-#   push to main: typecheck, lint and format, and the unit test files that changed, or import what
-#                 did, since the last push tested (scripts/affected.ts), all on one machine. Usually
-#                 that's a test file or two: each change ran the rest before it landed.
+#   push to main: typecheck, lint and format, and the unit tests that bear on what it pushed, 20 files
+#                 at most (scripts/affected.ts), all on one machine. It's there to use githost's own
+#                 CI on every push, not to test the change again.
 #   nightly:      every suite, so what only the merged whole shows (two changes passing apart) shows
 #                 within a day; and the one run that saves the gate's build cache, since only main's
 #                 scope is read by pull requests and merge groups.
@@ -43,7 +43,7 @@ on:
 # needn't wait on one another; a shared group would cancel a waiting run whenever a newer one
 # arrived, failing a queue entry or another pull request's check. main's pushes share one group that
 # never cancels: the newest push waits, and replaces any older one waiting. What the replaced ones
-# changed is still tested, since a push is read against the last push whose run finished.
+# changed is tested at night.
 concurrency:
   group: gate-${{ github.event.pull_request.number || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.event_name, github.ref)) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -75,15 +75,7 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             # No base: gate.ts reads a commit git doesn't have as everything having changed.
             schedule | workflow_dispatch) set -- --all; GATE_BASE=0000000000000000000000000000000000000000 ;;
-            push)
-              set -- --only tsc,fmt,lint,paths,affected
-              # Since the last push whose run finished, passed or failed: a red is in the run that found
-              # it, and counting from the last green one would rerun it on every push until it's fixed.
-              # With none, since the push before.
-              tested=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/gate.yml/runs?branch=main&event=push&per_page=30" |
-                node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>console.log(JSON.parse(s).workflow_runs?.find((r)=>["success","failure"].includes(r.conclusion))?.head_sha??""))') || tested=""
-              if [ -n "$tested" ] && git merge-base --is-ancestor "$tested" HEAD; then GATE_BASE=$tested; fi ;;
+            push) set -- --only tsc,fmt,lint,paths,affected ;;
             merge_group) set -- --only tsc,fmt,lint,paths ;;
             *) set -- ;;
           esac

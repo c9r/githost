@@ -20,10 +20,24 @@ export {
 /** The most ids or names one lookup takes (a list larger than this is refused, never cut). */
 export const MAX_LOOKUP = 100;
 
-/** First id of owned agents' blocks: ids at or above it name an agent through its owner's DO. */
-export const AGENT_IDS = 2 ** 40;
+/**
+ * First id of owned agents' blocks: ids at or above it name an agent through its owner's DO. People,
+ * organizations and agents all stay under 2^31, because GitHub's GraphQL `databaseId` is an `Int`
+ * (32-bit signed), and `gh` asks it of every assignee, author and reviewer: an agent's id past it
+ * fails the whole query.
+ */
+export const AGENT_IDS = 2 ** 30;
 /** Ids in one block. */
 export const BLOCK_SIZE = 1024;
+/** The largest agent id given out: GraphQL's largest `Int`. */
+export const MAX_AGENT_ID = 2 ** 31 - 1;
+/**
+ * Where blocks started before agents' ids were kept under 2^31. Agents made then keep their ids, and
+ * their blocks (block numbers are never reused) still map back to their owners from here.
+ */
+export const LEGACY_AGENT_IDS = 2 ** 40;
+/** Block numbers there is room for under MAX_AGENT_ID. */
+export const MAX_ID_BLOCKS = (MAX_AGENT_ID + 1 - AGENT_IDS) / BLOCK_SIZE;
 
 export type AccountType = "User" | "Organization";
 
@@ -669,9 +683,11 @@ export async function tenantsOf(
 /** Whether an id names an owned agent (its owner's DO knows it), not a directory account. */
 export const isAgentId = (id: number): boolean => id >= AGENT_IDS;
 
-/** The block an owned agent's id falls in. */
+/** The block an owned agent's id falls in, from either range it was given out in. */
 export const blockOf = (id: number): number =>
-  Math.floor((id - AGENT_IDS) / BLOCK_SIZE);
+  Math.floor(
+    (id - (id >= LEGACY_AGENT_IDS ? LEGACY_AGENT_IDS : AGENT_IDS)) / BLOCK_SIZE,
+  );
 
 /** The owners of owned agents' ids, by id: one query. Ids below AGENT_IDS are left out. */
 export async function ownersOfAgents(

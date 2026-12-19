@@ -238,12 +238,20 @@ describe("REST v3 tokens", () => {
 describe("REST v3 retire", () => {
   it("retires an agent at its Account on the caller's seal, 202", async () => {
     const w = fakeWorld();
-    const r = await call(w, "POST", "/api/v3/users/acceptance%2Fw/retire", {
-      auth: "Bearer " + w.accounts.person.token,
-      body: { reason: "done" },
-    });
+    const r = await call(
+      w,
+      "POST",
+      "/api/v3/users/acceptance-agents%2Fw/retire",
+      {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { reason: "done" },
+      },
+    );
     expect(r.status, JSON.stringify(r.body)).toBe(202);
-    expect(r.body).toMatchObject({ login: "acceptance/w", retired: true });
+    expect(r.body).toMatchObject({
+      login: "acceptance-agents/w",
+      retired: true,
+    });
     expect(w.sent.find((s) => s.path === "/retire")?.body).toEqual({
       reason: "done",
     });

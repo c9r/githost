@@ -16,6 +16,7 @@ import {
   withAccess,
   world,
 } from "./fixtures/ci-world.ts";
+import { addRepo } from "./directory.ts";
 
 describe("artifacts", () => {
   /** RepoService, on `token`'s claims. */
@@ -40,6 +41,13 @@ describe("artifacts", () => {
 
   it("uploads through RepoService as one multipart upload, lists, serves its ZIP, and deletes", async () => {
     const w = await world();
+    // The directory names it: its url is the run page's link, by that name.
+    await addRepo(env.directory, {
+      ownerId: 11,
+      owner: "acme",
+      repoId: w.repoId,
+      name: "kiosk",
+    });
     const r = await registered(w);
     const jobPath = r.path + "/artifacts";
     const bytes = "PK\u0003\u0004 an artifact";
@@ -56,8 +64,16 @@ describe("artifacts", () => {
       artifactId: number;
       uploadId: string;
       partSize: number;
+      url: string;
     }>();
     expect(s.partSize).toBe(CiArtifactsOps.ARTIFACT_PART);
+    expect(s.url).toMatch(
+      new RegExp(
+        "^https?://[^/]+/acme/kiosk/actions/runs/\\d+/artifacts/" +
+          String(s.artifactId) +
+          "$",
+      ),
+    );
     expect(w.reserves).toEqual([
       { repoId: w.repoId, bytes: bytes.length, use: "artifact" },
     ]);

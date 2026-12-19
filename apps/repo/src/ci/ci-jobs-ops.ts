@@ -481,6 +481,18 @@ function writeJob(
   return after;
 }
 
+/** Why a job ended as Actions shows it: an annotation on the workflow, as GitHub's own are. */
+function reasonAnnotation(failure: Failure): Ci.AnnotationWrite {
+  return {
+    path: ".github",
+    startLine: 1,
+    endLine: 1,
+    level: "failure",
+    title: failure.title,
+    message: failure.why.slice(0, MAX_REASON),
+  };
+}
+
 /** Job `job` of `run` ends failed, or cancelled, saying why, in its caller's transaction. */
 function failJob(
   access: Repo.ContextAccess,
@@ -497,16 +509,7 @@ function failJob(
       status: "completed",
       conclusion: failure.cancelled === true ? "cancelled" : "failure",
       completedAt: now,
-      annotations: [
-        {
-          path: ".github",
-          startLine: 1,
-          endLine: 1,
-          level: "failure",
-          title: failure.title,
-          message: failure.why.slice(0, MAX_REASON),
-        },
-      ],
+      annotations: [reasonAnnotation(failure)],
     },
     now,
     failure,
@@ -636,6 +639,7 @@ export {
   WORKFLOW_JOB,
   clip,
   failJob,
+  reasonAnnotation,
   failRun,
   parseJobReport,
   recordQueued,
