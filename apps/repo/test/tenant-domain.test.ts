@@ -9024,16 +9024,19 @@ describe("the feed and reviews, as a reader sees them", () => {
       // An older sender sends no text: its title alone is found.
       review(4, 3, { title: "Quiet one" }),
     ]);
-    const found = async (q: string): Promise<number[]> =>
+    const found = async (q: string, more = ""): Promise<number[]> =>
       reviewsOf(
         await ok(
           t,
           "GET",
-          "/reviews?filter=all&state=all&q=" + encodeURIComponent(q),
+          "/reviews?filter=all&state=all&q=" + encodeURIComponent(q) + more,
           as("member"),
         ),
       ).reviews.map((r) => r.number);
     expect(await found("token")).toEqual([1]);
+    // Words are whole, unless the last may be the start of one (Add item's picker, as it's typed).
+    expect(await found("login tok")).toEqual([]);
+    expect(await found("login tok", "&prefix=1")).toEqual([1]);
     expect(await found("staging login")).toEqual([1]);
     expect(await found("quiet")).toEqual([3]);
     // Past 16,000 characters the text isn't kept.

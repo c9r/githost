@@ -95,6 +95,8 @@ export async function picks(s: Services, ask: PickAsk): Promise<PickAnswer> {
       kind: null,
       repoId: repo.id,
       q: ask.words === "" ? null : ask.words,
+      // Part of a word narrows too, as the person types it.
+      narrow: { prefix: true },
       cursor: null,
       limit: PICK_LISTED,
     });

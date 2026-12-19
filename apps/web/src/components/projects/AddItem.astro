@@ -136,6 +136,8 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
   }
   function take(input: HTMLInputElement, p: Pick) {
     if (p.kind === "repo") {
+      // Its issues replace the repositories; none of the old list stays to be chosen meanwhile.
+      close(input, `Issues and pull requests in ${p.full}…`);
       input.value = `${p.full}#`;
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
