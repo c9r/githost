@@ -34,6 +34,10 @@ import {
   TEST_PRINCIPAL_PUBLIC_KEYS,
   TEST_SERVICE_PUBLIC_KEYS,
 } from "../../../packages/lib/test/fixtures/keys.ts";
+import {
+  listedAnswer,
+  type ListedRow,
+} from "../../../packages/directory/test/fixtures/listed-fake.ts";
 import type { Bindings, Limiter } from "../src/cloudflare.ts";
 
 /** One call a fake received. */
@@ -335,9 +339,45 @@ const DIRECTORY = {
     { id: 501, owner_id: 101, name: "kiosk" },
     { id: 502, owner_id: 102, name: "kiosk" },
   ] as { id: number; owner_id: number; name: string }[],
-  // mona's private Project 1, linked to mona/kiosk.
+  // mona's private Project 1, linked to mona/kiosk; her closed 2 and her 3, public; hubot's private
+  // 1, linked to hubot/kiosk.
   projects: [
-    { id: 7, owner_id: 101, number: 1, title: "Launch", repo_id: 501 },
+    {
+      id: 7,
+      owner_id: 101,
+      number: 1,
+      title: "Launch",
+      repo_id: 501,
+      public: 0,
+      closed: 0,
+    },
+    {
+      id: 12,
+      owner_id: 101,
+      number: 2,
+      title: "Zebra",
+      repo_id: 501,
+      public: 1,
+      closed: 1,
+    },
+    {
+      id: 13,
+      owner_id: 101,
+      number: 3,
+      title: "Beta",
+      repo_id: 501,
+      public: 1,
+      closed: 0,
+    },
+    {
+      id: 14,
+      owner_id: 102,
+      number: 1,
+      title: "Hubot's plans",
+      repo_id: 502,
+      public: 0,
+      closed: 0,
+    },
   ],
 } as const;
 
@@ -351,8 +391,9 @@ function projectRow(p: (typeof DIRECTORY.projects)[number]) {
     type: o?.type ?? "User",
     number: p.number,
     title: p.title,
-    public: 0,
-    closed: 0,
+    public: p.public,
+    closed: p.closed,
+    template: 0,
     folder: null,
     short_description: null,
     readme: null,
@@ -360,9 +401,14 @@ function projectRow(p: (typeof DIRECTORY.projects)[number]) {
     fields: 4,
     created_at: 1,
     updated_at: 1,
-    total: 1,
   };
 }
+
+/** The Projects as the lists read them (listedProjects). */
+const LISTED_ROWS: readonly ListedRow[] = DIRECTORY.projects.map((p) => ({
+  ...projectRow(p),
+  repos: [p.repo_id],
+}));
 
 /** The row a directory query's statement answers, as its typed query says. */
 type RowOf<F extends (...args: never[]) => Query<unknown[]>> =
@@ -498,6 +544,8 @@ function directoryRows(
       return row.login === lc(owner) && p.number === number ? [row] : [];
     });
   }
+  const listed = listedAnswer(sql, params, LISTED_ROWS);
+  if (listed !== undefined) return listed;
   if (sql.includes("FROM projects p")) {
     const [key] = params;
     return DIRECTORY.projects.flatMap((p) =>

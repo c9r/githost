@@ -495,6 +495,15 @@ export const REASONS = {
     settle: "ask",
     told: false,
   },
+  // The account's own news: an agent stopped or failed, a plan's notice, a database near its cap.
+  // Each is the person's to act on, and an agent that made agents wakes for its report's failure.
+  account: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
   watch_done: {
     github: false,
     tier: "ready_for_you",
@@ -580,7 +589,9 @@ export const REASONS = {
     settle: "comment",
     told: false,
   },
-  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  // GitHub's subscription (a cross-reference, a thread one is subscribed to). For agents only, also an
+  // overlap or a guidance change (overlap-ops.ts tells agents with open work, never a person): it
+  // doesn't wake, and reaches a running agent's session at its next delivery (requirements §6).
   subscribed: {
     github: true,
     tier: "in_it",
@@ -612,13 +623,6 @@ export const REASONS = {
   author: {
     github: true,
     tier: "in_it",
-    addressed: false,
-    settle: "file",
-    told: false,
-  },
-  account: {
-    github: false,
-    tier: "machinery",
     addressed: false,
     settle: "file",
     told: false,

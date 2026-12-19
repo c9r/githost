@@ -92,6 +92,7 @@ export function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
         role: view.permission,
         cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
         protectedRefs: view.protectedRefs,
+        forksCount: view.forksCount,
       },
     ),
     version: view.repo.version,

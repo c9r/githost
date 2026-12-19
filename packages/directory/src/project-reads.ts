@@ -177,86 +177,8 @@ export async function instanceProjects(
   };
 }
 
-/** Which Projects a page lists: closed ones too unless `open`, titles containing `query`. */
-export interface ProjectsQuery {
-  /** Words the title must hold, without regard to case; "" for any. */
-  readonly query: string;
-  /** How many, ≤ MAX_PROJECTS_PAGE. */
-  readonly first: number;
-  /** The last number of the page before (lists go by number, newest first), or undefined. */
-  readonly before: number | undefined;
-}
-
-export interface ProjectsPage {
-  readonly projects: readonly DirectoryProject[];
-  /** How many match in all. */
-  readonly total: number;
-  readonly more: boolean;
-}
-
 const like = (q: string): string =>
   "%" + q.toLowerCase().replace(/[\\%_]/g, (c) => "\\" + c) + "%";
-
-/** An owner's Projects, newest number first. One subrequest. */
-export async function ownerProjects(
-  r: Reads,
-  ownerId: number,
-  q: ProjectsQuery,
-): Promise<ProjectsPage> {
-  const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
-  const where = "p.owner_id = ? AND p.title_lc LIKE ? ESCAPE '\\'";
-  const rows = await query<ProjectRow & { total: number }>(r, {
-    sql:
-      "SELECT " +
-      COLUMNS +
-      ", (SELECT count(*) FROM projects p WHERE " +
-      where +
-      ") AS total FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE " +
-      where +
-      " AND (? IS NULL OR p.number < ?) ORDER BY p.number DESC LIMIT ?",
-    params: [
-      ownerId,
-      like(q.query),
-      ownerId,
-      like(q.query),
-      q.before ?? null,
-      q.before ?? 0,
-      first + 1,
-    ],
-  });
-  return pageOf(rows, first);
-}
-
-/** A repository's linked Projects, by title. One subrequest. */
-export async function repoProjects(
-  r: Reads,
-  repoId: number,
-  q: ProjectsQuery,
-): Promise<ProjectsPage> {
-  const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
-  const where =
-    "p.id IN (SELECT project_id FROM project_links WHERE repo_id = ?) AND p.title_lc LIKE ? ESCAPE '\\'";
-  const rows = await query<ProjectRow & { total: number }>(r, {
-    sql:
-      "SELECT " +
-      COLUMNS +
-      ", (SELECT count(*) FROM projects p WHERE " +
-      where +
-      ") AS total FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE " +
-      where +
-      " AND (? IS NULL OR p.number < ?) ORDER BY p.number DESC LIMIT ?",
-    params: [
-      repoId,
-      like(q.query),
-      repoId,
-      like(q.query),
-      q.before ?? null,
-      q.before ?? 0,
-      first + 1,
-    ],
-  });
-  return pageOf(rows, first);
-}
 
 /** Who is asking, for which Projects a list may show them: the public ones, and some private. */
 export interface ProjectsSeen {
@@ -266,27 +188,39 @@ export interface ProjectsSeen {
   readonly insideOf: number | undefined;
 }
 
-/** Which way a list of Projects goes: GitHub's `sort:` qualifiers (`title-asc`, `updated-desc`, …). */
+/**
+ * Which way a list of Projects goes: GitHub's `sort:` qualifiers (`title-asc`, `updated-desc`, …),
+ * and GraphQL's `ProjectV2Order` (NUMBER, TITLE, CREATED_AT, UPDATED_AT).
+ */
 export interface ListSort {
-  readonly by: "updated" | "created" | "title";
+  readonly by: "updated" | "created" | "title" | "number";
   readonly dir: "asc" | "desc";
 }
 
 /** GitHub's default for a list of Projects: recently updated first. */
 export const RECENTLY_UPDATED: ListSort = { by: "updated", dir: "desc" };
 
+/** GitHub's API's default for `projectsV2` (ProjectV2Order): newest number first. */
+export const NEWEST_NUMBER: ListSort = { by: "number", dir: "desc" };
+
 /** Whose Projects a list holds: an owner's, or those linked to a repository. */
 export type ListScope =
   | { readonly owner: number; readonly repo?: undefined }
   | { readonly repo: number; readonly owner?: undefined };
 
-/** A list of Projects: open or closed, titles holding `query`, in `sort`'s order. */
+/** A list of Projects: open, closed or both, titles holding `query`, in `sort`'s order. */
 export interface ListQuery {
   /** Words the title must hold, without regard to case; "" for any. */
   readonly query: string;
-  readonly closed: boolean;
+  /**
+   * The closed ones (`is:closed`) or the open ones (`is:open`), as the web's lists show one or the
+   * other; undefined for both in one order, as the API's lists have them.
+   */
+  readonly closed: boolean | undefined;
   /** Only public (`is:public`) or only private (`is:private`) ones; undefined for both. */
   readonly visibility?: "public" | "private" | undefined;
+  /** Only templates (`is:template`). */
+  readonly template?: boolean | undefined;
   /** RECENTLY_UPDATED when undefined. */
   readonly sort?: ListSort | undefined;
   /** How many, ≤ MAX_PROJECTS_PAGE. */
@@ -311,13 +245,21 @@ const SORT_COLUMN = {
   updated: "p.updated_at",
   created: "p.created_at",
   title: "p.title_lc",
+  number: "p.number",
 } as const;
 
 /**
  * A list of Projects as GitHub's lists have them (an organization's or a person's Projects, a
- * repository's Projects tab): open or closed with both counts, a search by title, sorted by update,
- * creation or title, only those the caller may see (public ones, the caller's own, and
- * `seen.insideOf`'s). The page and the counts in one batch: one subrequest, however many there are.
+ * repository's Projects tab, and the API's `projectsV2`): open, closed or both with both counts, a
+ * search by title, sorted by update, creation, title or number, only those the caller may see
+ * (public ones, the caller's own, and `seen.insideOf`'s). The page and the counts in one batch: one
+ * subrequest, however many there are.
+ *
+ * Rows read: an owner's counts are one kept row (project_counts) unless the list searches titles;
+ * a search's counts, and a repository's, read every row they count (the owner's, or the links). An
+ * owner's page walks the index for its order (projects_owner_number, _updated, _created, _title:
+ * owner_id, the column, then the rowid) from the cursor, so it reads about the page in any order. A repository's page sorts its linked Projects in a
+ * temporary b-tree: a repository links few, so no index holds those orders.
  */
 export async function listedProjects(
   r: Reads,
@@ -327,6 +269,8 @@ export async function listedProjects(
 ): Promise<ListPage> {
   const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
   const sort = q.sort ?? RECENTLY_UPDATED;
+  // A repository's page sorts its linked Projects (few) in a temporary b-tree; the DO SQL plan
+  // check doesn't see D1, so this is said here rather than checked there.
   const from =
     scope.repo !== undefined
       ? "project_links l JOIN projects p ON p.id = l.project_id"
@@ -337,25 +281,31 @@ export async function listedProjects(
       : q.visibility === "private"
         ? " AND p.public = 0"
         : "";
+  const templates = q.template === true ? " AND p.template = 1" : "";
   const where =
     (scope.repo !== undefined ? "l.repo_id = ?" : "p.owner_id = ?") +
     " AND p.title_lc LIKE ? ESCAPE '\\' AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
-    visible;
+    visible +
+    templates;
   const params = [
     scope.repo ?? scope.owner,
     like(q.query),
     seen.viewerId ?? null,
     seen.insideOf ?? null,
   ];
-  const counted: Query<{ closed: number; n: number }[]> = {
-    sql:
-      "SELECT p.closed AS closed, count(*) AS n FROM " +
-      from +
-      " WHERE " +
-      where +
-      " GROUP BY p.closed",
-    params,
-  };
+  const counted: Query<{ n: number; closed: number }[]> =
+    scope.owner !== undefined && q.query === ""
+      ? keptCounts(scope.owner, seen, q.visibility)
+      : // One aggregate row, not GROUP BY closed: a group needs a temporary b-tree, billed as its
+        // rows again. A repository links few; a title search counts what it matches.
+        {
+          sql:
+            "SELECT count(*) AS n, coalesce(sum(p.closed), 0) AS closed FROM " +
+            from +
+            " WHERE " +
+            where,
+          params,
+        };
   const col = SORT_COLUMN[sort.by];
   const past = sort.dir === "desc" ? "<" : ">";
   const dir = sort.dir === "desc" ? "DESC" : "ASC";
@@ -368,27 +318,114 @@ export async function listedProjects(
       from +
       " JOIN accounts a ON a.id = p.owner_id WHERE " +
       where +
-      " AND p.closed = ?" +
+      (q.closed === undefined ? "" : " AND p.closed = ?") +
+      // A row value, so an owner's page seeks its order's index (owner_id, the column, then the
+      // rowid) to the cursor rather than reading every row before it.
       (after === undefined
         ? ""
-        : ` AND (${col} ${past} (SELECT ${col} FROM projects p WHERE p.id = ?)` +
-          ` OR (${col} = (SELECT ${col} FROM projects p WHERE p.id = ?) AND p.id ${past} ?))`) +
+        : ` AND (${col}, p.id) ${past} (SELECT ${col}, p.id FROM projects p WHERE p.id = ?)`) +
       ` ORDER BY ${col} ${dir}, p.id ${dir} LIMIT ?`,
     params: [
       ...params,
-      q.closed ? 1 : 0,
-      ...(after === undefined ? [] : [after, after, after]),
+      ...(q.closed === undefined ? [] : [q.closed ? 1 : 0]),
+      ...(after === undefined ? [] : [after]),
       first + 1,
     ],
   };
   const [counts, rows] = await batch(r, [counted, paged]);
+  const n = counts[0]?.n ?? 0;
+  const closed = counts[0]?.closed ?? 0;
   const last = rows.slice(0, first).at(-1);
   return {
     projects: rows.slice(0, first).map(project),
-    open: counts.find((c) => c.closed === 0)?.n ?? 0,
-    closed: counts.find((c) => c.closed === 1)?.n ?? 0,
+    open: n - closed,
+    closed,
     next: rows.length > first && last !== undefined ? last.id : undefined,
   };
+}
+
+/** The most templates New project offers. */
+export const MAX_TEMPLATES = 50;
+
+/**
+ * The templates an owner's New project starts from: its open ones the caller may see, by title. One
+ * subrequest.
+ */
+export async function ownerTemplates(
+  r: Reads,
+  ownerId: number,
+  seen: ProjectsSeen,
+): Promise<readonly DirectoryProject[]> {
+  const rows = await query<ProjectRow>(r, {
+    sql:
+      "SELECT " +
+      COLUMNS +
+      " FROM projects p JOIN accounts a ON a.id = p.owner_id" +
+      " WHERE p.owner_id = ? AND p.template = 1 AND p.closed = 0" +
+      " AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
+      " ORDER BY p.title_lc, p.id LIMIT ?",
+    params: [
+      ownerId,
+      seen.viewerId ?? null,
+      seen.insideOf ?? null,
+      MAX_TEMPLATES,
+    ],
+  });
+  return rows.map(project);
+}
+
+/**
+ * An owner's counts, kept on its project_counts row (directory 0018): all of them for a caller who
+ * sees its private Projects (the owner, or one inside it), the public ones for anyone else. One row.
+ */
+function keptCounts(
+  owner: number,
+  seen: ProjectsSeen,
+  visibility: ListQuery["visibility"],
+): Query<{ n: number; closed: number }[]> {
+  const whole = seen.viewerId === owner || seen.insideOf === owner;
+  const [n, closed] =
+    visibility === "public"
+      ? ["public", "public_closed"]
+      : !whole
+        ? visibility === "private"
+          ? ["0", "0"]
+          : ["public", "public_closed"]
+        : visibility === "private"
+          ? ["n - public", "closed - public_closed"]
+          : ["n", "closed"];
+  return {
+    sql: `SELECT ${n} AS n, ${closed} AS closed FROM project_counts WHERE owner_id = ?`,
+    params: [owner],
+  };
+}
+
+/**
+ * A list's cursor on the API's wire (GraphQL's `after`, REST's `after`, mcp's `before`): the id of the
+ * page's last row, which listedProjects goes on from, base64url and opaque as GitHub's cursors are.
+ */
+export const listCursor = (id: number): string =>
+  btoa("I" + String(id))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+/**
+ * The `after` a list's cursor names; "older" for a cursor from before the lists took an order (a
+ * Project's number, bare or GraphQL's `P` and a number), which named a place in number order alone and
+ * so is refused rather than read as some other page; "invalid" for anything else.
+ */
+export function listAfter(cursor: string): number | "older" | "invalid" {
+  if (/^\d{1,15}$/.test(cursor)) return "older";
+  let text: string;
+  try {
+    text = atob(cursor.replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return "invalid";
+  }
+  if (/^P\d{1,12}$/.test(text)) return "older";
+  const id = Number(/^I(\d{1,15})$/.exec(text)?.[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : "invalid";
 }
 
 /** A Project a repository's Link a project menu holds: linked there now, or one it could link. */
@@ -434,17 +471,6 @@ export async function linkChoices(
     projects: rows
       .slice(0, first)
       .map((row) => ({ ...project(row), linked: row.linked === 1 })),
-    more: rows.length > first,
-  };
-}
-
-function pageOf(
-  rows: readonly (ProjectRow & { total: number })[],
-  first: number,
-): ProjectsPage {
-  return {
-    projects: rows.slice(0, first).map(project),
-    total: rows[0]?.total ?? 0,
     more: rows.length > first,
   };
 }

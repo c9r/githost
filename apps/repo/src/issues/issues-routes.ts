@@ -35,6 +35,8 @@ const COLLAB = service(FRONTS, "collab");
 const CROSS_REFERENCE = service(["repo"], "cross-reference");
 /** Another Repo, the other end of a sub-issue link it dropped (issues-subs.ts): S(repo, sub-issue-link). */
 const SUB_ISSUE_LINK = service(["repo"], "sub-issue-link");
+/** Another Repo, the other end of a dependency (issues-deps-away.ts): S(repo, dependency-link). */
+const DEPENDENCY_LINK = service(["repo"], "dependency-link");
 /** An agent's Inbox telling this one it heard the comments that mentioned it: S(repo, mention-heard). */
 const MENTION_HEARD = service(["repo"], "mention-heard");
 
@@ -288,7 +290,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "{repo_id, number}: the sub-issue's end of its link to that parent dropped, if it names it (triage), and the parent's end told. 204 either way.",
-    rows: { read: 10, written: 4 },
+    // The end, its event, and the message.
+    rows: { read: 80, written: 40 },
   },
   {
     aspect: "issues",
@@ -298,8 +301,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "{repo_id, number, below}: the parent's end of a link to a sub-issue in another repository, made its last (triage), once that end has taken this parent; the parent after (201). Refuses a pull request, a parent with Issues.MAX_SUB_ISSUES, a chain above that crosses already, and nesting past Issues.MAX_SUB_DEPTH.",
-    // Its sub-issues (MAX_SUB_ISSUES), its chain above (MAX_SUB_DEPTH), and the parent answered.
-    rows: { read: 400, written: 4 },
+    // Its sub-issues (MAX_SUB_ISSUES), its chain above (MAX_SUB_DEPTH), its event, and the parent answered.
+    rows: { read: 440, written: 40 },
   },
   {
     aspect: "issues",
@@ -376,6 +379,43 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "That issue no longer blocks this one (triage), this one after. 404 if it doesn't block it.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/dependencies-elsewhere",
+    // otherOwner is trusted because every body here is built from the directory, never forwarded
+    // from a caller (packages/rest, graphql-data): a passthrough to Repo routes would need this route
+    // to take its own seal (access-set, #187). The same holds for parent- and sub-issues-elsewhere.
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{side, repo_id, number, open, other_owner, told?}: this issue's end of a dependency with an issue in another repository (triage; issues-deps-away.ts), counted here. The blocker's end (`blocking`) comes first: it refuses another owner's issue while this repository isn't public (404, as no such issue). Either refuses a pull request, Issues.MAX_DEPENDENCIES and the direct loop. When `told` isn't this issue's state, the other end is told it. The issue after.",
+    // The end and its reverse, the row and its counts, its event (measured 47 and 16 in
+    // test/issue-deps-away.test.ts, with a hook's delivery or two beside), and the issue answered.
+    rows: { read: 80, written: 40 },
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/dependencies-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{side, repo_id, number}: this issue's end of that dependency dropped (triage), and the other end told; the issue after. 404 if it isn't kept.",
+    // As PUT's: measured 45 and 18.
+    rows: { read: 80, written: 40 },
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/dependency-link",
+    accepts: [DEPENDENCY_LINK],
+    subrequests: 2,
+    summary:
+      "{side, repo_id, number, open}, from the other end of a dependency: `open` null, that end dropped it, and so does this one; otherwise that issue is now open or closed, and this end's count follows. 204; 404 when no such end is kept here.",
+    // A state told: measured 5 and 2; a drop, with its event: 41 and 16.
+    rows: { read: 80, written: 40 },
   },
   {
     aspect: "issues",

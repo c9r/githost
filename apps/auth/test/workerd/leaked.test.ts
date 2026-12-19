@@ -1,8 +1,11 @@
 // Leaked credentials end at the account they belong to (src/credential/leaked-ops.ts): a personal
 // token and a web session found by their hashes end at once, the token's holder is told by notice,
-// and a hash that names nothing live is only counted. Only a leaked claim for this account may ask.
+// and a hash that names nothing live is only counted. A connector token ends its whole connection.
+// Only a leaked claim for this account may ask.
 import { credentialHash } from "@githost/lib/claims-cache";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import * as ConnectorSql from "../../src/connector/connector-sql.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import {
@@ -85,5 +88,82 @@ describe("POST /credential/leaked", () => {
       await r.body?.cancel();
     }
     expect(await verifies(token)).toBe(200);
+  });
+});
+
+describe("POST /credential/leaked, a connector token", () => {
+  it("ends the connection a leaked access or refresh token names, every token with it, and tells its person", async () => {
+    await makeWorld(CREDENTIAL_FIXTURES.aLeakedHashThatNamesNothingIsCounted);
+    const now = Date.now();
+    const tokens = {
+      a: { access: "1".repeat(64), refresh: "2".repeat(64) },
+      b: { access: "3".repeat(64), refresh: "4".repeat(64) },
+    } as const;
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      for (const [id, pair] of Object.entries(tokens)) {
+        ConnectorSql.insertGrant(state.storage.sql, {
+          id: "g-" + id,
+          clientId: "https://client.example/" + id,
+          clientName: "Client " + id,
+          redirectUri: "https://client.example/cb",
+          resource: "https://mcp.example/",
+          scope: "repo",
+          createdAt: now,
+          endsAt: now + 3_600_000,
+          lastUsedAt: now,
+          revokedAt: null,
+        });
+        for (const kind of ["access", "refresh"] as const)
+          ConnectorSql.insertToken(state.storage.sql, {
+            hash: pair[kind],
+            grantId: "g-" + id,
+            kind,
+            pair: "p-" + id,
+            expiresAt: kind === "access" ? now + 3_600_000 : null,
+            rotatedAt: null,
+            successor: null,
+            graceUsed: 0,
+            revokedAt: null,
+            createdAt: now,
+          });
+      }
+    });
+    const claim = await serviceSeal("auth", "leaked", {
+      for: ACCOUNTS.person,
+    });
+    // One connection's access token, the other's refresh token.
+    const r = await leaked(claim, [tokens.a.access, tokens.b.refresh]);
+    expect(r.status).toBe(200);
+    expect(await r.json<unknown>()).toEqual({
+      revoked: ["connector:g-a", "connector:g-b"],
+      unknown: 0,
+    });
+    const after = await runInDurableObject(
+      stubOf("person"),
+      (_instance, state) =>
+        Object.values(tokens)
+          .flatMap((pair) => [
+            ConnectorSql.selectToken(state.storage.sql, pair.access, "access"),
+            ConnectorSql.selectToken(
+              state.storage.sql,
+              pair.refresh,
+              "refresh",
+            ),
+          ])
+          .map((t) => t?.revokedAt ?? null),
+    );
+    expect(after.every((at) => at !== null)).toBe(true);
+    // Already ended: named again, it's only counted, and no second notice.
+    const again = await leaked(claim, [tokens.a.refresh]);
+    expect(await again.json<unknown>()).toEqual({ revoked: [], unknown: 1 });
+    const notices = await stubOf("person").fetch("https://auth/notices", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    });
+    const text = await notices.text();
+    expect(text).toContain("Client a");
+    expect(text).toContain("Client b");
+    expect(text).toContain("was found pushed to acme/widgets");
   });
 });

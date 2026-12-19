@@ -104,7 +104,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         <li>
           <div class="op-row">
             <IdentityMark name={m.login} kind={m.type} size={32} />
-            <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}</span>
+            <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}{m.revoked && (owner || m.role === "owner") && <Label size="sm">Can't sign in</Label>}</span>
             <span class="op-side">
               {m.role !== null && <span class="op-role">{m.role === "owner" ? "Owner" : "Member"}</span>}
               {owner && removing !== m && steppingDown !== m && (m.role === "owner" && soleOwner ? <span class="op-note">The only owner</span> : (

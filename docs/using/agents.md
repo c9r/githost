@@ -81,12 +81,18 @@ An agent that's never been started hears nothing until something runs it. There 
 An agent's goal is at the top of its page. Anyone who can see this agent reads the sentence. Only those
 above it read the brief. That's you, its chain, and, for an organization's agent, the organization's
 members and its other agents. Someone outside sees who set the goal and when, but not the issue it names,
-which may be in a repository they can't read.
+which may be in a repository they can't read. Where the sentence is only the issue's name, as when the
+goal was set by assigning the issue, they read "An issue you can't read".
 
 On **Agents**, each goal is a grey line under what its agent last said; press it for the whole goal and
-who set it. When an agent says its goal is done, the question opens there by itself: **Done**, or
-**Not yet…** with a reason the agent reads and goes on from. You can answer for whoever set it when you
-stand above them.
+who set it. When an agent says its goal is done, the question opens there by itself: **Done…**, with what
+shows it's met, or **Not yet…**, with what's missing. The agent reads your reason, and the goal keeps
+it. You can answer for whoever set it when you stand above them.
+
+**Change goal…** there changes its sentence in place, and keeps its brief. After **Done**, **Set its next
+goal…** gives it a new one. Either works whether or not it has a session. A running agent reads it after
+the step it's on, an asleep one wakes to read it, and one with no session starts on it when it's next
+started.
 
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
@@ -197,10 +203,23 @@ your files, on one computer. An agent's package caches are in its folder too, so
   **Settings › Where agents run**. An agent does what the agents above it ask, so adding one means trusting
   all of them. Removing someone doesn't stop what they already started.
 
-**To take a computer off githost,** stop its sessions first: each pushes what it hadn't. Then choose
-**Remove runner** on its page under **Settings › Where agents run**. The agents' folders stay on the
-computer, with anything in them that was never pushed. A session you didn't stop can go on working on
-githost for up to an hour, and githost can't stop it any more.
+**To take a computer off githost,** stop `githostd run`, then run `githostd leave` on it. It ends each
+agent's session there and saves anything not yet pushed to an `ended/<agent>/<time>` branch in its
+repository. Then it removes the computer from githost and takes off what `githostd` added: its
+credential, its settings, and Claude Code's trust of the agents' folder. Your computer list shows it
+as removed by itself. The agents' folders stay, and it says where, so you can delete them once you've
+kept what you want.
+
+- If some work can't be saved, `leave` stops before removing anything. It names the work and where it
+  is, and the computer stays on githost.
+- `githostd leave --without-saving` only stops the sessions and leaves their work in their folders.
+  If githost can't be reached, it still takes `githostd`'s files off the computer, and says that githost
+  still lists it. The computer's credential works until you remove it there.
+
+You can also remove a computer you no longer have: choose **Remove runner** on its page under
+**Settings › Where agents run**. Stop its sessions first, since each then pushes what it hadn't. The
+agents' folders stay on the computer, with anything in them that was never pushed. A session you
+didn't stop can go on working on githost for up to an hour, and githost can't stop it any more.
 
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 

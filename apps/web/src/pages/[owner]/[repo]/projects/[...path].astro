@@ -4,6 +4,7 @@
  * project's at its scope (ProjectsPage); /projects/<path>/overview is its status, plan, sub-projects
  * and latest changes (RecordHome). /projects/<path>/board, the older address, answers 301 to the
  * board's, except where the folder is itself named board or overview (lib/record.ts boardPath).
+ * /projects/<path>/-/views/<slug> is the same board drawn with the Projects' own parts (FileBoardView).
  */
 import Layout from "../../../../layouts/Layout.astro";
 import ProjectsPage from "../../../../components/record/ProjectsPage.astro";
@@ -13,17 +14,24 @@ import { repoPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { projectOverview } from "../../../../lib/repo/project-overview";
 import { boardPath, projectRoute } from "../../../../lib/record";
+import FileBoardView from "../../../../components/projects/FileBoardView.astro";
+import { fileBoardPage, fileBoardRoute } from "../../../../lib/projects/file-board-page";
 
 const name = repoParam(Astro.params);
+// /projects/<path>/-/views/<slug>: the file board drawn with the Projects' own parts, at its own address
+// until it does everything the board above does (file-board-page.ts).
+const asked = fileBoardRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
+const fileBoard = asked === undefined ? null : await fileBoardPage(Astro, name, asked.project, asked.view);
+if (fileBoard instanceof Response) return fileBoard;
 const route = projectRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
-if (route.page === "board" && !route.canonical) return Astro.redirect(`${boardPath(name, route.project)}${Astro.url.search}`, 301);
-if (route.page === "overview" && route.project === "") return Astro.redirect(repoPath(name), 301);
-const page = route.page === "board" ? await boardPage(Astro, route.project) : null;
+if (fileBoard === null && route.page === "board" && !route.canonical) return Astro.redirect(`${boardPath(name, route.project)}${Astro.url.search}`, 301);
+if (fileBoard === null && route.page === "overview" && route.project === "") return Astro.redirect(repoPath(name), 301);
+const page = fileBoard === null && route.page === "board" ? await boardPage(Astro, route.project) : null;
 if (page instanceof Response) return page;
-const view = route.page === "overview" ? await projectOverview(Astro, name, route.project) : null;
+const view = fileBoard === null && route.page === "overview" ? await projectOverview(Astro, name, route.project) : null;
 if (view instanceof Response) return view;
 ---
-{page !== null ? <ProjectsPage page={page} /> : view !== null && (
+{fileBoard !== null ? <FileBoardView board={fileBoard} /> : page !== null ? <ProjectsPage page={page} /> : view !== null && (
   <Layout title={`${view.record.project?.name || route.project} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo, openPulls: view.openPulls }}>
     <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
   </Layout>

@@ -27,8 +27,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
-  // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
-  // outbox. Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
+  // Events: the repository's own log, read by GET /events. Its last 90 days: older ones are in R2
+  // segments (event_segments), which an export doesn't carry. What a row has yet to send is left out
+  // (EMPTIED). Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
   // don't see them and nothing is delivered again.
   // ? Its seqs are kept, but the target's create already appended its own repo.created at seq 1, so
   //   "restore with the primary key" clashes here. The commit must drop the target's own rows (as main
@@ -58,6 +59,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // a link its two ends don't agree on.
   issue_parents_elsewhere: { repo_id: "repo" },
   sub_issues_elsewhere: { repo_id: "repo" },
+  // One end of a dependency with another repository's issue (issues-deps-away.ts), likewise; it counts
+  // in its issue's Blocked until a close or reopen there, or a drop, would tell it otherwise.
+  issue_dependencies_elsewhere: { repo_id: "repo" },
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
@@ -226,6 +230,14 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   packs: {},
 };
 
+/** Columns of exported tables an export writes as null, each with why. */
+const EMPTIED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  repo_events: {
+    sends:
+      "what the fan-out has yet to send: other people's notifications, words included, and work in flight",
+  },
+};
+
 /** Tables an export leaves out, each with why (as main's NOT_EXPORTED). */
 const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Internal: the runtime's, the migrator's, the actor queue's and SQLite's.
@@ -297,17 +309,21 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Events: delivery.
   repo_retention:
     "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
-  repo_event_cursor:
-    "how far the source's Tenant acked the stream: the target's starts its own",
 
-  // Replication: delivery to the payer's Tenant and to Inboxes.
-  replication_cursor:
-    "replication cursors: the target's destinations start their own",
-  replication_out: "events in flight to the source's Tenant and Inboxes",
+  // The stream from the log: delivery to the payer's Tenant and to Inboxes.
+  stream_fanout:
+    "how far the source's fan-out went: the target's starts past its restored events",
+  stream_behind:
+    "the source's destinations behind: the target's own are its own",
+  stream_held: "items held for the source's destinations behind",
+  event_segments:
+    "the source's log past its window, in R2 under the source's prefix: an export carries the window in rows, not the segments",
 
   // Forks: the fork ledger. A restore is a repository of its own.
   fork_network: "a fork network's id: a restore is a repository of its own",
   forks: "a fork network's members: a restore is a repository of its own",
+  fork_count:
+    "how many of those are public and not deleted: derived with forks, and a restore, a repository of its own, starts at none",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
   fork_pull_heads:
@@ -368,6 +384,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   issue_closing:
     "closing-keyword ranges in flight: a restore must not close issues again",
   open_pulls: "derived: kept by triggers on issues as the rows are restored",
+  issue_state_counts:
+    "derived: kept by triggers on issues as the rows are restored",
+  reaction_counts:
+    "derived: kept by triggers on reactions as the rows are restored",
 
   // Pulls: marks and derived.
   pulls_sweep:
@@ -553,4 +573,4 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   },
 };
 
-export { EXPORTED, JSON_IDS, NOT_EXPORTED };
+export { EMPTIED, EXPORTED, JSON_IDS, NOT_EXPORTED };

@@ -219,7 +219,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **A person's choice carries down.** When a person sets an agent's grant, each agent it made keeps
   only what lies within it, and theirs after them, typically within seconds. Their budgets stay. When
   an agent sets another's grant, the agents below are left as they are ([An agent's grant](#an-agents-grant)).
-  An agent's `GET /api/v3/user/agents` lists the agents it made. For how each stands
+  An agent's `GET /api/v3/user/agents` lists the agents it made (with `?sort=tree`, all those below it),
+  whichever repositories its grant names. For how each stands
   (running, asleep, unheard, …), ask for [its sessions](runners.md), or use MCP's `agents`.
 - **An agent an agent made needs no role of its own.** It acts with its maker's role on each
   repository, within its grant, read live, so removing or lowering the maker reaches it at its next
@@ -341,7 +342,9 @@ overrule it with another call: the history keeps both, and whoever was overruled
 Who reads it: the agent, whoever answers for it (its chain, its owner or its organization's owners) and
 its deputies read the whole goal; the brief only as its chain reads it. Anyone else in the organization
 that owns it, a member or one of its agents, reads the sentence alone, with `body`, `issue`, `claim` and
-`last_call` null, since those can be about a repository they don't read. Everyone else gets `404`.
+`last_call` null, since those can be about a repository they don't read. A sentence that is the issue's
+reference, or starts with it, comes without it: a goal set as an issue alone, or by assigning one, has
+`sentence` null, and `owner/name#3: fix the build` reads `fix the build`. Everyone else gets `404`.
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
