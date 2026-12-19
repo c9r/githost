@@ -9,8 +9,10 @@
 // - a transcript is uploaded when a turn ends (a long turn also every 30 s, as the live view, until
 //   githost carries live chunks in memory), not per line;
 // - a runner with nothing changing sends no report, and writes no rows, between keepalives;
-// - a turn refused at the agent's budget is a hold: asleep (waiting, budget-spent), never failed;
-// - a turn that ended on a usage limit sleeps at once, and githost wakes it when the limit resets;
+// - a turn refused at the agent's budget is a hold: asleep (waiting, budget-spent), and funding the
+//   agent wakes it;
+// - a turn that ended on a usage limit sleeps at once, and githost wakes it when the limit resets,
+//   or a minute later if that has already passed;
 // - a renewal githostd hasn't answered doesn't end the old session; once answered, the old one has
 //   ended and the new one runs.
 // Prints rows per use. Exit 0 iff every check passes.
@@ -670,6 +672,49 @@ async function main(): Promise<void> {
         mine(await state())?.state === "running" ? true : undefined,
       );
       must(Date.now() >= resets - 1_000, "woken before the limit reset");
+      await until("asleep again", 60, async () =>
+        mine(await state())?.state === "asleep" ? true : undefined,
+      );
+    },
+  );
+
+  await check(
+    "a limit whose reset has already passed still has githost wake it, about a minute later",
+    async () => {
+      setScript({
+        stayAlive: true,
+        answer: {
+          isApiErrorMessage: true,
+          apiErrorStatus: 429,
+          error: "rate_limit",
+          apiError: "usage_limit_reached",
+          quotaLimits: { status: "rejected", resetsAt: Date.now() - 60_000 },
+          message: {
+            model: "<synthetic>",
+            content: [{ type: "text", text: "You've hit your weekly limit" }],
+          },
+        },
+      });
+      const w = await call(
+        "POST",
+        `${sessionsPath}/${session}/wake`,
+        person.token,
+      );
+      must(w.status === 202, `wake → ${w.status} ${w.text}`);
+      await until("running", 30, async () =>
+        mine(await state())?.state === "running" ? true : undefined,
+      );
+      await until("asleep for the limit", 60, async () =>
+        mine(await state())?.state === "asleep" ? true : undefined,
+      );
+      const slept = Date.now();
+      setScript({ idleMs: 500 });
+      await until("woken by githost", 180, async () =>
+        mine(await state())?.state === "running" ? true : undefined,
+      );
+      const after = Math.round((Date.now() - slept) / 1000);
+      console.log(`     woken ${after} s after it slept`);
+      must(after >= 30, `woken after ${after} s: no floor against a loop`);
       await until("asleep again", 60, async () =>
         mine(await state())?.state === "asleep" ? true : undefined,
       );
