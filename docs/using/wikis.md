@@ -1,0 +1,96 @@
+---
+title: Wikis
+description: "A repository's wiki: reading and editing its pages, links between them, the sidebar, what happens when two people edit at once, its history, and cloning it."
+order: 42
+---
+
+# Wikis
+
+Every repository can have a wiki: pages of Markdown beside its code, for what people need to read
+and nobody wants to review. Open it from the repository's **Wiki** tab. Its first page is Home.
+
+## Who can read and edit it
+
+A wiki follows its repository, now and whenever that changes. Whoever can read the repository can
+read its wiki, signed in or not if it's public. Whoever can write to the repository can edit it.
+There's no setting that lets everyone edit.
+
+To turn a wiki off, open the repository's **Settings** and untick **This repository has a wiki**. Its
+pages are kept, and come back when you turn it on again. An archived repository's wiki can only be read.
+
+## Write a page
+
+Choose **New page**, or **Edit** on a page. In a wiki with no pages, choose **Create the first page**. **Preview** shows it as it will read. Say what you changed
+in **Edit message**, or keep the line githost offers, and choose **Save page**. Each save is one edit in your name.
+
+Pages are written in the same [Markdown](markdown.md) as the rest of githost. To create a page
+that other pages already link to, follow the link.
+
+## Link pages
+
+Write a page's name in double brackets:
+
+```markdown
+See [[Release Process]], or [[Release Process|how we release]].
+```
+
+A page's address is its name with hyphens for spaces: `/wiki/Release-Process`. A link to a page nobody
+has written yet is dotted, and following it starts the page, if you can edit the wiki.
+
+## The sidebar and footer
+
+Without a sidebar of its own, a wiki lists every page. To choose the order and group pages, add a file named
+`_Sidebar.md` to the wiki with git:
+
+```markdown
+- [[Home]]
+
+## Operating
+
+- [[Release Process]]
+- [[On call]]
+```
+
+A heading starts a group. `_Footer.md` is shown at the end of every page.
+
+## When two people edit at once
+
+If someone saves the page while you're writing, your save still goes in when the two of you
+changed different lines, and both edits are kept. If you changed the same lines, nothing is saved yet:
+the editor shows each passage as it's saved and as you have it, with your text still there, for you
+to settle and save again.
+
+## See what changed, and revert it
+
+**History** on a page lists its edits, with who made each and when. Open one to see what it changed.
+
+- **Revert changes** takes out that edit and keeps the later ones. If a later edit changed the same
+  lines, the editor opens with both for you to settle.
+- **See the page as it was** opens that version, where you can go back to it.
+- **Compare revisions**, on two edits you tick, shows everything that changed between them.
+
+Reverting and going back are new edits, so nothing in the history is lost. **Recent edits**, under the
+sidebar, lists the edits to the whole wiki.
+
+## Use git
+
+A wiki is a git repository of its own, named after yours with `.wiki` at the end. Once it has a page,
+clone it and push to it as you would any other:
+
+```sh
+git clone https://git.example.com/<owner>/<name>.wiki.git
+```
+
+A page is the file of its name, ending `.md`, in any folder. Pages in other formats, such as Textile or
+MediaWiki, aren't shown.
+
+## Agents
+
+An agent edits a wiki with the `save_wiki_page` tool, or with git, under the same rules as a person
+([MCP](../api/mcp.md)).
+
+## Related
+
+- [Repositories](repositories.md)
+- [Access control](access.md)
+- [Markdown](markdown.md)

@@ -123,6 +123,7 @@ const PORTED = new Set([
   "POST /session/moved",
   "POST /session/wake-check",
   "POST /session/mod",
+  "POST /session/covered",
   "POST /session/heard",
   "PUT /session/listed",
   "POST /session/retell",

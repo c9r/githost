@@ -161,6 +161,10 @@ pub struct State {
     /// conversation is still the other one.
     #[serde(default)]
     pub copied_from: BTreeMap<String, String>,
+    /// The agents' folders whose own Claude Code settings were set aside (`set_aside`), on a person's
+    /// computer.
+    #[serde(default)]
+    pub set_aside: BTreeSet<PathBuf>,
 }
 
 /// The time for an agent's next `ended/<login>/<time>` branch: now, or one second past its last
@@ -512,6 +516,11 @@ pub struct Runner {
     machine_door: Mutex<Option<Arc<crate::machine_door::Door>>>,
     /// A person's visit to the machine (an `open` job): when it was taken, and whose machine.
     visit: Mutex<Option<(Instant, String)>>,
+    /// Where a sandboxed session's git asks, on Linux: loopback TCP, reached through the sandbox's
+    /// own network proxy, since Linux's sandbox refuses every Unix socket (seccomp can't tell them
+    /// apart by path, so `allowUnixSockets` is ignored there). Empty: the Unix socket, as anywhere
+    /// else.
+    sandbox_helper: Mutex<String>,
     /// Where githost serves MCP, once it has said (`mcp_url`).
     mcp: Mutex<Option<String>>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
@@ -812,6 +821,7 @@ const GITHOSTD_OWN: &[&str] = &[
     "runner-token",
     "githostd.sock",
     "helper-addr",
+    SANDBOX_HELPER_FILE,
     "records.jsonl",
     "browsers.log",
     LEASE_FILE,
@@ -861,7 +871,15 @@ fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
 
 /// What githostd keeps that a session may not even read: its own credential to githost, the
 /// address of the helper that answers for it, and the login's lease.
-const GITHOSTD_SECRET: &[&str] = &["runner-token", "helper-addr", LEASE_FILE];
+const GITHOSTD_SECRET: &[&str] = &[
+    "runner-token",
+    "helper-addr",
+    SANDBOX_HELPER_FILE,
+    LEASE_FILE,
+];
+
+/// Where githostd keeps the sandboxed sessions' helper address (`sandbox_helper`).
+const SANDBOX_HELPER_FILE: &str = "helper-tcp";
 
 /// The host of a URL: `http://login.internal:80/x` is `login.internal`.
 fn host_of(url: &str) -> &str {
@@ -909,10 +927,30 @@ pub fn sandbox_network(host: &str, helper: &str) -> serde_json::Value {
     if loopback || crate::helper::is_tcp(helper) {
         net.insert("allowLocalBinding".into(), json!(true));
     }
+    // A helper on loopback is reached through the sandbox's proxy, which runs outside it: named
+    // like any host, by its port alone.
+    if let Some(a) = helper.strip_prefix("tcp:") {
+        let mut domains = net
+            .get("allowedDomains")
+            .and_then(|d| d.as_array().cloned())
+            .unwrap_or_default();
+        domains.push(json!(a));
+        net.insert("allowedDomains".into(), json!(domains));
+    }
     if !crate::helper::is_tcp(helper) {
         net.insert("allowUnixSockets".into(), json!([helper]));
     }
     serde_json::Value::Object(net)
+}
+
+/// Claude Code's folder for this person.
+fn claude_dir() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
+        })
 }
 
 pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
@@ -1105,28 +1143,6 @@ fn on_tmpfs(p: &Path) -> bool {
     }
 }
 
-/// Where Claude Code keeps its conversations: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`.
-fn claude_projects() -> PathBuf {
-    std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
-        })
-        .join("projects")
-}
-
-/// The folder name Claude Code gives a working directory's conversations: each character that
-/// isn't a letter or digit made `-` (a long one is also truncated and hashed, which `project_dir`
-/// covers by the known file's folder).
-fn project_name(workdir: &Path) -> String {
-    workdir
-        .display()
-        .to_string()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
-
 /// The newest write, in seconds since the epoch, to any conversation file in `dir` or a folder in
 /// it (a conversation's subagents write beside it), or None when there's none to see.
 fn newest_write(dir: &Path) -> Option<i64> {
@@ -1268,6 +1284,7 @@ impl Runner {
             machine_door: Mutex::default(),
             visit: Mutex::default(),
             secrets: cfg_secrets,
+            sandbox_helper: Mutex::default(),
             mcp: Mutex::default(),
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
@@ -1547,13 +1564,52 @@ impl Runner {
             match crate::helper::serve(&a, move |n| me.lookup(n)) {
                 Ok(bound) => {
                     let _ = std::fs::write(&saved, &bound);
+                    let unix = !crate::helper::is_tcp(&bound);
                     *self.helper.lock().unwrap() = bound;
+                    if unix && cfg!(target_os = "linux") {
+                        self.bind_sandbox_helper();
+                    }
                     return Ok(());
                 }
                 Err(e) => last = format!("helpers at {a}: {e}"),
             }
         }
         Err(last)
+    }
+
+    /// The helpers again on loopback TCP, for sandboxed sessions' git on Linux (`sandbox_helper`),
+    /// on the port it had before if it can, so sessions started before a restart still reach it.
+    /// Over TCP the peer's user isn't checked; the nonce, which no sandboxed session can read but
+    /// its own, is what answers. Failing is a warning: those sessions' git then can't fetch.
+    fn bind_sandbox_helper(self: &Arc<Self>) {
+        let saved = self.home.join(SANDBOX_HELPER_FILE);
+        let mut tries = vec!["tcp:127.0.0.1:0".to_string()];
+        if let Ok(prev) = std::fs::read_to_string(&saved) {
+            tries.insert(0, prev.trim().to_string());
+        }
+        let mut last = String::new();
+        for a in tries {
+            let me = self.clone();
+            match crate::helper::serve(&a, move |n| me.lookup(n)) {
+                Ok(bound) => {
+                    let _ = std::fs::write(&saved, &bound);
+                    *self.sandbox_helper.lock().unwrap() = bound;
+                    return;
+                }
+                Err(e) => last = format!("sandboxed sessions' helpers at {a}: {e}"),
+            }
+        }
+        record(&self.home, json!({ "warning": last }));
+    }
+
+    /// Where a session's git asks: the loopback door for a sandboxed one where there is one.
+    fn git_helper_addr(&self, sandboxed: bool) -> String {
+        let tcp = self.sandbox_helper.lock().unwrap().clone();
+        if sandboxed && !tcp.is_empty() {
+            tcp
+        } else {
+            self.helper_addr()
+        }
     }
 
     /// Whether this runner opens the web sign-in door (web_door.rs): only in githost's container,
@@ -1784,6 +1840,36 @@ impl Runner {
 
     // ---- launching ----
 
+    /// Once for each agent's folder: what Claude Code would take as its settings there is moved out
+    /// of its way. Before walls.rs an agent could write them, and a hook it left would still run
+    /// outside the sandbox. From then on nothing a session runs can, so any there is the person's.
+    /// What was moved, each as where from and to.
+    fn set_aside(&self, workdir: &Path) -> Res<Vec<String>> {
+        let mut moved = Vec::new();
+        let done = |st: &State| st.set_aside.contains(workdir);
+        if done(
+            &self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
+            return Ok(moved);
+        }
+        for name in [".claude", ".mcp.json"] {
+            let from = workdir.join(name);
+            if from.symlink_metadata().is_err() {
+                continue;
+            }
+            let new = format!("set-aside{name}-{}", now());
+            let to = workdir.join(&new);
+            std::fs::rename(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
+            record(&self.home, json!({ "set_aside": from, "to": to }));
+            moved.push(format!("`{name}` to `{new}`"));
+        }
+        self.with_state(|st| st.set_aside.insert(workdir.to_path_buf()));
+        Ok(moved)
+    }
+
     fn files(&self, s: &Session) -> Res<(PathBuf, PathBuf)> {
         let dir = self.files_dir(s);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1791,7 +1877,12 @@ impl Runner {
         let addr = self.helper_addr();
         let sock = quote(&addr);
         let host = self.cfg.host();
-        let helper = format!("!{exe} credential --socket {sock} --session {}", s.nonce);
+        let git_addr = self.git_helper_addr(self.cfg.container.is_none());
+        let helper = format!(
+            "!{exe} credential --socket {} --session {}",
+            quote(&git_addr),
+            s.nonce
+        );
         let email = s.agent.email.clone();
         let name = s.agent.name.clone();
         let mut env = serde_json::Map::new();
@@ -1881,9 +1972,12 @@ impl Runner {
                 "allowWrite": [s.workdir.display().to_string(), tmp.display().to_string()],
                 // The folder's own Claude Code settings are a settings source: not the agent's to
                 // rewrite from a shell.
-                "denyWrite": [s.workdir.join(".claude").display().to_string()]
+                "denyWrite": [
+                    s.workdir.join(".claude").display().to_string(),
+                    s.workdir.join(".mcp.json").display().to_string()
+                ]
             },
-            "network": sandbox_network(host, &addr)
+            "network": sandbox_network(host, &git_addr)
         });
         if sandbox["network"]
             .as_object()
@@ -1892,12 +1986,69 @@ impl Runner {
         {
             sandbox.as_object_mut().unwrap().remove("network");
         }
+        // Outside a container the session is one of several, all running as the person: what keeps
+        // it to its own files (walls.rs). Its commands never step outside the sandbox, where
+        // nothing would.
+        let mut walls = None;
+        if self.cfg.container.is_none() {
+            let w = crate::walls::Walls::new(&crate::walls::Places {
+                home: &self.home,
+                root: &self.root(),
+                claude: &claude_dir(),
+                workdir: &s.workdir,
+                tmp: &tmp,
+                files: &dir,
+                exe: &self.exe,
+            });
+            // There before the session is, so a Mac's disk, which takes `.CLAUDE` for `.claude`,
+            // has only the one that can't be written.
+            let own = |e: std::io::Error| format!("{}: {e}", s.workdir.display());
+            if s.workdir.join(".claude").symlink_metadata().is_err() {
+                std::fs::create_dir_all(s.workdir.join(".claude")).map_err(own)?;
+            }
+            if s.workdir.join(".mcp.json").symlink_metadata().is_err() {
+                std::fs::write(s.workdir.join(".mcp.json"), "{\"mcpServers\":{}}\n")
+                    .map_err(own)?;
+            }
+            let f = dir.join("walls.json");
+            crate::util::write_private(&f, &serde_json::to_vec_pretty(&w).unwrap())
+                .map_err(|e| format!("{}: {e}", f.display()))?;
+            let (hidden, own) = w.sandbox(&addr);
+            sandbox["filesystem"]["denyRead"] = json!(hidden);
+            sandbox["filesystem"]["allowRead"] = json!(own);
+            sandbox["allowUnsandboxedCommands"] = json!(false);
+            // Claude Code's own word for `check_sandbox`: without it, a sandbox that can't start
+            // leaves the commands to run with none.
+            sandbox["failIfUnavailable"] = json!(true);
+            // On a Mac, git can't make a repository in the sandbox without this, and there's no
+            // leaving it to clone.
+            sandbox["allowNewRepositories"] = json!(true);
+            // So the package managers' caches are the agent's own: the person's, outside its
+            // folder, can't be written from the sandbox, and a shared one would let an agent
+            // change what another's builds run.
+            let caches = s.workdir.join(crate::ended::RUNNERS_OWN).join("cache");
+            for (k, d) in [("CARGO_HOME", "cargo"), ("npm_config_cache", "npm")] {
+                env.insert(k.into(), caches.join(d).display().to_string().into());
+            }
+            env.insert(
+                crate::walls::NO_MENTIONS.0.into(),
+                crate::walls::NO_MENTIONS.1.into(),
+            );
+            walls = Some((f, w.rules()));
+        }
         let mut settings = json!({
             "autoMemoryEnabled": false,
             "worktree": { "bgIsolation": "none" },
             "env": env,
             "sandbox": sandbox
         });
+        if let Some((f, mut deny)) = walls {
+            settings["hooks"] = crate::walls::hooks(&exe, &quote(&f.display().to_string()));
+            // It would make a folder the session can write the one whose settings, and hooks,
+            // Claude Code takes. git's own worktrees work from its shell.
+            deny.push("EnterWorktree".into());
+            settings["permissions"] = json!({ "deny": deny });
+        }
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox, for every session, Remote Control's included: a
             // second wall inside it (Linux's refuses Unix sockets) cut its git off from githostd's
@@ -2034,6 +2185,18 @@ impl Runner {
                 .others
             {
                 self.set_login(|l| l.others = true);
+            }
+        }
+        let mut prompt = prompt;
+        if self.cfg.container.is_none() {
+            let moved = self.set_aside(&s.workdir)?;
+            if !moved.is_empty() {
+                prompt += &format!(
+                    "\n\ngithostd was updated, and now keeps the agents on this computer to their own \
+                     files. Claude Code no longer takes settings, hooks, skills or servers from your \
+                     folder, so what was there has been moved, once: {}. It's yours to read.",
+                    moved.join(", ")
+                );
             }
         }
         let (settings, mcp) = self.files(s)?;
@@ -2566,6 +2729,24 @@ impl Runner {
         })
     }
 
+    /// Can a session's commands be held to their walls here? On a person's computer, nothing runs
+    /// without that. A container is its own wall.
+    fn check_sandbox(&self) -> Res<()> {
+        if self.cfg.container.is_some() {
+            return Ok(());
+        }
+        let env = self.base_env();
+        let version = std::process::Command::new(&self.cfg.claude)
+            .arg("--version")
+            .env_clear()
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("{}: {e}", self.cfg.claude))?;
+        crate::walls::new_enough(&String::from_utf8_lossy(&version.stdout))?;
+        crate::walls::sandbox_works(&env)
+    }
+
     // ---- jobs ----
 
     /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
@@ -2662,6 +2843,7 @@ impl Runner {
             ));
         }
         self.check_budget(job)?;
+        self.check_sandbox()?;
         self.at_capacity()?;
         self.check_disk()?;
         let workdir = folder_for(&self.root(), &job.agent.login)?;
@@ -3202,15 +3384,12 @@ impl Runner {
         }
     }
 
-    /// One clone for a running session: into githostd's own folder for the session, then moved
-    /// into place whole. Tried again when it fails in a way that may pass, or stalls.
+    /// One clone for a running session: into githostd's own files for the session, which the session
+    /// can't write (in its temporary folder it could change the clone's config while this git, outside
+    /// its sandbox, acts on it), then moved into place whole. Tried again when it fails in a way that
+    /// may pass, or stalls.
     fn clone_behind(&self, s: &Session, c: &Coming, env: &[(String, String)]) {
-        let staging = self
-            .home
-            .join("tmp")
-            .join(&s.session)
-            .join("clones")
-            .join(&c.name);
+        let staging = self.files_dir(s).join("clones").join(&c.name);
         let live = || {
             !self.stopping.load(Ordering::Relaxed)
                 && self
@@ -3282,15 +3461,17 @@ impl Runner {
                     json!({ "session": s.session, "not_cloned": c.url, "why": e }),
                 );
                 if live() {
-                    let _ = std::fs::write(
-                        failed_note(&c.dest),
+                    // Made anew: a link the agent left there isn't written through.
+                    let _ = crate::util::write_private(
+                        &failed_note(&c.dest),
                         format!(
                             "githostd couldn't clone {} here ({tried} tries): {e}\nClone it yourself: \
                              git clone {} {}\n",
                             c.url,
                             c.url,
                             c.dest.display()
-                        ),
+                        )
+                        .as_bytes(),
                     );
                 }
             }
@@ -3327,6 +3508,7 @@ impl Runner {
             return fresh("its folder was reclaimed".into());
         };
         self.check_budget(job)?;
+        self.check_sandbox()?;
         let ended_with = (self
             .state
             .lock()
@@ -3482,6 +3664,7 @@ impl Runner {
             );
         }
         self.check_budget(job)?;
+        self.check_sandbox()?;
         // As its owner has it now: turned on or off since it last ran.
         s.agent.remote_control = job.agent.remote_control;
         let plugin = self.resumes_with_plugin(s.plugin);
@@ -4406,12 +4589,14 @@ impl Runner {
         {
             return Some(dir);
         }
-        let dir = claude_projects().join(project_name(&s.workdir));
+        let dir = claude_dir()
+            .join("projects")
+            .join(crate::walls::project(&s.workdir));
         dir.is_dir().then_some(dir)
     }
 
     fn transcript_path(&self, s: &Session) -> Option<PathBuf> {
-        let projects = claude_projects();
+        let projects = claude_dir().join("projects");
         let copied = self.with_state(|st| st.copied_from.clone());
         // The copy's own file once it has one; until then, what it copied (a few copies deep, at most).
         let mut id = s.native.session_id.clone();
@@ -4426,7 +4611,7 @@ impl Runner {
 
     fn conversation_file(projects: &Path, id: &str, workdir: &Path) -> Option<PathBuf> {
         let file = format!("{id}.jsonl");
-        let p = projects.join(project_name(workdir)).join(&file);
+        let p = projects.join(crate::walls::project(workdir)).join(&file);
         if p.exists() {
             return Some(p);
         }
@@ -4717,6 +4902,12 @@ impl Runner {
         }
         // Restored and listening: what reaches it now is answered.
         self.machine_is("Available");
+        // Said before anyone starts an agent here, not only when one can't.
+        if let Err(w) = self.check_sandbox() {
+            eprintln!("githostd: {w}");
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
         self.tick();
         let me = self.clone();
         let ticker = std::thread::spawn(move || {
@@ -5123,6 +5314,22 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sandboxed_helper_on_loopback_is_allowed_through_the_proxy_by_its_port_alone() {
+        let n = sandbox_network("https://githost.ai", "tcp:127.0.0.1:7702");
+        assert_eq!(
+            n["allowedDomains"],
+            json!(["githost.ai:443", "127.0.0.1:7702"])
+        );
+        assert!(n.get("allowUnixSockets").is_none(), "{n}");
+        let n = sandbox_network("https://githost.ai", "/srv/p/.githostd/githostd.sock");
+        assert_eq!(n["allowedDomains"], json!(["githost.ai:443"]));
+        assert_eq!(
+            n["allowUnixSockets"],
+            json!(["/srv/p/.githostd/githostd.sock"])
+        );
     }
 
     #[test]

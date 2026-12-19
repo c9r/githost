@@ -383,14 +383,17 @@ function owners(list: readonly Migration[]): Map<string, string> {
 }
 
 const CHANGES =
-  /\b(?:ALTER|DROP)\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`]?(\w+)|\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+[^;]*?\bON\s+["`]?(\w+)|\bCREATE\s+TRIGGER\s+[^;]*?\bON\s+["`]?(\w+)/gi;
+  /\b(?:(?:ALTER|DROP)\s+TABLE\s+(?:IF\s+EXISTS\s+)?|CREATE\s+(?:UNIQUE\s+)?INDEX\s+[^;]*?\bON\s+|CREATE\s+TRIGGER\s+[^;]*?\bON\s+|UPDATE\s+(?:OR\s+\w+\s+)?(?=\S+\s+SET\b)|DELETE\s+FROM\s+|(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?INTO\s+)["`]?(\w+)/gi;
+/** What a trigger writes, it writes as rows change: its aspect doesn't change those tables itself. */
+const TRIGGER_BODY = /\bBEGIN\b[\s\S]*?;\s*END\s*;/gi;
 const RENAMED =
   /\bALTER\s+TABLE\s+["`]?(\w+)["`]?\s+RENAME\s+TO\s+["`]?(\w+)/gi;
 
 /**
- * The aspects that only change tables of `rebuilt`'s, making none that lasts (cancel-why's columns of
- * ci_runs): what they did goes when the table is dropped, so they're rebuilt with it. Such an aspect
- * changes the tables of one other aspect only, since rebuilding it applies all of it again.
+ * The aspects that only change tables of `rebuilt`'s, or their rows, making none that lasts
+ * (cancel-why's columns of ci_runs): what they did goes when the table is dropped, so they're rebuilt
+ * with it. Such an aspect changes the tables of one other aspect only, since rebuilding it applies
+ * all of it again.
  */
 function changers(
   list: readonly Migration[],
@@ -398,7 +401,14 @@ function changers(
   rebuilt: ReadonlySet<string>,
 ): Set<string> {
   const texts = list.flatMap((x) =>
-    "sql" in x ? [[x.aspect, x.sql.replace(/--[^\n]*/g, "")] as const] : [],
+    "sql" in x
+      ? [
+          [
+            x.aspect,
+            x.sql.replace(/--[^\n]*/g, "").replace(TRIGGER_BODY, ""),
+          ] as const,
+        ]
+      : [],
   );
   // A copy made to take a table's place isn't a table of its own.
   const copies = new Set(
@@ -413,7 +423,7 @@ function changers(
   for (const [aspect, text] of texts) {
     if (makers.has(aspect)) continue;
     for (const match of text.matchAll(CHANGES)) {
-      const a = owner.get(match[1] ?? match[2] ?? match[3] ?? "");
+      const a = owner.get(match[1] ?? "");
       if (a !== undefined && rebuilt.has(a)) out.add(aspect);
     }
   }
@@ -595,6 +605,7 @@ const applied = (sql: SqlStorage): Set<string> => appliedMigrations(sql);
 export type { RestoreManifest as Manifest };
 export {
   applied,
+  changers,
   commit,
   drop,
   insert,
@@ -602,6 +613,7 @@ export {
   insertPeople,
   insertRows,
   insertUpload,
+  owners,
   refusal,
   restorable,
   select,

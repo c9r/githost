@@ -1553,6 +1553,8 @@ describe("merge queue: judged as things stand", () => {
       sets: [],
       truncated: false,
       error: null,
+      unowned: 0,
+      unownedSample: [],
     };
     const out = await withCollab(async (access) => {
       world(access);
@@ -1681,6 +1683,47 @@ describe("merge queue: judged as things stand", () => {
       ];
     });
     expect(out).toEqual([true, false, true, true]);
+  });
+
+  it("auto-merge enters the queue with the credential it was turned on with", async () => {
+    const credential = {
+      kind: "token",
+      id: "t-1",
+      limited: true,
+      // All it needs, so no path is held from it and the engine isn't asked what changed.
+      scopes: {
+        administration: "write",
+        contents: "write",
+        pull_requests: "write",
+        workflows: "write",
+      },
+      refs: [],
+      paths: [],
+    } as const;
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      MergeSql.putAutoMerge(
+        access.context.sql,
+        a,
+        {
+          method: "squash",
+          commitTitle: null,
+          commitMessage: null,
+          enabledBy: { accountId: OWNER, ownerId: null },
+        },
+        actOf(OWNER, null, { credential }),
+        T0,
+      );
+      await MergeActor.receive(
+        { context: access.context },
+        { type: "merge/auto", number: a },
+      );
+      return MergeQueueSql.selectEntry(access.context.sql, a)?.by;
+    });
+    expect(out?.accountId).toBe(OWNER);
+    expect(out?.credential).toEqual(credential);
   });
 
   it("auto-merge on a strict base enters the queue with its head behind: the queue builds on the tip", async () => {

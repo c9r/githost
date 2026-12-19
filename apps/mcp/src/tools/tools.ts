@@ -32,6 +32,7 @@ import { programStatus, project, record, recordReads } from "./record-tool.ts";
 import { createRepository, repos } from "./repos-tool.ts";
 import { timeline } from "./timeline-tool.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
+import { appendTranscript, beginSession, endSession } from "./machine-tools.ts";
 import {
   agent,
   agents,
@@ -68,6 +69,13 @@ import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
+import {
+  projectAddItem,
+  projectSaveView,
+  projectSetItem,
+  projectView,
+  projects,
+} from "./projects-tools.ts";
 import { personSend, restartAgent } from "./connector-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -98,6 +106,11 @@ const AGENT_TOOLS: readonly Tool[] = [
   board,
   schema,
   promote,
+  projects,
+  projectView,
+  projectAddItem,
+  projectSetItem,
+  projectSaveView,
   overlaps,
   pullRequest,
   pullFiles,
@@ -119,6 +132,9 @@ const AGENT_TOOLS: readonly Tool[] = [
   whoami,
   reportUsage,
   statusSince,
+  beginSession,
+  endSession,
+  appendTranscript,
 ];
 
 /** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */
@@ -154,6 +170,8 @@ const CONNECTOR_TOOLS: readonly Tool[] = [
   recordReads,
   project,
   board,
+  projects,
+  projectView,
   search,
   issue,
   comment,

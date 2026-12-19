@@ -97,9 +97,30 @@ fn start_runner_in(
         String::from_utf8_lossy(&t.stdout),
         String::from_utf8_lossy(&t.stderr)
     );
+    // Stand-ins for what Claude Code's sandbox runs on Linux, which a CI machine may not have or
+    // let run. `"bwrap": "refuses"` among the knobs is a computer where it's installed and can't start.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = if knobs["bwrap"] == "refuses" {
+        "[ \"$1\" = --version ] || { echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1; }"
+    } else {
+        "exit 0"
+    };
+    for (name, does) in [("bwrap", bwrap), ("socat", "exit 0")] {
+        use std::os::unix::fs::PermissionsExt;
+        let f = bin.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
         .args(["run", "--home"])
         .arg(&home)
+        .env("PATH", path)
         .env("CLAUDE_CONFIG_DIR", home.join("claude"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -217,7 +238,34 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyWrite"],
-        json!([folder.join(".claude").display().to_string()])
+        json!([folder.join(".claude"), folder.join(".mcp.json")])
+    );
+    // It reads its own part of githostd's folder and no more (walls.rs), and leaves the sandbox never.
+    let reads = &settings["sandbox"]["filesystem"];
+    assert!(
+        reads["denyRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(r.home))
+    );
+    assert!(
+        reads["allowRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(folder))
+    );
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!("EnterWorktree")));
+    assert!(deny.contains(&json!(format!("Read(/{}/runner-token)", r.home.display()))));
+    assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_FILE_MENTIONS"], "1");
+    let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        guard.contains(" guard --rules ") && guard.ends_with("|| exit 2"),
+        "{guard}"
     );
     assert_eq!(
         settings["env"]["TMPPREFIX"],
@@ -225,9 +273,11 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     // githost is reachable from the session's sandbox (the first real run's git failed at connect).
     let hostport = fake.url.trim_start_matches("http://").to_string();
+    // And githostd's helper, through the sandbox's proxy, where it's on loopback as here.
+    let helper = std::fs::read_to_string(r.home.join("helper-addr")).unwrap();
     assert_eq!(
         settings["sandbox"]["network"]["allowedDomains"],
-        json!([hostport])
+        json!([hostport, helper.trim_start_matches("tcp:")])
     );
     assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
     let env = settings["env"].as_object().unwrap();
@@ -874,6 +924,31 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     let a = ack_of(&fake, "c2", 60);
     assert_eq!(a["ok"], false, "{a}");
     drop(r);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn no_agent_starts_where_claude_codes_sandbox_cant() {
+    let fake = Fake::start();
+    let r = start_runner(&fake, json!({}), json!({ "bwrap": "refuses" }));
+    fake.agent("ada", "unused-until-minted");
+    fake.push_job(json!({
+        "id": "j1", "kind": "start", "session": "s1", "message": "Hello.", "by": "owner",
+        "agent": { "login": "ada", "name": "ada", "email": "1+ada@noreply.githost.test" }, "repos": []
+    }));
+    let a = ack_of(&fake, "j1", 30);
+    assert_eq!(a["ok"], false, "{a}");
+    let why = a["error"].as_str().unwrap();
+    assert!(
+        why.contains("can't start") && why.contains("uid map"),
+        "{why}"
+    );
+    assert!(
+        records(&r)
+            .iter()
+            .any(|x| x["warning"].as_str().is_some_and(|w| w.contains("uid map"))),
+        "said as githostd starts too"
+    );
 }
 
 /// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has

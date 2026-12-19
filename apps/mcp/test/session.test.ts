@@ -176,6 +176,23 @@ describe("SessionDomain", () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
+  it("a session nobody opened answers 404 and builds no schema", async () => {
+    const ref = { sessionId: Session.newSessionId() };
+    await expect(
+      SessionClient.seen(await accessFor(PERSON), ref),
+    ).rejects.toMatchObject({ status: 404, type: "session-not-found" });
+    const left = await runInDurableObject(
+      env.SessionDomain.getByName(ref.sessionId),
+      (o: SessionDomain) =>
+        o.ctx.storage.sql
+          .exec<{ readonly n: number }>(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'",
+          )
+          .one().n,
+    );
+    expect(left).toBe(0);
+  });
+
   it("its alarm deletes the session 30 days after it was last seen", async () => {
     const ref = { sessionId: Session.newSessionId() };
     const access = await accessFor(PERSON);

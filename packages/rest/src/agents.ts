@@ -346,7 +346,9 @@ export async function capOwnAgent(
  * their owner).
  */
 export interface ListingAsk {
-  readonly sort: "tree" | "changed";
+  readonly sort: "tree" | "changed" | "incident";
+  /** What stopped them, as GET /user/home/stops names it (`cause`, `about`). Incident order only. */
+  readonly incident: { readonly cause: string; readonly about: string } | null;
   /** One of the owner's agents, by name: those below it, without it. Tree order only. */
   readonly below: string | null;
   /** Only those waiting on their owner: suspended for a cause the owner can undo. Changed order only. */
@@ -358,13 +360,19 @@ export function listingAskOf(params: URLSearchParams): ListingAsk | null {
   const sort = params.get("sort");
   const below = params.get("below");
   const ready = params.get("ready_for_you");
+  const cause = params.get("cause");
+  const about = params.get("about");
   if (sort === null || sort === "name") {
-    if (below !== null || ready !== null)
-      throw invalid("below and ready_for_you take sort=tree or sort=changed");
+    if (below !== null || ready !== null || cause !== null || about !== null)
+      throw invalid(
+        "below, ready_for_you, cause and about take sort=tree, changed or incident",
+      );
     return null;
   }
-  if (sort !== "tree" && sort !== "changed")
-    throw invalid("sort: name, tree or changed");
+  if (sort !== "tree" && sort !== "changed" && sort !== "incident")
+    throw invalid("sort: name, tree, changed or incident");
+  if ((sort === "incident") !== (cause !== null && about !== null))
+    throw invalid("cause and about: both, with sort=incident");
   if (ready !== null && ready !== "true" && ready !== "false")
     throw invalid("ready_for_you: true or false");
   const readyForYou = ready === "true";
@@ -373,7 +381,12 @@ export function listingAskOf(params: URLSearchParams): ListingAsk | null {
     throw invalid("ready_for_you: with sort=changed");
   const name = below === null ? null : (below.split("/").at(-1) ?? "");
   if (name === "") throw invalid("below: an agent's name");
-  return { sort, below: name, readyForYou };
+  return {
+    sort,
+    incident: cause === null || about === null ? null : { cause, about },
+    below: name,
+    readyForYou,
+  };
 }
 
 const invalid = (message: string): HttpError =>
@@ -489,6 +502,16 @@ export function listedShape(
             }
           : null,
     run: runOf(a.run),
+    // What stopped it that nobody chose, as GET /user/home/stops counts it; null when nothing did.
+    stopped_by:
+      a.incident === null
+        ? null
+        : {
+            cause: a.incident.cause,
+            about: a.incident.about,
+            since: iso(a.incident.since),
+            until: iso(a.incident.until),
+          },
     unreachable: unreachableOf(a.run),
     machine: null,
     goal: a.goal,
@@ -550,6 +573,7 @@ async function listingPage(
     { tenantId: ownerId },
     {
       sort: ask.sort,
+      incident: ask.incident,
       below: ask.below ?? below,
       ready: ask.readyForYou,
       after: keyOf(q, "agents") ?? null,
