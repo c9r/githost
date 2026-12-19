@@ -696,9 +696,23 @@ const windowItems = (w: Issues.TimelineWindow): Issues.TimelineItem[] => [
   ...w.tail,
 ];
 
-export function reactionsOf(r: Issues.ReactionCounts): Reactions {
+/** The viewer's own reactions on one comment of a page (Issues.Viewer.reacted). */
+export const mineOn = (
+  viewer: Issues.Viewer,
+  subject: Issues.ReactionSubject,
+  id: number,
+): Issues.Reaction[] =>
+  (viewer.reacted ?? [])
+    .filter((r) => r.subject === subject && r.subjectId === id)
+    .map((r) => r.content);
+
+export function reactionsOf(
+  r: Issues.ReactionCounts,
+  mine: readonly Issues.Reaction[] = [],
+): Reactions {
   return {
     total_count: r.total,
+    mine,
     "+1": r.counts["+1"],
     "-1": r.counts["-1"],
     laugh: r.counts.laugh,
@@ -714,6 +728,7 @@ export function commentOf(
   c: Issues.CommentVal,
   who: People,
   html: string | undefined,
+  mine: readonly Issues.Reaction[],
 ): Commented {
   const user = who(c.author.accountId);
   return {
@@ -724,7 +739,7 @@ export function commentOf(
     actor: user,
     created_at: writtenAt(c.createdAt),
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
-    reactions: reactionsOf(c.reactions),
+    reactions: reactionsOf(c.reactions, mine),
     event: "commented",
     ...importedOf(c.importedFrom),
     ...(c.reach === undefined || c.reach.length === 0
@@ -921,12 +936,20 @@ export function windowOf(
   who: People,
   places: Places,
   html: ReadonlyMap<number, string | undefined>,
+  viewer: Issues.Viewer,
   reviewed: (reviewId: number) => TimelineEntry | undefined = () => undefined,
 ): TimelineWindow {
   const entries = (items: readonly Issues.TimelineItem[]): TimelineEntry[] =>
     items.flatMap((t): TimelineEntry[] => {
       if (t.kind === "comment")
-        return [commentOf(t.comment, who, html.get(t.comment.commentId))];
+        return [
+          commentOf(
+            t.comment,
+            who,
+            html.get(t.comment.commentId),
+            mineOn(viewer, "issue-comment", t.comment.commentId),
+          ),
+        ];
       if (t.event.data.event === "reviewed") {
         const r = reviewed(t.event.data.reviewId);
         return r === undefined ? [] : [r];
@@ -1045,7 +1068,7 @@ export function issueOf(
     created_at: writtenAt(i.createdAt),
     updated_at: iso(i.updatedAt),
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
-    reactions: reactionsOf(i.reactions),
+    reactions: reactionsOf(i.reactions, viewer.reactions),
     viewer: viewerOf(viewer),
     ...importedOf(i.importedFrom),
   };
@@ -1231,6 +1254,7 @@ function marksOf(
 export function lineCommentOf(
   c: Pulls.ReviewCommentVal,
   who: People,
+  viewer: Issues.Viewer,
 ): ReviewComment {
   return {
     id: c.commentId,
@@ -1249,7 +1273,10 @@ export function lineCommentOf(
     original_line: c.originalLine,
     side: c.side,
     subject_type: "line",
-    reactions: reactionsOf(c.reactions),
+    reactions: reactionsOf(
+      c.reactions,
+      mineOn(viewer, "review-comment", c.commentId),
+    ),
     ...marksOf(c.reach, who),
   };
 }

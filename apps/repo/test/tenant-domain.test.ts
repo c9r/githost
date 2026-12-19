@@ -34,6 +34,7 @@ import * as DirectoryOps from "../src/tenant/directory/directory-ops.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
+import type * as DefaultChecks from "../src/default-checks/default-checks.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachAskersOps from "../src/tenant/reach/reach-askers-ops.ts";
 import * as ReachOps from "../src/tenant/reach/reach-ops.ts";
@@ -6351,6 +6352,18 @@ describe("the feed and reviews, as a reader sees them", () => {
         { ...plain, issue: { repoId: 1, repo: "kiosk", number: 2 } },
         422,
       ],
+      // A copy for more than 4 other repositories, or for any without an issue.
+      [home, "agent", { ...plain, copies: [1] }, 422],
+      [
+        home,
+        "agent",
+        {
+          ...plain,
+          issue: { repoId: 9, repo: "x/y", number: 2 },
+          copies: [1, 2, 3, 4, 5],
+        },
+        422,
+      ],
     ] as const) {
       const refused = await call(object, "POST", "/statuses", as(who), body);
       expect(refused.status, JSON.stringify(body)).toBe(status);
@@ -6481,7 +6494,9 @@ describe("the feed and reviews, as a reader sees them", () => {
       env.TenantDomain.getByName("status-assuming-in-words"),
       (_instance: TenantDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
-        const [last, ...before] = [...StatusSql.migrations].reverse();
+        const [last, ...before] = StatusSql.migrations
+          .filter((m) => m.aspect === "status")
+          .reverse();
         if (last === undefined || last.version !== 6)
           throw new Error("status's newest migration isn't its 0006");
         applyAspectMigrations(state.storage, before.reverse());
@@ -6615,6 +6630,7 @@ describe("the feed and reviews, as a reader sees them", () => {
           const { sql } = state.storage;
           const s = StatusSql.insert(sql, {
             text,
+            copies: [],
             issue: { repoId: 9001, repo: "elsewhere/secret", number: 1 },
             at: 5,
             agentId,
@@ -6757,6 +6773,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       (_instance: TenantDomain, state: DurableObjectState) => {
         const s = StatusSql.insert(state.storage.sql, {
           text: "Moving the carriers",
+          copies: [],
           issue: null,
           at: now - 10 * 60_000,
           agentId: A.agent,
@@ -7817,6 +7834,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         (_instance: TenantDomain, state: DurableObjectState) =>
           StatusSql.insert(state.storage.sql, {
             text,
+            copies: [],
             issue: null,
             at: now - minutesAgo * 60_000,
             agentId: A.agent,
@@ -11278,6 +11296,34 @@ describe("repository facts, and the updated and pushed orders", () => {
     ]);
   });
 
+  it("keeps whether the default branch passes as its Repo says it, for a reader who may read checks", async () => {
+    const checks: DefaultChecks.Val = {
+      state: "failing",
+      since: 7,
+      commit: "a".repeat(40),
+      check: { name: "ci/test", url: null, run: 3 },
+      newer: "checking",
+      on: { number: 4, title: "Main is red", isPull: false },
+    };
+    const named = async (
+      who: keyof typeof A,
+    ): Promise<readonly Directory.NamedEntry[]> =>
+      (
+        (await ok(t(), "POST", "/directory/repos/by-name", as(who), {
+          names: ["vault"],
+        })) as Directory.ByNameAnswer
+      ).repos;
+    expect((await named("person"))[0]?.checks).toBeNull();
+    expect(
+      await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
+        { type: "repo/checks", seq: 2, at: 8, repoId: REPOS.orgRepo, checks },
+        facts(3, REPOS.orgRepo, 9, 9),
+      ]),
+    ).toEqual({ acked: 3, refused: [] });
+    expect((await named("person"))[0]?.checks).toEqual(checks);
+    expect(await named("stranger")).toEqual([]);
+  });
+
   it("answers null for a push that hasn't happened, and keeps no facts for a repository it doesn't list", async () => {
     expect((await page("sort=pushed")).first).toMatchObject({
       repoId: REPOS.orgRepo,
@@ -12618,6 +12664,79 @@ describe("a role change holds on the next read of every repository that held the
     });
     return path;
   }
+
+  it("a status removed at its home, or in one repository that has a copy, is removed in every other, and asked again after one failed", async () => {
+    const repos = [7101, 7102, 7103] as const;
+    for (const id of repos) await repository(id);
+    const say = async (): Promise<number> =>
+      Number(
+        Reflect.get(
+          Object(
+            await ok(t(), "POST", "/statuses", as("orgAgent"), {
+              text: "The key is hunter2",
+              issue: { repoId: repos[0], repo: "x/a", number: 1 },
+              copies: [repos[1], repos[2]],
+            }),
+          ),
+          "id",
+        ),
+      );
+    const copies = (repoId: number, sql: string): Promise<unknown[]> =>
+      runInDurableObject(
+        env.RepoDomain.getByName("r" + String(repoId)),
+        (_i: unknown, state: DurableObjectState) =>
+          state.storage.sql.exec(sql).toArray(),
+      );
+    /** The repositories told that this one is removed. */
+    const told = async (id: number): Promise<number[]> => {
+      const found: number[] = [];
+      for (const r of repos)
+        if (
+          (
+            await copies(
+              r,
+              "SELECT 1 FROM said WHERE removed_at IS NOT NULL AND status_id = " +
+                String(id),
+            )
+          ).length > 0
+        )
+          found.push(r);
+      return found;
+    };
+    const remove = async (
+      id: number,
+      q: string,
+      who: Caller,
+    ): Promise<number> => {
+      const r = await call(t(), "DELETE", "/statuses/" + String(id) + q, who);
+      await r.text();
+      return r.status;
+    };
+    const text = async (id: number): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(t(), "GET", "/statuses/" + String(id), as("orgAgent"))),
+        "text",
+      );
+    const one = await say();
+    expect(await remove(one, "", as("orgAgent"))).toBe(204);
+    expect(await told(one)).toEqual([...repos]);
+    const two = await say();
+    const from = (repoId: number) =>
+      "?repoId=" + String(repoId) + "&by=" + String(A.person) + "&at=5";
+    expect(await remove(two, from(7199), repoSvc("status"))).toBe(404);
+    expect(await told(two)).toEqual([]);
+    // One can't take it now: the words stay at the home, so it's asked again.
+    await copies(repos[2], "ALTER TABLE said RENAME TO away");
+    expect(
+      await remove(two, from(repos[1]), repoSvc("status")),
+    ).toBeGreaterThanOrEqual(500);
+    expect(await text(two)).toBe("The key is hunter2");
+    await copies(repos[2], "ALTER TABLE away RENAME TO said");
+    expect(await remove(two, from(repos[1]), repoSvc("status"))).toBe(204);
+    // The one that asks empties its own.
+    expect(await told(two)).toEqual([repos[0], repos[2]]);
+    expect(await text(two)).toBe("");
+  });
 
   it("a collaborator removed, and a role lowered below what the read needs", async () => {
     await repository(701);

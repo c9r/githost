@@ -4142,6 +4142,7 @@ const CASES: readonly Case[] = [
       ).toEqual({
         text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        copies: [],
       });
       return w;
     },
@@ -4302,7 +4303,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: "mona/scout",
           text: "",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4342,7 +4343,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: { id: 2 ** 40 + 1025, login: "mona/scout" },
           text: "On the carriers",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
         },
       ]);
       const reads = () => w.sent.filter((s) => s.path === "/agents/now").length;

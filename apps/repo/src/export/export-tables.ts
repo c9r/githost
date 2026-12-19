@@ -418,6 +418,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   overlaps_backfill:
     "derived: whether this object queued its overlaps backfill",
 
+  // Whether the default branch passes: worked out from checks, which aren't carried.
+  default_checks: "derived: worked out again from the branch's next checks",
+  default_checks_links:
+    "derived: the issues that name a failure, while it lasts",
+
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",
   watch_pending: "watch notices in flight: a restore must not send them again",
