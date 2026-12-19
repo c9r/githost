@@ -56,6 +56,7 @@ const EVER = [
   "repo-subscriptions",
   "reporter-login",
   "said",
+  "said-first",
   "said-names",
   "said-visibility",
   "search",
