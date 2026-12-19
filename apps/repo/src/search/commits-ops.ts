@@ -44,14 +44,14 @@ const PAGE = 250;
  * for its message, which grow with the message, to MAX_MESSAGE. How many commits a step adds is how
  * many landed since the last (pushes inside WALK_DELAY_MS walk once), so a ceiling read off one run
  * holds only until a slower machine batches one more push: the step is priced per commit instead.
- * The per-commit part is the worst case measured (commit-search.test.ts: 500 messages of MAX_MESSAGE
- * distinct words, into an index already a page deep), with room: the cursors counted 2,011 rows read
- * and 2,503 written, about 4 and 5 a commit, and full-text search's own table grew 2,108 rows more,
- * about 4 a commit, which no cursor counts (an FTS5 table's shadow tables are written beneath the
- * statement). Priced with them, whether they're billed or not (MECHANISMS.md §5, rule 1).
+ * The per-commit part is the worst case (commit-search.test.ts: a page of messages of MAX_MESSAGE
+ * distinct words, into an index already a page deep): the cursors count about 4 read and 5 written a
+ * commit, and full-text search writes its shadow tables beneath the statement, where no cursor
+ * counts them, about 10 more at 64,000-byte pages (0004-commits-pages.sql; 57 at FTS5's default).
+ * Priced with them, whether billed or not (MECHANISMS.md §5, rule 1).
  */
 const STEP_ROWS = { read: 60, written: 40 };
-const COMMIT_ROWS = { read: 5, written: 10 };
+const COMMIT_ROWS = { read: 5, written: 14 };
 const WALK_ROWS = {
   read: STEP_ROWS.read + PAGE * COMMIT_ROWS.read,
   written: STEP_ROWS.written + PAGE * COMMIT_ROWS.written,

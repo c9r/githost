@@ -362,17 +362,18 @@ describe("commit search's index", () => {
       // Nothing of full-text search's is left to write after the step: whatever an optimize then
       // writes is a rewrite of what's stored, not terms the step held back where nobody counted.
       const grew = segments() - held;
-      const hidden = changes() - changed;
+      // Less the page's own commit rows, which the cursors count already (row-meter's fts count:
+      // total_changes() less each statement's own changes).
+      const hidden = changes() - changed - PAGE;
       const optimize = c.sql.exec(
         "INSERT INTO commits_fts (commits_fts) VALUES ('optimize')",
       );
       optimize.toArray();
       console.log(
-        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; total_changes() moved ${String(hidden)}; an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
+        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; ${String(hidden)} more beneath the cursors (total_changes()); an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
       );
       expect(rows.read).toBeLessThanOrEqual(WALK_ROWS.read);
-      // What the cursors count, and every row changed beneath them: high, since a row the cursors
-      // counted is counted again, which a ceiling may be.
+      // What the cursors count, and every row changed beneath them.
       expect(rows.written + hidden).toBeLessThanOrEqual(WALK_ROWS.written);
     });
   });
