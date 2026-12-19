@@ -1,21 +1,24 @@
 ---
 /**
  * New project: GitHub's button, opening a form for the Project's name, posted to `action` with
- * `op=create`. Refused, it comes back open with what was typed and why. The Project opens with one
- * table view; its layout and views are set on the Project itself.
+ * `op=create`. Where the owner has templates, it starts empty or from one of them: a copy of its
+ * fields, views, workflows and drafts. Refused, it comes back open with what was filled in and why.
+ * An empty Project opens with one table view; its layout and views are set on the Project itself.
  *
- * @example <NewProject action="/orgs/geo/projects" note="Owned by geo." refused={l.refused} />
+ * @example <NewProject action="/orgs/geo/projects" note="Owned by geo." templates={l.templates} refused={l.refused} />
  */
 import Popover from "../Popover.astro";
-import { TITLE_MAX } from "../../lib/projects/project-lists";
+import type { DirectoryProject } from "@githost/directory/project-reads";
+import { TITLE_MAX, type RefusedNew } from "../../lib/projects/project-lists";
 
 interface Props {
   action: string;
   /** One line under the field: whose the Project will be, and where it's linked. */
   note: string;
-  refused?: { text: string; title: string } | undefined;
+  templates?: readonly DirectoryProject[];
+  refused?: RefusedNew | undefined;
 }
-const { action, note, refused } = Astro.props;
+const { action, note, templates = [], refused } = Astro.props;
 ---
 <Popover class="np" buttonClass="btn btn-primary" align="end" open={refused !== undefined}>
   <Fragment slot="button">New project</Fragment>
@@ -24,6 +27,17 @@ const { action, note, refused } = Astro.props;
     <label for="np-title">Project name</label>
     <input class="input" type="text" id="np-title" name="title" value={refused?.title ?? ""} required maxlength={TITLE_MAX} autocomplete="off" aria-describedby="np-note" {...(refused !== undefined ? { "aria-invalid": "true", "aria-errormessage": "np-err", "data-focus-on-load": "" } : {})} />
     {refused !== undefined && <p class="np-err small" id="np-err">{refused.text}</p>}
+    {templates.length > 0 && (
+      <>
+        <label for="np-template">Start from</label>
+        <select id="np-template" name="template">
+          <option value="">An empty project</option>
+          <optgroup label="Templates">
+            {templates.map((t) => <option value={t.id} selected={t.id === refused?.template}>{t.title}</option>)}
+          </optgroup>
+        </select>
+      </>
+    )}
     <p class="small muted" id="np-note">{note}</p>
     <p class="np-acts"><button type="submit" class="btn btn-sm btn-primary">Create project</button></p>
   </form>
@@ -32,7 +46,7 @@ const { action, note, refused } = Astro.props;
   .np-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
   .np-form p { margin-bottom: 0; }
   .np-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
-  .np-form .input { width: 100%; }
+  .np-form :is(.input, select) { width: 100%; }
   .np-err { color: var(--fg-danger); }
   .np-acts { display: flex; justify-content: flex-end; }
 </style>
