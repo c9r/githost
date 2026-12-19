@@ -67,6 +67,7 @@ export const CEILINGS: Record<string, number> = {
   "404.astro": 2,
   "-/kept.astro": 2, // a save that wasn't made, with its words: counted in the page it stands for; asked for directly, the shell's alone
   "-/refused.astro": 2, // a 403 the middleware rewrites to, counted in the page it stands for; requested directly, the shell's alone
+  "-/edit-conflict.astro": 2, // an edit refused because its text changed since, with both versions: counted in the page it stands for; asked for directly, the shell's alone
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 10, // the login (4 with a base role) and a page of repositories (1), plus the shell's 2; to a member, the team: its members and their names (2) and its agents (1)
@@ -175,11 +176,11 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/settings/runners/[id].astro": 10, // the org, the runner, who may start agents on it, plus the shell's
   "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 7, // the runner, who may start agents on it, plus the shell's (a write redirects before it)
-  "index.astro": 21, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions ready for you, whom you answer for (1) and each owner's agents' newest words (up to HOME_OWNERS, lib/home/agents.ts), the order of up to ORDER_REPOS repositories (one board each, lib/home/order.ts), the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), and the first run's two when nothing is ready for you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 21
+  "index.astro": 21, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's 2; the review index three ways (open, requesting your review, mentioning you), when you were last caught up, and whom you answer for (1); the same owners' agents' newest words and totals (up to HOME_OWNERS each, lib/home/agents.ts) and the owners' names (1, @githost/rest/home); which Projects the issues they name are on (up to ORDER_REPOS) and the orders shown (up to ORDERS_SHOWN, lib/home/order.ts); the people and repositories named (2) and which of the ones agents name you read (1, lib/home/read.ts); a first run's 1 comes only with no agents, so never with the orders
   "new.astro": 6,
   "notifications/index.astro": 14, // the shell's 2, the page's threads (2, or 4 for one repository's), what's ready on the first page (2 or 4) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
   "notifications/new.astro": 4, // the shell's 2; sending, the agent by name (1) and its Inbox (1), then a redirect
-  "notifications/[id].astro": 6, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
+  "notifications/[id].astro": 10, // the shell's, the thread, marking it read, your replies to an agent (the directory, its timeline), the reader's organizations for someone else's agent (2); a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 11, // the org (3), the shell's 2; a member reads a page of members and their names (2); an owner, members and invitations named in one call (4) and how many owners (1); an owner's change is the Tenant's write (inviting names the invitee first), then a redirect
   // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
@@ -200,8 +201,10 @@ export const CEILINGS: Record<string, number> = {
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 9,
+  "orgs/[org]/projects/[n]/views/[v]/add.astro": 5, // the Project, then the repository and its issues (or recent repositories), plus the shell's 2
   "users/[user]/projects/[n]/index.astro": 4,
   "users/[user]/projects/[n]/views/[v].astro": 9,
+  "users/[user]/projects/[n]/views/[v]/add.astro": 5, // the Project, then the repository and its issues (or recent repositories), plus the shell's 2
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
@@ -512,7 +515,7 @@ export function budgetRecorder(pagesDir: string) {
       for (const f of Object.keys(CEILINGS))
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404, 429, 500, -/refused and -/kept.astro render inside another page's invocation
+      // 404, 429, 500, -/refused, -/kept.astro and -/edit-conflict.astro render inside another page's invocation
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
@@ -521,7 +524,8 @@ export function budgetRecorder(pagesDir: string) {
           f !== "429.astro" &&
           f !== "500.astro" &&
           f !== "-/refused.astro" &&
-          f !== "-/kept.astro"
+          f !== "-/kept.astro" &&
+          f !== "-/edit-conflict.astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,

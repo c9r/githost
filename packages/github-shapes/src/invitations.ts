@@ -1,48 +1,27 @@
 // GitHub's repository invitation JSON (docs/api/repositories.md "Collaborators"), from the Tenant's
 // invitation (apps/repo's Reach.Invitation) and the names a front resolved for it.
-import { nodeId } from "./ids.ts";
+import { nodeId, pairId, pairOf } from "./ids.ts";
 import { repoNamedShape } from "./repos.ts";
 import { iso } from "./time.ts";
 import { simpleUser, type Account } from "./users.ts";
 
 /**
  * An invitation's id on the wire. The Tenant numbers its invitations itself, so GitHub's one number
- * carries both: the inviting Tenant's id (an account's, below 2^31) times 2^22, plus the
- * invitation's (below 2^22, about four million an owner), inside 2^53. The invitee's PATCH and
- * DELETE /user/repository_invitations/:id go straight to that Tenant with it.
+ * carries both: the inviting Tenant's id and the invitation's there (ids.ts pairId). The invitee's
+ * PATCH and DELETE /user/repository_invitations/:id go straight to that Tenant with it.
  */
-const TENANT_SHIFT = 2 ** 22;
-const TENANT_LIMIT = 2 ** 31;
-
 export function invitationId(tenantId: number, inviteId: number): number {
-  if (
-    !Number.isSafeInteger(tenantId) ||
-    tenantId < 1 ||
-    tenantId >= TENANT_LIMIT ||
-    !Number.isSafeInteger(inviteId) ||
-    inviteId < 1 ||
-    inviteId >= TENANT_SHIFT
-  )
-    throw new RangeError(
-      "invitation " +
-        String(inviteId) +
-        " at " +
-        String(tenantId) +
-        " has no wire id",
-    );
-  return tenantId * TENANT_SHIFT + inviteId;
+  return pairId(tenantId, inviteId);
 }
 
 /** The Tenant and its invitation a wire id names; undefined for a number no invitation has. */
 export function invitationRef(
   id: number,
 ): { readonly tenantId: number; readonly inviteId: number } | undefined {
-  if (!Number.isSafeInteger(id) || id < 1) return undefined;
-  const tenantId = Math.floor(id / TENANT_SHIFT);
-  const inviteId = id % TENANT_SHIFT;
-  return tenantId < 1 || tenantId >= TENANT_LIMIT || inviteId < 1
+  const pair = pairOf(id);
+  return pair === undefined
     ? undefined
-    : { tenantId, inviteId };
+    : { tenantId: pair.scope, inviteId: pair.number };
 }
 
 /** The parts of the Tenant's invitation the shape reads. */

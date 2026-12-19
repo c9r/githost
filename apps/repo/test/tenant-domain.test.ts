@@ -7381,6 +7381,97 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(page.events.map((e) => e.kind)).toContain("status");
   });
 
+  it("reads an agent's messages to whoever adopts it from then on, and to its maker no more, but for what each said to it", async () => {
+    const home = tenantName("org");
+    const now = Date.now();
+    const chain = (seq: number, at: number, of: number[] | "unreadable") =>
+      deliver(home, { kind: "account", id: A.orgAgent }, [
+        {
+          type: "account/chain",
+          seq,
+          at,
+          accountId: A.orgAgent,
+          chain: of,
+        },
+      ]);
+    await chain(3, now - 50_000, [A.member]);
+    const told = (id: string, from: number, ago: number) => ({
+      id,
+      at: now - ago,
+      accountId: A.orgAgent,
+      direction: "received",
+      fromId: from,
+      fromKind: "user",
+      toId: A.orgAgent,
+      toKind: "agent",
+      text: id,
+      session: null,
+      steering: true,
+    });
+    await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+      messages: [
+        told("maker before", A.member, 40_000),
+        told("owner before", A.person, 39_000),
+        told("maker after", A.member, 20_000),
+        told("owner after", A.person, 19_000),
+      ],
+      heard: [],
+    });
+    const words = async (who: Account, q = ""): Promise<string[]> => {
+      const page = (await ok(
+        home,
+        "GET",
+        "/timeline?accountId=" + String(A.orgAgent) + q,
+        as(who),
+      )) as Timeline.Page;
+      return page.events.flatMap((e) => (e.kind === "message" ? [e.text] : []));
+    };
+    const all = ["owner after", "maker after", "owner before", "maker before"];
+    expect(await words("member")).toEqual(all);
+
+    // The owner adopts it 30 seconds ago, between the two pairs.
+    await chain(4, now - 30_000, [A.person]);
+    const adopter = ["owner after", "maker after", "owner before"];
+    expect(await words("person")).toEqual(adopter);
+    expect(await words("person", "&with=" + String(A.member))).toEqual([
+      "maker after",
+    ]);
+    expect(await words("person", "&with=" + String(A.person))).toEqual([
+      "owner after",
+      "owner before",
+    ]);
+    expect(await words("person", "&told=steering&kinds=message")).toEqual(
+      adopter,
+    );
+    expect(await words("orgAgent")).toEqual(all);
+
+    // A chain that can't be read, then the same one again, opens nothing from before.
+    await chain(5, now - 10_000, "unreadable");
+    expect(await words("person")).toEqual(["owner after", "owner before"]);
+    await chain(6, now - 9_000, [A.person]);
+    expect(await words("person")).toEqual(adopter);
+    // With no chain kept and no record of one, as after one that never arrived: whoever is named reads
+    // from then, since the agent was already spoken to.
+    await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_i, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "DELETE FROM account_chain_since WHERE account_id = ?",
+          A.orgAgent,
+        );
+        state.storage.sql.exec(
+          "UPDATE accounts SET chain = NULL WHERE account_id = ?",
+          A.orgAgent,
+        );
+      },
+    );
+    await chain(7, now - 8_000, [A.person]);
+    expect(await words("person")).toEqual(["owner after", "owner before"]);
+    // Back to its maker: from then on, with what they said themselves.
+    await chain(8, now - 5_000, [A.member]);
+    expect(await words("member")).toEqual(["maker after", "maker before"]);
+  });
+
   it("reads an agent's stream: its statuses and the notes that steer it, each with when it heard it", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [

@@ -2211,7 +2211,7 @@ export interface Host {
     every(ms: number, fn: () => unknown): unknown;
     sleep(ms: number): Promise<unknown>;
   };
-  ui: { log(text: string): unknown };
+  ui: { log(text: string, options?: { to: "debug" }): unknown };
   store: Store;
   fs: {
     write(path: string, data: string): Promise<unknown>;
@@ -2458,7 +2458,24 @@ export const besideText = (text: string): string =>
  * agents) it's refused with no reason the agent can act on, so it retries or gives up.
  */
 export const CD_GIT_HINT =
-  "githost: Claude Code holds a command that both runs `cd` and runs `git` for a person's approval, since the folder could hold a repository whose hooks git would run, and where nobody can approve, it's refused. Write it without the `cd`: `git -C <absolute path> ...` and absolute paths, or put the steps in a script and run `bash <path to the script>`.";
+  "githost: Claude Code holds a command that both runs `cd` and runs `git` for a person's approval, since the folder could hold a repository whose hooks git would run, and where nobody can approve, it's refused. It can be written so it runs without approval, so do that rather than stopping: `git -C <absolute path> ...` with absolute paths and no `cd`, or the steps in a script, run with `bash <path to the script>`.";
+
+/**
+ * The refusal `tool.call` got back, as its text: a hook's `{ deny }`, or core's error result for a
+ * call it refused (Claude Code 2.1.353 answers a permission denial so). Undefined for anything else.
+ */
+export function refusalOf(done: unknown): string | undefined {
+  if (!isObj(done)) return undefined;
+  if (typeof done.deny === "string") return done.deny;
+  if (done.isError !== true) return undefined;
+  const text =
+    typeof done.text === "string"
+      ? done.text
+      : typeof done.result === "string"
+        ? done.result
+        : undefined;
+  return text !== undefined && /\bpermission\b/i.test(text) ? text : undefined;
+}
 
 /** A refusal of a Bash command that pairs `cd` with `git`, with why and how to write it instead. */
 export function cdGitRefusal(command: unknown, deny: string): string {
@@ -2466,6 +2483,9 @@ export function cdGitRefusal(command: unknown, deny: string): string {
   if (!/\bcd\b/.test(command) || !/\bgit\b/.test(command)) return deny;
   return `${deny}\n${CD_GIT_HINT}`;
 }
+
+/** What a cd and git came back as has been logged, once a session. */
+let shapeLogged = false;
 
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
@@ -2691,10 +2711,28 @@ export function register(on: On): void {
 
   // A refused command that pairs `cd` with `git` says why, and how to write it so it runs. Every
   // other call, and any that wasn't refused, passes as it came.
-  on("tool.call", { tool: "Bash" }, async (_$, e, next) => {
+  // A refusal comes back as core's error result: answered as a deny, so the model reads this text.
+  on("tool.call", { tool: "Bash" }, async ($, e, next) => {
     const done = await next(e);
-    if (!isObj(done) || typeof done.deny !== "string") return done;
-    const deny = cdGitRefusal(isObj(e) ? e.command : undefined, done.deny);
-    return deny === done.deny ? done : { ...done, deny };
+    const command = isObj(e) ? e.command : undefined;
+    // Once a session: what a cd and git came back as, its keys and whether an error, to the debug log.
+    if (!shapeLogged && cdGitRefusal(command, "") !== "") {
+      shapeLogged = true;
+      const keys = isObj(done)
+        ? Object.keys(done).sort().join(",")
+        : typeof done;
+      $.ui.log(`githost plugin: a cd and git came back as {${keys}}`, {
+        to: "debug",
+      });
+    }
+    const refused = refusalOf(done);
+    if (refused === undefined) return done;
+    const deny = cdGitRefusal(command, refused);
+    if (deny === refused) return done;
+    $.ui.log(
+      `githost plugin: a refused cd and git, answered with how to write it`,
+      { to: "debug" },
+    );
+    return { deny };
   });
 }

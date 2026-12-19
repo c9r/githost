@@ -83,7 +83,7 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
     <div class:list={{ "pj-sliced": frame.slice !== null }}>
-    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} />}
+    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} saved={view.sliceBy} />}
     <div class="pj-view">
     {empty && !(p.can.write && !filtered) ? (
       filtered ? (
@@ -104,6 +104,22 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
   {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={at.pathname + at.search} can={p.can} repos={paneRepos} note={refused === undefined ? flash(Astro.url) : { kind: "bad", text: refused.why }} refused={refused} />}
   {p.can.write && <ProjectDrag />}
 </Layout>
+<script>
+  // An item a write just added or moved is marked. Bring it into sight within the board's or the
+  // table's own scrolling (a column far across a long board), but leave the page where it is, so
+  // the line saying what happened, at the top of the view, stays in sight too. The roadmap places
+  // its own.
+  const landed = document.querySelector<HTMLElement>(".pj-landed");
+  for (let box = landed?.parentElement ?? null; landed !== null && box !== null && box !== document.body; box = box.parentElement) {
+    const css = getComputedStyle(box);
+    const at = landed.getBoundingClientRect();
+    const frame = box.getBoundingClientRect();
+    if (/auto|scroll/.test(css.overflowX) && box.scrollWidth > box.clientWidth && (at.left < frame.left || at.right > frame.right))
+      box.scrollLeft += at.left - frame.left - (box.clientWidth - at.width) / 2;
+    if (/auto|scroll/.test(css.overflowY) && box.scrollHeight > box.clientHeight && (at.top < frame.top || at.bottom > frame.bottom))
+      box.scrollTop += at.top - frame.top - (box.clientHeight - at.height) / 2;
+  }
+</script>
 <style>
   .pj-view { min-width: 0; }
   .pj-sliced { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: var(--space-4); }

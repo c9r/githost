@@ -3256,6 +3256,64 @@ describe("the agents' channel and the wake", () => {
     await settle(name, 35_000);
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
+
+  it("wakes a session that sleeps again without listening on the backoff, never at once", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "u1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    const sleeps = async (n: number, everyMs: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        // Woken, it took a turn without taking what waits, and went to sleep again.
+        await ok(name, "POST", "/asleep", auth("asleep"), {
+          sessionId: "s-" + String(i),
+          at: 0,
+        });
+        await settle(name, everyMs);
+      }
+    };
+    // Asleep every 2 s for 50 s: before, each sleep woke it again at once.
+    await sleeps(25, 2_000);
+    expect(fake.wakes).toHaveLength(1);
+    // Then, for two hours: spaced by the backoff, at most WAKE_TRIES (6) in all.
+    await sleeps(120, 60_000);
+    const said = fake.wakes.filter((m) => m.kind === "wake");
+    expect(said.length).toBeGreaterThan(1);
+    expect(said.length).toBeLessThanOrEqual(6);
+    const at = said.map((m) => m.at);
+    for (let i = 1; i < at.length; i++)
+      expect((at[i] ?? 0) - (at[i - 1] ?? 0)).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it("wakes at once one that listened, then slept with something new waiting", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "l1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    // It listened and took it.
+    const second = await openChannel(name);
+    await until(() => second.frames.length >= 2);
+    second.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-2",
+      at: 0,
+    });
+    const before = fake.wakes.filter((m) => m.kind === "wake").length;
+    await deliver(name, delivery(2, { event: "l2" }));
+    await settle(name, 35_000);
+    expect(fake.wakes.filter((m) => m.kind === "wake")).toHaveLength(
+      before + 1,
+    );
+  });
 });
 
 describe("taking without the channel, and a narrowed token", () => {

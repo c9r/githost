@@ -855,7 +855,7 @@ const PRS: Pr[] = [
     reviewers: [P],
     issue: "first",
     title: "/agents/tree: who started whom, in path order",
-    body: "The tree reads the listing in path order: one read per page. Each agent shows what it's on, what it landed today and what it spent since.",
+    body: "The tree reads the listing in path order: one read per page. Each agent shows what it's on, what it merged today and what it spent since.",
     files: {
       "apps/web/src/pages/agents/tree.astro": lines(64, (i) =>
         i === 0
@@ -871,8 +871,8 @@ const PRS: Pr[] = [
     m: 15,
     checks: "success",
     issue: "agentpage",
-    title: "An agent's page: what it's on, what it landed, its spend",
-    body: "The header says what it's doing and why. Below: what's ready for you, what it landed with the evidence, and spend set beside output.",
+    title: "An agent's page: what it's on, what it merged, its spend",
+    body: "The header says what it's doing and why. Below: what's ready for you, what it merged with the evidence, and spend set beside output.",
     files: {
       "apps/web/src/pages/agents/[owner]/[name]/index.astro": lines(90, (i) =>
         i === 0
@@ -1431,7 +1431,7 @@ for (const m of TEAM) {
 // lead writes to mara: what's ready for her.
 at(20, "lead's note to mara", async () => {
   await call("POST", `/api/v3/users/${P}/messages`, await asAgent("lead"), {
-    text: "Three landings are ready for your review today: agents-routes' listing row, team-pages' tree, and floor-queue's fix once its tests pass. I'd read the listing row first; the pages build on it.",
+    text: "Three changes are ready for your review today: agents-routes' listing row, team-pages' tree, and floor-queue's fix once its tests pass. I'd read the listing row first; the pages build on it.",
   });
 });
 // lead's session has run all day, and its transcript is as long as that makes it. Its runner sends it in pieces.

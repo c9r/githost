@@ -488,7 +488,8 @@
 .mc-toast {
   position: fixed;
   left: 50%;
-  bottom: 4.25rem;
+  /* Above the shell's bar, wherever it is (Machine.tsx measures it); with none, near the foot. */
+  bottom: var(--mc-toast-at, 1rem);
   transform: translateX(-50%);
   width: min(40rem, calc(100vw - 2rem));
   background: var(--bg-overlay);
@@ -505,8 +506,11 @@
   margin: 0;
   flex: 1;
 }
-.mc-toast.failed {
-  border-left: 3px solid var(--fg-danger);
+/* What failed says so with the danger icon, as other notices do. */
+.mc-toast-i {
+  display: inline-flex;
+  margin-top: 0.125rem;
+  color: var(--fg-danger);
 }
 .mc-x {
   border: 0;
@@ -784,9 +788,6 @@
   .mc-drop {
     min-height: 12rem;
   }
-  .mc-toast {
-    bottom: 1rem;
-  }
 }
 
 /* Arriving, waking and the refusals: one quiet column, the agent's mark above a sentence. */
@@ -822,7 +823,8 @@
   max-width: 20rem;
   height: 4px;
   border-radius: 2px;
-  background: var(--bg-inset);
+  /* The track reads as a bar from the first second, in light and dark. */
+  background: color-mix(in oklab, var(--border-control) 45%, transparent);
   overflow: hidden;
   margin-top: var(--space-2);
 }

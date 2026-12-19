@@ -1113,6 +1113,29 @@ function hasDependency(
   );
 }
 
+/**
+ * Whether `from` blocks `to`, directly or through other issues: so `to` blocking `from` would make a
+ * loop. One query, which follows what each issue blocks, breadth first, until it has reached `most`
+ * issues; past them it answers "unknown", so the rows it reads can't grow with the repository.
+ */
+function blocksThrough(
+  sql: SqlStorage,
+  from: number,
+  to: number,
+  most: number,
+): "yes" | "no" | "unknown" {
+  const rows = sql
+    .exec<{ n: number }>(
+      "WITH RECURSIVE reach(n) AS (SELECT ? UNION SELECT d.blocked FROM issue_dependencies d " +
+        "JOIN reach ON d.blocking = reach.n LIMIT ?) SELECT n FROM reach",
+      from,
+      most + 1,
+    )
+    .toArray();
+  if (rows.some((r) => r.n === to)) return "yes";
+  return rows.length > most ? "unknown" : "no";
+}
+
 /** Link them, counted on both. The caller has checked it isn't there. */
 function insertDependency(
   sql: SqlStorage,
@@ -3609,6 +3632,7 @@ export {
   selectSubIssueNumbers,
   selectFamily,
   hasDependency,
+  blocksThrough,
   insertDependency,
   deleteDependency,
   selectBlockedNumbers,

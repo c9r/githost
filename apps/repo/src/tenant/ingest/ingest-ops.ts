@@ -815,6 +815,8 @@ function applyEvent(
         sql,
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
+        e.at,
+        !TimelineSql.spokeBefore(sql, e.accountId, e.at),
       );
       if (e.chain !== "unreadable")
         ListingSql.setChain(sql, owner, e.accountId, e.chain);

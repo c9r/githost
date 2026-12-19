@@ -525,7 +525,10 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   protection: {
     rule: "{bypass: array of account ids, bypassTeams: [{id (team id), slug}], …}, or null",
   },
-  record_history: { author: "{accountId (account, or null), name}" },
+  record_history: {
+    author:
+      "{accountId (account, or null), name, ownerId (account, or null), claimed: {accountId (account, or null), name}}, the last two where there are any",
+  },
   record_comment_ids: {
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',

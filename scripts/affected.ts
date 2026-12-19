@@ -16,6 +16,15 @@ import { env } from "./env.ts";
 /** A push runs this many at most: a wide merge would otherwise run most of the tests again. */
 const MOST = 20;
 
+/**
+ * How long one package's group may take. A push's job has 15 minutes for everything; a group that
+ * hangs (a server a test left running) is stopped and named, rather than the job timing out silent.
+ */
+const GROUP_MS = 6 * 60_000;
+
+/** A test that builds a native crate with cargo: a push's machine has no toolchain, so it runs at night. */
+const NATIVE = /\b(?:execFileSync|spawnSync|spawn|execFile)\(\s*"cargo"/;
+
 const root = join(import.meta.dirname, "..");
 const TEST = /^((?:apps|packages)\/[^/]+)\/(test\/.*\.test\.tsx?)$/;
 
@@ -25,12 +34,18 @@ if (changed === undefined) {
   console.error(`affected: git can't say what changed since ${base}`);
   process.exit(2);
 }
-const all = bearing(root, changed).run.filter((t) => TEST.test(t));
+const bears = bearing(root, changed).run.filter((t) => TEST.test(t));
+const native = bears.filter((t) =>
+  NATIVE.test(readFileSync(join(root, t), "utf8")),
+);
+const all = bears.filter((t) => !native.includes(t));
 const tests = all.slice(0, MOST);
 console.log(
   `${String(all.length)} test files affected${all.length > MOST ? `; running ${String(MOST)}, the rest at night` : ""}`,
 );
 for (const t of tests) console.log(`  ${t}`);
+for (const t of native)
+  console.log(`  ${t}: builds a native crate, so at night`);
 if (process.argv.includes("--list")) process.exit(0);
 const runs = new Map<string, string[]>();
 for (const t of tests) {
@@ -47,13 +62,29 @@ for (const [key, list] of runs) {
     runner === "vitest"
       ? ["pnpm", "exec", "vitest", "run", ...list]
       : ["node", "--test", "--test-reporter=spec", ...list];
-  const { status, stdout } = spawnSync(
+  const began = Date.now();
+  const { status, stdout, error } = spawnSync(
     "sh",
     ["-c", 'exec "$@" 2>&1', "sh", ...cmd],
-    { cwd: join(root, dir), encoding: "utf8", maxBuffer: 1 << 28 },
+    {
+      cwd: join(root, dir),
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+      timeout: GROUP_MS,
+      killSignal: "SIGKILL",
+    },
   );
-  if (status === 0) process.stdout.write(stdout);
-  else failed.push(stdout);
+  const took = `${String(Math.round((Date.now() - began) / 1000))} s`;
+  const timedOut =
+    error !== undefined && "code" in error && error.code === "ETIMEDOUT";
+  const said = stdout;
+  if (status === 0) {
+    process.stdout.write(said);
+    console.log(`ok    ${key} (${took})`);
+  } else
+    failed.push(
+      `${said}\nFAIL  ${key}: ${timedOut ? `still running after ${took}, stopped` : `exit ${String(status)}`} (${took})\n`,
+    );
 }
 // Failures last, where the gate's summary of the log shows them.
 for (const out of failed) process.stdout.write(out);
