@@ -45,7 +45,7 @@ import {
   wroteOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
-import { READABLE_CALLS } from "../inbox-routes.ts";
+import { MAX_ROLE_CALLS } from "../inbox-routes.ts";
 import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
@@ -71,6 +71,14 @@ import * as WakeOps from "../wake/wake-ops.ts";
 import * as SlotsSql from "./slots-sql.ts";
 import type { Held } from "./slots-sql.ts";
 
+/**
+ * Tenant calls settle's offer makes at most. The Inbox's alarm may spend ALARM_BUDGETS.InboxDomain (10)
+ * in all, and settle needs its own readability check and the directory's call besides, so a settle
+ * asks fewer than a request may (MAX_ROLE_CALLS), with room to spare. What a round doesn't reach
+ * waits for the next, as a page's cut does.
+ */
+const SETTLE_ROLE_CALLS = 6;
+
 /** slots/settle: fire what's due, and offer what's ready. Must not be lost; a Tenant call, and the offer's. */
 interface SettleMessage {
   readonly type: "slots/settle";
@@ -89,7 +97,7 @@ const settlePolicy: Queue.TypePolicy = {
     "A slot that never settles is a notification never shown or taken, and a quiet principal may get " +
     "no later cause for days. Scheduled: it runs at the earliest slot's deadline. A failed readability " +
     "check is recorded on the slots' own rows, with a backoff, and never thrown.",
-  cost: 1 + READABLE_CALLS,
+  cost: 1 + 1 + SETTLE_ROLE_CALLS,
 };
 
 /**
@@ -1169,7 +1177,7 @@ async function settle(
     // What waits may wake the agent: judged after every turn, fired or folded.
     if (due.length > 0) WakeOps.arm(context, t);
   });
-  await offer(context, t);
+  await offer(context, t, SETTLE_ROLE_CALLS);
   storage.transactionSync(() => {
     const next = SlotsSql.nextDue(sql);
     const lease =
@@ -1261,7 +1269,7 @@ function askedOf(
 
 /**
  * Ask who reads the repositories of the lines about to go that settled a while ago, all in one round
- * of at most READABLE_CALLS calls, before the lease (which is one transaction). One in a repository
+ * of the directory's call and at most `most` Tenant calls, before the lease (which is one transaction). One in a repository
  * the agent has no role in is dropped, as settling drops it. One whose Tenant didn't answer waits
  * RETRY_MS and is asked about again. What the round didn't reach waits for the next.
  */
@@ -1270,6 +1278,7 @@ async function clear(
   t: number,
   scopes: readonly (Inbox.Scope | null)[],
   turn: boolean,
+  most: number,
 ): Promise<ReadonlyMap<string, Cleared>> {
   const { sql, storage } = context;
   const asking = new Map<
@@ -1289,6 +1298,7 @@ async function clear(
   const { access, taken } = await accessAmong(
     context,
     lines.map((l) => l.repos),
+    most,
   ).catch((error: unknown) => {
     // The directory didn't say whose they are: none could be asked about.
     console.warn("inbox delivery: the directory didn't answer", error);
@@ -1400,7 +1410,7 @@ async function take(
   scope: Inbox.Scope | null,
   turn: boolean,
 ): Promise<Inbox.TakeAnswer> {
-  const cleared = await clear(context, t, [scope], turn);
+  const cleared = await clear(context, t, [scope], turn, MAX_ROLE_CALLS);
   return {
     delivery: lease(context, t, scope, turn, cleared),
     ...withheldBy(scope),
@@ -1412,7 +1422,11 @@ async function take(
  * its token's scope (kept on the socket at accept), leased. Nothing when no channel is open. A send
  * isn't a subrequest (the DO's own accepted sockets), and the Tenants are asked once for them all.
  */
-async function offer(context: Ctx.Context, t: number): Promise<number> {
+async function offer(
+  context: Ctx.Context,
+  t: number,
+  most: number = MAX_ROLE_CALLS,
+): Promise<number> {
   let offered = 0;
   const scopeNow = (ws: WebSocket): Inbox.Scope | null =>
     narrower(socketScope(ws), ChainSql.selectScope(context.sql));
@@ -1421,6 +1435,7 @@ async function offer(context: Ctx.Context, t: number): Promise<number> {
     t,
     context.state.getWebSockets().map(scopeNow),
     false,
+    most,
   );
   for (const ws of context.state.getWebSockets()) {
     const delivery = lease(context, t, scopeNow(ws), false, cleared);

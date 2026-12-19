@@ -33,12 +33,14 @@ interface RoleCall {
 
 /**
  * What the owner's access is to each repository a page's rows name, in their order: at most
- * MAX_ROLE_CALLS Tenant calls, so the page ends before the row that would need one more. A first
- * row that needs more than that alone is taken, and what it couldn't ask is `unchecked`.
+ * `most` Tenant calls (MAX_ROLE_CALLS unless the caller's budget is smaller), so the page ends before
+ * the row that would need one more. A first row that needs more than that alone is taken, and what it
+ * couldn't ask is `unchecked`.
  */
 async function accessAmong(
   context: Ctx.Context,
   rows: readonly (readonly number[])[],
+  most: number = MAX_ROLE_CALLS,
 ): Promise<Asked> {
   const ids = [...new Set(rows.flat())];
   if (ids.length === 0) return { access: new Map(), taken: rows.length };
@@ -53,7 +55,7 @@ async function accessAmong(
     let call = calls.find(
       (c) => c.tenantId === tenantId && c.repos.length < Reach.MAX_ROLES_REPOS,
     );
-    if (call === undefined && calls.length < MAX_ROLE_CALLS) {
+    if (call === undefined && calls.length < most) {
       call = { tenantId, repos: [] };
       calls.push(call);
     }
