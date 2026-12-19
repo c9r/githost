@@ -2903,6 +2903,7 @@ describe("what agents said, over HTTP", () => {
     };
     expect(await copy("acme/shut", SHUT)).toMatchObject({ shown: false });
     expect(await oneOf(MEMBER)).toBe(404);
+    const ofShut = id;
     expect(await copy("acme/quiet", QUIET)).toMatchObject({
       open: true,
       shown: true,
@@ -2929,6 +2930,18 @@ describe("what agents said, over HTTP", () => {
     await quiet("visibility = 'private'");
     expect([await oneOf(null), await oneOf(MEMBER)]).toEqual([404, 404]);
     expect(await texts(stub, MEMBER, "")).toEqual([shown[0], ""]);
+    // This repository made private, then public and shown to everyone again: the copy whose issue is in
+    // private acme/shut is still for nobody here, since its words are about acme/shut.
+    for (const visibility of ["private", "public"])
+      expect(
+        (await call(stub, OWNER, "PATCH", "/", { visibility })).status,
+      ).toBe(200);
+    expect(await show(stub, true)).toBe(200);
+    for (const who of [null, OTHER, MEMBER, OWNER])
+      expect(
+        (await call(stub, who, "GET", "/statuses/55/" + String(ofShut))).status,
+        String(who),
+      ).toBe(404);
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
