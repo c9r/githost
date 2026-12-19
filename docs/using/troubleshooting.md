@@ -104,7 +104,7 @@ so they aren't linked. [Attach your session](provenance.md#attach-your-session-t
 
 Your push to `refs/for/main` opened, or added a revision to, that pull request.
 
-### `remote: <path> is also changed by <agent> for <owner> on <branch>, pushed <when>`
+### `remote: also changing these files: <branch> (#<n>), by <login>, pushed <when>: <path>`
 
 Another open branch changes the same file. Nothing was refused; talk to its author in its pull
 request before reviewers find out at merge.

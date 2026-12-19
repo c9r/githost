@@ -143,6 +143,17 @@ export function statusParts(
 }
 
 /**
+ * A linked reference as a page that belongs to the repository `within` shows it: `#12` for its own
+ * `owner/name#12`, as GitHub does; every other in full.
+ */
+export function shortRef(text: string, within: string | undefined): string {
+  return within !== undefined &&
+    text.toLowerCase().startsWith(`${within.toLowerCase()}#`)
+    ? text.slice(within.length)
+    : text;
+}
+
+/**
  * The rows beside or under a status's words: each issue and pull request it points to with its title and state.
  * One that wasn't looked up is a link in the words already, so it's listed only when they don't name it.
  */

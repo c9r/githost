@@ -60,11 +60,16 @@ void describe("secret-use", () => {
     // Another host, from the same cached answer: refused here, still no ask.
     const elsewhere = await SecretUse.askSecretUse(
       OF,
-      question({ host: "evil.example.com" }),
+      question({ host: "other.example.com", path: "/v1/files?after=3" }),
       call,
       t + 2_000,
     );
-    assert.equal(elsewhere.may, false);
+    assert.deepEqual(elsewhere, {
+      may: false,
+      message:
+        "CLOUDFLARE_API_TOKEN isn't held back for this host: GET other.example.com/v1/files. " +
+        "Whoever sets this secret can let it go there with its `held_back`.",
+    });
     assert.equal(asked, 1);
     // Another machine asks for itself.
     await SecretUse.askSecretUse(
@@ -82,6 +87,27 @@ void describe("secret-use", () => {
       t + SecretUse.CACHE_MS + 1,
     );
     assert.equal(asked, 3);
+  });
+
+  void it("opens a restored secret's box as the repository it was sealed in, and takes no other form", async () => {
+    const answer = async (sealedAs: unknown): Promise<unknown> => ({
+      may: true,
+      box: "b1.box",
+      place: PLACE,
+      sealedAs,
+    });
+    const q = question({ key: "r7:DEPLOY" });
+    const got = await SecretUse.askSecretUse(OF, q, () => answer("r3"), 1);
+    assert.equal(got.may && got.sealedAs, "r3:DEPLOY");
+    assert.equal(
+      SecretUse.boxContextOf("r3:DEPLOY"),
+      "codespace-secret r3 DEPLOY",
+    );
+    // An account's is never restored, so it's no answer at all.
+    for (const bad of ["a3", "r3:OTHER", 3]) {
+      SecretUse.forget();
+      await assert.rejects(SecretUse.askSecretUse(OF, q, () => answer(bad), 1));
+    }
   });
 
   void it("applies a revocation at the next ask, within 10 s", async () => {

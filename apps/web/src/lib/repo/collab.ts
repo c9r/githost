@@ -26,7 +26,7 @@ import * as ReadsClient from "@githost/repo/reads";
 import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
-import type * as Overlap from "@githost/repo/overlap";
+import type * as Overlaps from "@githost/repo/overlaps";
 import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import {
@@ -1507,7 +1507,7 @@ export function provenanceOf(
  * box's "Other branches changing these files" draws it: who pushed there last, and whom they act for.
  */
 export function overlapOf(
-  g: Overlap.Group,
+  g: Overlaps.Group,
   who: People,
   repo: string,
 ): PullOverlap {
@@ -1527,7 +1527,7 @@ export function overlapOf(
 }
 
 /** The account ids an overlap read names: each group's pusher and whom they act for. */
-export function overlapIds(o: Overlap.Groups): number[] {
+export function overlapIds(o: Overlaps.Groups): number[] {
   return o.groups.flatMap((g) => [
     ...(g.agentId === null ? [] : [g.agentId]),
     ...(g.ownerId === null ? [] : [g.ownerId]),
