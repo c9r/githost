@@ -2254,11 +2254,15 @@ describe("the record over HTTP", () => {
     const grid = await call(pub.stub, null, "GET", "/record/board/grid");
     expect(grid.status).toBe(200);
     expect(grid.body).toMatchObject({
-      grid: { view: { name: "Board", layout: "board" }, role: "read" },
+      page: {
+        kind: "grid",
+        grid: { view: { name: "Board", layout: "board" }, role: "read" },
+      },
       truncated: false,
     });
     expect(
-      (await call(pub.stub, null, "GET", "/record/board/grid?project=nowhere")).status,
+      (await call(pub.stub, null, "GET", "/record/board/grid?project=nowhere"))
+        .status,
     ).toBe(404);
     // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
     const long = "x".repeat(1025);

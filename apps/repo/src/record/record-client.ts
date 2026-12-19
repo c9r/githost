@@ -4,7 +4,7 @@ import type { DevcontainerStart } from "@githost/lib/devcontainer";
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Issues from "../issues/issues.ts";
-import { gridParams } from "../projects/projects-client.ts";
+import { roadmapParams } from "../projects/projects-client.ts";
 import type * as Projects from "../projects/projects.ts";
 import type * as RecordGridRead from "./record-grid-read.ts";
 import type * as ViewsFile from "./record-views-file.ts";
@@ -249,16 +249,16 @@ async function readBoardList(
   ).json<Record_.BoardList>();
 }
 
-/** `GET /record/board/grid`: a project's board in the Projects shapes, one view of it as the grid's query asks. */
+/** `GET /record/board/grid`: a project's board in the Projects shapes, one view's page as its query asks. */
 async function readFileGrid(
   access: CollabAccess,
   repoId: number,
   project: string,
   /** A views.yaml view's slug; null for the first. */
   view: string | null,
-  q: Projects.GridQuery,
+  q: Projects.RoadmapQuery,
 ): Promise<RecordGridRead.FileGrid> {
-  const p = gridParams(q);
+  const p = roadmapParams(q);
   p.set("project", project);
   if (view !== null) p.set("view", view);
   return (

@@ -121,7 +121,7 @@ const RECORD_ROUTES: readonly Route[] = [
     // login), and `@me`'s login ≤ 1.
     subrequests: 5,
     summary:
-      "A project's board in the Projects shapes (contents:read), ?project=<path>, ?view=<a views.yaml slug> (else the first), and a grid's query as GET /views/:n/page takes it: the board's cards (its issue files, at most 2,000, and at the root the numbered issues) as items, its schema's state and summed keys as fields, its views.yaml as views. {grid: Projects.Grid, warnings, viewsFile, pending, truncated}. 404 for no such project or view.",
+      "A project's board in the Projects shapes (contents:read), ?project=<path>, ?view=<a views.yaml slug> (else the first), and a view page's query as GET /views/:n/page takes it (a roadmap's window and fields with the grid's): the board's cards (its issue files, at most 2,000, and at the root the numbered issues) as items, its schema's state and summed keys as fields, its views.yaml as views. {page: Projects.ViewPage (its grid, or its roadmap), warnings, viewsFile, pending, truncated}. 404 for no such project or view.",
   },
   {
     aspect: "record",

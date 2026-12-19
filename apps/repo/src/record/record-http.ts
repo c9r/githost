@@ -769,7 +769,7 @@ async function routeRecord(
         await RecordGridRead.fileGrid(access, reader, {
           project: projectParam(url),
           view: url.searchParams.get("view"),
-          query: ProjectsParse.parseGridQuery(url),
+          query: ProjectsParse.parseViewPageQuery(url),
           me: me ?? undefined,
           now: Date.now(),
         }),

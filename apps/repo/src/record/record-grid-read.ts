@@ -94,7 +94,8 @@ function readCards(
 function accountIds(read: Read): number[] {
   const ids = new Set<number>();
   for (const r of read.rows)
-    if (r.who0 !== null) for (const id of RecordBoard.accountsOf(r.who0)) ids.add(id);
+    if (r.who0 !== null)
+      for (const id of RecordBoard.accountsOf(r.who0)) ids.add(id);
   return [...ids];
 }
 
@@ -155,7 +156,9 @@ function factsOf(
       number: r.number,
       title: r.title,
       // A state the schema knows under another name (GitHub's open and closed) is that column's.
-      state: RecordSchema.columnOf(item.state, schema.state.values, keys.aliases) ?? item.state,
+      state:
+        RecordSchema.columnOf(item.state, schema.state.values, keys.aliases) ??
+        item.state,
       rank: RecordBoard.strings(front[keys.order])[0] ?? null,
       assignees: item.assignees,
       labels: item.labels,
@@ -182,7 +185,8 @@ interface GridAsk {
   readonly project: string;
   /** A views.yaml view's slug; null for the first. */
   readonly view: string | null;
-  readonly query: Projects.GridQuery;
+  /** A view page's query, as GET /views/:n/page takes it: a roadmap's window and fields with the grid's. */
+  readonly query: Projects.RoadmapQuery;
   /** The viewer's login, for `@me`, when the seal carries it. */
   readonly me: string | undefined;
   readonly now: number;
@@ -190,7 +194,8 @@ interface GridAsk {
 
 /** The file board as the Projects page draws it, and what the page says about how it was read. */
 interface FileGrid {
-  readonly grid: Projects.Grid;
+  /** The view's page: its Grid, or its roadmap, by the layout applied (the query's, else the view's). */
+  readonly page: Projects.ViewPage;
   /** views.yaml's warnings, and the schema's. */
   readonly warnings: readonly string[];
   /** Where a saved view goes: this project's own views.yaml. */
@@ -210,7 +215,10 @@ async function fileGrid(
   ask: GridAsk,
 ): Promise<FileGrid> {
   const { sql, entity, ports } = access.context;
-  if (ask.project !== "" && RecordSql.selectProject(sql, ask.project) === undefined)
+  if (
+    ask.project !== "" &&
+    RecordSql.selectProject(sql, ask.project) === undefined
+  )
     throw new HttpError({
       status: 404,
       type: "not-found",
@@ -222,14 +230,25 @@ async function fileGrid(
     RecordOps.issuesFolderOf(sql) ?? RecordOps.DEFAULT_ISSUES,
   );
   const views = await RecordViews.readViews(access, reader, ask.project);
-  const named = await ports.directory.logins([entity.ownerId, ...accountIds(read)]);
+  const named = await ports.directory.logins([
+    entity.ownerId,
+    ...accountIds(read),
+  ]);
   const files = factsOf(read, named);
-  const logins = [...new Set(files.flatMap((f) => f.assignees))].slice(0, MAX_PEOPLE);
-  const ids = logins.length === 0 ? new Map<string, number>() : await ports.directory.ids(logins);
+  const logins = [...new Set(files.flatMap((f) => f.assignees))].slice(
+    0,
+    MAX_PEOPLE,
+  );
+  const ids =
+    logins.length === 0
+      ? new Map<string, number>()
+      : await ports.directory.ids(logins);
   const people = new Map<string, Projects.ProjectPerson>(
     logins.flatMap((l) => {
       const id = ids.get(l.toLowerCase());
-      return id === undefined ? [] : [[l, { id, login: l, type: "User" as const }]];
+      return id === undefined
+        ? []
+        : [[l, { id, login: l, type: "User" as const }]];
     }),
   );
   const input: RecordGrid.FileBoardInput = {
@@ -251,9 +270,13 @@ async function fileGrid(
     now: ask.now,
   };
   const all = RecordGrid.viewsOf(input);
-  const at = ask.view === null ? 0 : views.views.findIndex((v) => v.slug === ask.view);
+  const at =
+    ask.view === null ? 0 : views.views.findIndex((v) => v.slug === ask.view);
   const view = all[at < 0 ? 0 : at];
-  if (view === undefined || (ask.view !== null && at < 0 && views.views.length > 0))
+  if (
+    view === undefined ||
+    (ask.view !== null && at < 0 && views.views.length > 0)
+  )
     throw new HttpError({
       status: 404,
       type: "not-found",
@@ -268,21 +291,35 @@ async function fileGrid(
         ? "write"
         : "read";
   const tip = RefsSql.select(sql, "refs/heads/" + entity.defaultBranch)?.oid;
+  const drawn = {
+    project: RecordGrid.projectOf(input),
+    fields: RecordGrid.fieldsOf(input),
+    view,
+    items: RecordGrid.itemsOf(input),
+    callerLogin: ask.me,
+    now: ask.now,
+    role,
+    views: all,
+  };
   return {
-    grid: ProjectsGrid.grid({
-      project: RecordGrid.projectOf(input),
-      fields: RecordGrid.fieldsOf(input),
-      view,
-      query: ask.query,
-      items: RecordGrid.itemsOf(input),
-      callerLogin: ask.me,
-      now: ask.now,
-      role,
-      views: all,
-    }),
+    page:
+      (ask.query.layout ?? view.layout) === "roadmap"
+        ? {
+            kind: "roadmap",
+            roadmap: ProjectsGrid.roadmap({
+              ...drawn,
+              query: { ...ask.query, verticalGroupBy: null },
+            }),
+          }
+        : {
+            kind: "grid",
+            grid: ProjectsGrid.grid({ ...drawn, query: ask.query }),
+          },
     warnings: [...read.schema.warnings, ...views.warnings],
     viewsFile: views.own,
-    pending: read.pending || (read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip),
+    pending:
+      read.pending ||
+      (read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip),
     truncated: read.truncated,
   };
 }

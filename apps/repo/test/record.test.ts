@@ -3039,7 +3039,10 @@ describe("record: the board", () => {
         }),
         card("issues/c.md", "Draw the icon", { state: "todo", parent: "a.md" }),
       ];
-      const access = withEngine(plain, scripted([full(A, index(A, cards))], []));
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
       const { sql } = access.context;
@@ -3050,7 +3053,10 @@ describe("record: the board", () => {
         T0,
         T0,
       );
-      sql.exec("INSERT INTO issue_assignees (number, account_id, act) VALUES (?, 7, 0)", n);
+      sql.exec(
+        "INSERT INTO issue_assignees (number, account_id, act) VALUES (?, 7, 0)",
+        n,
+      );
       const read = RecordGridRead.readCards(sql, "", "issues");
       return {
         ids: RecordGridRead.accountIds(read),
@@ -3070,9 +3076,15 @@ describe("record: the board", () => {
       children: { total: 2, closed: 1 },
     });
     // GitHub's closed is the schema's closed column; a number field that isn't one isn't summed.
-    expect(by.get("Fix the footer")).toMatchObject({ state: "done", numbers: {} });
+    expect(by.get("Fix the footer")).toMatchObject({
+      state: "done",
+      numbers: {},
+    });
     expect(by.get("Fix the footer")?.parent?.title).toBe("Wrap the header");
-    expect(by.get("Reported here")).toMatchObject({ assignees: ["mona"], children: null });
+    expect(by.get("Reported here")).toMatchObject({
+      assignees: ["mona"],
+      children: null,
+    });
     expect(out.facts.every((f) => f.number !== null)).toBe(true);
   });
 
