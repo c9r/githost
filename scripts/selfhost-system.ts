@@ -88,6 +88,7 @@ import {
 import { COMMIT_VAR, WORKERS, type Role } from "../config/workers.ts";
 import {
   afterFirst,
+  against,
   deployOrder,
   first as upFirst,
   WITHOUT_AGAINST_ENV,
@@ -360,6 +361,50 @@ if (flags.remove) {
       ? `Removing the instance with prefix ${prefix}`
       : `What the instance with prefix ${prefix} has`,
   );
+  // Two Workers bound to each other can't be deleted, either one first ([10142]). The delete's force flag says it
+  // deletes despite bindings; as well as that, a Worker with an edge against the order goes up again without it
+  // first (scripts/selfhost/order.ts), built from the instance file the last deploy from this checkout wrote.
+  if (remove)
+    for (const { role, to } of against()) {
+      const name = `${prefix}-${role}`;
+      const target = `${prefix}-${to}`;
+      const [here, there] = await Promise.all([
+        readLive((a) => cf.run(a), name).catch(() => undefined),
+        readLive((a) => cf.run(a), target).catch(() => undefined),
+      ]);
+      if (here === undefined || there === undefined) continue;
+      const file = join(
+        root,
+        ".cloudflare/selfhost-system",
+        host,
+        "instance.json",
+      );
+      if (!existsSync(file)) {
+        say(
+          `  !! ${name} binds ${target}, which binds it, and this checkout has no instance file from a deploy of ${host} to rebuild ${name} without that binding: relying on the delete's force flag`,
+        );
+        continue;
+      }
+      const dir = join(root, WORKERS.find((w) => w.role === role)!.dir);
+      const built = await cf.run(["build", "--mode", "production"], {
+        cwd: dir,
+        env: { [INSTANCE_ENV]: file, [WITHOUT_AGAINST_ENV]: "1" },
+      });
+      const up =
+        built.code === 0
+          ? await cf.deploy({
+              dir,
+              worker: name,
+              instance: file,
+              prebuilt: true,
+            })
+          : built;
+      say(
+        up.code === 0
+          ? `  ${name}: up again without its binding to ${target}, so either can be deleted`
+          : `  !! ${name} couldn't go up again without its binding to ${target}: relying on the delete's force flag\n     ${said(up).split("\n")[0] ?? ""}`,
+      );
+    }
   let removal: Removal;
   try {
     removal = await removeInstance(prefix, remove, {
