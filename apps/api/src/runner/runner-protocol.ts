@@ -999,7 +999,7 @@ async function transcript(
       { error: "the transcript doesn't end there", have: r.have },
       409,
     );
-  if (r.refused === "closed")
+  if (r.refused === "closed" || r.refused === "deleted")
     return answer({ error: "the transcript is closed", final: true }, 409);
   if (r.refused === "too-big")
     throw refuse(413, "the transcript is as long as it may be");

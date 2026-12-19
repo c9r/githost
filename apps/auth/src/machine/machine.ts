@@ -66,6 +66,28 @@ interface MachineAnswerBody {
   readonly answer: "githost" | "machine";
 }
 
+/**
+ * A machine one of the agent's kept sessions ran on, as the person asked about it sees it on the
+ * agent's page: their answer as its sessions last had it, and their choice for this agent alone.
+ */
+type MachineChoice = {
+  readonly machineId: string;
+  readonly name: string;
+  readonly transcripts: MachineAnswer;
+  /** Their answer for this agent alone, in place of the machine's; null where they gave none. */
+  readonly choice: "githost" | "machine" | null;
+};
+
+/** GET /machine-choices, at an agent's object: the machines the caller answers for there. */
+interface MachineChoices {
+  readonly machines: readonly MachineChoice[];
+}
+
+/** PUT /machine-choices/:id: the answer for this agent alone, or null to follow the machine's. */
+interface MachineChoiceBody {
+  readonly answer: "githost" | "machine" | null;
+}
+
 /** GET /machines: the person's machines, those still waiting for their answer first. */
 interface MachineList {
   readonly machines: readonly MachineVal[];
@@ -112,6 +134,9 @@ export type {
   MachineAsked as Asked,
   MachineAnswerBody as AnswerBody,
   MachineList as List,
+  MachineChoice as Choice,
+  MachineChoices as Choices,
+  MachineChoiceBody as ChoiceBody,
 };
 export {
   MACHINE_ID,

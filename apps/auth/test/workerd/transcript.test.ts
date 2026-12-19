@@ -504,6 +504,92 @@ describe("retention", () => {
   });
 });
 
+describe("deleting for good", () => {
+  it("is its person's: reads are 410 after, nothing more is taken, and its objects go a grace later", async () => {
+    await world();
+    await emptyBucket();
+    await append(0, LINE1);
+    const del = async (
+      as: "person" | "agent" | "stranger" | "admin",
+      token: "session" | "full" | "fine-grained" = "session",
+    ): Promise<number> =>
+      (
+        await call(
+          await principalSeal(as, token),
+          "DELETE",
+          "/transcripts/s1",
+          null,
+        )
+      ).status;
+    // Nobody but a person who answers for it, signed in with a full credential.
+    expect(await del("stranger")).toBe(404);
+    expect(await del("admin")).toBe(404);
+    expect(await del("agent")).toBe(404);
+    expect(await del("person", "fine-grained")).toBe(404);
+    expect((await read(0)).status).toBe(200);
+
+    expect(await del("person")).toBe(204);
+    const gone = await read(0);
+    expect(gone.status).toBe(410);
+    expect(gone.body).toMatchObject({ type: "deleted" });
+    expect((await read(0, "agent")).status).toBe(410);
+    expect((await read(0, "stranger")).status).toBe(404);
+    // Its runner's next append is refused: it stops, and never starts it over.
+    expect(await append(LINE1.length, LINE2)).toEqual({ refused: "deleted" });
+    expect(await append(0, LINE1)).toEqual({ refused: "deleted" });
+    // Asked again, it's done.
+    expect(await del("person")).toBe(204);
+
+    const now = Date.now();
+    const pass = (at: number): Promise<void> =>
+      inAgent(async (c) => {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        expect(mark).toBeDefined();
+        await TranscriptOps.retain(c, mark?.generation ?? 0, at);
+      });
+    await pass(now);
+    // Its parts are off the record, the row that refuses what comes later kept.
+    expect(
+      await inAgent((c) =>
+        TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+      ),
+    ).toMatchObject({ parts: 0, keptFrom: LINE1.length });
+    expect(await objects()).toHaveLength(1);
+    await pass(now + Transcript.GONE_GRACE_MS);
+    expect(await objects()).toEqual([]);
+    expect(
+      await inAgent((c) => TranscriptSql.selectRetention(c.sql, AGENT)),
+    ).toBeUndefined();
+    expect(await append(LINE1.length, LINE2)).toEqual({ refused: "deleted" });
+    expect((await read(0)).status).toBe(410);
+  });
+
+  it("holds before anything came: what comes later is refused", async () => {
+    await world();
+    expect(
+      (
+        await call(
+          await principalSeal("person", "session"),
+          "DELETE",
+          "/transcripts/s1",
+          null,
+        )
+      ).status,
+    ).toBe(204);
+    expect(await append(0, LINE1)).toEqual({ refused: "deleted" });
+    expect(
+      (
+        await call(
+          await principalSeal("person", "session"),
+          "DELETE",
+          "/transcripts/s9",
+          null,
+        )
+      ).status,
+    ).toBe(404);
+  });
+});
+
 describe("retention of a large transcript", () => {
   it("moves its parts' keys a page a pass, the next pass due at once, until it's gone", async () => {
     await world();

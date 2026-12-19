@@ -450,6 +450,24 @@ async function getTranscript(
   return response.json<Session.TranscriptPage>();
 }
 
+/**
+ * `DELETE /transcripts/:session`: the session's transcript deleted for good, by a person who
+ * answers for it (204; 404 to anyone else).
+ */
+async function deleteTranscript(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/transcripts/" + segment(session),
+    null,
+  );
+}
+
 /** `PUT /transcripts/:session`: where a transcript part starts (its runner). */
 async function checkTranscript(
   access: Client.AccountAccess,
@@ -623,5 +641,6 @@ export {
   getUsageDays,
   getTranscript,
   checkTranscript,
+  deleteTranscript,
   appendTranscript,
 };

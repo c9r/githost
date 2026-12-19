@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/transcript/0001-initial.sql";
 import migration0002 from "../../migrations/transcript/0002-whole.sql";
 import migration0003 from "../../migrations/transcript/0003-tail.sql";
+import migration0004 from "../../migrations/transcript/0004-deleted.sql";
 import * as Transcript from "./transcript.ts";
 
 /** The transcript aspect's migrations, spread into the Domain's list. Append only. */
@@ -14,10 +15,11 @@ const transcriptMigrations: readonly Migration[] = [
   { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
   { aspect: "transcript", version: 2, name: "whole", sql: migration0002 },
   { aspect: "transcript", version: 3, name: "tail", sql: migration0003 },
+  { aspect: "transcript", version: 4, name: "deleted", sql: migration0004 },
 ];
 
 const COLUMNS =
-  "accountId, session, bytes, keptFrom, parts, finalAt, keepDays, runFrom";
+  "accountId, session, bytes, keptFrom, parts, finalAt, keepDays, runFrom, deletedAt";
 const PART_COLUMNS = "start, length, objectKey";
 
 function selectTranscript(
@@ -155,14 +157,17 @@ function selectPartAt(
 
 /**
  * A transcript let go, a page at a time: its first `limit` parts' keys to the gone list and their
- * rows deleted (its keptFrom moved past them), and once no part is left, its row too. How many keys
- * moved: at most `limit`, so one pass's transaction stays small however many parts it has.
+ * rows deleted (its keptFrom moved past them), and once no part is left, its row too, unless it's
+ * to be `kept` (deleted for good while its session is kept: its row refuses what comes later), when
+ * its whole goes and the row stays, holding nothing. How many keys moved: at most `limit`, so one
+ * pass's transaction stays small however many parts it has.
  */
 function dropTranscript(
   sql: SqlStorage,
   ref: Transcript.Ref,
   after: number,
   limit: number,
+  kept = false,
 ): number {
   const page = sql
     .exec<{ n: number; last: number | null; end: number | null }>(
@@ -203,7 +208,7 @@ function dropTranscript(
         ref.session,
       )
       .toArray().length > 0;
-  if (left)
+  if (left || kept)
     sql
       .exec(
         "UPDATE Transcript SET keptFrom = max(keptFrom, ?), parts = parts - ? " +
@@ -214,7 +219,16 @@ function dropTranscript(
         ref.session,
       )
       .toArray();
-  else {
+  if (!left && kept) {
+    sql
+      .exec(
+        "DELETE FROM TranscriptTail WHERE accountId = ? AND session = ? RETURNING session",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+    dropWhole(sql, ref, after);
+  } else if (!left) {
     sql
       .exec(
         "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
@@ -233,6 +247,35 @@ function dropTranscript(
     dropWhole(sql, ref, after);
   }
   return page.n;
+}
+
+/**
+ * Deleted for good by `by`: its row marked (made, holding nothing, where nothing came yet, so what
+ * comes later is still refused), its merge no longer due, and its whole let go after `after`. Its
+ * parts go at the next retention pass. False when it already was.
+ */
+function markDeleted(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  by: number,
+  now: number,
+  after: number,
+): boolean {
+  const marked =
+    sql
+      .exec(
+        "INSERT INTO Transcript (accountId, session, bytes, keptFrom, parts, finalAt, keepDays, " +
+          "runFrom, mergeDue, deletedAt, deletedBy) VALUES (?, ?, 0, 0, 0, NULL, NULL, 0, 0, ?, ?) " +
+          "ON CONFLICT (accountId, session) DO UPDATE SET deletedAt = excluded.deletedAt, " +
+          "deletedBy = excluded.deletedBy, mergeDue = 0 WHERE deletedAt IS NULL RETURNING session",
+        ref.accountId,
+        ref.session,
+        now,
+        by,
+      )
+      .toArray().length > 0;
+  if (marked) dropWhole(sql, ref, after);
+  return marked;
 }
 
 /** The transcript's last bytes as stored, if they end at `at`; empty otherwise. */
@@ -630,38 +673,47 @@ const EXPIRES =
   ") * " +
   String(Transcript.DAY_MS);
 
+/** Whether a transcript is past its days (its session ended, and they passed), as SQL. */
+const EXPIRED = "(s.endedAt IS NOT NULL AND " + EXPIRES + " <= ?)";
+
 /**
  * Transcripts to let go now: their session's record is gone (pruned past KEEP_SESSIONS), or it
- * ended their days ago. A page.
+ * ended their days ago; or deleted for good with parts still held, which go with the row `kept`
+ * while the session is (dropTranscript). A page.
  */
 function selectDue(
   sql: SqlStorage,
   accountId: number,
   now: number,
   limit: number,
-): string[] {
+): { readonly session: string; readonly kept: boolean }[] {
   return sql
-    .exec<{ session: string }>(
-      "SELECT t.session FROM Transcript t LEFT JOIN Session s ON s.accountId = t.accountId " +
-        "AND s.id = t.session WHERE t.accountId = ? AND (s.id IS NULL OR (s.endedAt IS NOT NULL AND " +
-        EXPIRES +
-        " <= ?)) LIMIT ?",
+    .exec<{ session: string; kept: number }>(
+      "SELECT t.session, s.id IS NOT NULL AND NOT " +
+        EXPIRED +
+        " AS kept FROM Transcript t LEFT JOIN Session s ON s.accountId = t.accountId " +
+        "AND s.id = t.session WHERE t.accountId = ? AND (s.id IS NULL OR " +
+        EXPIRED +
+        " OR (t.deletedAt IS NOT NULL AND t.parts > 0)) LIMIT ?",
+      now,
       accountId,
       now,
       limit,
     )
     .toArray()
-    .map((r) => r.session);
+    .map((r) => ({ session: r.session, kept: r.kept === 1 }));
 }
 
 /** When the next transcript falls due to go, by its session's end; null when none will. */
 function nextExpiry(sql: SqlStorage, accountId: number): number | null {
   return sql
     .exec<{ at: number | null }>(
-      "SELECT min(CASE WHEN s.id IS NULL THEN 0 ELSE " +
+      "SELECT min(CASE WHEN s.id IS NULL OR (t.deletedAt IS NOT NULL AND t.parts > 0) THEN 0 " +
+        "ELSE " +
         EXPIRES +
         " END) AS at FROM Transcript t LEFT JOIN Session s ON s.accountId = t.accountId " +
-        "AND s.id = t.session WHERE t.accountId = ? AND (s.id IS NULL OR s.endedAt IS NOT NULL)",
+        "AND s.id = t.session WHERE t.accountId = ? AND (s.id IS NULL OR s.endedAt IS NOT NULL OR " +
+        "(t.deletedAt IS NOT NULL AND t.parts > 0))",
       accountId,
     )
     .one().at;
@@ -750,6 +802,7 @@ export {
   selectTail,
   upsertTail,
   clearWholeMark,
+  markDeleted,
   dropWhole,
   failWhole,
   markWhole,

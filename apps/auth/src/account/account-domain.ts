@@ -525,6 +525,11 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "GET /transcripts/:session/whole":
         return await TranscriptDomain.getWhole(access, params["session"] ?? "");
+      case "DELETE /transcripts/:session":
+        return await TranscriptDomain.deleteTranscript(
+          access,
+          params["session"] ?? "",
+        );
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
           access,
@@ -546,6 +551,14 @@ class AccountDomain extends DurableObject<Env> {
         return await MachineDomain.postAsk(access, request);
       case "GET /machines":
         return MachineDomain.getMachines(access);
+      case "GET /machine-choices":
+        return await MachineDomain.getChoices(access);
+      case "PUT /machine-choices/:id":
+        return await MachineDomain.putChoice(
+          access,
+          params["id"] ?? "",
+          request,
+        );
       case "PUT /machines/:id":
         return await MachineDomain.putAnswer(
           access,

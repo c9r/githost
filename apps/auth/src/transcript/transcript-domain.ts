@@ -56,6 +56,15 @@ async function getWhole(
   return new Response(object.body, { headers });
 }
 
+/** DELETE /transcripts/:session. */
+async function deleteTranscript(
+  access: Account.ContextAccess,
+  session: string,
+): Promise<Response> {
+  await TranscriptOps.deleteTranscript(access, session, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** PUT /transcripts/:session. */
 async function putTranscript(
   access: Account.ContextAccess,
@@ -125,4 +134,11 @@ async function postTranscript(
   );
 }
 
-export { getTranscript, getWhole, postTranscript, putTranscript, readCapped };
+export {
+  deleteTranscript,
+  getTranscript,
+  getWhole,
+  postTranscript,
+  putTranscript,
+  readCapped,
+};

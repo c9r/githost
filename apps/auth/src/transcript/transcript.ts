@@ -83,6 +83,8 @@ type TranscriptVal = TranscriptRef & {
   readonly keepDays: number | null;
   /** The byte from which every part is small: the run a merge folds. */
   readonly runFrom: number;
+  /** Deleted for good (deleteTranscript): its bytes go, and it takes no more. */
+  readonly deletedAt: number | null;
 };
 
 /** One append's part: where it starts, how long, and its R2 object. */
@@ -163,6 +165,7 @@ function emptyOf(ref: TranscriptRef): TranscriptVal {
     finalAt: null,
     keepDays: null,
     runFrom: 0,
+    deletedAt: null,
   };
 }
 
@@ -172,6 +175,7 @@ function check(
   start: number,
   length: number,
 ): Session.TranscriptCheck {
+  if (t.deletedAt !== null) return { refused: "deleted" };
   if (t.finalAt !== null || t.keepDays === 0) return { refused: "closed" };
   if (start !== t.bytes) return { have: t.bytes };
   if (length > MAX_PIECE || (length > 0 && t.parts >= MAX_PARTS))

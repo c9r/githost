@@ -84,10 +84,44 @@ async function answerMachine(
   return response.json<Machine.Val>();
 }
 
+/** `GET /machine-choices`, at an agent's object: the machines the caller answers for there. */
+async function listChoices(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Machine.Choices> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/machine-choices",
+    null,
+  );
+  return response.json<Machine.Choices>();
+}
+
+/** `PUT /machine-choices/:id`, at an agent's object: the caller's answer for this agent alone. */
+async function setChoice(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  machineId: string,
+  body: Machine.ChoiceBody,
+): Promise<Machine.Choice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/machine-choices/" + segment(machineId),
+    { json: body },
+  );
+  return response.json<Machine.Choice>();
+}
+
 export {
   answerMachine,
   askMachine,
   beginOnMachine,
   endOnMachine,
+  listChoices,
   listMachines,
+  setChoice,
 };

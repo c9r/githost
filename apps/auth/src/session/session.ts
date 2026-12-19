@@ -677,7 +677,13 @@ interface TranscriptCheckBody {
  * Why a part isn't taken. `not-chosen`: the agent's own session on a person's machine, whose person
  * hasn't said its transcripts go to githost (requirements §7); it stays on the machine.
  */
-type TranscriptRefusal = "closed" | "too-big" | "no-session" | "not-chosen";
+type TranscriptRefusal =
+  | "closed"
+  | "too-big"
+  | "no-session"
+  | "not-chosen"
+  /** A person deleted it for good: nothing more of it is taken. */
+  | "deleted";
 
 /** PUT's answer: go ahead, or the bytes already held. */
 type TranscriptCheck =

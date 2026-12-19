@@ -1191,6 +1191,26 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "{answer: githost|machine}: the person's answer for a machine's transcripts, which later agents on it follow (1 W when it changed). The person themselves only (404 to anyone else).",
   },
   {
+    aspect: "machine",
+    method: "GET",
+    path: "/machine-choices",
+    accepts: [principal, service(FRONTS, "machines")],
+    // For an organization's agent, the caller still a member of it (1).
+    subrequests: 1,
+    summary:
+      "At an agent's object: the machines its kept sessions ran on that the caller answers for (the person asked about them, with a full credential, and for an organization's agent still a member), each with their answer as its sessions last had it and their choice for this agent alone (null: none). 404 to anyone else.",
+  },
+  {
+    aspect: "machine",
+    method: "PUT",
+    path: "/machine-choices/:id",
+    accepts: [principal, service(FRONTS, "machines")],
+    // Still a member (1, an organization's agent); their machine's answer when it's taken back (1).
+    subrequests: 2,
+    summary:
+      "{answer: githost|machine|null}: at an agent's object, the caller's answer for this agent alone on one of their machines, in place of their answer for the machine (requirements §7); null takes it back. Its sessions there follow at once. Who may: as GET /machine-choices; 404 where none of its kept sessions ran there with them asked.",
+  },
+  {
     aspect: "usage",
     method: "POST",
     path: "/session/usage",
@@ -1246,6 +1266,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1), checked as they ask: there's no link or key that opens it to anyone else; 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
+  },
+  {
+    aspect: "transcript",
+    method: "DELETE",
+    path: "/transcripts/:session",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 1,
+    summary:
+      "Delete a session's transcript for good: a person with a full credential who reads it (the agent's person owner, the person asked about its computer, or a person of its chain whose standing covers the session; either of those while a member: 1). Its reads are 410 after, later appends are refused `deleted`, and its bytes leave R2 at the next retention pass. 204; 404 to anyone else.",
   },
   {
     aspect: "transcript",

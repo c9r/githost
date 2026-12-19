@@ -723,6 +723,18 @@ const CALLS = {
   ) => MachineClient.endOnMachine(account(f, sent), refOf(f), f.body),
   "POST /machines/ask": (f: Fixture<Machine.AskBody, unknown>, sent: Sent[]) =>
     MachineClient.askMachine(account(f, sent), refOf(f), f.body),
+  "GET /machine-choices": (f: AnyFixture, sent: Sent[]) =>
+    MachineClient.listChoices(account(f, sent), refOf(f)),
+  "PUT /machine-choices/:id": (
+    f: Fixture<Machine.ChoiceBody, unknown>,
+    sent: Sent[],
+  ) =>
+    MachineClient.setChoice(
+      account(f, sent),
+      refOf(f),
+      decodeURIComponent(f.path.slice("/machine-choices/".length)),
+      f.body,
+    ),
   "GET /machines": (f: AnyFixture, sent: Sent[]) =>
     MachineClient.listMachines(account(f, sent), refOf(f)),
   "PUT /machines/:id": (
@@ -868,6 +880,11 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.getWholeTranscript(access, ref, arg(f, 0));
+  },
+  "DELETE /transcripts/:session": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.deleteTranscript(access, ref, arg(f, 0));
   },
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,

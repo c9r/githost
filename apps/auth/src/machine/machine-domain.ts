@@ -53,4 +53,29 @@ async function putAnswer(
   );
 }
 
-export { getMachines, postAsk, postBegin, postEnd, putAnswer };
+/** GET /machine-choices. */
+async function getChoices(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await MachineOps.listChoices(access));
+}
+
+/** PUT /machine-choices/:id. */
+async function putChoice(
+  access: Account.ContextAccess,
+  machineId: string,
+  request: Request,
+): Promise<Response> {
+  const body = MachineOps.parseChoiceBody(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await MachineOps.setChoice(access, machineId, body, Date.now()),
+  );
+}
+
+export {
+  getChoices,
+  getMachines,
+  postAsk,
+  postBegin,
+  postEnd,
+  putAnswer,
+  putChoice,
+};
