@@ -30,7 +30,7 @@ const at = fork?.standing ?? null;
 const name = repo.full_name ?? repo.name;
 const canSync = at !== null && at.behind > 0 && !repo.archived && viewerCan(repo, "contents:write");
 ---
-{shown && fork !== null && at !== null && (
+{shown && fork !== null && fork.parent !== null && at !== null && (
   <section class="box fork-at" aria-label="Against the repository this was forked from">
     <Icon name="git-branch" class="fork-i" />
     <p class="fork-t">
