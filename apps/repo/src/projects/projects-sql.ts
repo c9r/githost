@@ -15,6 +15,8 @@ import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
 import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import migration0012 from "../../migrations/projects/0012-iteration-start.sql";
+import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
+import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -44,6 +46,12 @@ const projectsMigrations: readonly Migration[] = [
     version: 12,
     name: "iteration-start",
     sql: migration0012,
+  },
+  {
+    aspect: "projects",
+    version: 13,
+    name: "iteration-title",
+    sql: migration0013,
   },
 ];
 
@@ -234,14 +242,27 @@ function iterationWindow(
   return all.filter((i) => keep.has(i));
 }
 
-/** At most this many iterations active on one day are kept (they can overlap, each its own length). */
-const KEPT_ACTIVE = 5;
+/** The longest an iteration runs (projects-ops.ts iterationOf): one active on a day started within this many days of it. */
+const MAX_ITERATION_DAYS = 98;
+/** The most iterations started within MAX_ITERATION_DAYS of a day that are read for its active ones. */
+const READ_RECENT = 100;
+
+/** `day` less `days` days, `YYYY-MM-DD`. */
+const daysBefore = (day: string, days: number): string =>
+  new Date(Date.parse(day + "T00:00:00Z") - days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+const ITERATION_COLUMNS =
+  "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations ";
 
 /**
  * A field's window on `day` (iterationWindow's), read on field_iterations_start in its order with a
- * LIMIT, so it doesn't grow with the iterations the field has had: the next KEPT_UPCOMING to start,
- * and the latest KEPT_ACTIVE + KEPT_COMPLETED to have started, of which the active ones and the last
- * KEPT_COMPLETED to end are kept. Two reads, each at most its LIMIT's rows.
+ * LIMIT, so it doesn't grow with the iterations the field has had: the next KEPT_UPCOMING to start;
+ * those started in the MAX_ITERATION_DAYS up to `day` (at most READ_RECENT), which hold every one
+ * active on `day`, as no iteration runs longer; and, when fewer than KEPT_COMPLETED of those have
+ * ended, the latest KEPT_COMPLETED started before them (each of which has ended). Two or three reads,
+ * each at most its LIMIT's rows.
  */
 function keptIterationsOf(
   sql: SqlStorage,
@@ -250,7 +271,7 @@ function keptIterationsOf(
 ): Projects.FieldIteration[] {
   const upcoming = sql
     .exec<IterationRow>(
-      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
+      ITERATION_COLUMNS +
         "WHERE field_id = ? AND start_date > ? ORDER BY start_date, iteration_id LIMIT ?",
       fieldId,
       day,
@@ -258,22 +279,38 @@ function keptIterationsOf(
     )
     .toArray()
     .map(iterationOfRow);
-  const started = sql
+  const since = daysBefore(day, MAX_ITERATION_DAYS);
+  const recent = sql
     .exec<IterationRow>(
-      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        "WHERE field_id = ? AND start_date <= ? ORDER BY start_date DESC, iteration_id DESC LIMIT ?",
+      ITERATION_COLUMNS +
+        "WHERE field_id = ? AND start_date > ? AND start_date <= ? ORDER BY start_date, iteration_id LIMIT ?",
       fieldId,
+      since,
       day,
-      KEPT_ACTIVE + KEPT_COMPLETED,
+      READ_RECENT,
     )
     .toArray()
     .map(iterationOfRow);
-  return iterationWindow([...started, ...upcoming].sort(byStart), day);
+  const recentlyEnded = recent.filter((i) => endOf(i) <= day).length;
+  const older =
+    recentlyEnded >= KEPT_COMPLETED
+      ? []
+      : sql
+          .exec<IterationRow>(
+            ITERATION_COLUMNS +
+              "WHERE field_id = ? AND start_date <= ? ORDER BY start_date DESC, iteration_id DESC LIMIT ?",
+            fieldId,
+            since,
+            KEPT_COMPLETED - recentlyEnded,
+          )
+          .toArray()
+          .map(iterationOfRow);
+  return iterationWindow([...older, ...recent, ...upcoming].sort(byStart), day);
 }
 
 /**
  * The fields `rows` name, with their options (one read, whatever the count) and each iteration
- * field's kept window of iterations on `day` (two bounded reads per iteration field, keptIterationsOf): every
+ * field's kept window of iterations on `day` (two or three bounded reads per iteration field, keptIterationsOf): every
  * field's (the wake's fill, which reads every option) or one field's (fieldChanged), on the tables'
  * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
  * index gives would read each row twice (its sort's), so they're put in order here.
@@ -380,6 +417,63 @@ function fieldsNaming(
               ...f.iteration.iterations,
               ...more.map(iterationOfRow),
             ].sort(byStart),
+          },
+        };
+  });
+}
+
+/**
+ * `fields` with the iterations `filters` name by title that aren't in their field's kept window:
+ * for each value of a qualifier naming an ITERATION field that isn't `@current` and the like and
+ * matches no kept iteration's title (case aside), one point read on field_iterations_title. What's
+ * found is put in its field in startDate order. No read when every title named is kept.
+ */
+function fieldsTitled(
+  sql: SqlStorage,
+  fields: readonly Projects.FieldVal[],
+  filters: readonly (string | null)[],
+): Projects.FieldVal[] {
+  const missing = new Map<string, readonly [number, string]>();
+  for (const filter of filters) {
+    if (filter === null) continue;
+    for (const t of ProjectsFilter.parse(filter)) {
+      if (t.kind !== "qualifier" || t.name === "has" || t.name === "no")
+        continue;
+      const f = ProjectsFilter.fieldNamed(fields, t.name);
+      if (f === undefined || f.iteration === null) continue;
+      const kept = f.iteration.iterations;
+      for (const v of t.values) {
+        if (v.startsWith("@")) continue;
+        const want = v.toLowerCase();
+        if (kept.some((i) => i.title.toLowerCase() === want)) continue;
+        missing.set(String(f.fieldId) + ":" + want, [f.fieldId, v]);
+      }
+    }
+  }
+  if (missing.size === 0) return [...fields];
+  const found = [...missing.values()].flatMap(([fieldId, title]) =>
+    sql
+      .exec<IterationRow>(
+        ITERATION_COLUMNS + "WHERE field_id = ? AND title = ? COLLATE NOCASE",
+        fieldId,
+        title,
+      )
+      .toArray()
+      .map((r) => [r.field_id, iterationOfRow(r)] as const),
+  );
+  return fields.map((f) => {
+    if (f.iteration === null) return f;
+    const ids = new Set(f.iteration.iterations.map((i) => i.id));
+    const more = found
+      .filter(([fieldId, i]) => fieldId === f.fieldId && !ids.has(i.id))
+      .map(([, i]) => i);
+    return more.length === 0
+      ? f
+      : {
+          ...f,
+          iteration: {
+            ...f.iteration,
+            iterations: [...f.iteration.iterations, ...more].sort(byStart),
           },
         };
   });
@@ -1915,6 +2009,7 @@ export {
   selectField,
   selectFields,
   fieldsNaming,
+  fieldsTitled,
   hasIteration,
   iterationWindow,
   selectContentRefs,
