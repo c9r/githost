@@ -4,7 +4,7 @@
 // never with the value: the browser sealed it, and it's asked for again beside its field.
 //
 // Calls, past the route's own, with each function's in secrets.ts. At an account: the list 2; a secret's form 8
-// at a person's, 6 at an organization's; a save 3, 2 more for a secret as it was, and 2 for a reply. At a
+// at a person's, 6 at an organization's; a save 3, 2 more for the secret as it was (or that there's none), and 2 for a reply. At a
 // repository: the list 1, the form 2, a save 1 (and 1, and 2). A refused save shows the form again besides.
 import type { AstroGlobal } from "astro";
 import {
@@ -50,6 +50,8 @@ export type Mode =
 /** What's wrong, by field; `form` for what belongs to no one field. */
 export interface Problems {
   name?: string;
+  /** The name is taken: the address of that secret's own form. */
+  exists?: string;
   value?: string;
   repos?: string;
   hosts?: string;
@@ -64,14 +66,18 @@ export interface Typed {
   readonly name: string;
   readonly visibility: Visibility;
   readonly repoIds: readonly number[];
-  /** Held back, or asked to be: where the form doesn't offer it, only what it says (held.ts). */
+  /** Held back: chosen, or where the form doesn't offer it, as the secret is (held.ts). */
   readonly held: boolean;
+  /** A link asked for it held back, where the form can't. */
+  readonly asksHeld: boolean;
   /** One host to a line. */
   readonly hosts: string;
   readonly agents: "all" | "selected";
   readonly agentIds: readonly number[];
   /** The conversation that asked for it (`owner/repo#N`), answered when it's set; "" for none. */
   readonly thread: string;
+  /** Whether saving answers it. */
+  readonly reply: boolean;
   /** Repositories a link asked for by name, chosen once the form knows their ids. */
   readonly repoNames?: readonly string[];
 }
@@ -87,6 +93,8 @@ export interface FormView {
   /** How many more are chosen than the form shows (the API lists them all). */
   readonly moreRepos: number;
   readonly moreAgents: number;
+  /** A link asked for a new secret of this name, and there is one: this is its form. */
+  readonly already?: boolean;
 }
 
 export interface ListView {
@@ -151,32 +159,50 @@ export const holdsBack = (p: Place) =>
 /** A conversation's address as a link gives it: `owner/repo#N`. */
 const THREAD = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9]\d*)$/;
 
-/**
- * A new secret's form as it starts (access.md §5: a person's is used by the agents it's given to, none yet),
- * or as an agent's link asks for it: `?name=&held=1&hosts=&repo=owner/name&thread=owner/repo#N`. A link only
- * fills the form in; the person still gives the value and saves.
- */
-function fresh(p: Place, q: URLSearchParams): Typed {
-  const name = (q.get("name") ?? "").trim().toUpperCase();
+/** What a link asks for: `?name=&held=1&hosts=&repo=owner/name&thread=owner/repo#N`. */
+function askedBy(q: URLSearchParams) {
   const hosts = q
     .getAll("hosts")
     .join("\n")
     .split(/[\s,]+/)
     .filter((h) => h !== "")
     .join("\n");
+  const name = (q.get("name") ?? "").trim().toUpperCase();
   const thread = (q.get("thread") ?? "").trim();
-  const repoNames = q
-    .getAll("repo")
-    .map((x) => x.trim().toLowerCase())
-    .filter((x) => x !== "");
+  return {
+    name: NAME.test(name) ? name : "",
+    hosts,
+    held: q.get("held") === "1" || hosts !== "",
+    thread: THREAD.test(thread) ? thread : "",
+    repoNames: q
+      .getAll("repo")
+      .map((x) => x.trim().toLowerCase())
+      .filter((x) => x !== ""),
+  };
+}
+
+/** An existing secret's form, with what a link asked for a new one by its name. */
+function itsForm(p: Place, name: string, q: URLSearchParams): string {
+  const to = new URLSearchParams({ already: "1" });
+  for (const k of ["held", "hosts", "repo", "thread"])
+    for (const v of q.getAll(k)) to.append(k, v);
+  return `${pagePath(p, { edit: name })}?${to}`;
+}
+
+/**
+ * A new secret's form as it starts (access.md §5: a person's is used by the agents it's given to, none yet),
+ * or as an agent's link asks for it (askedBy). A link only fills the form in; the person still gives the value
+ * and saves.
+ */
+function fresh(p: Place, q: URLSearchParams): Typed {
+  const { name, hosts, held, thread, repoNames } = askedBy(q);
   // A person's model login starts as githost keeps a new one (secret-names.ts personDefaults): all their
   // agents, held back to Anthropic's API. Shown so, since a save sends what's shown.
   const login = p.level.kind === "user" && MODEL_LOGIN_NAMES.has(name);
-  const asksPlace = q.get("held") === "1" || hosts !== "";
-  const startsHeld = login && holdsBack(p) && !asksPlace;
+  const startsHeld = login && holdsBack(p) && !held;
   return {
     was: undefined,
-    name: NAME.test(name) ? name : "",
+    name,
     visibility:
       p.level.kind === "organization"
         ? repoNames.length > 0
@@ -184,11 +210,13 @@ function fresh(p: Place, q: URLSearchParams): Typed {
           : "private"
         : "selected",
     repoIds: [],
-    held: asksPlace || startsHeld,
+    held: holdsBack(p) && (held || startsHeld),
+    asksHeld: held && !holdsBack(p),
     hosts: startsHeld ? MODEL_LOGIN_HOSTS.join("\n") : hosts,
     agents: login ? "all" : "selected",
     agentIds: [],
-    thread: THREAD.test(thread) ? thread : "",
+    thread,
+    reply: true,
     repoNames,
   };
 }
@@ -243,6 +271,7 @@ async function editView(
   secret: Secret,
 ): Promise<FormView> {
   const s = astro.locals.services;
+  const asked = askedBy(astro.url.searchParams);
   const selectingRepos =
     choosesRepos(p) &&
     (p.level.kind === "user" || secret.visibility === "selected");
@@ -250,7 +279,7 @@ async function editView(
     repos: selectingRepos,
     agents: choosesAgents(p) && secret.agents === "selected",
   });
-  return formView(
+  const view = await formView(
     astro,
     p,
     {
@@ -259,14 +288,21 @@ async function editView(
       visibility: secret.visibility ?? "selected",
       repoIds: chosen.repos.items.map((r) => r.id),
       held: secret.heldBack !== null,
+      asksHeld: asked.held && secret.heldBack === null,
       hosts: secret.heldBack?.hosts.join("\n") ?? "",
       agents: secret.agents ?? "selected",
       agentIds: chosen.agents.items.map((a) => a.id),
-      thread: "",
+      thread: asked.thread,
+      reply: true,
+      repoNames: asked.repoNames,
     },
     {},
     chosen,
   );
+  return {
+    ...view,
+    already: astro.url.searchParams.get("already") === "1",
+  };
 }
 
 /** A save: the form again with what's wrong, or where to go. */
@@ -286,10 +322,12 @@ async function save(
       v === "all" || v === "private" || v === "selected" ? v : "selected",
     repoIds: ids(f, "repo"),
     held: text(f, "held") === "1",
+    asksHeld: text(f, "asks_held") === "1",
     hosts: text(f, "hosts").trim(),
     agents: text(f, "agents") === "all" ? "all" : "selected",
     agentIds: ids(f, "agent"),
     thread: THREAD.test(text(f, "thread")) ? text(f, "thread") : "",
+    reply: text(f, "reply") === "1",
   };
   const encryptedValue = text(f, "encrypted_value");
   const keyId = text(f, "key_id");
@@ -319,7 +357,9 @@ async function save(
   const remoteLogin = p.kind === "codespaces" && name === LOGIN_NAME;
   if (
     remoteLogin &&
-    (typed.held || typed.agents === "all" || typed.agentIds.length > 0)
+    ((holdsBack(p) && typed.held) ||
+      typed.agents === "all" ||
+      typed.agentIds.length > 0)
   )
     problems.name =
       "This one goes to the agents Remote Control is on for, so it can’t be held back or given to agents here. Turn Remote Control on or off on each agent’s page.";
@@ -397,6 +437,21 @@ async function save(
       : {}),
   };
   try {
+    // A value that's replaced is gone for good, so a new secret never takes a name that's set.
+    if (
+      was === undefined &&
+      (await getSecret(astro.locals.services, p, name)) !== undefined
+    ) {
+      problems.name = `${name} is already set here.`;
+      problems.exists = itsForm(
+        p,
+        name,
+        new URLSearchParams(
+          typed.thread === "" ? {} : { thread: typed.thread },
+        ),
+      );
+      return await again(409);
+    }
     await putSecret(astro.locals.services, p, name, put);
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -411,7 +466,7 @@ async function save(
   }
   const did = was === undefined ? "added" : "updated";
   const replied =
-    typed.thread === ""
+    typed.thread === "" || !typed.reply
       ? undefined
       : await reply(astro, p, typed.thread, name, put);
   return astro.redirect(
@@ -420,12 +475,12 @@ async function save(
   );
 }
 
-/** Where a secret was set, in words, for the reply. */
-function whereSet(p: Place): string {
+/** Where a secret is set, in words: for the reply, and for the form that says what the reply will. */
+export function whereSet(p: Place, theirs = "theirs"): string {
   const kind = p.kind === "actions" ? "an Actions" : "a Codespaces";
   const l = p.level;
   return l.kind === "user"
-    ? `${kind} secret of theirs`
+    ? `${kind} secret of ${theirs}`
     : l.kind === "organization"
       ? `${kind} secret of ${l.login}`
       : `${kind} secret of ${l.name}`;
@@ -514,8 +569,14 @@ export async function secretsPage(
   }
   if (post !== undefined) return save(astro, p, mode, post);
   try {
-    if (mode.kind === "new")
-      return await formView(astro, p, fresh(p, astro.url.searchParams), {});
+    if (mode.kind === "new") {
+      const q = astro.url.searchParams;
+      const typed = fresh(p, q);
+      if (typed.name !== "" && nameRefused(p, typed.name) === undefined)
+        if ((await getSecret(s, p, typed.name)) !== undefined)
+          return astro.redirect(itsForm(p, typed.name, q), 303);
+      return await formView(astro, p, typed, {});
+    }
     const secret = await getSecret(s, p, mode.name);
     if (secret === undefined) return astro.rewrite("/404");
     return await editView(astro, p, secret);
