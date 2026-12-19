@@ -291,7 +291,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["api"], "instance-export")],
     subrequests: 0,
     summary:
-      "api's S(api, instance-export) acting for this account: an export its backup token (instance_export, program#375) started, `{repository}` (an id, or null for the accounts), is written to the audit log as this account's, through that token. 204; 403 acting for anyone else; 404 for a token that isn't a live backup token here.",
+      "api's S(api, instance-export) acting for this account: an export its backup token (instance_export, program#375) started, `{repository}` (an id, or null for the accounts) or `{project}` (an id), is written to the audit log as this account's, through that token. 204; 403 acting for anyone else; 404 for a token that isn't a live backup token here.",
   },
   {
     aspect: "credential",

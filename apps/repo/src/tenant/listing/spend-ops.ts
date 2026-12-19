@@ -10,6 +10,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import type * as Listing from "./listing.ts";
+import * as ListingOps from "./listing-ops.ts";
 import * as ListingSql from "./listing-sql.ts";
 import * as SpendSql from "./spend-sql.ts";
 
@@ -137,6 +138,18 @@ function spend(
   return spendOf(access.context.sql, bounds, now);
 }
 
+/** GET /agents/home: what stopped its agents, and what they spent, at the two reads' rows together. */
+function home(
+  access: Tenant.ContextAccess,
+  bounds: readonly number[],
+  now: number,
+): Listing.Home {
+  return {
+    incidents: ListingOps.incidents(access),
+    spend: spend(access, bounds, now),
+  };
+}
+
 function spendOf(
   sql: SqlStorage,
   bounds: readonly number[],
@@ -185,4 +198,14 @@ function spendOf(
 }
 
 export type { SpendStepMessage as StepMessage };
-export { MAX_DAYS, MAX_LEADS, STEP_MS, boundsOf, heard, spend, spendOf, step };
+export {
+  MAX_DAYS,
+  MAX_LEADS,
+  STEP_MS,
+  boundsOf,
+  heard,
+  home,
+  spend,
+  spendOf,
+  step,
+};

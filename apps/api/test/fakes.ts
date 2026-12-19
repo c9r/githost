@@ -4921,6 +4921,11 @@ function directoryRows(
     )
   )
     return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
+  // Every Project on the instance, for its backup (instanceProjects).
+  if (sql.includes("WHERE p.id > ? ORDER BY p.id LIMIT ?"))
+    return FAKE_PROJECT_ROWS.filter((p) => p.id > Number(params[0])).map(
+      (p) => ({ id: p.id, owner: p.login, number: p.number }),
+    );
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

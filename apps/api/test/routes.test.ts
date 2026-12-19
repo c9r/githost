@@ -1,5 +1,6 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
+import { issueId } from "@githost/github-shapes/ids";
 import { describe, expect, it } from "vitest";
 import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
@@ -224,6 +225,8 @@ const issuesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
+/** An export or a restore of a Project, as the admin routes take its id. */
+const PROJECT_HANDLE = "00000000-0000-4000-8000-000000000002";
 const R_ = "/api/v3/repos/:owner/:repo";
 
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
@@ -1604,19 +1607,19 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/sub_issues",
     PIN_ + "/issues/1/sub_issues",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/sub_issue",
     PIN_ + "/issues/1/sub_issue",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "PATCH",
     R_ + "/issues/:number/sub_issues/priority",
     PIN_ + "/issues/1/sub_issues/priority",
-    { sub_issue_id: 2, before_id: 3 },
+    { sub_issue_id: issueId(501, 2), before_id: issueId(501, 3) },
   ],
   [
     "GET",
@@ -1634,12 +1637,12 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/dependencies/blocked_by",
     PIN_ + "/issues/1/dependencies/blocked_by",
-    { issue_id: 2 },
+    { issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/dependencies/blocked_by/:issue_id",
-    PIN_ + "/issues/1/dependencies/blocked_by/2",
+    PIN_ + "/issues/1/dependencies/blocked_by/" + String(issueId(501, 2)),
     undefined,
   ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
@@ -2696,6 +2699,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/api/admin/projects", "/api/admin/projects?limit=500"],
+      [
+        "POST",
+        "/api/admin/projects/:id/export",
+        "/api/admin/projects/7/export",
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export/tables/:table",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}/tables/fields?after=0`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      ["POST", "/api/admin/projects/restore", "/api/admin/projects/restore"],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/tables/:table",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/tables/fields`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/commit",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/commit`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/repositories/:repo",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/repositories/501`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/restore/:restore",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}`,
+      ],
+    ] as const
+  ).map(([method, route, path]): Case => ({
+    method,
+    route,
+    name: "a site administrator not yet verified, on the instance's Projects",
+    exact: false,
+    async run() {
+      // Every call to the Project or RepoService answers, so the route goes as far as it can.
+      const ok = () => ({
+        status: 200,
+        body: {
+          id: PROJECT_HANDLE,
+          tables: [],
+          restore: PROJECT_HANDLE,
+          staged: 0,
+          rows: 0,
+          repositories: [],
+          columns: [],
+          next: null,
+        },
+      });
+      const w = fakeWorld({ project: ok, service: ok });
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.admin.token,
+        ...(method === "POST"
+          ? { body: { manifest: {}, columns: [], rows: [] } }
+          : {}),
+      });
+      return w;
+    },
+  })),
   ...(["/api/admin/repos", "/api/admin/export/accounts"] as const).map(
     (route) => ({
       method: "GET",
@@ -5421,6 +5499,16 @@ describe("each route's subrequest bound", () => {
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
       "GET /api/admin/backup": 5,
+      "GET /api/admin/projects": 5,
+      "POST /api/admin/projects/:id/export": 6,
+      "GET /api/admin/projects/:id/export/:export": 5,
+      "GET /api/admin/projects/:id/export/:export/tables/:table": 5,
+      "DELETE /api/admin/projects/:id/export/:export": 5,
+      "POST /api/admin/projects/restore": 5,
+      "POST /api/admin/projects/:id/restore/:restore/tables/:table": 5,
+      "POST /api/admin/projects/:id/restore/:restore/commit": 5,
+      "POST /api/admin/projects/:id/restore/:restore/repositories/:repo": 5,
+      "DELETE /api/admin/projects/:id/restore/:restore": 5,
       "POST /api/admin/backup": 5,
       "GET /api/admin/instance": 5,
       "POST /api/admin/instance/deploy": 5,
