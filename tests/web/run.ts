@@ -12007,6 +12007,33 @@ jobs:
       );
       v = await audit(page, seen.html);
       expect(v.length === 0, v.join("\n    "));
+      // Which agents aren't running, for someone with none of their own: their own empty list says so,
+      // and once they own an organization it opens on that one's, with "Yours" still a tab away.
+      const own = await mb.get("/agents/stopped");
+      expect(
+        own.status === 200 && own.html.includes("No agents yet"),
+        `a member's own agents that aren't running: ${own.status} ${own.location ?? ""}`,
+      );
+      await api("PUT", "/api/admin/orgs/guild/members/hale", {
+        body: { role: "owner" },
+      });
+      const opened = await mb.get("/agents/stopped");
+      expect(
+        opened.status === 303 &&
+          opened.location === "/agents/stopped?org=guild",
+        `an owner with no agents of their own: ${opened.status} ${opened.location ?? ""}`,
+      );
+      const theirs = await mb.get("/agents/stopped?org=guild");
+      expect(
+        theirs.html.includes("guild-triage") &&
+          theirs.html.includes('href="/agents/stopped?mine=1"'),
+        "guild's agents that aren't running don't list guild-triage, or lead back to Yours",
+      );
+      const mine = await mb.get("/agents/stopped?mine=1");
+      expect(
+        mine.status === 200 && mine.html.includes("No agents yet"),
+        `Yours, asked for: ${mine.status} ${mine.location ?? ""}`,
+      );
       await api("DELETE", "/api/v3/orgs/guild/members/hale");
       // An outsider: no tab, and told plainly whose page it is.
       const ob = browser();
