@@ -114,7 +114,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
               <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" size="sm" name="action" value="wake">Wake</Button></form>
             )}
             {s.state !== "stopping" && <Button size="sm" href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
-            {s.state !== "stopping" && <form method="post" action={agentPath(name)} class="ss-inline"><Button type="submit" size="sm" variant="outline-danger" name="action" value="stop">Stop</Button></form>}
+            {s.state !== "stopping" && <form method="post" action={agentPath(name)} class="ss-inline"><Button type="submit" size="sm" variant="outline-danger" name="action" value="stop">End session</Button></form>}
           </div>
         )}
       </div>

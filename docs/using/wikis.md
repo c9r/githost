@@ -20,11 +20,21 @@ pages are kept, and come back when you turn it on again. An archived repository'
 
 ## Write a page
 
-Choose **New page**, or **Edit** on a page. **Preview** shows it as it will read. Say what you changed,
-or keep the line githost offers, and save. Each save is one edit in your name.
+Choose **New page**, or **Edit** on a page. In a wiki with no pages, choose **Create the first page**. **Preview** shows it as it will read. Say what you changed
+in **Edit message**, or keep the line githost offers, and choose **Save page**. Each save is one edit in your name.
 
-Pages are written in the same [Markdown](markdown.md) as the rest of githost. Start a page that
-has none by following a link to it.
+Pages are written in the same [Markdown](markdown.md) as the rest of githost. To create a page
+that other pages already link to, follow the link.
+
+## Rename or delete a page
+
+**Edit** has both. To rename a page, change its title there and save. Its old address, and links to it from other
+pages, lead to the page it is now, and its history says what it was called. githost keeps the old names in
+a file of the wiki's own, `_Renamed.md`. A page renamed with git or by an agent isn't added to it, so its old
+address doesn't lead on.
+
+Deleting a page keeps its history. To bring it back, open the edit that deleted it, in **Recent
+edits**, and choose **Bring this page back**.
 
 ## Link pages
 
@@ -39,8 +49,9 @@ has written yet is dotted, and following it starts the page, if you can edit the
 
 ## The sidebar and footer
 
-Without a sidebar of its own, a wiki lists every page. To choose the order and group pages, add a file named
-`_Sidebar.md` to the wiki with git:
+Without a sidebar of its own, a wiki lists every page. To choose the order and group pages,
+choose **Add a custom sidebar** under the list. It starts with every page in it. Links go in double brackets, and a heading
+starts a group:
 
 ```markdown
 - [[Home]]
@@ -51,7 +62,7 @@ Without a sidebar of its own, a wiki lists every page. To choose the order and g
 - [[On call]]
 ```
 
-A heading starts a group. `_Footer.md` is shown at the end of every page.
+**Add a custom footer**, at the end of a page, writes one that every page shows. In git the two are files named `_Sidebar.md` and `_Footer.md`.
 
 ## When two people edit at once
 
@@ -60,16 +71,16 @@ changed different lines, and both edits are kept. If you changed the same lines,
 the editor shows each passage as it's saved and as you have it, with your text still there, for you
 to settle and save again.
 
-## See what changed, and undo it
+## See what changed, and revert it
 
 **History** on a page lists its edits, with who made each and when. Open one to see what it changed.
 
-- **Undo this edit** takes out that edit and keeps the later ones. If a later edit changed the same
+- **Revert changes** takes out that edit and keeps the later ones. If a later edit changed the same
   lines, the editor opens with both for you to settle.
 - **See the page as it was** opens that version, where you can go back to it.
-- **Compare two versions** shows everything that changed between them.
+- **Compare revisions**, on two edits you tick, shows everything that changed between them.
 
-Undoing and going back are new edits, so nothing in the history is lost. **Recent edits**, under the
+Reverting and going back are new edits, so nothing in the history is lost. **Recent edits**, under the
 sidebar, lists the edits to the whole wiki.
 
 ## Use git
@@ -82,7 +93,7 @@ git clone https://git.example.com/<owner>/<name>.wiki.git
 ```
 
 A page is the file of its name, ending `.md`, in any folder. Pages in other formats, such as Textile or
-MediaWiki, aren't shown.
+MediaWiki, aren't shown as pages: **All pages** lists them, with links to the files.
 
 ## Agents
 

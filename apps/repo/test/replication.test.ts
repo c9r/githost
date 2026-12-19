@@ -41,6 +41,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
+import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
 import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -172,6 +173,7 @@ async function withRepo<T>(
             claimWiki: () => Promise.reject(new Error("unused")),
             settle: () => Promise.reject(new Error("unused")),
             restore: async () => {},
+            wikiOf: async () => null,
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
@@ -1218,4 +1220,54 @@ describe("replication: notifications", () => {
     expect(Math.max(...out.steps)).toBeLessThanOrEqual(20);
     expect(out.to).toEqual(out.many.toSorted((a, b) => a - b));
   });
+
+  it.each([
+    ["first", [1], [2, 3]],
+    ["between two it can", [2], [1, 3]],
+    ["last", [3], [1, 2]],
+  ] as const)(
+    "skips an item it can't read, %s in line, and the Inbox takes the rest",
+    async (_, unread, read) => {
+      const out = await withRepo(async (access, sent, script) => {
+        const { sql } = access.context;
+        const dest = "inbox:" + String(PERSON);
+        const outbox = ReplicationOps.inboxOutbox(access.context, repo, T0);
+        for (const n of [1, 2, 3])
+          outbox.put(dest, {
+            type: "inbox/watch-delete",
+            at: T0,
+            watch: { repoId: repo.repoId, watchId: "w" + String(n) },
+          });
+        script.answer = throwing(503);
+        await flush(access);
+        const failed = sent.length;
+        // As a version whose items this one no longer has left it.
+        for (const n of unread)
+          sql.exec(
+            "UPDATE stream_held SET item = json_set(item, '$.type', 'inbox/gone') WHERE json_extract(item, '$.watch.watchId') = ?",
+            "w" + String(n),
+          );
+        script.answer = ackAll;
+        await ReplicationOps.retryQueued(access.context, dest);
+        // As the Inbox reads the batch.
+        const { events } = StreamOps.parse(
+          JSON.parse(JSON.stringify(sent[failed]?.body)),
+        );
+        return {
+          calls: sent.length - failed,
+          took: events.map((e) =>
+            e.applied?.kind === "watch-delete" ? e.applied.watch.watchId : null,
+          ),
+          left: pending(access, dest),
+          drained: ReplicationOps.drained(access.context),
+        };
+      });
+      expect(out).toEqual({
+        calls: 1,
+        took: read.map((n) => "w" + String(n)),
+        left: [],
+        drained: true,
+      });
+    },
+  );
 });

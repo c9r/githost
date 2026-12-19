@@ -9,8 +9,9 @@
 //   nothing else can reach one;
 // - the subrequests it can make: the caller's (CALLER_CALLS), opening its repositories (one
 //   directory batch and each one's Repo GET /), and each field that needs data its object doesn't
-//   carry names a source (graphql-sources.ts). A source under a list is refused: every source is
-//   one call per object. The sum must be at most MAX_PLAN.
+//   carry names a source (graphql-sources.ts). A source under a list is refused, being one call per
+//   object, but for those that read a whole page at once (PAGE_CALLS), charged once for the page.
+//   The sum must be at most MAX_PLAN.
 // Over-budget queries are answered with GitHub's error shape and no call at all.
 import {
   type DocumentNode,
@@ -45,6 +46,7 @@ import {
   LEVEL_WITHIN,
   NEEDED_UNLESS,
   NEEDS,
+  PAGE_CALLS,
   PROVIDES,
   STICKY,
   ZERO_FREE,
@@ -322,6 +324,9 @@ function planOf(
           );
           return;
         }
+        chargeOnce(src, k);
+      };
+      const chargeOnce = (src: GraphqlSource, k: string): void => {
         const id = src.name + "@" + w.scope + k;
         if (charged.has(id)) return;
         charged.add(id);
@@ -360,6 +365,10 @@ function planOf(
           ),
           argsKey,
         );
+      const paging = PAGE_CALLS.get(key);
+      // (`first: 0` asks a count alone: there's no page to read.)
+      if (paging !== undefined && w.have.has(paging.on) && w.mult > 0)
+        chargeOnce(sourceOf(paging.source), "");
       const after = CALLS_AFTER.get(key);
       if (after !== undefined && (call === undefined || free) && cursor)
         charge(sourceOf(after), argsKey);

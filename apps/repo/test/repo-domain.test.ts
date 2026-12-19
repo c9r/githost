@@ -209,6 +209,7 @@ function fakes(
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
+        wikiOf: async () => null,
         markDeleted: async (repoId, deletedBy) => {
           calls.push(
             `markDeleted ${String(repoId)}` +
@@ -716,6 +717,7 @@ describe("Repo shell", () => {
               construct: () => Promise.reject(new Error("unused")),
               state: () => Promise.reject(new Error("unused")),
               sync: () => Promise.resolve(),
+              purge: () => Promise.reject(new Error("unused")),
             },
           };
         },

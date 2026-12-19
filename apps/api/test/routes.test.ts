@@ -355,6 +355,12 @@ const USER_AGENTS_CALLS: readonly (readonly [
   ["GET", "/api/v3/user/home/stops", "/api/v3/user/home/stops", undefined],
   ["GET", "/api/v3/user/home/spend", "/api/v3/user/home/spend", undefined],
   [
+    "GET",
+    "/api/v3/user/home/statuses",
+    "/api/v3/user/home/statuses",
+    undefined,
+  ],
+  [
     "DELETE",
     "/api/v3/user/agents/:login",
     "/api/v3/user/agents/scout",
@@ -401,7 +407,7 @@ const deletedRoute = (path: string): boolean => path.includes("deleted-repos");
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
-  /^(GET \/api\/v3\/user\/(agents|home\/(stops|spend))|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+  /^(GET \/api\/v3\/user\/(agents|home\/(stops|spend|statuses))|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
     key,
   );
 
@@ -4436,6 +4442,7 @@ describe("each route's subrequest bound", () => {
         ),
       "GET /api/v3/user/home/stops": 3 + HomeRest.BOUNDS.homeStops,
       "GET /api/v3/user/home/spend": 3 + HomeRest.BOUNDS.homeSpend,
+      "GET /api/v3/user/home/statuses": 3 + HomeRest.BOUNDS.homeStatuses,
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":
@@ -4482,7 +4489,9 @@ describe("each route's subrequest bound", () => {
               : r.path.startsWith("/api/v3/user/") ||
                   r.path.includes("/users/:user_id/")
                 ? B.userDraft
-                : B.one),
+                : r.method !== "DELETE" && /\/items(\/:item_id)?$/.test(r.path)
+                  ? B.items
+                  : B.one),
       );
   });
 

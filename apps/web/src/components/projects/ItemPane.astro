@@ -8,7 +8,7 @@
  *
  * @example <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, id)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={repos} />
  */
-import type { FramedItem } from "@githost/repo/projects";
+import type { Pane } from "../../lib/projects/item-pane";
 import type { ProjectCan } from "../../lib/projects/project-page";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
@@ -17,7 +17,7 @@ import TitleText from "../TitleText.astro";
 import { issuePath, pullPath } from "../../lib/format";
 
 interface Props {
-  item: FramedItem;
+  item: Pane;
   /** The view without the panel. */
   close: string;
   /** Where the panel's forms post (the item's route). */
@@ -85,7 +85,7 @@ const editing = draft !== undefined && can.write;
   ) : facts !== undefined ? (
     <>
       <p class="small"><span class:list={["pj-pane-state", facts.state]}>{facts.merged ? "Merged" : facts.state === "open" ? "Open" : "Closed"}</span>{facts.author !== null && <span class="muted"> · opened by {facts.author.login}</span>}</p>
-      {facts.body !== null && facts.body.trim() !== "" ? <p class="pj-pane-body">{facts.body}</p> : <p class="muted">No description.</p>}
+      {framed.text === undefined ? <p class="muted">Its description couldn't be read just now.</p> : framed.text.trim() !== "" ? <p class="pj-pane-body">{framed.text}</p> : <p class="muted">No description.</p>}
       {link !== undefined && <p><Button href={link}>Open {c.type === "PullRequest" ? "pull request" : "issue"}</Button></p>}
     </>
   ) : (
