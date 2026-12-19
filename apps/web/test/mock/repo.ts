@@ -1118,6 +1118,11 @@ const feedEvents = [
       commitOid: "d".repeat(40),
       method: "squash",
       baseRef: "refs/heads/main",
+      bypass: {
+        pattern: "refs/heads/main",
+        skipped: [{ rule: "merge_queue", reason: "merge queue required" }],
+        checks: [{ context: "test", state: "failure" }],
+      },
     },
     { kind: "pull", id: "2" },
     "Trim trailing spaces",
