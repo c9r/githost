@@ -60,6 +60,7 @@ import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
+import * as RoleCompareOps from "./reach/role-compare-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -1122,6 +1123,20 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
+      case "GET /reach/compare": {
+        const place = (name: string): number => {
+          const n = Number(url.searchParams.get(name) ?? 0);
+          return Number.isSafeInteger(n) && n >= 0
+            ? n
+            : contract(name + " must be an id, or 0");
+        };
+        return json(
+          RoleCompareOps.comparePage(context, {
+            agentId: place("agentId"),
+            repoId: place("repoId"),
+          }),
+        );
+      }
       case "POST /reach/members/which": {
         const caller = isService(access.opened)
           ? null

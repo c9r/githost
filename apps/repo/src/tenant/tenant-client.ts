@@ -419,6 +419,22 @@ async function tenantAgentKeyUses(
   ).json<Reach.AgentKeyUses>();
 }
 
+/** `GET /reach/compare` (auth `role-compare`): one page of the two rules compared. */
+async function compareTenantRoles(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  from: Reach.ComparedTo,
+): Promise<Reach.RoleComparison> {
+  const path =
+    "/reach/compare?agentId=" +
+    String(from.agentId) +
+    "&repoId=" +
+    String(from.repoId);
+  return (
+    await callTenant(access, ref, "GET", path)
+  ).json<Reach.RoleComparison>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -1873,6 +1889,7 @@ export {
   tenantKeySaver as keySaver,
   tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
+  compareTenantRoles as compareRoles,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
   tenantAssignable as assignable,
