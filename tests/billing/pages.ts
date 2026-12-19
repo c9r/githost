@@ -72,7 +72,7 @@ export async function page(
 
 /** The page `org`'s billing is on, or the person's own. */
 export const billingPath = (org: string | null): string =>
-  org === null ? "/settings/billing" : `/orgs/${org}/settings`;
+  org === null ? "/settings/billing" : `/orgs/${org}/settings/billing`;
 
 /** `who`'s own billing, or `org`'s as `who` sees it. */
 export async function viewBilling(

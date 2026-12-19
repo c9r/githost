@@ -36,11 +36,13 @@ import * as TimelineSql from "../timeline/timeline-sql.ts";
 import type * as Listing from "../listing/listing.ts";
 import * as ListingFillOps from "../listing/listing-fill-ops.ts";
 import * as ListingSql from "../listing/listing-sql.ts";
+import * as SpendOps from "../listing/spend-ops.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import * as Ingest from "./ingest.ts";
 import {
   MAX_DELIVER_EVENTS,
   SEARCH_TEXT,
+  type AgentStopped,
   type DeliverAnswer,
   type StreamEvent,
   type StreamRef,
@@ -174,6 +176,30 @@ function queueOf(v: unknown): Reviews.Queue | null | undefined {
     : undefined;
 }
 
+/** A cause's and an about id's longest. */
+const MAX_STOPPED = 100;
+
+/** What stopped an agent, or null for nothing; undefined when it doesn't read. */
+function stoppedOf(v: unknown): AgentStopped | null | undefined {
+  if (v === null) return null;
+  if (!isObject(v) || !isObject(v.about)) return undefined;
+  const { kind, id } = v.about;
+  const isShort = (s: unknown): s is string =>
+    isStr(s) && s !== "" && s.length <= MAX_STOPPED;
+  return isShort(v.cause) &&
+    (kind === "account" || kind === "runner") &&
+    isShort(id) &&
+    isInt(v.since) &&
+    isIntOrNull(v.until)
+    ? {
+        cause: v.cause,
+        about: { kind, id },
+        since: v.since,
+        until: v.until,
+      }
+    : undefined;
+}
+
 /** A repository's label: a name, six hex digits of color, and whether it's deleted. */
 function labelOf(v: unknown): Reviews.Label | null {
   return isObject(v) &&
@@ -289,7 +315,10 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "account/run": {
       const state = RUN_STATES.find((r) => r === v.state);
+      // Absent from a run its Account wrote before it said what stopped it.
+      const stopped = stoppedOf(v.stopped ?? null);
       return isInt(v.accountId) &&
+        stopped !== undefined &&
         state !== undefined &&
         isIntOrNull(v.since) &&
         (v.session === null || (isStr(v.session) && v.session !== "")) &&
@@ -302,6 +331,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             since: v.since,
             session: v.session,
             goal: v.goal,
+            stopped,
           }
         : null;
     }
@@ -312,7 +342,10 @@ function parseEvent(v: unknown): StreamEvent | null {
         isIntOrNull(v.budget) &&
         isInt(v.allotted) &&
         v.allotted >= 0 &&
-        isIntOrNull(v.exhaustedAt)
+        isIntOrNull(v.exhaustedAt) &&
+        // Absent from a spend its Account told before it kept its own.
+        (v.own === undefined || (isInt(v.own) && v.own >= 0)) &&
+        (v.ownSince === undefined || isIntOrNull(v.ownSince))
         ? {
             ...base,
             type: v.type,
@@ -321,6 +354,8 @@ function parseEvent(v: unknown): StreamEvent | null {
             budget: v.budget,
             allotted: v.allotted,
             exhaustedAt: v.exhaustedAt,
+            own: v.own ?? null,
+            ownSince: v.ownSince ?? null,
           }
         : null;
     case "account/model": {
@@ -667,21 +702,27 @@ function applyEvent(
         e.accountId,
         { state: e.state, since: e.since, session: e.session },
         e.goal,
+        e.stopped,
         e.at,
       );
       return true;
     case "account/spend":
-      ListingSql.setSpend(
-        sql,
-        e.accountId,
-        {
-          spent: e.spent,
-          budget: e.budget,
-          allotted: e.allotted,
-          exhaustedAt: e.exhaustedAt,
-        },
-        e.at,
-      );
+      if (
+        ListingSql.setSpend(
+          sql,
+          e.accountId,
+          {
+            spent: e.spent,
+            budget: e.budget,
+            allotted: e.allotted,
+            exhaustedAt: e.exhaustedAt,
+            own: e.own ?? null,
+            ownSince: e.ownSince ?? null,
+          },
+          e.at,
+        )
+      )
+        SpendOps.heard(context, Date.now());
       return true;
     case "account/model":
       ListingSql.setChoice(

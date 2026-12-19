@@ -112,7 +112,7 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
   ],
   [
     "failed: claude: not logged in on this machine",
-    "claude-login",
+    "credential",
     "its machine isn't signed in to Claude",
     "restart",
   ],
@@ -192,7 +192,7 @@ void describe("ending: a session that isn't running", () => {
     const e = endingOf(asleep({ waitsUntil: 1_000 }));
     assert.ok(e !== null);
     assert.deepEqual(e, {
-      cause: "claude-limit",
+      cause: "limit",
       why: "out of Claude usage",
       until: 1_000,
       detail: null,
@@ -342,7 +342,7 @@ void describe("ending: a turn the proxy refused for a spent budget", () => {
   void it("waits on funds, whatever the runner called it (githost#126)", () => {
     const why =
       "failed: its last turn failed: API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
-    for (const cause of [null, "turn-failed"]) {
+    for (const cause of [null, "turn-refused"]) {
       const e = endingOf(asleep({ wakeRefused: why, cause }));
       assert.ok(e !== null);
       assert.equal(e.cause, "budget");

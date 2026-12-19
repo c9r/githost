@@ -131,10 +131,13 @@ function applyRefs(
           access.context,
           commands.flatMap((c) => (c.new === ZERO_OID ? [] : [c.new])),
         );
+  const onDefault = HEADS + access.context.entity.defaultBranch;
   const results = RefsSql.apply(
     access.context.sql,
     commands,
-    write,
+    write.addsToHead === true && commands.some((c) => c.name === onDefault)
+      ? { ...write, addsToHead: undefined }
+      : write,
     now,
     atomic,
   );

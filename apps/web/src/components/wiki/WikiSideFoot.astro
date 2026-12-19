@@ -1,0 +1,17 @@
+---
+/** Under the wiki's nav: start a page (writers), its recent edits, and every page. */
+import { wikiNewPath, wikiPagesPath, wikiRecentPath } from "../../lib/wiki";
+import Icon from "../Icon.astro";
+
+interface Props {
+  repo: string;
+  canWrite: boolean;
+  view: string;
+}
+const { repo, canWrite, view } = Astro.props;
+---
+<ul class="wk-sidefoot">
+  {canWrite && <li><a href={wikiNewPath(repo)}><Icon name="plus" size={16} />New page</a></li>}
+  <li><a href={wikiRecentPath(repo)} aria-current={view === "recent" ? "page" : undefined}><Icon name="history" size={16} />Recent edits</a></li>
+  <li><a href={wikiPagesPath(repo)} aria-current={view === "pages" ? "page" : undefined}><Icon name="list-unordered" size={16} />All pages</a></li>
+</ul>

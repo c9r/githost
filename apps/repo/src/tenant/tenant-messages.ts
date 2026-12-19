@@ -29,6 +29,7 @@ async function receiveTenantMessage(
     case "facts/write":
       return FactsActor.receive(access, message);
     case "listing/fill":
+    case "listing/spend":
       ListingActor.receive(access, message);
       return;
     case "places/free":
