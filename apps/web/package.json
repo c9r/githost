@@ -13,6 +13,7 @@
     "@fontsource/host-grotesk": "catalog:",
     "@fontsource/jetbrains-mono": "catalog:",
     "@fontsource/red-hat-text": "catalog:",
+    "@noble/hashes": "catalog:",
     "@xterm/addon-fit": "catalog:",
     "@xterm/xterm": "catalog:",
     "astro": "catalog:",
@@ -20,7 +21,8 @@
     "marked": "catalog:",
     "mermaid": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "tweetnacl": "catalog:"
   },
   "devDependencies": {
     "@githost/auth": "workspace:*",

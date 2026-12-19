@@ -57,7 +57,7 @@ Every table this githost knows is exported, including issues, pull requests, rev
 
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
-- **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
+- **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore. An organization's Actions secrets aren't in the accounts backup either, for the same reason.
 - **Saved keys travel sealed, in keys.json.** Each key is exported as its box, which is encrypted to the instance's engine (`KEYS_PRIVATE_KEYS`) and bound to the repository it was saved in. Nothing in the backup opens it, and the export never does. A restore puts each key back with the id it was sealed under, and the engine opens it with that id. Three rules apply:
   - Keys come back only into the repository restored from that export, under the same owner by login. The repository's id comes from the restore's manifest, never from the rows in keys.json, so an edited keys.json can't move one repository's keys into another.
   - A key works only on an instance with the same `KEYS_PRIVATE_KEYS`. On another instance, the key's page says it came from a backup, every use is refused, and its owner replaces it with the key itself.

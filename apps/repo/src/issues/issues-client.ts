@@ -511,7 +511,7 @@ async function listDependencies(
     readonly limit?: number | undefined;
     readonly skip?: number | undefined;
   } = {},
-): Promise<Repo.Page<Issues.Val>> {
+): Promise<Issues.DependencyPage> {
   return (
     await callRepo(
       access,
@@ -519,7 +519,93 @@ async function listDependencies(
       "GET",
       issuePath(number) + "/dependencies/" + side + pageQuery(page),
     )
-  ).json<Repo.Page<Issues.Val>>();
+  ).json<Issues.DependencyPage>();
+}
+
+/** `PUT /issues/:n/dependencies-elsewhere`: this issue's end of a dependency elsewhere. The issue after. */
+async function addDependencyElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  add: Issues.DependencyElsewhereAdd,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      issuePath(number) + "/dependencies-elsewhere",
+      {
+        side: add.side,
+        repo_id: add.other.repoId,
+        number: add.other.number,
+        open: add.open,
+        other_owner: add.otherOwner,
+        told: add.told,
+      },
+    )
+  ).json<Issues.Val>();
+}
+
+/**
+ * `blocker` blocks `blocked`, in another repository: the blocker's end first (1), which refuses what
+ * the link mustn't be, then the blocked end (1), told the blocker's state; the first undone if the
+ * second refuses (1). The blocked issue after. `otherOwner`: their repositories have other owners.
+ */
+async function addBlockedByElsewhere(
+  access: CollabAccess,
+  blocked: Issues.Elsewhere,
+  blocker: Issues.Elsewhere,
+  otherOwner: boolean,
+): Promise<Issues.Val> {
+  const by = await addDependencyElsewhere(
+    access,
+    blocker.repoId,
+    blocker.number,
+    { side: "blocking", other: blocked, open: true, otherOwner },
+  );
+  try {
+    return await addDependencyElsewhere(
+      access,
+      blocked.repoId,
+      blocked.number,
+      {
+        side: "blocked_by",
+        other: blocker,
+        open: by.state === "open",
+        otherOwner,
+        told: true,
+      },
+    );
+  } catch (error) {
+    await dropDependencyElsewhere(
+      access,
+      blocker.repoId,
+      blocker.number,
+      "blocking",
+      blocked,
+    ).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** `DELETE /issues/:n/dependencies-elsewhere`: this issue's end dropped, the other told. The issue after. */
+async function dropDependencyElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  side: Issues.DependencySide,
+  other: Issues.Elsewhere,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      issuePath(number) + "/dependencies-elsewhere",
+      { side, repo_id: other.repoId, number: other.number },
+    )
+  ).json<Issues.Val>();
 }
 
 /** `POST /issues/:n/dependencies/blocked_by`: `by` blocks it. The blocked issue after. */
@@ -1064,6 +1150,9 @@ export {
   removeSubIssueElsewhere,
   subIssueOf,
   listDependencies,
+  addDependencyElsewhere,
+  dropDependencyElsewhere,
+  addBlockedByElsewhere,
   addBlockedBy,
   removeBlockedBy,
   changeBlockedBy,
