@@ -60,6 +60,7 @@ const EVER = [
   "said-names",
   "said-visibility",
   "search",
+  "secret-scanning",
   "stored",
   "watches",
   "webhooks",
