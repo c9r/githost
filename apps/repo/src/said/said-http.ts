@@ -98,7 +98,6 @@ async function routeSaid(
         if (paths.length > 0) await allows(access, "contents:read");
         return json({ issues: SaidOps.issues(access, numbers, paths) });
       }
-      await allows(access, "issues:read");
       if (params["statusId"] !== undefined)
         return json(await SaidOps.get(access, refOf(params)));
       const before = url.searchParams.get("before");
