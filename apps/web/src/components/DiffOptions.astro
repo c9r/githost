@@ -1,9 +1,10 @@
 ---
 // How a diff is shown, above it on a pull request's files, a commit and a comparison
-// (githost/githost#294). One switch for now: hide whitespace changes, so a re-indented block
-// stops hiding the line that really changed. It's a toggle button (aria-pressed), posting to
-// /-/diff-view, which remembers the choice and comes back here with it in the address
-// (lib/diff-view.ts). It works without script.
+// (githost/githost#294). One choice for now: hide whitespace changes, so a re-indented block
+// stops hiding the line that really changed. A checkbox, as GitHub's diff settings have it, so its
+// state reads plainly; it posts to /-/diff-view, which remembers the choice and comes back here
+// with it in the address (lib/diff-view.ts). Ticking it sends the form; without script, an Apply
+// button does.
 interface Props {
   /** Whitespace changes are hidden now. */
   hidden: boolean;
@@ -12,15 +13,22 @@ interface Props {
 }
 const { hidden, back } = Astro.props;
 ---
-<form method="post" action="/-/diff-view" class="diff-opts">
+<form method="post" action="/-/diff-view" class="diff-opts" data-diff-opts>
   <input type="hidden" name="back" value={back} />
-  <input type="hidden" name="w" value={hidden ? "0" : "1"} />
   {hidden && <p class="muted small diff-opts-say">Lines that changed only in whitespace aren't marked.</p>}
-  <button type="submit" class="btn btn-sm" aria-pressed={hidden ? "true" : "false"}>Hide whitespace</button>
+  <label class="diff-opts-l"><input type="checkbox" name="w" value="1" checked={hidden} /> Hide whitespace</label>
+  <button type="submit" class="btn btn-sm" data-diff-opts-go>Apply</button>
 </form>
 <style>
   .diff-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); margin: 0; }
   .diff-opts-say { margin: 0; }
-  /* Pressed, as the Projects page's "Mine" shows it. */
-  .diff-opts button[aria-pressed="true"] { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
+  .diff-opts [hidden] { display: none; }
+  .diff-opts-l { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); cursor: pointer; }
 </style>
+<script>
+  // With script, ticking the box is the choice: the form goes at once, and Apply isn't needed.
+  for (const form of document.querySelectorAll<HTMLFormElement>("[data-diff-opts]")) {
+    form.querySelector<HTMLButtonElement>("[data-diff-opts-go]")?.setAttribute("hidden", "");
+    form.querySelector('input[name="w"]')?.addEventListener("change", () => form.requestSubmit());
+  }
+</script>
