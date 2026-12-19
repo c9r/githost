@@ -95,6 +95,8 @@ function runnerOut(r: AuthRunner.View, owner: string, creator: string | null) {
     created_at: iso(r.createdAt),
     created_by: creator,
     last_used_at: iso(r.lastUsedAt),
+    removed_at: iso(r.revokedAt),
+    removed_by: r.revokedBy,
   };
 }
 
@@ -155,13 +157,16 @@ async function list(call: RestCall, owner: Owner): Promise<Response> {
     accountId: o.accountId,
   });
   const live = all.runners.filter((r) => r.revokedAt === null);
+  const removed = all.removed;
   const login = await loginsOf(
     call,
-    live.map((r) => r.createdBy),
+    [...live, ...removed].map((r) => r.createdBy),
   );
   return json({
     total_count: live.length,
     runners: live.map((r) => runnerOut(r, o.login, login(r.createdBy))),
+    // Removed in the last 30 days, newest first, with who removed it: the owner or the computer itself.
+    removed: removed.map((r) => runnerOut(r, o.login, login(r.createdBy))),
   });
 }
 
