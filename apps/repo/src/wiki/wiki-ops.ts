@@ -236,11 +236,16 @@ async function follow(context: Repo.Context): Promise<void> {
   if (!follows(context.entity, s)) sync(context, s, Date.now(), { since });
 }
 
-/** A page's path: Markdown, relative, with no empty, `.` or `..` segment, at most 1024 bytes. */
+/**
+ * A page's path: Markdown, relative, with no empty, `.` or `..` segment, at most 1024 bytes, and a
+ * name before its `.md` (a file called `.md` is no page). How long each name may be is the commit's
+ * to say (commits-ops.ts).
+ */
 function checkPath(path: string): void {
   const segments = path.split("/");
   if (
     !path.endsWith(".md") ||
+    segments.at(-1) === ".md" ||
     enc.encode(path).length > 1024 ||
     segments.some((s) => s === "" || s === "." || s === "..") ||
     path.includes("\0")
@@ -383,11 +388,30 @@ async function current(
   return { blob: r.value.oid, content };
 }
 
+/** The blob id git gives `bytes`, in the hash `like` is written in. */
+async function blobOid(
+  bytes: Uint8Array<ArrayBuffer>,
+  like: Repo.Oid,
+): Promise<Repo.Oid> {
+  const head = enc.encode("blob " + String(bytes.length) + "\0");
+  const whole = new Uint8Array(head.length + bytes.length);
+  whole.set(head);
+  whole.set(bytes, head.length);
+  const hash = await crypto.subtle.digest(
+    like.length === 64 ? "SHA-256" : "SHA-1",
+    whole,
+  );
+  return [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 /**
  * `POST /wiki/pages` in a wiki: the page as one commit by the caller on the default branch. A page
  * that moved since `base` is merged three ways with the edit that landed (merge3), and lands when
  * they changed different lines; where they overlap it answers saved: false, with the page now, the
- * draft (merged as far as it goes, ours in each overlap) and the passages (program#395).
+ * draft (merged as far as it goes, ours in each overlap) and the passages (program#395). A save that
+ * changes nothing makes no commit: it answers the page as it is, `unchanged`.
  */
 async function savePage(
   access: Repo.ContextAccess,
@@ -419,23 +443,33 @@ async function savePage(
   let bytes = content;
   let merged = false;
   for (let round = 0; ; round++) {
-    try {
-      const committed = await CommitsOps.commitFiles(access, answer, {
-        branch,
-        message: message.endsWith("\n") ? message : message + "\n",
-        edits: [{ path, content: bytes, base }],
-      });
-      const blob = committed.blobs[path];
-      if (blob === undefined) throw new Error("commit answered no blob");
-      return { saved: true, path, commit: committed.commit, blob, merged };
-    } catch (error) {
-      if (
-        !(error instanceof HttpError) ||
-        error.status !== 409 ||
-        (error.type !== "changed" && error.type !== "gone")
-      )
-        throw error;
-    }
+    // Nothing of its own to commit: the page as it is now is the answer, below.
+    const same = base !== null && (await blobOid(bytes, base)) === base;
+    if (!same)
+      try {
+        const committed = await CommitsOps.commitFiles(access, answer, {
+          branch,
+          message: message.endsWith("\n") ? message : message + "\n",
+          edits: [{ path, content: bytes, base }],
+        });
+        const blob = committed.blobs[path];
+        if (blob === undefined) throw new Error("commit answered no blob");
+        return {
+          saved: true,
+          path,
+          commit: committed.commit,
+          blob,
+          merged,
+          unchanged: false,
+        };
+      } catch (error) {
+        if (
+          !(error instanceof HttpError) ||
+          error.status !== 409 ||
+          (error.type !== "changed" && error.type !== "gone")
+        )
+          throw error;
+      }
     const tip = RefsSql.select(context.sql, "refs/heads/" + branch)?.oid;
     // Packs may have been listed since the grant above, the tip's among them, and the check names
     // packs by the list as it is now. So the round reads with a grant of its own, taken with the
@@ -452,6 +486,15 @@ async function savePage(
         current: null,
         draft: save.content,
         passages: [],
+      };
+    if (same && tip !== undefined && now.blob === base)
+      return {
+        saved: true,
+        path,
+        commit: tip,
+        blob: now.blob,
+        merged,
+        unchanged: true,
       };
     const m = await merge3(context, asOfNow, readable, base, now.blob, bytes);
     if ("passages" in m || round === 1)
