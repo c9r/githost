@@ -55,7 +55,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4136",
       check:
         "Agent tokens a member opened for an org's agents end when the member is removed.",
-      system: "apps/auth/src/credential/credential-ops.ts:2129",
+      system: "apps/auth/src/credential/credential-ops.ts:2133",
       anchor: "function revokeMadeBy(",
       status: "same",
       how: "",
@@ -487,7 +487,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1094",
       check:
         "POST /api/session (sign in with a token) accepts only a personal token (kind p) whose embedded login matches the given name, and Account.signIn (account.ts:1693) refuses anything but a full-access token.",
-      system: "apps/auth/src/credential/credential-ops.ts:2069",
+      system: "apps/auth/src/credential/credential-ops.ts:2073",
       anchor: 'if (token.kind !== "p" || !token.full) throw badCredentials();',
       status: "same",
       how: "",
@@ -946,7 +946,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:155",
       check:
         "An organization holds no tokens; a revoked account gets no new token (tokens.ts:192, account.ts:1638).",
-      system: "apps/auth/src/credential/credential-ops.ts:1641",
+      system: "apps/auth/src/credential/credential-ops.ts:1645",
       anchor: 'if (entity.type === "Organization")',
       status: "same",
       how: "",
@@ -958,7 +958,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:205",
       check:
         "A token's expires_at must be in the future and at most a year (366 days) away.",
-      system: "apps/auth/src/credential/credential-ops.ts:1407",
+      system: "apps/auth/src/credential/credential-ops.ts:1411",
       anchor:
         "function parseExpiry(value: unknown, now: number): Credential.Expiry {",
       status: "same",
@@ -984,7 +984,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:102",
       check:
         'A token\'s repositories list is "all" or at most MAX_GRANT_REPOS (100) entries.',
-      system: "apps/auth/src/credential/credential-ops.ts:1395",
+      system: "apps/auth/src/credential/credential-ops.ts:1399",
       anchor:
         'function isRepositories(value: unknown): value is "all" | number[] {',
       status: "same",
@@ -1033,7 +1033,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1753",
       check:
         "An account holds at most MAX_LIVE_TOKENS (500) live personal tokens; minting past it is refused.",
-      system: "apps/auth/src/credential/credential-ops.ts:1654",
+      system: "apps/auth/src/credential/credential-ops.ts:1658",
       anchor: "CredentialSql.countLive(sql, entity.accountId, now) >=",
       status: "same",
       how: "",
@@ -1045,7 +1045,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1782",
       check:
         "Only a live personal token (kind p, not revoked) is revoked by id.",
-      system: "apps/auth/src/credential/credential-ops.ts:2109",
+      system: "apps/auth/src/credential/credential-ops.ts:2113",
       anchor: "const token = CredentialSql.select(context.sql, ref);",
       status: "same",
       how: "",
@@ -8741,7 +8741,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:187",
       check:
         "A token minted without expires_at (or with null) never expires when it is an agent's, and takes the 90-day default when it is a person's; a person's token always ends.",
-      system: "apps/auth/src/credential/credential-ops.ts:1977",
+      system: "apps/auth/src/credential/credential-ops.ts:1981",
       anchor: "function expiryAt(",
       status: "same",
       how: "REST (apps/api/src/rest/tokens-ops.ts) asks for never on an agent's token without expires_at and for the default on a person's; auth refuses never for anyone but an agent (422). An agent's first and restored tokens never expire too (agents-ops.ts FIRST_TOKEN, tree-ops.ts RESTORED_TOKEN), as on main.",
