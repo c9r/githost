@@ -2173,6 +2173,156 @@ describe("threads: settling, counts and reads", () => {
     ]);
   });
 
+  describe("words edited or deleted after they were told", () => {
+    const KEY = "wrote:comment:11";
+    const said = (words: string): string =>
+      JSON.stringify({
+        by: ACCOUNTS.person,
+        at: 11_000,
+        words,
+        more: false,
+        passages: [],
+      });
+    const posted = (words: string) =>
+      delivery(6, {
+        event: "p1",
+        reason: "comment",
+        state: {
+          v: 1,
+          now: { comments: "1", [KEY]: said(words) },
+          was: { comments: "0", [KEY]: "" },
+        },
+      });
+    const rewritten = (v: number, words: string | null) =>
+      delivery(6, {
+        event: "e" + String(v) + ".words",
+        reason: null,
+        rewrite: true,
+        state: {
+          v,
+          now: { [KEY]: words === null ? "" : said(words) },
+          was: { [KEY]: "" },
+        },
+      });
+    const wordsOf = (t: Inbox.Thread | undefined): string[] =>
+      (t?.change?.items ?? []).flatMap((c) =>
+        c.kind === "wrote" ? [c.words] : [],
+      );
+    /** Everything the Inbox stores of its slots and pushes, as text. */
+    const stored = (name: string): Promise<string> =>
+      runInDurableObject(stubOf(name), (_: InboxDomain, state) =>
+        JSON.stringify([
+          state.storage.sql.exec("SELECT * FROM slots").toArray(),
+          state.storage.sql.exec("SELECT * FROM push_queue").toArray(),
+        ]),
+      );
+
+    it("replaces them in a line still waiting and in an unread one, and rings nobody", async () => {
+      const name = await fresh("stranger");
+      await deliver(name, posted("The old secret."));
+      await deliver(name, rewritten(2, "First new."));
+      await settle(name);
+      const [waited] = (await threadsOf(name, "stranger")).threads;
+      expect(wordsOf(waited)).toEqual(["First new."]);
+      await deliver(name, rewritten(3, "Second new."));
+      const [edited] = (await threadsOf(name, "stranger")).threads;
+      expect(wordsOf(edited)).toEqual(["Second new."]);
+      expect(edited?.change?.text).toBe("1 comment");
+      expect(edited?.updatedAt).toBe(waited?.updatedAt);
+      // An older edit arriving late changes nothing.
+      await deliver(name, {
+        ...rewritten(2, "First new."),
+        event: "late.words",
+      });
+      expect(wordsOf((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "Second new.",
+      ]);
+      // Deleted: the line stays, with nothing quoted, and nothing stored says any of it.
+      await deliver(name, rewritten(4, null));
+      const [gone] = (await threadsOf(name, "stranger")).threads;
+      expect(gone?.unread).toBe(true);
+      expect(wordsOf(gone)).toEqual([]);
+      expect(await stored(name)).not.toMatch(/old secret|First new|Second new/);
+      expect(await statsOf(name, "stranger")).toMatchObject({ delivered: 1 });
+    });
+
+    it("says nothing to whoever holds none of them, or has read them, muted or not", async () => {
+      const name = await fresh("stranger");
+      await deliver(name, rewritten(2, "New."));
+      await settle(name);
+      expect((await threadsOf(name, "stranger")).threads).toEqual([]);
+      await deliver(name, {
+        ...posted("Old."),
+        event: "p3",
+        state: {
+          v: 3,
+          now: { comments: "1", [KEY]: said("Old.") },
+          was: { comments: "0", [KEY]: "" },
+        },
+      });
+      await settle(name);
+      await ok(name, "POST", "/subjects/read", as("stranger"), {
+        subjects: [
+          { repoId: REPOS.personRepo, type: "Issue", number: 6, path: null },
+        ],
+      });
+      await deliver(name, rewritten(4, "New again."));
+      await settle(name);
+      expect(await unread(name, "stranger")).toBe(0);
+      expect(await stored(name)).not.toMatch(/Old\.|New/);
+    });
+
+    it("replaces them in a push held for quiet hours, which goes when it was going to", async () => {
+      fake = freshFake();
+      const name = await fresh("stranger");
+      const minute = Math.floor(((now() + 10 * 60_000) % 86_400_000) / 60_000);
+      await ok(name, "PUT", "/devices/quiet", as("stranger"), {
+        subscription: subscription("https://push.example.test/quiet"),
+        name: "Phone",
+        quiet: {
+          start: (minute + 1435) % 1440,
+          end: (minute + 120) % 1440,
+          zone: "UTC",
+        },
+        renews: null,
+      });
+      await deliver(name, posted("The old secret."));
+      await settle(name);
+      expect(fake.pushes).toEqual([]);
+      await deliver(name, rewritten(2, "Corrected."));
+      expect(await stored(name)).not.toContain("old secret");
+      await settle(name, 3 * 60 * 60_000);
+      expect(fake.pushes.map((p) => p.push.body)).toEqual([
+        "You commented \u00b7 1 new comment \u00b7 \u201cCorrected.\u201d",
+      ]);
+    });
+
+    it("gives an agent whose lease ran out the new words, and one that took the old ones nothing more", async () => {
+      const name = await fresh("agent");
+      const take = async (): Promise<Inbox.Taken | null> => {
+        const got = await ok(name, "POST", "/deliveries/take", as("agent"));
+        return (got as Inbox.TakeAnswer).delivery;
+      };
+      await deliver(name, { ...posted("Old."), reason: "mention" });
+      await settle(name);
+      expect(wordsOf((await take())?.threads[0])).toEqual(["Old."]);
+      await deliver(name, rewritten(2, "New."));
+      await settle(name, 5 * 60_000);
+      const again = await take();
+      expect(wordsOf(again?.threads[0])).toEqual(["New."]);
+      // Edited once more while the session holds it: what it took in is heard, and nothing rings.
+      await deliver(name, rewritten(3, "Newer."));
+      await ok(
+        name,
+        "POST",
+        "/deliveries/" + String(again?.deliveryId) + "/ack",
+        as("agent"),
+      );
+      await settle(name);
+      expect(await take()).toBeNull();
+    });
+  });
+
   it("folds into an unread thread silently, and rings again only when the reason rises", async () => {
     const name = await fresh("stranger");
     await deliver(
@@ -3893,6 +4043,44 @@ describe("a retired agent", () => {
       state: { v, now, was },
       ...over,
     });
+
+  it("passes on an edit to who stands in for it, the editor too", async () => {
+    const { agent, heir } = await working();
+    await retire(agent);
+    await runQueue(agent);
+    const KEY = "wrote:comment:3";
+    const said = (words: string): string =>
+      JSON.stringify({ by: 1, at: 1, words, more: false, passages: [] });
+    await deliver(
+      agent,
+      issue(
+        3,
+        3,
+        { mention: "a", [KEY]: said("Old.") },
+        { mention: "", [KEY]: "" },
+      ),
+    );
+    await settle(heir);
+    const words = async (): Promise<string> =>
+      JSON.stringify((await threadsOf(heir, "person")).threads[0]?.change);
+    expect(await words()).toContain("Old.");
+    await deliver(
+      agent,
+      issue(
+        3,
+        4,
+        { [KEY]: said("New.") },
+        { [KEY]: "" },
+        {
+          reason: null,
+          rewrite: true,
+          actor: { accountId: A.person, kind: "User", ownerId: null },
+        },
+      ),
+    );
+    expect(await words()).toContain("New.");
+    expect(await words()).not.toContain("Old.");
+  });
 
   it("hands on what it hadn't heard, whether or not it had settled, and nothing it had", async () => {
     const { agent, heir } = await working();

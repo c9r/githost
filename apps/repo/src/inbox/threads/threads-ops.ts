@@ -66,6 +66,11 @@ function deliverIn(
   RetentionOps.arm(context, t);
   if (d.involved !== null && d.repo !== null)
     InvolvedSql.keep(sql, d.repo.repoId, d.involved);
+  // Muted or not: what's held still follows the text.
+  if (d.rewrite === true) {
+    SlotsOps.rewrite(context, d, t);
+    return;
+  }
   // The actor's look, alone or riding on its snapshot.
   if (d.look) {
     if (d.repo !== null) SlotsOps.look(context, d, t);

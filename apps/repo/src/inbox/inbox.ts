@@ -248,6 +248,12 @@ interface Delivery {
   readonly state: SlotState | null;
   /** The actor's own change: a look at the subject, never a notification. */
   readonly look: boolean;
+  /**
+   * The words of something already told were edited or deleted: each facet in `state.now` replaces the
+   * one held under its name ("" takes it back), wherever this Inbox keeps it. It tells nobody
+   * anything: a facet that isn't held is left alone, and nothing rings.
+   */
+  readonly rewrite?: boolean | undefined;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */

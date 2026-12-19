@@ -156,6 +156,120 @@ describe("notify at ingest: the recorder", () => {
     ]);
   });
 
+  it("sends an edited or deleted comment's words to whoever may hold the old ones, unsubscribed or closed, as nobody's news", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Mine" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "@other the old secret", mentions: [OTHER] },
+        T0 + 1,
+      );
+      IssuesSql.watchIssue(sql, n, OTHER, false, T0 + 2);
+      IssuesSql.update(sql, { number: n, state: "closed", updatedAt: T0 + 2 });
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.editComment(
+        access,
+        owner,
+        { commentId, body: "Never mind.", mentions: [] },
+        T0 + 3,
+      );
+      IssuesOps.deleteComment(access, owner, commentId, T0 + 4);
+      // Read as they're recorded: the edit's words stand until the delete, so each from its own event.
+      return { events: recordAll(access, after), commentId };
+    });
+    const words = (type: string): Record<string, unknown> =>
+      Object.fromEntries(
+        (out.events.find((e) => e.type === type)?.puts ?? [])
+          .filter((p) => p.item.delivery.rewrite === true)
+          .map((p) => [
+            p.dest,
+            [p.item.delivery.reason, p.item.delivery.state?.now],
+          ]),
+      );
+    const held = {
+      ["wrote:comment:" + String(out.commentId)]: "",
+    };
+    for (const type of ["issues.comment_edited", "issues.comment_deleted"])
+      expect(words(type)).toEqual({
+        ["inbox:" + String(PERSON)]: [null, held],
+        ["inbox:" + String(OTHER)]: [null, held],
+        ["inbox:" + String(OWNER)]: [null, held],
+      });
+    // An edit tells nobody else anything.
+    expect(
+      out.events
+        .find((e) => e.type === "issues.comment_edited")
+        ?.puts.every((p) => p.item.delivery.rewrite === true),
+    ).toBe(true);
+  });
+
+  it("finds who a team's mention told, and takes the words back once the text names the team no more", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Mine" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "@acme/core the old secret", mentions: [] },
+        T0 + 1,
+      );
+      const page = (body: string): unknown[] => {
+        const after = EventsSql.lastSeq(sql);
+        IssuesOps.editComment(
+          access,
+          owner,
+          { commentId, body, mentions: [] },
+          T0 + 2,
+        );
+        const [event] = EventsSql.selectAfter(sql, after, 1);
+        if (event === undefined) throw new Error("no event");
+        const puts: Put[] = [];
+        // The queue's page of the team's members (notify-actor.ts): one is the author, subscribed.
+        NotifyRecord.rewriteTeamPage(
+          access.context,
+          event,
+          {
+            put: (dest, item) => {
+              if (item.type === "inbox/delivery") puts.push({ dest, item });
+            },
+          },
+          [OWNER, OTHER],
+          ["core"],
+        );
+        return puts.map((p) => [
+          p.dest,
+          p.item.delivery.rewrite,
+          Object.values(p.item.delivery.state?.now ?? {}).map((v) =>
+            v === "" ? "" : "words",
+          ),
+        ]);
+      };
+      return {
+        still: page("@acme/core never mind"),
+        gone: page("Never mind"),
+        asked: queued(access).filter((q) => q.type === "notify/team-page")
+          .length,
+      };
+    });
+    const other = "inbox:" + String(OTHER);
+    expect(out.still).toEqual([[other, true, ["words"]]]);
+    expect(out.gone).toEqual([[other, true, [""]]]);
+    // Each edit asks for the team the text named before it.
+    expect(out.asked).toBe(2);
+  });
+
   it("tells who commented before of a later comment, as on GitHub", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(

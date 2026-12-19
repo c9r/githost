@@ -129,6 +129,43 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
     .toArray();
 }
 
+/** What a slot keeps of its subject's words: its facets, those its lease carries, and its line. */
+interface SlotWords {
+  readonly seen: Held;
+  readonly now: Held;
+  readonly leased: Held | null;
+  readonly change: string | null;
+}
+
+/** The words as a lease and the line keep them, for an edit to replace. */
+function selectLine(
+  sql: SqlStorage,
+  key: string,
+):
+  | { readonly leased: string | null; readonly change: string | null }
+  | undefined {
+  return sql
+    .exec<{ leased: string | null; change: string | null }>(
+      "SELECT leased_facets AS leased, change FROM slots WHERE key = ?",
+      key,
+    )
+    .toArray()[0];
+}
+
+/** An edit or a delete of words the slot holds: nothing about when it settles or rings moves. */
+function rewriteSlot(sql: SqlStorage, key: string, w: SlotWords): void {
+  sql
+    .exec(
+      "UPDATE slots SET seen_facets = ?, now_facets = ?, leased_facets = ?, change = ? WHERE key = ? RETURNING key",
+      JSON.stringify(w.seen),
+      JSON.stringify(w.now),
+      w.leased === null ? null : JSON.stringify(w.leased),
+      w.change,
+      key,
+    )
+    .toArray();
+}
+
 /** A stale event still says what the subject was before the changes already pending. */
 function updateSeen(sql: SqlStorage, key: string, seen: Held): void {
   sql
@@ -625,6 +662,8 @@ export {
   nextLeaseEnd,
   readSlots as read,
   readySlots as ready,
+  rewriteSlot as rewrite,
+  selectLine,
   releaseLeases,
   retrySlot as retry,
   selectSlot as select,

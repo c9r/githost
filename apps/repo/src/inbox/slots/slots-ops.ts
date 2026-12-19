@@ -36,6 +36,7 @@ import {
   changeOf,
   isIdList,
   isReason,
+  netChangeOf,
   parseText,
   reachOf,
   repoRefOf,
@@ -465,6 +466,104 @@ function lookSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
   ThreadsSql.readKeys(sql, [key], t);
 }
 
+/**
+ * What was written and already told of was edited or deleted (`rewrite`): its words are replaced, or
+ * taken back, wherever this Inbox keeps them: the pending change, a delivery a session holds, the
+ * unread line and the pushes waiting for it. Nobody is told: the slot doesn't settle or ring for it,
+ * and whoever heard the old words, or never heard of them, hears nothing.
+ */
+function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
+  const sql = context.sql;
+  const key = keyOf(d);
+  const row = SlotsSql.select(sql, key);
+  if (row === undefined) return;
+  const st = stateOf(d);
+  const seen = SlotsSql.heldOf(row.seen);
+  const now = SlotsSql.heldOf(row.now);
+  const line = SlotsSql.selectLine(sql, key);
+  const leased =
+    (line?.leased ?? null) === null
+      ? null
+      : SlotsSql.heldOf(line?.leased ?? "{}");
+  const was = stored(line?.change ?? null, netChangeOf);
+  // A line already read shows no change, so it keeps none of the new words.
+  const thread = ThreadsSql.getByKey(sql, key);
+  const open = thread !== undefined && thread.unread;
+  let items = was?.items ?? [];
+  let held = false;
+  let said = false;
+  for (const [k, value] of Object.entries(st.now)) {
+    const n0 = now[k];
+    if (n0 !== undefined && n0[1] >= st.v) continue;
+    const next =
+      value === "" || !open
+        ? undefined
+        : changeFor(k, "", value, n0?.[2] ?? row.reason, undefined);
+    const same = sameText(k, n0);
+    if (items.some(same)) {
+      said = true;
+      items = items.flatMap((c) =>
+        !same(c) ? [c] : next === undefined ? [] : [next],
+      );
+    }
+    const heard = n0 !== undefined && seen[k]?.[0] === n0[0];
+    for (const at of [now, leased]) {
+      const h = at?.[k];
+      if (at === null || h === undefined) continue;
+      held = true;
+      if (value === "" || heard) delete at[k];
+      else at[k] = [value, st.v, h[2]];
+    }
+    if (now[k] === undefined) delete seen[k];
+  }
+  if (!held && !said) return;
+  const change: Inbox.NetChange | null =
+    was === undefined ? null : { by: was.by, items, text: textOf(items) };
+  SlotsSql.rewrite(sql, key, {
+    seen,
+    now,
+    leased,
+    change: change === null ? null : JSON.stringify(change),
+  });
+  if (!said || change === null || !open) return;
+  if (items.length === 0) {
+    // It said nothing else. What's still pending rings on its own.
+    ThreadsSql.withdraw(sql, key);
+    if (row.due === null) {
+      SlotsSql.settleNothing(sql, key, t);
+      AsksSql.forget(sql, key);
+    }
+    return;
+  }
+  PushOps.rewrite(context, {
+    threadId: thread.threadId,
+    key,
+    repo: thread.repo,
+    subject: thread.subject,
+    reason: thread.reason,
+    change,
+    actor: thread.actor,
+    at: thread.updatedAt,
+  });
+}
+
+/** Whether a line's item is the one facet `k` made: a written text by its id, else as `held` says it. */
+function sameText(
+  k: string,
+  held: Held[string] | undefined,
+): (c: Inbox.Change) => boolean {
+  if (k.startsWith(WROTE)) {
+    const [, what, id] = k.split(":");
+    return (c) => c.kind === "wrote" && c.what === what && c.id === Number(id);
+  }
+  const made =
+    held === undefined
+      ? undefined
+      : changeOf(changeFor(k, "", held[0], held[2], undefined));
+  const text = made === undefined ? undefined : JSON.stringify(made);
+  return (c) => JSON.stringify(c) === text;
+}
+
 /** A slot that fired with a net change: what the thread, the channel and every push say. */
 interface Settled {
   readonly threadId: number;
@@ -643,7 +742,13 @@ function fireSlot(
       { repoId: repo.repoId, watchId: match.watchId },
       row.at,
     );
-  SlotsSql.settleRing(sql, key, t, tokenOf(now), JSON.stringify(settled));
+  SlotsSql.settleRing(
+    sql,
+    key,
+    t,
+    hashOf(tokenOf(now)),
+    JSON.stringify(settled),
+  );
   return {
     threadId,
     key,
@@ -712,14 +817,15 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
-  // What was written goes in the items alone: who wrote it is a login only the front can name.
-  const words = items.flatMap((c) => (c.kind === "wrote" ? [] : [say(c)]));
-  return {
-    by,
-    items,
-    text: words.join(", "),
-  };
+  return { by, items, text: textOf(items) };
 }
+
+/**
+ * A line's plain text. What was written goes in the items alone: who wrote it is a login only the
+ * front can name.
+ */
+const textOf = (items: readonly Inbox.Change[]): string =>
+  items.flatMap((c) => (c.kind === "wrote" ? [] : [say(c)])).join(", ");
 
 function changeFor(
   k: string,
@@ -1206,6 +1312,12 @@ function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
       )
       .toSorted(),
   );
+  return hashOf(text);
+}
+
+/** 64-bit FNV-1a, in hex. A ring's token is one too: it's only compared, and the words it's of are
+ * somebody's, who may take them back. */
+function hashOf(text: string): string {
   let h = FNV_OFFSET;
   for (const byte of new TextEncoder().encode(text))
     h = BigInt.asUintN(64, (h ^ BigInt(byte)) * FNV_PRIME);
@@ -1461,6 +1573,7 @@ export {
   offer,
   pending,
   readSubjects,
+  rewriteSlot as rewrite,
   settle,
   settlePolicy,
   socketScope,

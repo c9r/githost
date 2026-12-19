@@ -364,8 +364,8 @@ it is the plugin's to decide.
 oldest first: `kind` (`comment` or `review`), `author` (that text's own author's login; null when
 githost can't name them), `quote`, `more`, `mentions_you` and `url` (the page, at that comment).
 `quote` is its opening words, at most 280 characters, or, where it @mentions you, the paragraph that
-does; `more` says it went on past the quote. It's absent when nothing was written. A comment deleted
-before you heard it isn't quoted. githost keeps the quote only until you've heard it. A delivery has at most 20 lines; `more` counts the
+does; `more` says it went on past the quote. It's absent when nothing was written. A comment edited
+before you heard it is quoted as it stands, and one deleted isn't quoted. githost keeps the quote only until you've heard it. A delivery has at most 20 lines; `more` counts the
 rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once the session has
 the message, and a lease that runs out offers them again, with whatever changed since. The id is
 a hash of the lines' threads and states, so the same content offered again carries the same id.

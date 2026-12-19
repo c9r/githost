@@ -1493,23 +1493,98 @@ describe("record: whom a diff tells", () => {
       { comments: "0", [said]: "" },
       { comments: "1", [said]: words },
     ];
-    const deleted = [
-      { comments: "1", [said]: "" },
-      { comments: "0", [said]: "" },
-    ];
+    const deleted = [{ comments: "1" }, { comments: "0" }];
+    // Its words go by themselves, to whoever may hold them: nobody's news.
+    const unsaid = [null, { [said]: "" }, { [said]: "" }];
     expect(out.filter(([id]) => id === "13")).toEqual([
       // Assigned, and the only card in its column.
       ["13", "assign", { assigned: "0" }, { assigned: "1" }],
       ["13", "comment", ...posted],
       ["13", "comment", ...deleted],
+      ["13", ...unsaid],
       ["13", "assign", { assigned: "1" }, { assigned: "0" }],
     ]);
     // Its filer: the same comment and its undoing, then the goal, closed with nobody on it.
     expect(out.filter(([id]) => id === "7")).toEqual([
       ["7", "comment", ...posted],
       ["7", "comment", ...deleted],
+      ["7", ...unsaid],
       ["7", "goal_closed", { state: "open" }, { state: "closed" }],
     ]);
+  });
+
+  it("sends a file comment's edited words to whoever may hold the old ones, and takes them back from whom it names no more", async () => {
+    const CAROL = "12+carol@noreply.127.0.0.1";
+    const C = "c".repeat(40);
+    const D = "d".repeat(40);
+    const reply = (sha: string, body: string): CodeRecordFile => ({
+      path: "issues/wrap/reply.md",
+      project: "",
+      kind: "comment",
+      issue: "issues/wrap.md",
+      title: "",
+      front: {},
+      body,
+      body_truncated: false,
+      oid: sha,
+      added_by: commit(C, SECOND, CAROL),
+      changed_by: commit(sha, SECOND, CAROL),
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  issue("issues/wrap.md", {
+                    front: { state: "todo", assignees: [] },
+                    added_by: commit(B, SECOND),
+                    changed_by: commit(B, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+            full(C, index(C, [reply(C, "@dave the old secret")], "diff")),
+            full(D, index(D, [reply(D, "Never mind.")], "diff")),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ dest: string; event: string }>(
+          "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
+        )
+        .toArray()
+        .flatMap((r) => {
+          const { delivery: d } = JSON.parse(r.event) as {
+            delivery: Inbox.Delivery;
+          };
+          if (d.rewrite !== true) return [];
+          return [
+            [
+              Number(/^inbox:(\d+)/.exec(r.dest)?.[1]),
+              Object.values(d.state?.now ?? {}).map((v) =>
+                v === "" ? "" : (JSON.parse(v) as { words: string }).words,
+              ),
+            ],
+          ];
+        });
+    });
+    // Its filer and its author; then Dave, whom only the old words named.
+    expect(Object.fromEntries(out)).toEqual({
+      7: ["Never mind."],
+      12: ["Never mind."],
+      13: [""],
+    });
   });
 
   it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {

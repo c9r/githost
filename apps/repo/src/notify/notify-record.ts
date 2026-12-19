@@ -11,6 +11,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import * as Words from "../events/words.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -107,39 +108,17 @@ function toldOf(event: Events.Val): Told[] {
   return out;
 }
 
-/**
- * An issue file's event (the record pass's diff, record-ops.ts): it has no issue row, so it tells
- * exactly whom its payload names, never the actor, with the file as its subject.
- */
-function recordFile(
-  context: Pick<Repo.Context, "sql" | "entity">,
+/** An issue file's delivery, before whom it tells and what. */
+function fileBase(
+  entity: Repo.Context["entity"],
   event: Events.Val,
-  outbox: Notify.Outbox,
-  /** Null for the event itself; a later page of its participants, after this added_by. */
-  participantsAfter: string | null,
-): void {
-  const { entity, sql } = context;
+): Inbox.Delivery {
   const path = event.subject.id;
   const title =
     typeof event.payload.title === "string" ? event.payload.title : path;
   const number =
     typeof event.payload.number === "number" ? event.payload.number : undefined;
-  const told = toldOf(event);
-  const recipients = NotifyRecipients.recipients({
-    type: event.type,
-    actorId: event.actor?.accountId ?? null,
-    authorId: 0,
-    assignees: [],
-    mentions: [],
-    // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
-    participants: [],
-    unsubscribed: new Set(),
-    // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
-    teamMentions: [],
-    named: null,
-    told,
-  });
-  const base: Inbox.Delivery = {
+  return {
     event: "r" + String(entity.repoId) + "." + String(event.seq),
     repo: {
       repoId: entity.repoId,
@@ -176,6 +155,37 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+}
+
+/**
+ * An issue file's event (the record pass's diff, record-ops.ts): it has no issue row, so it tells
+ * exactly whom its payload names, never the actor, with the file as its subject.
+ */
+function recordFile(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  /** Null for the event itself; a later page of its participants, after this added_by. */
+  participantsAfter: string | null,
+): void {
+  const { entity, sql } = context;
+  const path = event.subject.id;
+  const told = toldOf(event);
+  const recipients = NotifyRecipients.recipients({
+    type: event.type,
+    actorId: event.actor?.accountId ?? null,
+    authorId: 0,
+    assignees: [],
+    mentions: [],
+    // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
+    participants: [],
+    unsubscribed: new Set(),
+    // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
+    teamMentions: [],
+    named: null,
+    told,
+  });
+  const base = fileBase(entity, event);
   // What it wrote, read once for everyone told.
   const wrote = NotifyState.fileWrote(sql, event);
   const stateOf = (
@@ -250,6 +260,8 @@ interface TeamPageMessage {
   readonly after: number;
   /** Failures in a row at this page. */
   readonly tries: number;
+  /** The teams a text mentioned before an edit or a delete: their members hold what it says now. */
+  readonly words?: true | undefined;
 }
 
 function enqueueTeamPage(
@@ -272,6 +284,8 @@ interface ParticipantPageMessage {
   readonly type: "notify/participant-page";
   readonly seq: number;
   readonly after: number | string;
+  /** Who may hold words the event edited or deleted, rather than who hears of it. */
+  readonly words?: true | undefined;
 }
 
 function enqueueParticipantPage(
@@ -322,7 +336,15 @@ function recordParticipantPage(
   event: Events.Val,
   outbox: Notify.Outbox,
   after: number | string,
+  words: boolean,
 ): void {
+  if (words) {
+    if (event.subject.kind === "file") {
+      if (typeof after === "string") rewriteFile(context, event, outbox, after);
+    } else if (typeof after === "number")
+      rewrite(context, event, outbox, after);
+    return;
+  }
   if (event.subject.kind === "file") {
     if (typeof after === "string") recordFile(context, event, outbox, after);
     return;
@@ -337,6 +359,19 @@ function recordParticipantPage(
  * in the same transaction.
  */
 function record(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+): void {
+  hear(context, event, outbox);
+  // Last, so whoever hears of a delete and holds its words is told in that order.
+  if (event.subject.kind === "file") rewriteFile(context, event, outbox, null);
+  else if (Words.wrote(event) === "changed")
+    rewrite(context, event, outbox, null);
+}
+
+/** Tell whom `event` tells. */
+function hear(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
@@ -360,6 +395,156 @@ function record(
     return;
   }
   deliver(context, event, outbox, { kind: "all" });
+}
+
+// ---- words edited or deleted ----
+
+/** A delivery that only replaces words already held: no reason, so nothing is told (Inbox.Delivery). */
+const rewriting = (
+  base: Inbox.Delivery,
+  event: Events.Val,
+  change: NotifyState.Change,
+): Inbox.Delivery => ({
+  ...base,
+  // Its own event: a delete's recipients have the event itself already.
+  event: base.event + ".words",
+  reason: null,
+  involved: null,
+  rewrite: true,
+  state: { v: event.seq, ...change },
+});
+
+/**
+ * A comment or review was edited, deleted or restored: everyone its line may have gone to holds what
+ * it says now. That's whoever the item ever subscribed, unsubscribed since or not and whatever its
+ * state, its author and assignees, whoever changed it, and the members of the teams it mentioned
+ * before. An Inbox that holds none of its words does nothing with this.
+ */
+function rewrite(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  /** Null for the event itself; a later page of those subscribed, after this account. */
+  after: number | null,
+): void {
+  const { sql, entity } = context;
+  const number = itemNumber(event);
+  const row = number === null ? undefined : IssuesSql.selectRow(sql, number);
+  if (number === null || row === undefined) return;
+  const page = IssuesSql.selectEverSubscribed(
+    sql,
+    number,
+    after ?? 0,
+    Notify.PARTICIPANT_PAGE,
+  );
+  const last = page.at(-1);
+  if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
+    enqueueParticipantPage(sql, { seq: event.seq, after: last, words: true });
+  const delivery = rewriting(
+    itemBase(entity, event, row),
+    event,
+    NotifyState.rewroteFacet(sql, event, false),
+  );
+  const holders = new Set(page);
+  if (after === null) {
+    holders.add(row.authorId);
+    for (const id of IssuesSql.selectAssignees(sql, number)) holders.add(id);
+    if (event.actor !== null) holders.add(event.actor.accountId);
+    const slugs = Words.teamsIn(Words.priorBody(sql, event.subject) ?? "");
+    if (slugs.length > 0 && entity.ownerId === entity.tenantId)
+      enqueueTeamPage(sql, {
+        seq: event.seq,
+        orgId: entity.ownerId,
+        slugs,
+        after: 0,
+        tries: 0,
+        words: true,
+      });
+  }
+  for (const id of holders)
+    outbox.put(Notify.inboxDest(id), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery,
+    });
+}
+
+/**
+ * A page of the teams a text mentioned before `event` changed it. Those the item never subscribed
+ * hold its words only for the mention, so a text that names its teams no longer takes them back:
+ * a later edit wouldn't find them.
+ */
+function rewriteTeamPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  members: readonly number[],
+  slugs: readonly string[],
+): void {
+  const { sql, entity } = context;
+  const number = itemNumber(event);
+  const row = number === null ? undefined : IssuesSql.selectRow(sql, number);
+  if (number === null || row === undefined) return;
+  const text = Words.currentBody(sql, event);
+  const named = new Set(Words.teamsIn(text ?? ""));
+  const delivery = rewriting(
+    itemBase(entity, event, row),
+    event,
+    NotifyState.rewroteFacet(sql, event, !slugs.every((s) => named.has(s))),
+  );
+  const told = IssuesSql.selectSubscribedOf(sql, number, members);
+  for (const id of members)
+    if (!told.has(id))
+      outbox.put(Notify.inboxDest(id), {
+        type: "inbox/delivery",
+        at: event.at,
+        delivery,
+      });
+}
+
+/** The accounts a payload's field names. */
+const idsIn = (v: unknown): number[] => {
+  const list: readonly unknown[] = Array.isArray(v) ? v : [];
+  return list.filter((id) => typeof id === "number");
+};
+
+/** An issue file's comments edited or deleted: as `rewrite`, for those the file's lines go to. */
+function rewriteFile(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  /** Null for the event itself; a later page of its commenters, after this added_by. */
+  after: string | null,
+): void {
+  const { sql, entity } = context;
+  const change = NotifyState.fileRewrote(sql, event, false);
+  if (change === NotifyState.UNCHANGED) return;
+  const base = fileBase(entity, event);
+  const path = event.subject.id;
+  const page = fileParticipants(sql, path, after ?? "");
+  if (page.next !== null)
+    enqueueParticipantPage(sql, {
+      seq: event.seq,
+      after: page.next,
+      words: true,
+    });
+  const dropped = new Set(idsIn(event.payload.dropped));
+  const holders = new Set(page.ids);
+  if (after === null) {
+    for (const id of idsIn(event.payload.held)) holders.add(id);
+    for (const t of toldOf(event)) holders.add(t.accountId);
+    if (event.actor !== null) holders.add(event.actor.accountId);
+  }
+  const put = (id: number, words: NotifyState.Change) =>
+    outbox.put(Notify.inboxDest(id), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: rewriting(base, event, words),
+    });
+  for (const id of holders) if (!dropped.has(id)) put(id, change);
+  if (after === null)
+    for (const id of dropped)
+      put(id, NotifyState.fileRewrote(sql, event, true));
 }
 
 /**
@@ -457,6 +642,52 @@ const isClosing = (type: Events.Type): boolean =>
   type === "pulls.closed" ||
   type === "pulls.merged";
 
+/** An issue's or a pull request's delivery, before whom it tells and what. */
+function itemBase(
+  entity: Repo.Context["entity"],
+  event: Events.Val,
+  row: IssuesSql.IssueRow,
+): Inbox.Delivery {
+  const { number } = row;
+  const isPull = row.isPull !== 0;
+  return {
+    event: "r" + String(entity.repoId) + "." + String(event.seq),
+    repo: {
+      repoId: entity.repoId,
+      tenantId: entity.tenantId,
+      visibility: entity.visibility,
+    },
+    subject: {
+      type: isPull ? "PullRequest" : "Issue",
+      number,
+      title: row.title,
+      url:
+        "/repos/" +
+        String(entity.repoId) +
+        (isPull ? "/pulls/" : "/issues/") +
+        String(number),
+    },
+    reason: null,
+    involved: {
+      kind: isPull ? "pull" : "issue",
+      key: String(number),
+      title: row.title,
+      authorId: row.authorId,
+      updatedAt: row.updatedAt,
+    },
+    actor:
+      event.actor === null
+        ? null
+        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    retiredMentionId: null,
+    watch: null,
+    state: null,
+    look: false,
+    admin: false,
+    at: event.at,
+  };
+}
+
 /** An issue's or a pull request's event to whom `pass` tells. */
 function deliver(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -518,43 +749,7 @@ function deliver(
   const last = page.at(-1);
   if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
     enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
-  const isPull = row.isPull !== 0;
-  const base: Inbox.Delivery = {
-    event: "r" + String(entity.repoId) + "." + String(event.seq),
-    repo: {
-      repoId: entity.repoId,
-      tenantId: entity.tenantId,
-      visibility: entity.visibility,
-    },
-    subject: {
-      type: isPull ? "PullRequest" : "Issue",
-      number,
-      title: row.title,
-      url:
-        "/repos/" +
-        String(entity.repoId) +
-        (isPull ? "/pulls/" : "/issues/") +
-        String(number),
-    },
-    reason: null,
-    involved: {
-      kind: isPull ? "pull" : "issue",
-      key: String(number),
-      title: row.title,
-      authorId: row.authorId,
-      updatedAt: row.updatedAt,
-    },
-    actor:
-      event.actor === null
-        ? null
-        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
-    retiredMentionId: null,
-    watch: null,
-    state: null,
-    look: false,
-    admin: false,
-    at: event.at,
-  };
+  const base = itemBase(entity, event, row);
   const change = NotifyState.subjectChange(sql, event, row);
   const stateOf = (
     accountId: number,
@@ -608,4 +803,10 @@ function deliver(
 }
 
 export type { ParticipantPageMessage, TeamPageMessage };
-export { enqueueTeamPage, record, recordParticipantPage, recordTeamPage };
+export {
+  enqueueTeamPage,
+  record,
+  recordParticipantPage,
+  recordTeamPage,
+  rewriteTeamPage,
+};

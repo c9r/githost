@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "./fake-runner.ts";
+import { listenPushService } from "../push/service.ts";
 import { witnessedChecks } from "./witnessed.ts";
 import { ciChecks } from "./ci.ts";
 import { collab } from "./collab.ts";
@@ -439,6 +440,8 @@ async function main() {
   const runner = await startFakeRunner();
   process.env.RUNNER_URL = runner.url;
   process.env.INTERNAL_SECRET = runner.secret;
+  // A push service standing in for the browser vendors' (tests/push/service.ts): edits.ts plays its phone.
+  const push = await listenPushService();
   const system = await startSystem({
     tmp,
     port: PORT,
@@ -446,6 +449,7 @@ async function main() {
     env: {
       GITHOST_TEST_RECEIVERS: "1",
       RUNNER_SECRET: runner.secret,
+      GITHOST_PUSH_ORIGINS: push.svc.origin,
       // The inbox settles at a tenth of production's waits (repo's NOTIFY_SETTLE): what waits on a
       // settle (watches, mcp, retire) waits seconds, not minutes. The settle part serves its own.
       GITHOST_NOTIFY_SETTLE: process.env.GITHOST_NOTIFY_SETTLE ?? "0.1",
@@ -2664,7 +2668,11 @@ async function main() {
   // A session's role and guide, read from its program (tests/api/roles.ts).
   if (part("roles")) await (await import("./roles.ts")).run(helpers);
   // Messages between accounts under one root (tests/api/messages.ts).
-  if (part("messages")) await (await import("./messages.ts")).run(helpers);
+  if (part("messages")) {
+    await (await import("./messages.ts")).run(helpers);
+    // What's already on its way follows a comment's edits and its delete (tests/api/edits.ts).
+    await (await import("./edits.ts")).run(helpers, push.svc);
+  }
   // githost as the OAuth authorization server for /mcp: the owner's connector (tests/api/oauth.ts).
   if (part("oauth")) await (await import("./oauth.ts")).run(helpers);
   // Notifications settle, through real pushes: it serves its own host with the waits a tenth of
@@ -4114,6 +4122,7 @@ async function main() {
       expect(state !== undefined, "serve didn't say where its state is");
       // serve's group (serve and what it started) is gone once stop() returns.
       await server.stop();
+      await push.close();
       expect(!existsSync(state), `left ${state} behind`);
       await new Promise((r) => setTimeout(r, 1000));
       expect(
