@@ -4581,8 +4581,9 @@ function fakeIssues(s: Sent): Answer | undefined {
       status: 200,
       body: {
         items: [{ ...issue, number: 2, parent: 1 }],
+        order: [{ repoId: null, number: 2 }],
         next: null,
-      } satisfies Repo.Page<Issues.Val>,
+      } satisfies Issues.SubIssuePage,
     };
   if (
     /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
