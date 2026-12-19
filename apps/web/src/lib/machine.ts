@@ -87,3 +87,27 @@ export async function machineCall(
     );
   });
 }
+
+/**
+ * `gh codespace ssh`'s tunnel into the agent `login`'s codespace (program#394): the Dev Tunnels relay
+ * WebSocket gh dials, carried to the agent's Account on web's claim for no one, with the `connect` tunnel
+ * token gh presented (`Authorization: Tunnel …`) as its only credential; the Account checks it, and the
+ * person it names. No session and no cookie count here: whoever holds the token is whom it was minted for.
+ */
+export async function tunnelCall(
+  s: Services,
+  login: string,
+  tunnel: string,
+): Promise<Response> {
+  const agent = await agentNamed(s, login);
+  s.budget.spend("auth codespace relay");
+  const env = await s.env();
+  return await SessionClient.codespaceRelay(
+    {
+      AccountDomain: env.AccountDomain,
+      token: await s.claimOn("auth", "tunnel", null),
+    },
+    { accountId: agent.id },
+    tunnel,
+  );
+}

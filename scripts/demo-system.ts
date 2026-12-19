@@ -62,6 +62,8 @@ async function up(): Promise<ChildProcess> {
         ...process.env,
         PORT: String(port),
         GITHOST_STATE_DIR: state,
+        // The runner runs jobs on this machine: the demo's only workflows are its seed's own, which echo.
+        GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
         ...held,
         ADMIN_CLAIM: claim,
         ...idp.env,
