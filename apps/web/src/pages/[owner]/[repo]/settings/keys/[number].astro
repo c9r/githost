@@ -52,7 +52,8 @@ const asked = q.get("give") === "1" ? "give" : q.get("edit");
 let open: Open = (asked === "where" || asked === "key" || asked === "about" || asked === "give") ? asked : undefined;
 let typed = typedOf(key.where);
 let about = key.about;
-let agent = "";
+// Give it opened for one agent (?give=1&to=owner/name: Save a key from that agent's page): its field starts filled in.
+let agent = open === "give" ? (q.get("to") ?? "") : "";
 let until = "";
 let problems: KeyProblems = {};
 let stale = false;

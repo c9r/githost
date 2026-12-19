@@ -42,7 +42,7 @@ const note = list.refused === undefined ? flash(Astro.url) : null;
   {owner.org !== undefined && <OrgFacts slot="facts" org={owner.org} />}
   <h2 class="sr-only">Projects</h2>
   <ProjectList path={list.path} search={q} page={page} at={list.at} whose={whose}>
-    {list.canCreate && <NewProject slot="actions" action={list.path} note={`Owned by ${owner.login}. Link it to a repository from the repository's Projects tab.`} refused={list.refused} />}
+    {list.canCreate && <NewProject slot="actions" action={list.path} note={`Owned by ${owner.login}. Link it to a repository from the repository's Projects tab.`} templates={list.templates} refused={list.refused} />}
     {list.refused !== undefined && <Flash slot="notes" variant="danger" title="Not created.">{list.refused.text}</Flash>}
     {note && <Flash slot="notes" variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <Blankslate slot="none" level={2} icon="table" title={`${owner.login} has no projects yet`}>

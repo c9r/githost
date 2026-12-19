@@ -145,7 +145,8 @@ async function refuseLeaked(
       account > 0 &&
       typeof hash === "string" &&
       /^[0-9a-f]{64}$/.test(hash)
-      ? [{ account, hash, object: "an uploaded file" }]
+      ? // Not yet an object, a commit or a path: the refusal says "in the uploaded file".
+        [{ account, hash, object: "", path: "the uploaded file" }]
       : [];
   });
   context.storage.transactionSync(() => {
