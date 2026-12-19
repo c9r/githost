@@ -65,6 +65,11 @@ interface CanParams {
   readonly deleted?: boolean | undefined;
   /** The write replaces the ref's tip with one that doesn't contain it (allow_force_pushes). */
   readonly force?: boolean | undefined;
+  /**
+   * A read for one who may merge into `ref` (the merge box): its `bypass` is whether they'd bypass
+   * the ref's rule as a merger, as pulls:merge answers it, without refusing a locked branch.
+   */
+  readonly merger?: boolean | undefined;
 }
 
 type CanSubjectKind =
@@ -85,6 +90,14 @@ interface CanSubject {
   /** The app a person's connection acts through, by the name they approved; null for anyone else. */
   readonly app: string | null;
 }
+
+/**
+ * The repository whose roles and grants decide here: a wiki's parent (wiki/wiki.ts), so whoever
+ * reads or writes the repository reads or writes its wiki, and a grant or token naming it covers
+ * its wiki; any other repository's own. Its Tenant ranks that row, and tells this object, the asker,
+ * when a role changes. A CI job's token stays its own repository's: no workflow runs in a wiki.
+ */
+const grantedId = (repo: Repo.Val): number => repo.wikiOf ?? repo.repoId;
 
 /** What can() answers on success. */
 interface CanAnswer {
@@ -118,6 +131,11 @@ interface CanAnswer {
   readonly pushes: boolean;
   /** Who they are here, and what their credential lets them do: what a write they make records. */
   readonly act: Acts.Def;
+  /**
+   * The principal's teams in the organization that owns the repository, as the Tenant answered
+   * (RoleAnswer.teams): what an approval keeps, for code owners. Empty when it wasn't asked.
+   */
+  readonly teams: readonly number[];
   /**
    * Which of issues and pull requests the caller's token or grant doesn't read here: an answer about
    * one that tells of the other leaves it out (IssuesOps.withhold). None on a public repository,
@@ -565,7 +583,8 @@ async function reachOf(
   )
     return kept.answer;
   const answer = await access.context.ports.tenant.role(repo.tenantId, {
-    repoId: repo.repoId,
+    repoId: grantedId(repo),
+    ...(repo.wikiOf === null ? {} : { asker: repo.repoId }),
     accountId,
     chain: subject.chain,
     homeId: subject.ownerId,
@@ -657,11 +676,15 @@ interface CanLacks {
   readonly hint?: string | undefined;
 }
 
-/** Why the caller's credential leaves this repository out (a grant's list, a token's, a job's own), or null. */
+/**
+ * Why the caller's credential leaves this repository out (a grant's list, a token's, a job's own),
+ * or null. Grants and tokens name `repoId` (grantedId); a job's token is only ever its own's (`ownId`).
+ */
 function outsideOf(
   f: CanFacts,
   c: Claims | undefined,
   repoId: number,
+  ownId: number,
 ): CanLacks | null {
   const without = (repos: readonly number[] | "all"): boolean =>
     repos !== "all" && !repos.includes(repoId);
@@ -675,7 +698,7 @@ function outsideOf(
       code: "token_limit",
       message: "this token is not granted this repository",
     };
-  if (c?.kind === "job" && c.repoId !== repoId)
+  if (c?.kind === "job" && c.repoId !== ownId)
     return {
       code: "token_limit",
       message: "this job's token is another repository's",
@@ -1138,13 +1161,36 @@ function mergeBypass(
       "a maintainer unlocks it in its protection rule (lock_branch)",
       "branch_protected",
     );
+  return bypassesRule(f, role, p) ? p.pattern : null;
+}
+
+/** Whether the caller may bypass rule `p` as a merger: listed, in a listed team, or an unenforced admin. */
+function bypassesRule(f: CanFacts, role: Role, p: ProtectionSummary): boolean {
   const id = f.subject.accountId;
   const teams = f.reach?.teams ?? [];
-  const bypass =
+  return (
     (id !== null && p.bypass.includes(id)) ||
     p.bypassTeams.some((t) => teams.includes(t)) ||
-    (role === "admin" && !p.enforceAdmins);
-  return bypass ? p.pattern : null;
+    (role === "admin" && !p.enforceAdmins)
+  );
+}
+
+/**
+ * CanParams.merger's answer: the pattern a writer would bypass merging into `ref`, read only (a
+ * locked branch is the gate's to say), or null.
+ */
+function mergerBypass(
+  access: Repo.ContextAccess,
+  f: CanFacts,
+  role: Role,
+  ref: string,
+): string | null {
+  if (rank(role) < rank("write")) return null;
+  const p = mostSpecific(
+    ref,
+    ProtectionSql.list(access.context.sql).map(protectionSummary),
+  );
+  return p === null || p.lock || !bypassesRule(f, role, p) ? null : p.pattern;
 }
 
 /**
@@ -1312,6 +1358,9 @@ async function canAs(
     !(repo.state === "deleted" && params.deleted === true)
   )
     return notFound();
+  // A wiki whose repository has its wiki turned off (has_wiki, told by wiki/sync) is gone from view,
+  // as on GitHub, until it's turned on again.
+  if (repo.wikiOf !== null && !repo.settings.hasWiki) return notFound();
   const f = await factsOf(
     access,
     subject,
@@ -1332,7 +1381,12 @@ async function canAs(
       );
   }
   const role = f.role;
-  const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);
+  const outside = outsideOf(
+    f,
+    decidingClaims(access.claims),
+    grantedId(repo),
+    repo.repoId,
+  );
   // An ended job's token (no role in its own repository) is refused, whatever it lacks.
   const lacks = role === null ? null : lacking(rule, f);
   if (
@@ -1367,7 +1421,7 @@ async function canAs(
       capped !== null &&
       f.grant !== null &&
       f.grant.repos !== "all" &&
-      f.grant.repos.includes(repo.repoId)
+      f.grant.repos.includes(grantedId(repo))
     )
       refuse(
         403,
@@ -1418,7 +1472,13 @@ async function canAs(
     rule.ref === undefined
       ? null
       : checkRef(access, f, role, rule, normalizePattern(ref), how);
-  const bypass = params.ref === undefined ? null : on(params.ref, params);
+  const bypass =
+    params.ref === undefined
+      ? null
+      : (on(params.ref, params) ??
+        (params.merger === true
+          ? mergerBypass(access, f, role, normalizePattern(params.ref))
+          : null));
   const skipped =
     bypass === null || params.ref === undefined || rule.ref !== "write"
       ? []
@@ -1448,6 +1508,7 @@ async function canAs(
     pushes,
     withheld,
     act: actOf(access, f, role),
+    teams: f.reach?.teams ?? [],
     on: (ref) => on(ref),
     refs: refScopes(f, false),
     paths: pathGate(pathScopes(f)),

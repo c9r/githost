@@ -587,7 +587,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 | `MergeBox`                                         | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail                                                                                                                                                                                                                                                                                              |
 | `ReviewForm`                                       | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Request a review (from someone else, in your place if yours was requested), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with that answer only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/R/K show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
 | `Composer`                                         | the comment box at the end. `quiet` makes Comment secondary when another act leads the view. Give it `here` (the issue or pull request) and it carries the reach line                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `Reach`                                            | the reach line under a comment box (Composer, the issue file's form): a row per agent the draft mentions, its state first, then when it will read the comment: after the step it's on, or woken. There's no choice to make, and it's the same whoever writes. It reads runner's `GET /api/v3/users/<agent>/reach` once per completed mention; the words are `lib/reach.ts`                                                                                                                                                                                                    |
+| `Reach`                                            | the reach line under a comment box (Composer, the issue file's form): a row per agent the draft mentions, its state first, then when it will read the comment: after the step it's on, or woken. There's no choice to make, and it's the same whoever writes. It reads web's `GET /-/read/reach` once per completed mention; the words are `lib/reach.ts`                                                                                                                                                                                                    |
 | `Sidebar`                                          | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (users and agents side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 **StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`
@@ -978,8 +978,8 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 
 ### The UI gate: layout defects on every page (`pnpm test:ui`)
 
-`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts --rule all --every-page`); `pnpm test:ui`
-runs it alone. It serves and seeds the demo (`scripts/demo-system.ts`),
+It's the gate's suite `ui` (`tests/ui/run.ts --rule all --every-page`), which runs on main and not on a landing;
+`pnpm test:ui` runs it. It serves and seeds the demo (`scripts/demo-system.ts`),
 takes the session of the story's first administrator and opens every page `scripts/ui-pages.ts` lists at 1440
 and 390, six at a time per width, by day (the checks measure geometry, which the moods share;
 axe checks contrast in both). Each must answer its expected status and pass the checks in the DOM: the overflow
@@ -1017,11 +1017,8 @@ the flakes a loaded machine makes are handled inside one run, never by rerunning
   the second time.
 - _A screencast that sends nothing_ is restarted once.
 
-`ui` runs in gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
-"skipped". `node tests/ui/run.ts --dry-run` prints the plan with no browser. In gate:quick, `web`'s
-in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
-when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
-(`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
+`node tests/ui/run.ts --dry-run` prints the plan with no browser. `web`'s in-browser axe pass and `unit`'s
+in-browser checks (axe and keyboard, in the platform browser) run with every suite on main, not on a landing. Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
 (opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
 
 `pnpm ui:shots --webkit` shoots the pages in WebKit (Safari's look, captions say so); WebKit has no

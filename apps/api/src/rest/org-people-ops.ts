@@ -260,6 +260,9 @@ async function adminTenant(
   };
 }
 
+/** GitHub's words to a caller who may not read an organization's audit log. */
+const AUDIT_REFUSED = "Must have admin rights to Repository.";
+
 /** 404 outside the org; 403 for a member asking for an owner's change (main's manage()). */
 function requireStanding(standing: Standing, need: "member" | "owner"): void {
   if (standing === null) fail(404, "no such organization");
@@ -365,7 +368,17 @@ async function getAuditLog(call: RestCall, org: string): Promise<Response> {
     o.org.id,
     "owner",
   );
-  requireStanding(standing, "owner");
+  // As GitHub: the organization is there for anyone to see, so a caller who may not read its log
+  // is told why (403), and one signed out to sign in (401), never that it doesn't exist.
+  if (standing === null || standing === "member") {
+    if (caller.principal === undefined && caller.instanceExport === undefined)
+      throw new HttpError({
+        status: 401,
+        type: "unauthenticated",
+        message: "Requires authentication",
+      });
+    fail(403, AUDIT_REFUSED);
+  }
   const page = await TenantClient.auditLog(
     tenant,
     { tenantId: o.org.id },

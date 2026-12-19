@@ -760,6 +760,10 @@ interface GridQuery {
   readonly page: GridPage;
   /** The slice value to show (a Slice value's key); null for every item. */
   readonly slice: CellKey | null;
+  /** The field to slice by, `{field: null}` for none; null: the view's own. */
+  readonly sliceBy: { readonly field: number | null } | null;
+  /** null: the view's own. */
+  readonly fieldSums: FieldSums | null;
 }
 
 /** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */

@@ -56,13 +56,14 @@ const note = flash(Astro.url);
 const name = (a: TeamAgent) => agentShown(a.login, owner.login);
 
 const count = (pred: (a: TeamAgent) => boolean) => team.agents.filter(pred).length;
-// Each agent counts once, and only a real stop as stopped (tallyOf).
+// Each agent counts once; one someone stopped apart from one that stopped by itself (tallyOf).
 const tally = (t: Tally) => count((a) => tallyOf(a) === t);
 const working = tally("working");
 const asleep = tally("asleep");
 const unheard = tally("unheard");
 const outOfBudget = tally("budget");
 const stopped = tally("stopped");
+const chosen = tally("chosen");
 const idle = tally("idle");
 const spent = team.agents.reduce((n, a) => n + (a.spent ?? 0), 0);
 const budget = team.agents.filter((a) => a.depth === 0).reduce((n, a) => n + (a.budget ?? 0), 0);
@@ -125,7 +126,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
   <div class="tm">
     {!noTeam && !team.refused && (
       <p class="tm-lede">
-        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{unheard > 0 && <>, <strong>{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</strong></>}{outOfBudget > 0 && <>, <strong>{outOfBudget} out of budget</strong></>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}</span>
+        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{unheard > 0 && <>, <strong>{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</strong></>}{outOfBudget > 0 && <>, <strong>{outOfBudget} out of budget</strong></>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}{chosen > 0 && <>, {chosen} stopped by choice</>}</span>
         <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong</span>
         {spent > 0 && <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</span>}
       </p>
@@ -181,7 +182,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
 
           <section class="tm-sec tm-wrong" aria-labelledby="wrong-h">
             <header class="tm-head"><h2 id="wrong-h">Going wrong <span class="tm-n">{team.wrong.length}</span></h2></header>
-            {team.wrong.length === 0 ? <p class="tm-empty">Nothing is stopped or failing.</p> : (
+            {team.wrong.length === 0 ? <p class="tm-empty">Nothing is going wrong.</p> : (
               <ul class="tm-list">
                 {firstOf("wrong", team.wrong).map((w) => (
                   <li class="tm-item">
@@ -239,7 +240,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
         <aside class="tm-side" aria-labelledby="team-h">
           <section class="tm-sec">
             <header class="tm-head"><h2 id="team-h">The team</h2><a class="tm-headlink" href={treeHref}>Who started whom</a></header>
-            {busy.shown > 0 ? <AgentTreeList nodes={busy.nodes} owner={owner.login} landed={landedBy} top /> : <p class="tm-empty">Nobody is working.</p>}
+            {busy.shown > 0 ? <AgentTreeList nodes={busy.nodes} owner={owner.login} landed={landedBy} teams top /> : <p class="tm-empty">Nobody is working.</p>}
             {busy.quiet > 0 && <p class="tm-foot"><a href={treeHref}>{busy.shown > 0 ? "And " : ""}{busy.quiet} not running</a></p>}
             <p class="tm-total"><span>{plural(team.agents.length, "agent")}{team.more && "+"} · {team.landed.length} landed</span>{spent > 0 && <span>{usdDown(spent)} spent</span>}</p>
           </section>

@@ -12,6 +12,7 @@ import {
 } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
+import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
@@ -2184,6 +2185,18 @@ describe("a view's grid", () => {
       plain.groups[0]?.sums,
       plain.columns[0]?.sums,
     ]).toEqual([null, null, null]);
+    // An unsaved slice and sums answer as saved ones would, and the view keeps neither.
+    const unsaved = await grid(
+      `?sliceBy=${String(sprint.fieldId)}&fieldSums=count,${String(points.fieldId)}`,
+    );
+    expect([unsaved.slice?.field, unsaved.groups[0]?.sums]).toEqual([
+      sprint.fieldId,
+      { count: 3, fields: { [String(points.fieldId)]: 8 } },
+    ]);
+    expect([unsaved.view.sliceBy, unsaved.view.fieldSums.count]).toEqual([
+      null,
+      false,
+    ]);
     await ok(
       call(P, owner, "PATCH", "/views/" + n, {
         sliceBy: sprint.fieldId,
@@ -2211,6 +2224,9 @@ describe("a view's grid", () => {
       count: 3,
       fields: { [pts]: 8 },
     });
+    // An address can turn the view's own off.
+    const off = await grid("?sliceBy=&fieldSums=");
+    expect([off.slice, off.groups[0]?.sums]).toEqual([null, null]);
     // The slice picks a value: counts stay the filter's, totals and sums are the slice's.
     const one = await grid("?slice=" + encodeURIComponent(s1?.id ?? ""));
     expect([
@@ -2378,8 +2394,12 @@ describe("a Project's admins (githost#133)", () => {
     // As it stood before: no row for its creator, and the migration not yet run.
     await runInDurableObject(
       projectOf(p.id),
-      (_o, state: DurableObjectState) => {
+      (o: ProjectDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
+        // Older code recorded no version of today's list (lib/migrate.ts Schema), and the next
+        // request comes to a new isolate that remembers nothing.
+        sql.exec("DELETE FROM _schema");
+        o.schema.forget();
         sql.exec("DROP TRIGGER audit_collaborators_ad");
         sql.exec("DELETE FROM collaborators");
         sql.exec(

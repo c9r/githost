@@ -231,6 +231,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             // What a ref may be pointed at over the API (make.rs).
             "reach" => super::make::reach(&g, o)?,
+            // The wiki's merge on save: one page's three-way text merge, by its blobs' ids (merge3.rs).
+            "merge3" => super::merge3::action(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     };
@@ -2014,7 +2016,7 @@ mod tests {
         let union = &union[..union.find(';').expect("CodeAction's end")];
         let names: Vec<&str> = union.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
         assert!(
-            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')),
+            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')),
             "CodeAction parsed as plain names: {names:?}"
         );
         assert!(names.contains(&"tree") && names.contains(&"dirs"), "read the union: {names:?}");

@@ -45,7 +45,14 @@ async function withHunks(
   try {
     const answer = await context.ports.engine.code<
       CodeActions["hunks"]["answer"]
-    >(await codeGrant(context, null, "code", number), "hunks", { ...params });
+    >(
+      await codeGrant(context, null, "code", number, [
+        pull.baseOid,
+        commit ?? pull.headOid,
+      ]),
+      "hunks",
+      { ...params },
+    );
     if (!answer.ok) return comments;
     if (
       commit === null &&

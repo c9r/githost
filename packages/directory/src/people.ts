@@ -36,7 +36,11 @@ export interface EmailLogin {
 /** An account a commit email names, as the pages show it beside the author. */
 export interface Person {
   login: string;
+  /** The account's id, as GitHub's `author.id` has it. */
+  id: number;
   type: "User" | "Bot";
+  /** An agent's owner (our `agent_owner`); absent for a person. */
+  owner?: { login: string; type: "User" | "Organization" };
 }
 
 /** The login (and id, if the address carries one) an email names on this host, or undefined. */
@@ -110,14 +114,19 @@ export async function commitPeople(
       const a = accounts.get(l.login);
       if (a !== undefined && a.type === "User")
         return l.id === undefined || l.id === a.id
-          ? { login: a.login, type: "User" }
+          ? { login: a.login, id: a.id, type: "User" }
           : null;
     }
     // An agent: the one its login names, whose id is the address's when the address carries one.
     for (const asked of agentLogins(l.login)) {
       const g = agents.get(asked);
       if (g !== undefined && (l.id === undefined || l.id === g.id))
-        return { login: `${g.owner}/${g.name}`, type: "Bot" };
+        return {
+          login: `${g.owner}/${g.name}`,
+          id: g.id,
+          type: "Bot",
+          owner: { login: g.owner, type: g.ownerType },
+        };
     }
     return null;
   };

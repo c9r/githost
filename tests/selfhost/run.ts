@@ -5,8 +5,8 @@
 //
 // 1. Its refusals before the account: a missing or malformed flag, a secrets folder inside the
 //    checkout, no sign-in provider, one key of a provider's pair, OIDC without its issuer, one of
-//    Stripe's two secrets without the other. Each exits 1, names what to fix, prints no secret's
-//    value, and never reaches `cf`.
+//    Stripe's two secrets without the other, a --ref below the rollback floor. Each exits 1, names what
+//    to fix, prints no secret's value, and never reaches `cf`.
 // 2. A setup it accepts gets as far as the account and no further: `cf` here points at a port
 //    nothing answers on, so it fails there, having written nothing to the secrets folder.
 // 3. The unit tests of its modules (scripts/selfhost/*.test.ts): deploy order, DNS, the checkout
@@ -25,6 +25,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -76,6 +77,27 @@ interface Run {
   stderr: string;
 }
 
+/** What git says in this checkout, or "" when it fails. */
+function git(...args: string[]): string {
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : "";
+}
+
+/**
+ * A folder whose `git` makes no worktree and is git otherwise. `--ref` hands over to a worktree's own
+ * `pnpm selfhost`, so a run that should have been refused, and wasn't, stops here instead.
+ */
+const noWorktree = join(dir, "bin");
+mkdirSync(noWorktree);
+writeFileSync(
+  join(noWorktree, "git"),
+  `#!/bin/sh
+if [ "$1" = worktree ]; then echo "tests/selfhost makes no worktree" >&2; exit 1; fi
+PATH="\${PATH#*:}" exec git "$@"
+`,
+  { mode: 0o755 },
+);
+
 /** The step that makes the first `cf` call: a run that prints it has reached the account. */
 const ACCOUNT_STEP = "▸ Cloudflare account";
 
@@ -92,6 +114,7 @@ function selfhost(args: string[]): Run {
       cwd: root,
       env: {
         ...process.env,
+        PATH: `${noWorktree}:${process.env.PATH ?? ""}`,
         XDG_CONFIG_HOME: join(dir, "xdg"),
         CLOUDFLARE_AUTH_PROFILE: "githost-selfhost-test",
         CLOUDFLARE_API_BASE_URL: "http://127.0.0.1:9/client/v4",
@@ -275,35 +298,32 @@ await check(
 );
 
 await check(
-  "--ref: a commit below the rollback floor, or one whose script predates --ref, is refused before cf runs",
+  "--ref: a commit below the rollback floor is refused before cf runs, and so is --ref with --remove",
   () => {
     const s = secretsFolder("ref", { "githost-auth.prod.env": GITHUB });
-    const at = (rev: string): string | undefined => {
-      const r = spawnSync(
-        "git",
-        ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
-        {
-          cwd: root,
-          encoding: "utf8",
-        },
+    // The floor's first parent is below it, wherever the floor stands.
+    const below = `${ROLLBACK_FLOOR.commit}^1`;
+    if (git("rev-parse", "--verify", "--quiet", `${below}^{commit}`) === "") {
+      // A shallow clone, as GitHub's checkout makes, has neither: fetch the two.
+      const shallow = git("rev-parse", "--is-shallow-repository") === "true";
+      git(
+        "fetch",
+        "--quiet",
+        ...(shallow ? ["--depth=2"] : []),
+        "origin",
+        ROLLBACK_FLOOR.commit,
       );
-      return r.status === 0 ? r.stdout.trim() : undefined;
-    };
-    // The floor's first parent is below it; the floor itself holds it, from before --ref existed.
-    const floor = at(ROLLBACK_FLOOR.commit);
-    const below = at(`${ROLLBACK_FLOOR.commit}^1`);
-    if (floor === undefined || below === undefined) {
-      console.log(
-        "     (a shallow clone: the floor's history isn't here, so not checked)",
-      );
-      return;
     }
+    const sha = git("rev-parse", "--verify", "--quiet", `${below}^{commit}`);
+    assert(
+      sha !== "",
+      `the floor's parent ${below} isn't in this clone, and origin didn't give it`,
+    );
     refused(
-      selfhost([...base(s), "--ref", below]),
+      selfhost([...base(s), "--ref", sha]),
       /is below the rollback floor/,
     );
-    refused(selfhost([...base(s), "--ref", floor]), /predates --ref/);
-    refused(selfhost([...base(s), "--ref", floor, "--remove"]), /no --ref/);
+    refused(selfhost([...base(s), "--ref", sha, "--remove"]), /no --ref/);
   },
 );
 
@@ -338,15 +358,18 @@ await check(
 await check(
   "the unit tests of pnpm selfhost's modules and pnpm backup's",
   () => {
+    // node passes a pattern that matches no file, so a folder that moved would go untested.
+    const files = ["scripts/selfhost/*.test.ts", "tests/backup/*.test.ts"].map(
+      (pattern) => {
+        const found = globSync(pattern, { cwd: root });
+        assert(found.length > 0, `no test file matches ${pattern}`);
+        return found;
+      },
+    );
     try {
       execFileSync(
         process.execPath,
-        [
-          "--test",
-          "--test-reporter=dot",
-          "scripts/selfhost/*.test.ts",
-          "tests/backup/*.test.ts",
-        ],
+        ["--test", "--test-reporter=dot", ...files.flat()],
         { cwd: root, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" },
       );
     } catch (x) {

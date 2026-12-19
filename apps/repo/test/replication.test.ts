@@ -35,6 +35,7 @@ import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
+import * as WikiSql from "../src/wiki/wiki-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
@@ -98,6 +99,7 @@ async function withRepo<T>(
         ...PacksSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,
+        ...WikiSql.migrations,
         ...ReplicationSql.migrations,
         // Every event is offered to the default branch's workflows (ci-default-ops.ts recorded).
         ...CiSql.migrations,
@@ -163,6 +165,8 @@ async function withRepo<T>(
             },
           },
           directory: {
+            claimWiki: () => Promise.reject(new Error("unused")),
+            settle: () => Promise.reject(new Error("unused")),
             restore: async () => {},
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
@@ -388,6 +392,34 @@ describe("replication: recording", () => {
       "repo/facts#4",
       "repo/facts#5",
     ]);
+  });
+
+  it("carries whether the repository is archived in its facts, and the Tenant reads facts from before without it", async () => {
+    const carried = await withRepo((access) => {
+      const archived = {
+        ...repo,
+        settings: { ...repo.settings, archived: true },
+      };
+      return [
+        facts(access.context.sql, archived),
+        facts(access.context.sql, repo),
+      ];
+    });
+    expect(carried.map((f): unknown => Reflect.get(f, "archived"))).toEqual([
+      true,
+      false,
+    ]);
+    const [first] = carried;
+    const sent = { ...first, seq: 1, at: T0 };
+    expect(parseEvent(sent)).toMatchObject({
+      type: "repo/facts",
+      archived: true,
+    });
+    const { archived: _dropped, ...before } = sent as Record<string, unknown>;
+    const parsed = parseEvent(before);
+    expect(parsed).toMatchObject({ type: "repo/facts" });
+    expect(parsed !== null && "archived" in parsed).toBe(false);
+    expect(parseEvent({ ...sent, archived: "yes" })).toBeNull();
   });
 
   it("sends the facts from the ref-write door for every writer, the merge queue's too, and pushed_at only for a push", async () => {

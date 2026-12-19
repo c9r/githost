@@ -210,17 +210,21 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 | `--only <worker>`          | With `--keep-live`: deploys one Worker (`repo` or `gh-repo`) and leaves the others as they are ([below](#an-urgent-fix-from-its-own-branch)).                                                                |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
-`vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
+`vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it),
+`checkRepo` (a repository each deploy pushes to, [below](#pushes-checked)), and
 `accountId`, which makes a run stop if the host's zone is on another account.
 
 ## Before a deploy: a recent backup
 
-A deploy over a live instance needs a way back: a whole backup taken in the last 24 hours. The way
-back from a bad deploy is to deploy the version the backup was taken on and
+Before it uploads anything over a live instance, the deploy looks for a whole backup taken in the last
+24 hours. It doesn't require one: with none, or one that won't do, it warns at the start and again
+under "Done", and goes on. Taking one first is your call. Putting the earlier version back needs no
+backup, but without one a deploy that damages or drops stored data has no way back.
+
+The way back from that is to deploy the version the backup was taken on and
 [restore it](backup.md#restore-a-whole-instance), so a backup of an earlier version still counts,
 only an older one. The deploy prints the backup it found, with its version and age, at the start and
-again under "Done". With none, or one that won't do, it says so in both places and goes on: taking
-one first is the deployer's call. An instance with no Worker live yet has nothing to back up.
+again under "Done". An instance with no Worker live yet has nothing to back up.
 
 The backup is your own: take it with `pnpm backup backup` and an administrator's token, and name its
 directory with `--backup`:
@@ -272,6 +276,41 @@ everyone out until someone notices. Going back runs the earlier code on whatever
 one made, so it holds only while those tables are additions the earlier code ignores.
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
+### Pushes, checked
+
+Sign-in can work while pushes fail, so give every deploy a scratch repository to push to. Make one on
+the instance that the deploying agent can push to and nothing else uses, since the deploy forces
+branches there, and name it in `githost.config.jsonc`:
+
+```jsonc
+{ "checkRepo": "acme/deploy-check" }
+```
+
+`--check-repo acme/deploy-check` names it for one run. The deploy then:
+
+1. pushes once before it uploads anything, and says if that already fails;
+2. pushes every 10 seconds through the changeover, small and large, and says which failed;
+3. at the end, pushes, asks MCP's `whoami` and writes a commit through MCP, until all three pass.
+
+If they don't pass within 10 minutes, the deploy fails. **It's live by then, and nothing is rolled
+back**: a fault in the scratch repository alone would look the same. The message says what to do next:
+
+- **The push worked before the upload:** this deploy most likely broke it. Go back with the commands
+  it prints, then look for the cause. It names any Worker they don't cover, one that served two versions
+  when the deploy began or wasn't live, and how to see what it served before: settle those first, or
+  the instance is left on two versions.
+- **The push already failed before the upload:** it may not be this deploy. Push to another repository by hand
+  before changing anything.
+- **Nothing was tried before the upload** (`--resume`, or only MCP fails): try it by hand on another
+  repository. Go back only if it fails there too.
+
+Going back runs the earlier code on the tables this deploy made. Don't when one of its migrations
+dropped or rewrote what the earlier code reads: fix forward instead.
+
+`--resume` runs the last step again without deploying. With no check repository, the deploy says that
+nothing checked that a push works. The check pushes as an agent, so it can't see a fault that only
+people's pushes meet.
+
 ### The deploy's record
 
 At its end a deploy tells the instance what it did, `POST /api/admin/instance/deploy`, which site
@@ -298,8 +337,7 @@ carries, when it went live and what served before. If every Worker is on the com
 sign-in for the rest of the six minutes after the last upload, at least one ask, and rolls every
 Worker back to its earlier version if sign-in fails. If some aren't, it asks once. On a failure it rolls
 back what was uploaded; otherwise it says which Workers to finish by running the deploy again, which
-uploads every Worker and guards from the start. It doesn't run the end check: push to the check
-repository by hand.
+uploads every Worker and guards from the start. Once sign-in has held, it runs the push check above.
 
 ### The way back stops at the newest destructive migration
 
@@ -340,11 +378,17 @@ pnpm selfhost --host githost.ai --prefix gh --keep-live --keep-images \
   --ref proposal/you/fix-on-live --only repo [--account ID --zone-id ID]
 ```
 
-- **`--ref`** fetches the branch from origin (or takes a commit), checks it holds the rollback floor and
-  that its own `pnpm selfhost` takes `--ref`, then runs the same command from a worktree of it,
+- **`--ref`** fetches the branch from origin (or takes a commit), checks it holds the rollback floor,
+  then runs the same command from a worktree of it,
   `.cloudflare/selfhost-ref/<commit>`, kept so the same command again (or `--resume`) reuses it. The
   commit's own script, Workers and resources deploy it, as from a checkout of it. The deploy record's
   version names the ref: `<commit>_only-repo_ref-proposal-you-fix-on-live`.
+- **Stopping one:** Ctrl-C, or `kill` the `pnpm selfhost` you started. A `--ref` run passes the signal on to
+  the worktree's run and to `cf`, and waits for them, so the deploy stops. A `kill -9` can't be passed on:
+  the worktree's run ends itself once the step it's on ends, which for an image build can be minutes.
+  Ctrl-Z pauses only the run you started, and the deploy carries on. A deploy stopped
+  partway through an upload may leave its Workers on two versions. Run the same command again to
+  finish, or `--resume` to finish the guard.
 - **`--only`** deploys that Worker and nothing else: its resources, its databases' migrations, its
   images (`--new-images` only names its own, so only the engine has any), its upload, the guard and its
   rollback, the serving check, and the wait for busy objects (web's for `web`, the Tenants' for `repo`,

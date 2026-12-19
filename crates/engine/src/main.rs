@@ -45,6 +45,7 @@ mod cut;
 mod filter;
 mod highlight;
 mod merge;
+mod merge3;
 mod protect;
 mod review;
 mod search;
@@ -5494,6 +5495,24 @@ mod drop_merged_tests {
         let dirs = [before.dir().to_owned(), after.dir().to_owned()];
         drop((late, before, after, g));
         assert!(dirs.iter().all(|d| !d.exists()), "a view goes with its read");
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// A pack listed after a call's packs were is in the check's list and not in the call's view: the
+    /// call is judged by the packs it has, and what only the later one holds isn't vouched for.
+    #[test]
+    fn a_pack_listed_after_the_view_fails_no_read() {
+        let data = std::env::temp_dir().join(format!("later-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
+        let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
+        put_real(&cfg, "r", "r/first.pack", "as read\n");
+        let view = View::of(&cfg, "r", &["r/first.pack".into()]).unwrap();
+        put_real(&cfg, "r", "r/later.pack", "pushed since\n");
+        let readable = readable::Readable { reach: None, fresh: vec!["r/first.pack".into(), "r/later.pack".into()], ids: Vec::new() };
+        let judge = readable::Judge::of(&cfg, "r", &view, &readable).unwrap();
+        assert!(judge.holds(&id("as read\n")));
+        assert!(!judge.holds(&id("pushed since\n")));
+        drop(view);
         std::fs::remove_dir_all(data).ok();
     }
 

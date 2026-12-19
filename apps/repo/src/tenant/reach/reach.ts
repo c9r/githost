@@ -23,6 +23,11 @@ interface RoleQuery {
   readonly chain: readonly number[];
   /** For an agent, its home Tenant (its owner's id, from the seal); null for a person. */
   readonly homeId: number | null;
+  /**
+   * The object asking, where it isn't `repoId`'s own: a wiki asks about its parent (repo/can.ts
+   * grantedId), and is the one to tell when a role changes. Absent: `repoId`.
+   */
+  readonly asker?: number | undefined;
 }
 
 const MAX_CHAIN = 8;
@@ -128,6 +133,8 @@ interface AgentGrant {
 interface AgentStop {
   readonly at: number;
   readonly by: string;
+  /** Why, in the words of who stopped it ('' when none; absent from an Account before it said). */
+  readonly why?: string;
 }
 
 /** A grant as /reach/role answers it: with its version. */
@@ -325,6 +332,21 @@ interface RolesAnswer {
     readonly refs?: readonly string[] | null | undefined;
     readonly paths?: readonly string[] | null | undefined;
   }[];
+}
+
+/** `GET /reach/mentioned`: an agent a comment on `repoId` names, with its chain as its Account has it. */
+interface MentionedQuery {
+  readonly repoId: number;
+  readonly agentId: number;
+  /** At most MAX_CHAIN links, its creator first. */
+  readonly chain: readonly number[];
+}
+
+interface MentionedAnswer {
+  /** The viewer reads the repository. */
+  readonly reads: boolean;
+  /** The viewer reads it, and the agent was given a role on it: never which role. */
+  readonly works: boolean;
 }
 
 /**
@@ -798,6 +820,8 @@ export type {
   TeamsExpandAnswer,
   RolesBody,
   RolesAnswer,
+  MentionedQuery,
+  MentionedAnswer,
   BulkAccessBody,
   MemberPut,
   Member,

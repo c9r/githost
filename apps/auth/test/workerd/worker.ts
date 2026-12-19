@@ -90,6 +90,16 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       await this.ctx.storage.put(key, last);
       return Response.json({ acked: last, refused: [] });
     }
+    // The listing rows auth's lists read each agent's state from, as the home Tenant answers them: of
+    // the ids asked, those a test stored (`listing`, by id), in the order asked; none stored, none.
+    if (request.method === "GET" && url.pathname === "/agents/listing/rows") {
+      const stored =
+        (await this.ctx.storage.get<Record<string, unknown>>("listing")) ?? {};
+      const ids = (url.searchParams.get("ids") ?? "").split(",");
+      return Response.json({
+        agents: ids.flatMap((id) => (id in stored ? [stored[id]] : [])),
+      });
+    }
     // whichMembers, as the Tenant answers it: of the ids asked, its members and its owners. An
     // organization's are its first owner and those a test adds (`owners`, `members`).
     if (request.method === "POST" && url.pathname === "/reach/members/which") {

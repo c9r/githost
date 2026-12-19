@@ -51,6 +51,7 @@ works as it did, and what's missing.
     queue, and who else is changing the same files.
   - [Issues](using/issues.md)
   - [Actions](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
+  - [Wikis](using/wikis.md): a repository's own pages, their history, and cloning them.
   - [Search](using/search.md): code, commits, issues and pull requests.
   - [Agents](using/agents.md): making agents, giving them access, work and a budget, talking to them,
     and retiring them.

@@ -1,0 +1,194 @@
+// The listing aspect's ops (MECHANISMS.md §1, "Reading agents as a team"). GET /agents/listing:
+// a page of the owner's agents' rows in tree order (or a subtree), or newest change first (or only
+// those ready for their owner), for whoever reads the Tenant's people (an org's members too, as
+// /feed/agents). Each row's status is answered only to a reader of that agent's statuses (the agent,
+// its chain, the Tenant's owners); for anyone else it's withheld and says so. No calls.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import { HttpError } from "@githost/lib/http-error";
+import * as DirectorySql from "../directory/directory-sql.ts";
+import * as ReachSql from "../reach/reach-sql.ts";
+import * as StatusOps from "../status/status-ops.ts";
+import * as TenantAuth from "../tenant-auth.ts";
+import type * as Tenant from "../tenant.ts";
+import * as Listing from "./listing.ts";
+import * as IncidentSql from "./incident-sql.ts";
+import * as ListingSql from "./listing-sql.ts";
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+/** GET /agents/listing's question from its query, or a 422 for one no index serves. */
+function queryOf(params: URLSearchParams): Listing.Query {
+  const sort = params.get("sort");
+  if (sort !== "tree" && sort !== "changed" && sort !== "incident")
+    throw invalid("sort: tree, changed or incident");
+  const cause = params.get("cause");
+  const about = params.get("about");
+  if ((sort === "incident") !== (cause !== null && about !== null))
+    throw invalid("cause and about: both, with sort=incident alone");
+  const belowText = params.get("below");
+  const below =
+    belowText === null
+      ? null
+      : /^[0-9]+$/.test(belowText)
+        ? Number(belowText)
+        : belowText;
+  const readyText = params.get("ready");
+  if (readyText !== null && readyText !== "1") throw invalid("ready: 1");
+  const ready = readyText === "1";
+  if (below !== null && sort !== "tree")
+    throw invalid("below: in tree order only");
+  if (ready && sort !== "changed")
+    throw invalid("ready: in changed order only");
+  const limitText = params.get("limit");
+  const limit = limitText === null ? 30 : Number(limitText);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > Listing.MAX_PAGE)
+    throw invalid("limit: 1 to " + String(Listing.MAX_PAGE));
+  return {
+    sort,
+    incident: cause === null || about === null ? null : { cause, about },
+    below,
+    ready,
+    after: params.get("after"),
+    limit,
+  };
+}
+
+/** GET /agents/listing/rows's ids: 1 to MAX_PAGE account ids, comma-separated. */
+function idsOf(params: URLSearchParams): number[] {
+  const text = params.get("ids") ?? "";
+  const ids = text === "" ? [] : text.split(",").map(Number);
+  if (
+    ids.length < 1 ||
+    ids.length > Listing.MAX_PAGE ||
+    !ids.every((id) => Number.isSafeInteger(id) && id > 0)
+  )
+    throw invalid("ids: 1 to " + String(Listing.MAX_PAGE) + " account ids");
+  return ids;
+}
+
+/** Whether the caller reads `agentId`'s statuses: a refusal is false, never the page's failure. */
+function readsStatus(access: Tenant.ContextAccess, agentId: number): boolean {
+  // auth's S(auth, listing) fills in its own agent lists' state, and reads no one's words.
+  if (!TenantAuth.isPrincipal(access)) return false;
+  try {
+    StatusOps.requireAgent(access, agentId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return false;
+    throw error;
+  }
+}
+
+/**
+ * A page's rows as their reader sees them: each status withheld unless they read the agent's
+ * statuses, and for an organization, whether the person each chain starts from left it (one members
+ * read per distinct person on the page, never per row).
+ */
+function listedOf(
+  access: Tenant.ContextAccess,
+  rows: readonly Listing.Row[],
+): Listing.Listed[] {
+  const { sql, entity } = access.context;
+  const heads =
+    entity.kind === "Organization"
+      ? [...new Set(rows.flatMap((r) => (r.headId === null ? [] : [r.headId])))]
+      : [];
+  const members = new Set(
+    ReachSql.whichMembers(sql, heads).map((m) => m.accountId),
+  );
+  return rows.map((row) => {
+    const reads = readsStatus(access, row.accountId);
+    return {
+      ...row,
+      status: reads ? row.status : null,
+      statusWithheld: !reads,
+      creatorLeft:
+        row.headId !== null && heads.length > 0 && !members.has(row.headId),
+    };
+  });
+}
+
+/** GET /agents/listing: a page of rows, one index range of at most `limit` + 1. */
+function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
+  TenantAuth.requireInside(access);
+  const { sql } = access.context;
+  const root =
+    q.below === null
+      ? null
+      : typeof q.below === "number"
+        ? ListingSql.select(sql, q.below)
+        : ListingSql.selectByLogin(sql, q.below);
+  if (root === undefined) return { agents: [], next: null };
+  const rows = ListingSql.page(sql, {
+    sort: q.sort,
+    incident: q.incident,
+    below: root === null ? null : root.path,
+    ready: q.ready,
+    after: q.after,
+    limit: q.limit,
+  });
+  const shown = rows.slice(0, q.limit);
+  const last = shown.at(-1);
+  return {
+    agents: listedOf(access, shown),
+    next:
+      rows.length > q.limit && last !== undefined
+        ? q.sort === "tree"
+          ? last.path
+          : q.sort === "incident"
+            ? String(last.accountId)
+            : String(last.changedAt) + "." + String(last.accountId)
+        : null,
+  };
+}
+
+/**
+ * GET /agents/incidents: what stopped the owner's agents that nobody chose, by cause, most agents
+ * first, for whoever reads the Tenant's people. At most MAX_INCIDENTS, their total, and the name of
+ * the account each is about.
+ */
+function incidents(access: Tenant.ContextAccess): Listing.Incidents {
+  TenantAuth.requireInside(access);
+  return incidentsOf(access.context.sql);
+}
+
+function incidentsOf(sql: SqlStorage): Listing.Incidents {
+  return {
+    incidents: IncidentSql.most(sql, Listing.MAX_INCIDENTS).map((i) => ({
+      ...i,
+      login: i.about.startsWith("account:")
+        ? (DirectorySql.selectAccount(
+            sql,
+            Number(i.about.slice("account:".length)),
+          )?.login ?? null)
+        : null,
+    })),
+    total: IncidentSql.total(sql),
+    filling: ListingSql.fillAfter(sql) !== null,
+  };
+}
+
+/**
+ * GET /agents/listing/rows: the rows of `ids`, each a primary-key read, for whoever reads the
+ * Tenant's people, and for auth's own lists of agents (S(auth, listing)), whose structure auth keeps
+ * and whose state is here.
+ */
+function rows(
+  access: Tenant.ContextAccess,
+  ids: readonly number[],
+): Listing.Rows {
+  if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
+  const { sql } = access.context;
+  return {
+    agents: listedOf(
+      access,
+      ids.flatMap((id) => {
+        const row = ListingSql.select(sql, id);
+        return row === undefined ? [] : [row];
+      }),
+    ),
+  };
+}
+
+export { idsOf, incidents, incidentsOf, list, queryOf, rows };

@@ -16,6 +16,7 @@ import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import { HOLD_MS, type Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
+import * as RestoreSql from "../src/export/restore-sql.ts";
 import { MIGRATIONS, type RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
@@ -1425,6 +1426,90 @@ describe("restore", () => {
         (x) => x.aspect + "/" + String(x.version),
       ),
     });
+  });
+
+  it("leaves every table as a new repository has it, what an aspect adds to another's table too", async () => {
+    const schema = (repoId: number): Promise<unknown[]> =>
+      sql(repoId, (s) =>
+        s
+          .exec(
+            "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '\\_r\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type, name",
+          )
+          .toArray(),
+      );
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.migrations).toContain("cancel-why/1");
+    const fresh = await schema((await repository("private")).repoId);
+    // This githost's export, then one from before cancel-why, which adds columns to ci_runs.
+    for (const migrations of [
+      m.migrations,
+      m.migrations.filter((k) => k !== "cancel-why/1"),
+    ]) {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: { ...m, migrations } }),
+        201,
+      );
+      for (const { name, rows } of m.tables)
+        if (rows > 0)
+          await body(
+            await restore(
+              dst.name,
+              "POST",
+              `/${id}/tables/${name}`,
+              await body<{ columns: string[]; rows: unknown[][] }>(
+                await call(src.name, "GET", `/${m.id}/tables/${name}`),
+              ),
+            ),
+          );
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      expect(await schema(dst.repoId)).toEqual(fresh);
+      expect(
+        await sql(dst.repoId, (s) =>
+          s
+            .exec(
+              "SELECT COUNT(canceled_why) AS n, (SELECT COUNT(*) FROM _migrations) AS applied FROM ci_runs",
+            )
+            .one(),
+        ),
+      ).toEqual({ n: 0, applied: MIGRATIONS.length });
+    }
+  });
+
+  it("remakes an aspect that only changes another's tables or rows, and no other", () => {
+    const one = (aspect: string, sql: string): Migration => ({
+      aspect,
+      version: 1,
+      name: aspect,
+      sql,
+    });
+    const list = [
+      one("notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, kind TEXT);"),
+      one("logs", "CREATE TABLE logs (id INTEGER PRIMARY KEY);"),
+      one("column", "ALTER TABLE notes ADD COLUMN at INTEGER;"),
+      one("index", "CREATE INDEX notes_kind ON notes (kind);"),
+      one("update", "UPDATE notes SET kind = 'a' WHERE kind IS NULL;"),
+      one("delete", "DELETE FROM notes WHERE kind = 'b';"),
+      one("insert", "INSERT OR IGNORE INTO notes (id) SELECT id FROM logs;"),
+      one(
+        "rebuild",
+        "CREATE TABLE notes_next (id INTEGER PRIMARY KEY); DROP TABLE notes; ALTER TABLE notes_next RENAME TO notes;",
+      ),
+      one("other", "-- Not notes.\nDELETE FROM logs;"),
+      one(
+        "trigger",
+        "CREATE TRIGGER logs_ai AFTER INSERT ON logs BEGIN UPDATE notes SET kind = CASE WHEN 1 THEN 'a' END; DELETE FROM notes; END;",
+      ),
+      one(
+        "maker",
+        "CREATE TABLE marks (id INTEGER); INSERT INTO marks SELECT id FROM notes;",
+      ),
+    ];
+    expect([
+      ...RestoreSql.changers(list, RestoreSql.owners(list), new Set(["notes"])),
+    ]).toEqual(["column", "index", "update", "delete", "insert", "rebuild"]);
   });
 
   it("takes an export from before an aspect was retired, its tables dropped after (answers, 12-17)", async () => {

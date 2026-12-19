@@ -226,6 +226,7 @@ const PARTS = [
   "archive",
   "conversation",
   "retire",
+  "goal",
   "record",
   "conversations",
   "files",
@@ -441,7 +442,13 @@ async function main() {
     tmp,
     port: PORT,
     token: ACCEPTANCE_TOKEN,
-    env: { GITHOST_TEST_RECEIVERS: "1", RUNNER_SECRET: runner.secret },
+    env: {
+      GITHOST_TEST_RECEIVERS: "1",
+      RUNNER_SECRET: runner.secret,
+      // The inbox settles at a tenth of production's waits (repo's NOTIFY_SETTLE): what waits on a
+      // settle (watches, mcp, retire) waits seconds, not minutes. The settle part serves its own.
+      GITHOST_NOTIFY_SETTLE: process.env.GITHOST_NOTIFY_SETTLE ?? "0.1",
+    },
   });
   const server = system;
   const R = `api${Date.now().toString(36)}`;
@@ -887,7 +894,7 @@ async function main() {
       "human approves and merges (fast-forward), attributed to them",
       async () => {
         const as = { auth: bearer(hana) };
-        // main is protected (one approval of the head, the merger an approver), so an unapproved
+        // main is protected (one approval of the head), so an unapproved
         // merge is blocked, even for an admin, and the pull request says why.
         const early = await call<V3Merge>("PUT", `${V}/pulls/${rid}/merge`, {
           ...as,
@@ -1068,7 +1075,7 @@ async function main() {
     // Diverge: main gets a change on line 1 (via a pull request), a second edits line 3: a clean merge.
     const other = join(tmp, "o");
     await git(tmp, "clone", "-q", remote(R, alice), other);
-    // hana approves and merges: on the protected main the merger must be an approver.
+    // hana approves and merges: the protected main asks for an approval by someone other than the author.
     const approveAndMerge = (n: number, body: object) =>
       ok("POST", `${V}/pulls/${n}/reviews`, {
         auth: bearer(hana),
@@ -2590,6 +2597,8 @@ async function main() {
     await (await import("./conversation.ts")).run(helpers);
   // Retiring an agent: the four-level tree hands a worker's open work to its project lead (tests/api/retire.ts).
   if (part("retire")) await (await import("./retire.ts")).run(helpers);
+  // An agent's goal: set, claimed, called and overruled (tests/api/goal.ts).
+  if (part("goal")) await (await import("./goal.ts")).run(helpers);
   // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.ts).
   if (part("record")) await (await import("./record.ts")).run(helpers);
   // Conversations: issue files and database issues through one read layer, written as the caller.

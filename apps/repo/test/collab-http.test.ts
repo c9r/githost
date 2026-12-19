@@ -93,9 +93,13 @@ function fakes(
         roles: async (_t, body) => {
           if (body.assignable !== true && body.people !== true)
             throw new Error("no roles batch here");
-          calls.push(
-            `${body.assignable === true ? "assignable" : "people"} ${body.accounts.join(",")}`,
-          );
+          const only =
+            body.assignable === true
+              ? "assignable"
+              : body.granted === true
+                ? "granted people"
+                : "people";
+          calls.push(`${only} ${body.accounts.join(",")}`);
           return {
             roles: body.repos.flatMap((repoId) =>
               body.accounts
@@ -195,6 +199,8 @@ function fakes(
         },
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
@@ -394,6 +400,16 @@ describe("issues over HTTP", () => {
     expect(
       (await call(stub, OWNER, "POST", "/issues", { title: 3 })).status,
     ).toBe(400);
+
+    const like = await call(
+      stub,
+      null,
+      "GET",
+      "/issues/similar?title=Header+overlaps",
+    );
+    expect(like.body).toEqual({
+      items: [{ number: 1, title: "The header overlaps", isPull: false }],
+    } satisfies Issues.Similar);
 
     const list = await call(stub, null, "GET", "/issues?state=all");
     expect((list.body as Issues.List<Issues.Val>).counts).toEqual({
@@ -759,7 +775,7 @@ describe("team mentions over HTTP", () => {
 });
 
 describe("pulls over HTTP", () => {
-  it("assigns and asks to review only whom the Tenant says may be assigned here, as main did", async () => {
+  it("assigns only whom the Tenant says may be assigned, and asks to review only those given a role here", async () => {
     const f = fakes(
       new Map([[MEMBER, "write"]]),
       new Map(),
@@ -819,8 +835,10 @@ describe("pulls over HTTP", () => {
     });
     expect(refused.status).toBe(422);
     expect(JSON.stringify(refused.body)).toContain(
-      "reviewers: account 22 " + refusal,
+      "reviewers: account 22 isn't a person or agent with access to this repository",
     );
+    // Asked by role, read included, and never by a public repository's openness.
+    expect(f.calls.at(-1)).toBe("granted people 22");
     expect(
       (await call(stub, OWNER, "POST", reviewers, { reviewers: [MEMBER] }))
         .status,
@@ -1438,6 +1456,56 @@ describe("merge over HTTP", () => {
     expect(await leave(MEMBER, owners)).toBe(403);
     expect(await leave(OTHER, others)).toBe(204);
     expect(await leave(OWNER, owners)).toBe(204);
+  });
+
+  it("shows a listed bypasser the reviews as bypassed in the merge box, and anyone else as blockers", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(
+        new Map([
+          [MEMBER, "write"],
+          [OTHER, "write"],
+        ]),
+      ),
+    );
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("no context");
+      Rules.put(
+        context.sql,
+        "main",
+        { ...Protection.MIGRATED, bypass: [MEMBER] },
+        OWNER,
+        Date.now(),
+      );
+    });
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const box = async (who: number) =>
+      (
+        await call(
+          stub,
+          who,
+          "GET",
+          "/pulls/" +
+            String((opened.body as Pulls.Stored).issue.number) +
+            "/merge",
+        )
+      ).body as Merge.MergeBox;
+    const rules = (bs: readonly Merge.Blocker[]) => bs.map((b) => b.rule);
+    const listed = await box(MEMBER);
+    expect(rules(listed.gate.blockers)).not.toContain(
+      "required_pull_request_reviews",
+    );
+    expect(rules(listed.gate.bypassed)).toContain(
+      "required_pull_request_reviews",
+    );
+    expect(rules((await box(OTHER)).gate.blockers)).toContain(
+      "required_pull_request_reviews",
+    );
   });
 
   it("records the enqueuer's token as they enqueue, for the closing its landing arms (githost#58)", async () => {

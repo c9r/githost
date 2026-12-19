@@ -1,18 +1,22 @@
 {
   "uses": {
     "AccountDomain GET /whoami": {
-      "read": 439,
+      "read": 10,
       "written": 0
     },
     "AccountDomain POST /rate/charge": {
-      "read": 613,
+      "read": 6,
       "written": 0
     },
     "EngineDomain alarm": {
-      "read": 9,
+      "read": 5,
       "written": 3
     },
     "EngineDomain POST /code/:action": {
+      "read": 1,
+      "written": 0
+    },
+    "EngineDomain POST /flight/follow": {
       "read": 1,
       "written": 0
     },
@@ -22,14 +26,18 @@
     },
     "EngineDomain POST /receive-pack": {
       "read": 1,
+      "written": 1
+    },
+    "EngineDomain POST /upload-pack": {
+      "read": 1,
       "written": 0
     },
     "InboxDomain alarm": {
-      "read": 47,
+      "read": 14,
       "written": 2
     },
     "InboxDomain GET /threads": {
-      "read": 79,
+      "read": 13,
       "written": 0
     },
     "InboxDomain message slots/settle": {
@@ -41,39 +49,51 @@
       "written": 2
     },
     "InboxDomain POST /deliveries/take": {
-      "read": 91,
+      "read": 25,
       "written": 6
     },
     "InboxDomain POST /replication/deliver": {
-      "read": 88,
+      "read": 22,
       "written": 13
     },
     "InboxDomain POST /subjects/read": {
-      "read": 81,
+      "read": 16,
       "written": 3
     },
     "RepoDomain alarm": {
-      "read": 671,
+      "read": 75,
       "written": 4
     },
     "RepoDomain GET /issues": {
-      "read": 658,
+      "read": 44,
       "written": 0
     },
     "RepoDomain GET /issues/:number(\\d+)/page": {
-      "read": 679,
+      "read": 65,
+      "written": 0
+    },
+    "RepoDomain GET /issues/similar": {
+      "read": 617,
       "written": 0
     },
     "RepoDomain GET /record": {
-      "read": 647,
+      "read": 33,
       "written": 0
     },
     "RepoDomain GET /statuses": {
-      "read": 640,
+      "read": 26,
+      "written": 0
+    },
+    "RepoDomain GET /wiki/pages": {
+      "read": 62,
+      "written": 1
+    },
+    "RepoDomain GET /wiki/state": {
+      "read": 593,
       "written": 0
     },
     "RepoDomain message ci/dispatch": {
-      "read": 16,
+      "read": 19,
       "written": 4
     },
     "RepoDomain message ci/learn": {
@@ -81,7 +101,7 @@
       "written": 2
     },
     "RepoDomain message issues/closes": {
-      "read": 15,
+      "read": 20,
       "written": 3
     },
     "RepoDomain message merge/base": {
@@ -89,75 +109,91 @@
       "written": 1
     },
     "RepoDomain message packs/commits": {
-      "read": 26,
-      "written": 14
+      "read": 38,
+      "written": 29
     },
     "RepoDomain message packs/index": {
-      "read": 19,
-      "written": 13
+      "read": 22,
+      "written": 14
+    },
+    "RepoDomain message packs/reclaim": {
+      "read": 44,
+      "written": 10
+    },
+    "RepoDomain message packs/repack": {
+      "read": 7,
+      "written": 3
     },
     "RepoDomain message packs/settle": {
-      "read": 2,
+      "read": 3,
       "written": 1
     },
     "RepoDomain message packs/swap": {
-      "read": 28,
-      "written": 7
+      "read": 111,
+      "written": 28
     },
     "RepoDomain message record/compute": {
-      "read": 38,
-      "written": 7
+      "read": 52,
+      "written": 13
     },
     "RepoDomain message replication/deliver": {
       "read": 32,
       "written": 10
     },
     "RepoDomain POST /code/:action": {
-      "read": 645,
+      "read": 31,
       "written": 0
     },
     "RepoDomain POST /git/fetch": {
-      "read": 652,
+      "read": 50,
       "written": 0
     },
     "RepoDomain POST /git/receive/commit": {
-      "read": 1480,
+      "read": 221,
       "written": 63
     },
     "RepoDomain POST /git/receive/start": {
-      "read": 647,
+      "read": 35,
       "written": 5
     },
     "RepoDomain POST /git/refs": {
-      "read": 646,
+      "read": 37,
       "written": 0
     },
     "RepoDomain POST /issues": {
-      "read": 707,
+      "read": 94,
       "written": 29
     },
     "RepoDomain POST /issues/:number(\\d+)/comments": {
-      "read": 740,
+      "read": 127,
       "written": 33
     },
     "RepoDomain POST /packs/jobs/:job_id": {
-      "read": 640,
+      "read": 51,
       "written": 5
     },
+    "RepoDomain POST /wiki": {
+      "read": 24,
+      "written": 0
+    },
+    "RepoDomain POST /wiki/pages": {
+      "read": 222,
+      "written": 42
+    },
     "TenantDomain alarm": {
-      "read": 349,
+      "read": 28,
       "written": 2
     },
     "TenantDomain GET /reach/grants/:accountId": {
-      "read": 656,
+      "read": 10,
       "written": 0
     },
     "TenantDomain GET /reach/role": {
-      "read": 685,
+      "read": 41,
       "written": 0
     },
     "TenantDomain GET /statuses/around": {
-      "read": 666,
+      "read": 20,
       "written": 0
     },
     "TenantDomain message facts/write": {
@@ -173,23 +209,23 @@
       "written": 0
     },
     "TenantDomain POST /replication/deliver": {
-      "read": 695,
+      "read": 49,
       "written": 21
     },
     "TenantDomain POST /usage/ci/admit": {
-      "read": 665,
+      "read": 19,
       "written": 0
     },
     "TenantDomain POST /usage/reserve": {
-      "read": 686,
+      "read": 46,
       "written": 3
     },
     "TenantDomain POST /usage/settle": {
-      "read": 671,
+      "read": 25,
       "written": 7
     },
     "TenantDomain POST /views/receive": {
-      "read": 658,
+      "read": 12,
       "written": 7
     }
   },
@@ -197,15 +233,21 @@
     "RepoDomain alarm": "+218 read, +0 written over 24 pushes, issues and comments; most in +92 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /issues": "+258 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /issues/:number(\\d+)/page": "+412 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
+    "RepoDomain GET /issues/similar": "+166 read, +0 written over 24 pushes, issues and comments. 28 are the open issues it compares titles with, which end at the newest 500 (Issues.SIMILAR_READ): at that many open issues it reads no more however many come after. The rest are the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending.",
     "RepoDomain GET /record": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /statuses": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
+    "RepoDomain GET /wiki/pages": "+138 read, +0 written over 24 pushes, issues, comments and wiki saves; most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history. The index itself is one engine tree at the tip.",
+    "RepoDomain GET /wiki/state": "+113 read, +0 written over 24 pushes, issues, comments and wiki saves; all of it in the RepoDomain queue scans every route here pays (the next alarm +75, claimed rows +38), whose rows are the messages pending, not the repository's history or the wiki's.",
+    "RepoDomain message packs/swap": "+111 to +143 read, +0 to +30 written over 24 pushes, issues, comments and wiki saves (two runs): a swap reads the pack list a few times (swapRepack, logSwap) and deletes the packs it merged, so it follows how many packs the merge took. The wiki round pushes a second repository, so swaps now land inside the measurement.",
     "RepoDomain POST /code/:action": "+132 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/fetch": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/receive/commit": "+346 read, +5 written over 24 pushes, issues and comments; most in +168 UPDATE actor_queue SET scheduled = MIN(scheduled, ?), priority = MIN(priority, ?) WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL RET",
     "RepoDomain POST /git/receive/start": "+127 read, +0 written over 24 pushes, issues and comments; most in +85 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/refs": "+131 read, +0 written over 24 pushes, issues and comments; most in +88 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /issues": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /issues/:number(\\d+)/comments": "+327 read, +0 written over 24 pushes, issues and comments; most in +168 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state",
-    "RepoDomain POST /packs/jobs/:job_id": "+159 read, +0 written over 24 pushes, issues and comments; most in +106 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH"
+    "RepoDomain POST /issues/:number(\\d+)/comments": "+154 read, +3 written over 24 pushes, issues and comments (was +327): the issue row no longer counts its comments and sub-issues (issues/0024). Left: +131 the actor queue next-alarm scan (floor-queue), +31 the search text reading the issue's comment bodies, capped at SEARCH_COMMENTS (100)",
+    "RepoDomain POST /packs/jobs/:job_id": "+159 read, +0 written over 24 pushes, issues and comments; most in +106 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
+    "RepoDomain POST /wiki": "+114 read, +0 written over 24 pushes, issues, comments and wiki saves; most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history.",
+    "RepoDomain POST /wiki/pages": "+237 to +364 read, +0 written over 24 pushes, issues, comments and wiki saves (two runs); most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, then the pack list, one row a pack, which a save reads as every push does and repacking keeps short. The merge is per blob."
   }
 }
