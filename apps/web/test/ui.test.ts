@@ -2282,6 +2282,54 @@ void describe("server rendering", () => {
     }
   });
 
+  void test("a browser's form refused, signed out, or kept for another account keeps its words", async () => {
+    const send = (body: string, session: string | null) =>
+      fetch(`${base}/acceptance/atlas/issues/5`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          ...(session === null ? {} : { cookie: `githost_session=${session}` }),
+          origin: base,
+          "sec-fetch-dest": "document",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body,
+      });
+    const words = /<textarea[^>]*>Seen in Lyon<\/textarea>/;
+    // Refused with a redirect that carries only the reason.
+    const refused = await send("action=nonsense&body=Seen+in+Lyon", SESSION);
+    assert.equal(refused.status, 422);
+    const page = await refused.text();
+    assert.match(page, /Unknown action\./);
+    assert.match(page, words);
+    assert.match(page, /Send again/);
+    const writer = /name="kept_as" value="(\d+)"/.exec(page)?.[1];
+    assert.ok(writer !== undefined);
+    // No session: nobody knows whose they are, so they're only to copy.
+    const out = await send("action=comment&body=Seen+in+Lyon", null);
+    assert.equal(out.status, 401);
+    assert.equal(out.headers.get("cache-control"), "private, no-store");
+    const signedOut = await out.text();
+    assert.match(signedOut, words);
+    assert.doesNotMatch(signedOut, /Send again/);
+    // Another account's words: shown, not sent.
+    const other = await send(
+      `action=comment&body=Seen+in+Lyon&kept_as=${writer}0`,
+      SESSION,
+    );
+    assert.equal(other.status, 409);
+    const another = await other.text();
+    assert.match(another, words);
+    assert.doesNotMatch(another, /Send again/);
+    // Saved, as ever.
+    const saved = await send(
+      `action=comment&body=Seen+in+Lyon&kept_as=${writer}`,
+      SESSION,
+    );
+    assert.equal(saved.status, 303);
+    assert.doesNotMatch(saved.headers.get("location") ?? "", /failed=/);
+  });
+
   void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {
     const res = await fetch(`${base}/acceptance/atlas`, {
       headers: { cookie: `githost_session=${LIMITED_SESSION}` },
