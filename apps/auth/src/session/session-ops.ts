@@ -5863,6 +5863,7 @@ export {
   refreshAgent,
   requireMayRun,
   readsBrief,
+  isReader,
   requireReader,
   setGoal,
   setRole,

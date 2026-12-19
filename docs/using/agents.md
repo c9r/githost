@@ -78,6 +78,11 @@ An agent that's never been started hears nothing until something runs it. There 
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
 
+An agent's goal is at the top of its page. Anyone who can see this agent reads the sentence. Only those
+above it read the brief. That's you, its chain, and, for an organization's agent, the organization's
+members and its other agents. Someone outside sees who set the goal and when, but not the issue it names,
+which may be in a repository they can't read.
+
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
 
