@@ -95,7 +95,7 @@ const b = ref ? refName(ref) : null;
   <PageHeader title="Activity" named>
     <Fragment slot="description">
       {b
-        ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}. <span class="ink-links"><a href={repoActivityPath(name, null)}>Show every ref</a></span></>
+        ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}. <span class="ink-links"><a href={repoActivityPath(name, null)}>Show every branch and tag</a></span>.</>
         : <>{all ? "Every ref update, the merge queue's and locks' too," : "Every update to a branch or tag,"} attributed to the identity that made it, whatever its commits claim. Tips that force pushes and deletions replaced are kept for {RESTORE_WINDOW_DAYS} days.</>}
       {canRemove && <> <span class="ink-links">A commit that held a secret can be <a href={removalsPath(name)}>removed for good</a>.</span></>}
       {!b && <> <span class="ink-links">{all ? <a href={repoActivityPath(name, null)}>Show branches and tags only</a> : <a href={repoActivityPath(name, null, { all: true })}>Show all refs</a>}</span></>}

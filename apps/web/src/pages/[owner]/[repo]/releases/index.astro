@@ -29,7 +29,7 @@ const { items, next, latest } = data;
 const writer = viewerCan(found.detail, "contents:write");
 ---
 <Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
-  <PageHeader title="Releases" named><Fragment slot="description">{items.length > 0 && "Newest first · "}<a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
+  <PageHeader title="Releases" named>{items.length > 0 && <Fragment slot="description">Newest first</Fragment>}</PageHeader>
   {items.length === 0 ? (
     <Blankslate icon="tag" title="No releases yet">
       {writer ? <>A release names a tag and says what's in it. Publish one from your terminal with <code class="nowrap">gh release create &lt;tag&gt; -R {name}</code>. <a href="/docs/using/repositories#releases">How releases work</a></> : <>When there's a release, its notes and downloads are here. Until then, <a href={tagsPath(name)}>the tags</a> mark versions.</>}

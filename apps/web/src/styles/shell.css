@@ -898,7 +898,11 @@ main:focus {
 .pagehead .sub {
   color: var(--fg-muted);
   flex-basis: 100%;
+  /* A long branch name in it is cut with an ellipsis rather than widening the line past a phone. */
+  min-width: 0;
 }
+/* A header that shows nothing (the tab names the page, and there's no more to say) takes no room. */
+.page-header:has(> .page-header-title:only-child > h1.sr-only:only-child) { margin-bottom: 0; }
 .pagehead .sub {
   flex-basis: auto;
 }
