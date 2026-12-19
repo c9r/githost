@@ -73,6 +73,10 @@ const TENANT_TABLES: OwnerTables = {
       "that an agent was stopped, by whom and when: its grant itself is in accounts.jsonl",
     agent_made_repos:
       "which repositories an agent made, and so may reach beyond the ones its grant names",
+    agent_all:
+      "which agents work on all of the owner's repositories, and at what role: each has to be given again",
+    withdrawals:
+      "which repositories were taken from which agents, and when, until the rows of the agents below them are deleted: a backup taken meanwhile carries those rows",
     usage_caps:
       "the number of repositories a site administrator let the account own",
     place_limits:

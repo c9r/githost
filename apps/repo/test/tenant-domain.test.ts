@@ -1718,7 +1718,7 @@ describe("membership", () => {
       }),
     ).toMatchObject({ slug: "makers", members: 1 });
     expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
-      role: "write",
+      role: null,
     });
     // A member isn't an owner: their own agent isn't theirs to add.
     const asMember = await call(t(), "PUT", member(A.agent), as("member"), {

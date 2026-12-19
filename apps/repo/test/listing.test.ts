@@ -1862,8 +1862,8 @@ describe("the owner's listing row", () => {
             REPO,
             A.person,
           );
-          // Leads a person made, each making the next, with a role, and the agents the last made,
-          // every other one shut out.
+          // Leads a person made, each making the next, with a role, and the agents the last made:
+          // every other one given the lead's role as making gives it, the rest given nothing.
           const leads = Array.from(
             { length: depth },
             (_, i) => AGENT + 5000 + depth * 1000 + i,
@@ -1888,7 +1888,12 @@ describe("the owner's listing row", () => {
                 repos: null,
                 seenAt: 1,
               });
-              if (i % 2 === 1) ReachSql.shutOut(sql, REPO, accountId);
+              if (i % 2 === 0)
+                ReachSql.putAccess(sql, REPO, accountId, {
+                  role: "write",
+                  refs: null,
+                  paths: null,
+                });
             }
           });
           const meter = metered(sql);

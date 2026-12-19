@@ -649,7 +649,8 @@ function grantWhole(
 
 /**
  * A repository here was just made by an owned agent (`makers`: the agent, then its chain, creator
- * first, up to the person): the maker becomes its admin, in the transaction that lists it (ingest's
+ * first, up to the person): the maker becomes its admin (an organization's own agent, what its grant
+ * gives: AccessSetOps.madeRole), in the transaction that lists it (ingest's
  * `repo/made`, right behind `repo/created`), when it's this account's own agent, since ownership
  * gives an agent no role. It alone: a chain answers for an agent, it doesn't own what the agent
  * makes (product-head). The agents above it reach the repository only through their own roles and
@@ -672,11 +673,13 @@ function made(
     owner: context.entity.tenantId,
     chain,
   };
-  const own: BulkAccessBody["grants"] =
+  const role =
     DirectorySql.selectAccount(context.sql, maker)?.ownerId ===
     context.entity.tenantId
-      ? [{ id: maker, role: "admin" }]
-      : [];
+      ? AccessSetOps.madeRole(context, maker)
+      : null;
+  const own: BulkAccessBody["grants"] =
+    role === null ? [] : [{ id: maker, role }];
   AuditActs.following(
     context,
     now,
