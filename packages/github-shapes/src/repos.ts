@@ -27,6 +27,8 @@ export interface RepoFacts {
     readonly allowAutoMerge?: boolean;
     readonly deleteBranchOnMerge?: boolean;
     readonly publicStatuses?: boolean;
+    /** GitHub's secret_scanning_push_protection; absent where the facts come without it. */
+    readonly secretScanningPushProtection?: boolean;
   };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -187,15 +189,19 @@ function mergeSettingsShape(r: RepoFacts, role: Role | null) {
 }
 
 /**
- * GitHub's `security_and_analysis`, shown as GitHub shows it, to an administrator. githost's secret scanning
- * (githost's own credentials, on every write) and its push protection are always on, so both read `enabled`.
+ * GitHub's `security_and_analysis`, shown to an administrator as GitHub shows it. Secret scanning (githost's own
+ * credentials, on every write, ended when found) is always on; push protection is the repository's setting.
+ * Empty for anyone else, or where the facts don't carry it.
  */
-function securityShape(role: Role | null) {
-  if (role !== "admin") return {};
+function securityShape(r: RepoFacts, role: Role | null) {
+  const push = r.settings.secretScanningPushProtection;
+  if (role !== "admin" || push === undefined) return {};
   return {
     security_and_analysis: {
       secret_scanning: { status: "enabled" },
-      secret_scanning_push_protection: { status: "enabled" },
+      secret_scanning_push_protection: {
+        status: push ? "enabled" : "disabled",
+      },
     },
   };
 }
@@ -205,7 +211,7 @@ export function repoShape(r: RepoFacts, s: RepoShaping) {
   return {
     ...repoUnscopedShape(r, s),
     ...mergeSettingsShape(r, s.role),
-    ...securityShape(s.role),
+    ...securityShape(r, s.role),
     permissions: permissionsOf(s.role),
     // Ours.
     role_name: s.role,

@@ -407,6 +407,11 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
     propose: proposeOptions(body.propose),
+    // Absent from an older RepoService: not known.
+    repoPath:
+      body.repoPath === undefined
+        ? null
+        : nullableStr(body.repoPath, "repoPath"),
     // Absent from an older RepoService: the engine stored the pack, as it did then.
     staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };

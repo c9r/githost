@@ -13,6 +13,8 @@
 //   and the alarm may run. After: initContext re-reads the row.
 // - await the route: each route's own account (see its ops).
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
+import { routeSecretScanning } from "../secret-scanning/secret-scanning-http.ts";
+import * as SecretScanningSql from "../secret-scanning/secret-scanning-sql.ts";
 import { DurableObject } from "cloudflare:workers";
 import type {
   AlarmInvocationInfo,
@@ -171,6 +173,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
   ...MirrorSql.migrations,
+  ...SecretScanningSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -223,6 +226,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,
+  "secret-scanning": routeSecretScanning,
   releases: routeReleases,
   deployments: routeDeployments,
   environments: routeDeployments,

@@ -1750,6 +1750,14 @@ async function routeCi(
     );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
+  if (
+    s.length === 2 &&
+    a === "secret-scanning" &&
+    b === "push-protection-bypasses"
+  )
+    return await only("POST", () =>
+      CiOps.createPushProtectionBypass(call, owner, name),
+    );
   // A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.
   if (s.length >= 3 && a === "branches" && s.at(-1) === "protection") {
     const branch = s.slice(1, -1).join("/");

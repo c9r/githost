@@ -472,6 +472,7 @@ async function push(
         hooks,
         session: null,
         propose: { title: null, description: null, topic: null },
+        repoPath: null,
         staged: false,
       },
       // A ref at stored objects brings no pack, so it holds no new token.

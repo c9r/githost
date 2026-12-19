@@ -41,6 +41,7 @@ import { DEAD_CONSUMERS } from "./dead/dead-table.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
+import { SECRET_SCANNING_ROUTES } from "./secret-scanning/secret-scanning-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
 import {
   RELEASES_ROUTES,
@@ -82,6 +83,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...CI_ROUTES,
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
+    ...SECRET_SCANNING_ROUTES,
     ...COMMITS_ROUTES,
     ...OBJECTS_ROUTES,
     ...RELEASES_ROUTES,
