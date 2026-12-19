@@ -47,7 +47,8 @@ CREATE TABLE withdrawals (
   excepts INTEGER NOT NULL DEFAULT 0 CHECK (excepts IN (0, 1)),
   cursor_path TEXT,
   cursor_repo INTEGER,
-  PRIMARY KEY (repo_id, path)
+  -- Its time too: what's given back after one mark and then lowered is under the second alone.
+  PRIMARY KEY (repo_id, path, at)
 ) WITHOUT ROWID;
 
 CREATE TRIGGER audit_agent_all_ai AFTER INSERT ON agent_all BEGIN

@@ -72,13 +72,17 @@ function fillPathOnUse(
   );
 }
 
-/** Queue the cascade's next step, unless marks were live already (one is queued then). */
+/**
+ * Queue the cascade's next step, unless marks were live already (one is queued then). Behind
+ * `reach/forget`: the mark refuses already, so telling the repositories that hold an older answer is
+ * what a withdrawal waits for, and the rows going is tidying.
+ */
 function arm(context: Tenant.Context, wasLive: boolean, now: number): void {
   if (wasLive) return;
   QueueSql.enqueue(
     context.sql,
     { type: "reach/withdrawn", learned: 0 } satisfies WithdrawnMessage,
-    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
   );
 }
 
@@ -125,8 +129,8 @@ function cascadeFrom(
   withdrawBelow(context, repoId, path, role, now, excepts);
 }
 
-/** Agents whose paths one step asks the directory for: one read each, well within a request's calls. */
-const PATHS_PAGE = 20;
+/** Agents whose paths one step asks the directory for, one read each: at most the Tenant's alarm's budget. */
+const PATHS_PAGE = 4;
 
 /**
  * Before a cascade's page: the paths of agents' rows here that don't carry one yet (the migration knew
@@ -161,7 +165,7 @@ async function withdrawn(
       QueueSql.enqueue(
         context.sql,
         { type: "reach/withdrawn", learned: after } satisfies WithdrawnMessage,
-        { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
       );
       return { changed: 0, more: true };
     }
@@ -248,7 +252,7 @@ function step(context: Tenant.Context, now: number): StepDone {
               cap,
               row.creatorPath ?? mark.path,
               now,
-              row.giverRoot,
+              row,
             );
             told.add(row.accountId);
             n++;
@@ -383,7 +387,8 @@ function chained(
 
 /**
  * Give `accountId` one collaborator row here at `role`, with its path, in an act in force; its home's
- * lists told. `giverRoot`: from its own tree, unless another's is named (a row it stands in for).
+ * lists told. `as`: the row it stands in for, whose giver and time it keeps, so what withdraws that one
+ * withdraws this; else it's given now, from its own tree.
  */
 function giveRow(
   context: Tenant.Context,
@@ -392,16 +397,22 @@ function giveRow(
   role: Reach.Role,
   path: string,
   now: number,
-  giverRoot: number | null = AccessSetSql.treeRoot(path),
+  as?: { readonly giverRoot: number | null; readonly givenAt: number },
 ): void {
   ReachSql.putAccess(
     context.sql,
     repoId,
     accountId,
     { role, refs: null, paths: null },
-    giverRoot,
+    as === undefined ? AccessSetSql.treeRoot(path) : as.giverRoot,
   );
-  AccessSetSql.stampAccess(context.sql, repoId, accountId, path, now);
+  AccessSetSql.stampAccess(
+    context.sql,
+    repoId,
+    accountId,
+    path,
+    as?.givenAt ?? AccessSetSql.timeAfterMarks(context.sql, now),
+  );
   ViewsOps.grantChanged(context, repoId, accountId, role, now);
 }
 
@@ -750,6 +761,7 @@ function retired(context: Tenant.Context, accountId: number, at: number): void {
 
 export type { MadeCopyMessage, WithdrawnMessage };
 export {
+  PATHS_PAGE,
   cascadeFrom,
   chained,
   copyLike,
