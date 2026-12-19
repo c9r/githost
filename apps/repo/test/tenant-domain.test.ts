@@ -7,6 +7,7 @@
 // except in the cross-test, which writes the rule's rows directly to reach worlds no route builds
 // in a few calls.
 import * as RefusedReplayOps from "../src/tenant/ingest/refused-replay-ops.ts";
+import * as IngestSql from "../src/tenant/ingest/ingest-sql.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -1102,15 +1103,23 @@ describe("ingest", () => {
     await other.text();
   });
 
-  it("replays what it refused once its code changes: applied, or left where a newer one has applied", async () => {
+  it("replays what it refused once its code changes: only what can't widen reach, and never over a newer one", async () => {
     const t = tenantName("person");
     const stream = { kind: "repo" as const, id: REPOS.personRepo };
-    const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
-      type: "repo/renamed",
+    const agent = { kind: "account" as const, id: A.agent };
+    const checks = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/checks",
       seq,
       at: 0,
       repoId: REPOS.personRepo,
-      name,
+      checks: {
+        state: "failing",
+        since: seq,
+        commit: "a".repeat(40),
+        check: { name, url: null, run: seq },
+        newer: null,
+        on: null,
+      },
     });
     const inTenant = <T>(
       fn: (d: TenantDomain, sql: SqlStorage) => T,
@@ -1122,19 +1131,50 @@ describe("ingest", () => {
       );
     await inTenant((_d, sql) =>
       sql.exec(
-        "CREATE TRIGGER refuse_bad BEFORE UPDATE OF name ON repos WHEN NEW.name LIKE 'bad%' " +
-          "BEGIN SELECT RAISE(ABORT, 'no bad names'); END",
+        "CREATE TRIGGER refuse_bad BEFORE UPDATE OF checks ON repos WHEN NEW.checks LIKE '%bad%' " +
+          "BEGIN SELECT RAISE(ABORT, 'no bad checks'); END",
       ),
     );
     // 2 is refused and then outdated by 3; 4 is refused and stays the newest.
     expect(
       await deliver(t, stream, [
-        renamed(2, "bad-2"),
-        renamed(3, "kiosk-3"),
-        renamed(4, "bad-4"),
+        checks(2, "bad-2"),
+        checks(3, "ok-3"),
+        checks(4, "bad-4"),
       ]),
     ).toEqual({ acked: 4, refused: [2, 4] });
-    await inTenant((_d, sql) => sql.exec("DROP TRIGGER refuse_bad"));
+    await inTenant((_d, sql) => {
+      sql.exec("DROP TRIGGER refuse_bad");
+      // Kept as an older code would have kept them: a feed entry, which may apply unattended, and
+      // a visibility and a grant, which wait for an administrator whatever the code.
+      IngestSql.insertRejected(sql, stream, 51, 0, {
+        type: "feed/event",
+        seq: 51,
+        at: 0,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        actorHome: A.person,
+        kind: "push",
+        payload: {},
+        involved: [],
+        subject: null,
+        title: null,
+      });
+      IngestSql.insertRejected(sql, stream, 52, 0, {
+        type: "repo/visibility",
+        seq: 52,
+        at: 0,
+        repoId: REPOS.personRepo,
+        visibility: "public",
+      });
+      IngestSql.insertRejected(
+        sql,
+        agent,
+        53,
+        0,
+        grantEvent(53, A.agent, 9, null),
+      );
+    });
     const queued = (sql: SqlStorage): number =>
       sql
         .exec<{ n: number }>(
@@ -1152,21 +1192,46 @@ describe("ingest", () => {
       return [once, queued(sql)];
     });
     expect(first).toEqual([1, 1]);
+    const before = await inTenant((_d, sql) => ({
+      grant: ReachSql.selectGrant(sql, A.agent)?.version,
+      visibility: sql
+        .exec<{ v: string }>(
+          "SELECT visibility AS v FROM repos WHERE repo_id = ?",
+          REPOS.personRepo,
+        )
+        .one().v,
+    }));
     await inTenant(async (d, sql) => {
       sql.exec("UPDATE actor_queue SET scheduled = 0");
       await d.alarm();
     });
-    const list = await ok(
-      t,
-      "GET",
-      "/directory/repos?after=0&limit=100",
-      auth("list"),
+    // 4 applied and is forgotten, as is the feed entry. 3 has applied since 2, so 2 stays kept for
+    // whoever looks into it; the visibility and the grant stay kept and changed nothing.
+    const after = await inTenant((_d, sql) => ({
+      checks: sql
+        .exec<{ c: string }>(
+          "SELECT checks AS c FROM repos WHERE repo_id = ?",
+          REPOS.personRepo,
+        )
+        .one().c,
+      grant: ReachSql.selectGrant(sql, A.agent)?.version,
+      visibility: sql
+        .exec<{ v: string }>(
+          "SELECT visibility AS v FROM repos WHERE repo_id = ?",
+          REPOS.personRepo,
+        )
+        .one().v,
+    }));
+    expect(after.checks).toContain("bad-4");
+    expect({ grant: after.grant, visibility: after.visibility }).toEqual(
+      before,
     );
-    expect(list).toMatchObject({ repos: [{ name: "bad-4" }] });
-    // 3 has applied since 2, so 2 stays kept for whoever looks into it; 4 applied and is forgotten.
-    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toMatchObject({
-      refused: [{ stream, seq: 2 }],
-    });
+    const kept = (await ok(t, "GET", "/ingest/refused", ADMIN)) as {
+      refused: readonly { stream: Ingest.StreamRef; seq: number }[];
+    };
+    expect(
+      kept.refused.map((r) => r.stream.kind + " " + String(r.seq)).sort(),
+    ).toEqual(["account 53", "repo 2", "repo 52"]);
   });
 
   it("refuses a batch that isn't contiguous", async () => {

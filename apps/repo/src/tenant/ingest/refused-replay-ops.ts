@@ -3,13 +3,38 @@
 // Tenant before the Tenant's code knows it. So the first wake on new code queues a replay of every
 // kept event, oldest first, STEP a message: each is applied and forgotten, kept with why, or left
 // where a newer event of its kind has applied since (superseded). Each outcome is logged.
+//
+// Only AUTOMATIC types are applied unattended. A type that can grant, revoke, create, rename, show
+// or hide anything (every account/* event, a repository's creation, name or visibility) stays kept
+// for an administrator's POST /ingest/replay: "superseded" here is judged only by a newer event of
+// the same type, and an older grant, visibility or creation can be outdated by a different one (a
+// deletion, a revocation) that this doesn't weigh.
 import { codeVersionOf } from "@githost/lib/code-version";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Tenant from "../tenant.ts";
+import type * as Ingest from "./ingest.ts";
 import * as IngestOps from "./ingest-ops.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import * as ReplaySql from "./refused-replay-sql.ts";
+
+/**
+ * The types the replay on wake applies: none can widen anyone's reach whenever it applies. Each sets
+ * what a repository shows (its facts, checks, labels, tags) or adds to what readers of it already
+ * see (its feed, its reviews), and its stream's visibility and grants decide who that is.
+ */
+const AUTOMATIC: ReadonlySet<Ingest.StreamEvent["type"]> = new Set<
+  Ingest.StreamEvent["type"]
+>([
+  "repo/facts",
+  "repo/checks",
+  "repo/label",
+  "repo/tags-replaced",
+  "feed/event",
+  "feed/reworded",
+  "review/upsert",
+  "review/removed",
+]);
 
 /** Kept events one message replays: each is at most what one event of a delivery costs. */
 const STEP = 20;
@@ -60,6 +85,7 @@ function step(context: Tenant.Context, now: number): void {
         row.seq,
         row.event,
         now,
+        AUTOMATIC,
       );
       console.log(
         "tenant t" +
@@ -97,5 +123,5 @@ function step(context: Tenant.Context, now: number): void {
   });
 }
 
-export { codeOf, STEP, step, woke };
+export { AUTOMATIC, codeOf, STEP, step, woke };
 export type { ReplayMessage };

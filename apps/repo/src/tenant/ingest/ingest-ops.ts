@@ -1429,7 +1429,8 @@ type Replayed =
 
 /**
  * A kept event (`raw`, as it arrived) applied again as delivered now, in the caller's transaction:
- * POST /ingest/replay's, and the replay a change of code runs (refused-replay-ops.ts).
+ * POST /ingest/replay's, and the replay a change of code runs (refused-replay-ops.ts). With `only`,
+ * an event of any other type is left kept, untouched, for an administrator to replay by hand.
  */
 function replayKept(
   context: Tenant.Context,
@@ -1437,8 +1438,11 @@ function replayKept(
   seq: number,
   raw: string,
   now: number,
+  only?: ReadonlySet<StreamEvent["type"]>,
 ): Replayed {
   const event = parseEvent(JSON.parse(raw));
+  if (event !== null && only !== undefined && !only.has(event.type))
+    return { kind: "kept", why: "authority: replay by hand" };
   const epoch = IngestSql.selectStream(context.sql, stream).epoch;
   const newer =
     event !== null && STATES.has(event.type)
