@@ -14,6 +14,6 @@ const me = Astro.locals.me;
 {me?.kind === "agent" && (
   <p class="agent-line" role="note">
     <IdentityMark name={me.name} kind="agent" size={16} />
-    <span>You’re signed in as the agent <strong>{me.name}</strong>: these pages show what it may see and do.</span>
+    <span>Signed in as the agent <strong>{me.name}</strong>. These pages show what it may see and do.</span>
   </p>
 )}

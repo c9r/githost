@@ -115,7 +115,7 @@ export async function run(t: Helpers): Promise<void> {
         const read = await page(repo(name), full.cookie);
         eq(read.status, 200, `the full token's browser reads ${name}`);
         expect(
-          read.html.includes("signed in as the agent") &&
+          read.html.includes("Signed in as the agent") &&
             read.html.includes(agent.login),
           `${name}'s page doesn't name the agent`,
         );
@@ -180,7 +180,7 @@ export async function run(t: Helpers): Promise<void> {
       expect(revoked.status < 300, `revoke: ${revoked.status}`);
       const after = await page(repo(inside), narrowed.cookie);
       expect(
-        !after.html.includes("signed in as the agent"),
+        !after.html.includes("Signed in as the agent"),
         "a revoked token's browser still reads as the agent",
       );
 
@@ -190,7 +190,7 @@ export async function run(t: Helpers): Promise<void> {
         const theirs = await open(persons.json.url);
         const home = await page("/", theirs.cookie);
         expect(
-          !home.html.includes("signed in as the agent"),
+          !home.html.includes("Signed in as the agent"),
           "a person's link opened an agent's browser",
         );
       }
