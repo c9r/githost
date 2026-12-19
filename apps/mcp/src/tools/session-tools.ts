@@ -251,16 +251,19 @@ const SESSION_PURPOSE = "session";
 
 /**
  * The session as the plugin reads it: whole in the structured content; in the text, the guide's
- * length in place of its text, so a 64 KB guide never meets the text's cap.
+ * length in place of its text, so a 64 KB guide never meets the text's cap. `agent`: whether the
+ * caller is one, with a session or without, as the goal check is only for an agent.
  */
 function sessionResult(
+  agent: boolean,
   session: Record<string, unknown> | null,
   text: number | null,
 ): ToolResult {
   const brief =
     session === null || text === null
-      ? { session }
+      ? { agent, session }
       : {
+          agent,
           session: {
             ...session,
             guide: {
@@ -272,7 +275,7 @@ function sessionResult(
         };
   return {
     content: [{ type: "text", text: JSON.stringify(brief) }],
-    structuredContent: { session },
+    structuredContent: { agent, session },
   };
 }
 
@@ -289,6 +292,7 @@ const session: Tool = {
   bound: 4,
   write: false,
   async handler(_a, ctx) {
+    const agent = ctx.principal.kind === "agent";
     let s: Session.View;
     try {
       s = await ctx.call("auth", (token) =>
@@ -300,10 +304,10 @@ const session: Tool = {
     } catch (error) {
       // No session at all: none is live.
       if (error instanceof HttpError && error.status === 404)
-        return sessionResult(null, null);
+        return sessionResult(agent, null, null);
       throw error;
     }
-    if (s.endedAt !== null) return sessionResult(null, null);
+    if (s.endedAt !== null) return sessionResult(agent, null, null);
     const named = await namedByIds(ctx.directory, [
       s.startedBy,
       s.goalSetBy,
@@ -331,7 +335,11 @@ const session: Tool = {
       const read = await goalIssue(ctx, goal, COLLAB_PURPOSE);
       if (read !== undefined) view.goal = { ...goal, ...read };
     }
-    return sessionResult(view, s.guide === null ? null : s.guide.text.length);
+    return sessionResult(
+      agent,
+      view,
+      s.guide === null ? null : s.guide.text.length,
+    );
   },
 };
 

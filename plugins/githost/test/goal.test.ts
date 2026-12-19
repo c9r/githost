@@ -11,10 +11,10 @@ import {
   type Host,
   nextFire,
   parseTurnEnd,
-  register,
   runsInBackground,
   wakesAt,
 } from "../hooks/register.ts";
+import type * as Plugin from "../hooks/register.ts";
 
 /**
  * 34 real endings, by number: what was pending when the agent stopped, and whether a person reading
@@ -254,7 +254,12 @@ void describe("continue or rest", () => {
   });
 });
 
-void test("Claude Code's Stop: ours goes on, another hook's block stands, and a subagent's end is left", async () => {
+/** The hooks registered and the session started, as an agent's or a person's that no runner started. */
+async function started(agent: boolean) {
+  // The module holds its session, one to a process: each here has a copy of its own.
+  const copy = new URL("../hooks/register.ts", import.meta.url);
+  copy.searchParams.set("agent", String(agent));
+  const { register } = (await import(copy.href)) as typeof Plugin;
   const hooks = new Map<string, Hook>();
   register(
     (event: string, a: unknown, b?: unknown) =>
@@ -272,7 +277,7 @@ void test("Claude Code's Stop: ours goes on, another hook's block stands, and a 
             tool === "turn_end"
               ? answer()
               : tool === "session"
-                ? { session: null }
+                ? { agent, session: null }
                 : {},
         };
       },
@@ -301,7 +306,17 @@ void test("Claude Code's Stop: ours goes on, another hook's block stands, and a 
   const at = (input: unknown, below: unknown = {}) =>
     stop(host, input, async () => below);
   const asks = () => asked.filter((t) => t === "turn_end").length;
+  return { at, e, asks };
+}
 
+void test("a person's stop asks githost nothing", async () => {
+  const { at, e, asks } = await started(false);
+  assert.deepEqual(await at(e), {});
+  assert.equal(asks(), 0);
+});
+
+void test("Claude Code's Stop: ours goes on, another hook's block stands, and a subagent's end is left", async () => {
+  const { at, e, asks } = await started(true);
   assert.deepEqual(await at(e, { block: "theirs" }), { block: "theirs" });
   assert.deepEqual(await at({ ...e, agent_id: "sub" }), {});
   assert.equal(asks(), 0);

@@ -1772,6 +1772,8 @@ export class Courier {
   readonly unacked = new Map<string, number>();
   /** The live session as last read: undefined before the first read, null for none. */
   session: Session | null | undefined;
+  /** Whether githost says this is an agent's session, started by a runner or not; false until it does. */
+  isAgent = false;
   /** Drop machinery (GITHOST_MACHINERY, "drop" unless it says "keep"). */
   dropMachinery = true;
   /** What waits for the session, by thread. */
@@ -1876,7 +1878,9 @@ export class Courier {
 
   private async readSession(): Promise<void> {
     try {
-      const s = parseSession(await this.port.session());
+      const answer = await this.port.session();
+      if (isObj(answer)) this.isAgent = answer.agent === true;
+      const s = parseSession(answer);
       if (s === undefined)
         this.warn(
           "session",
@@ -2479,6 +2483,8 @@ export function register(on: On): void {
     )
       return below;
     if (!isObj(e) || e.agent_id !== undefined || refusedByBudget) return below;
+    // Only an agent has a goal: a person's stop never waits on githost.
+    if (courier?.isAgent !== true) return below;
     const words = await goalCheck?.stopping(
       { background: runsInBackground(e), wakeAt: wakesAt(e, Date.now()) },
       e.stop_hook_active === true,

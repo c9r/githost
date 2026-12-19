@@ -233,7 +233,8 @@ export async function startStub(
           );
         if (m.params?.name === "ack_delivery" && typeof a.id === "string")
           return text(ack(a.id));
-        if (m.params?.name === "session") return text({ session: live });
+        if (m.params?.name === "session")
+          return text({ agent: true, session: live });
         if (m.params?.name === "turn_end") {
           ends.push({ tool: "turn_end", args: a });
           return text(turnEnd);

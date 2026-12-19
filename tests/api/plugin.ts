@@ -114,7 +114,7 @@ export async function run(t: Helpers): Promise<void> {
         });
         assert.deepEqual(
           none.structuredContent,
-          { session: null },
+          { agent: true, session: null },
           "no session yet",
         );
 
