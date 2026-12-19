@@ -1001,6 +1001,13 @@ describe("jobs", () => {
       { session: "a-2", state: "ended" },
       { session: "a-1", state: "asleep", why: Inbound.NOT_RENEWED },
     ]);
+    // Its computer says it holds it running after all: running here too, so a wake can't start a second.
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [{ session: "a-1", agent: "ann", state: "running" }],
+      folders: [],
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "running" });
   });
 
   it("refuses a renewal of a renewal not answered yet, so the first still settles the session under it", async () => {
