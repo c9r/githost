@@ -53,6 +53,9 @@ interface FileBoardInput {
   };
   readonly views: readonly SavedView[];
   readonly files: readonly FileFacts[];
+  /** The accounts the files' assignees name, by login, as the board's people read finds them; a login it
+   * doesn't is a person all the same, with an id of its own below zero so the board's lanes keep them apart. */
+  readonly people?: ReadonlyMap<string, Projects.ProjectPerson> | undefined;
   readonly now: number;
 }
 
@@ -165,11 +168,24 @@ function fieldsOf(input: FileBoardInput): Projects.FieldVal[] {
   return [...fixed, ...sums];
 }
 
-const person = (login: string): Projects.ProjectPerson => ({
-  id: 0,
-  login,
-  type: "User",
-});
+/** An id below zero from a login, for one no account answers to: never a real account's. */
+function standInId(login: string): number {
+  let h = 2166136261;
+  for (const c of login.toLowerCase()) {
+    h ^= c.codePointAt(0) ?? 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return -1 - (h % 1_000_000_000);
+}
+
+const personOf =
+  (input: FileBoardInput) =>
+  (login: string): Projects.ProjectPerson =>
+    input.people?.get(login.toLowerCase()) ?? {
+      id: standInId(login),
+      login,
+      type: "User",
+    };
 
 /** The items: each numbered issue file, in rank order (then path), as the old board ordered its cards. */
 function itemsOf(input: FileBoardInput): Projects.ItemVal[] {
@@ -212,7 +228,7 @@ function itemsOf(input: FileBoardInput): Projects.ItemVal[] {
       merged: false,
       type: null,
       author: null,
-      assignees: f.assignees.map(person),
+      assignees: f.assignees.map(personOf(input)),
       labels: f.labels.map((name) => ({
         name,
         color: "ededed",
