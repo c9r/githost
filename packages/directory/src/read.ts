@@ -382,7 +382,8 @@ export interface DeletedCursor {
 
 /**
  * One page of an owner's deleted repositories, newest deletion first, before `before` (a keyset on
- * repos_deleted); one more than `limit` says there's a next. These are names hidden everywhere
+ * repos_deleted); one more than `limit` says there's a next. A wiki isn't listed: it's deleted and
+ * brought back with its repository. These are names hidden everywhere
  * else: the front that calls it shows them only to the owner or an organization's admin.
  */
 export function deletedReposQuery(
@@ -397,7 +398,7 @@ export function deletedReposQuery(
     sql:
       "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
-      "WHERE r.owner_id = ? AND r.state = 'deleted' AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
+      "WHERE r.owner_id = ? AND r.state = 'deleted' AND r.wiki_of IS NULL AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
       "ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?",
     params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
   };

@@ -49,3 +49,43 @@ export function byDay(
   }
   return days;
 }
+
+/** What an edit to a page touched, by the headings its text is under; "" where that says nothing. */
+export function touched(before: string, after: string): string {
+  const parts = (src: string): Map<string, string> => {
+    const out = new Map<string, string>();
+    let head = "";
+    let fence: string | undefined;
+    for (const line of src.split(/\r?\n/)) {
+      const mark = /^\s*(```+|~~~+)/.exec(line)?.[1];
+      if (mark !== undefined)
+        fence =
+          fence === undefined
+            ? mark.slice(0, 3)
+            : mark.startsWith(fence)
+              ? undefined
+              : fence;
+      const h =
+        fence === undefined && mark === undefined
+          ? /^#{2,6}\s+(.+?)\s*#*\s*$/.exec(line)
+          : null;
+      if (h !== null) head = (h[1] ?? "").replace(/[*_`[\]]/g, "");
+      out.set(head, `${out.get(head) ?? ""}${line.trimEnd()}\n`);
+    }
+    return out;
+  };
+  const [was, is] = [parts(before), parts(after)];
+  const changed = [...new Set([...is.keys(), ...was.keys()])].filter(
+    (h) => (was.get(h) ?? "").trim() !== (is.get(h) ?? "").trim(),
+  );
+  const [first, second] = changed;
+  if (first === undefined) return "";
+  if (first === "" && second === undefined)
+    return is.size > 1 || was.size > 1 ? "the opening" : "";
+  const named = changed.filter((h) => h !== "");
+  const says =
+    named.length <= 2
+      ? named.join(" and ")
+      : `${named[0] ?? ""} and ${String(named.length - 1)} more sections`;
+  return says.length > 60 ? `${says.slice(0, 59).trimEnd()}…` : says;
+}
