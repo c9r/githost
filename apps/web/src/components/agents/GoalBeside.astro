@@ -3,7 +3,9 @@
  * An agent's goal under its words in a list of what agents said (/agents, an organization's Agents
  * tab): one small grey line with a target, cut to fit, so the bold first sentences stay what the list
  * reads by. Pressing it opens the goal where it is: the whole sentence, who set it and when, the last
- * answer it had, and Change goal… for whoever may. With no goal, nothing.
+ * answer it had, and Change goal… for whoever may. With no goal, nothing; and nothing for a goal that's
+ * only the issue its words already name, which says no more than they do. One that's only an issue they
+ * don't name says the issue's title.
  *
  * When the agent says its goal is done, the question opens by itself, since it's the one time the goal
  * wants something from the reader, right under the words that say why: "Done", or "Not yet…" with a
@@ -38,12 +40,17 @@ interface Props {
   called: GoalCalled | null;
   /** What the page's references point to now: a goal that's only an issue's name says its title. */
   links: RefsNow;
+  /** The references its words name, by refKey: a goal that's only one of them says nothing more. */
+  named: ReadonlySet<string>;
 }
-const { goal: g, login, agentId, shown, viewer, mayChange, action, called, links } = Astro.props;
+const { goal: g, login, agentId, shown, viewer, mayChange, action, called, links, named: said } = Astro.props;
 const owner = login.slice(0, login.indexOf("/"));
 // A goal set as an issue alone has its name for a sentence, which says nothing: its title says what it's for.
-const named = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(g.sentence.trim());
-const title = named === null ? null : (links.get(refKey({ repo: named[1]!, number: Number(named[2]) })) ?? null)?.title ?? null;
+const issueOnly = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(g.sentence.trim());
+const issueKey = issueOnly === null ? null : refKey({ repo: issueOnly[1]!, number: Number(issueOnly[2]) });
+const title = issueKey === null ? null : (links.get(issueKey) ?? null)?.title ?? null;
+// A goal that's only the issue its words already name is said beside them: no line, unless it wants an answer.
+const quiet = issueKey !== null && said.has(issueKey) && g.state !== "says_done" && called === null;
 const sentence = title ?? g.sentence;
 const me = (who: string) => who.toLowerCase() === viewer;
 /** Someone by name, as the row names them: its owner's agents by their own names. */
@@ -55,6 +62,7 @@ const call = g.lastCall;
 const heading = g.state === "says_done" ? "It says its goal is done" : g.state === "done" ? "Its goal is done" : "Its goal";
 const Who = (login: string) => (me(login) ? "You" : nameOf(login));
 ---
+{!quiet && (
 <details class:list={["gl", { "gl-asks": asks }]} open={asks || called !== null}>
   <summary>
     <Icon name="target" />
@@ -96,6 +104,7 @@ const Who = (login: string) => (me(login) ? "You" : nameOf(login));
     )}
   </div>
 </details>
+)}
 <style>
   .gl { max-width: 40rem; margin-top: var(--space-2); font-size: var(--text-sm); line-height: 1.4; color: var(--fg-muted); }
   .gl > summary { display: flex; gap: var(--space-2); align-items: center; width: fit-content; max-width: 100%; min-height: 24px; cursor: pointer; list-style: none; }
