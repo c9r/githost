@@ -97,6 +97,7 @@ const inputOf = (
     groupBy: [groupBy],
     verticalGroupBy: null,
     perCell: 25,
+    visibleFields: null,
     page: { groups: { after } },
     slice: null,
     sliceBy: null,
