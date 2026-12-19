@@ -9,6 +9,7 @@ import {
   resumeContainer,
   StartOnce,
   startContainer,
+  startWatched,
   type StartPlan,
   type Startable,
 } from "../src/container-start.ts";
@@ -115,6 +116,98 @@ void describe("a Container's egress (startContainer)", () => {
     c.exit();
     await startContainer(c, twoHosts);
     assert.equal(made, 2);
+  });
+});
+
+void describe("a Container watched from its start (startWatched)", () => {
+  const REFUSED = "The container has not been started";
+  /** One whose timeout is refused right after its start, as the platform does for one that isn't up. */
+  class Refusing extends FakeContainer {
+    override async setInactivityTimeout(): Promise<void> {
+      await tick();
+      throw new Error(REFUSED);
+    }
+  }
+  const never = new Promise<string>(() => {});
+
+  void it("is recorded once it's started, before its timeout is set", async () => {
+    const c = new FakeContainer();
+    const said: string[] = [];
+    c.setInactivityTimeout = async () => {
+      said.push("timeout");
+      await tick();
+    };
+    const up = await startWatched(
+      c,
+      { ...plan(c), healthy: null },
+      () => {
+        said.push("started");
+        return never;
+      },
+      5,
+    );
+    assert.deepEqual(up, { up: true });
+    assert.deepEqual(said, ["started", "timeout"]);
+  });
+
+  void it("says why it didn't come up, from its monitor", async () => {
+    const c = new Refusing();
+    const up = await startWatched(
+      c,
+      { ...plan(c), healthy: null },
+      async () => {
+        await tick();
+        c.exit();
+        return "no such image";
+      },
+      1000,
+    );
+    assert.deepEqual(up, { up: false, why: `${REFUSED}; no such image` });
+  });
+
+  void it("isn't up when nothing says why and it isn't running, and is when it runs", async () => {
+    const gone = new Refusing();
+    assert.deepEqual(
+      await startWatched(
+        gone,
+        { ...plan(gone), healthy: null },
+        () => {
+          gone.exit();
+          return never;
+        },
+        5,
+      ),
+      { up: false, why: REFUSED },
+    );
+    const runs = new Refusing();
+    assert.deepEqual(
+      await startWatched(
+        runs,
+        { ...plan(runs), healthy: null },
+        () => never,
+        5,
+      ),
+      { up: true, refused: REFUSED },
+    );
+  });
+
+  void it("isn't recorded when it was never started", async () => {
+    const c = new FakeContainer();
+    c.start = () => {
+      throw new TypeError("no image");
+    };
+    let recorded = false;
+    const up = await startWatched(
+      c,
+      { ...plan(c), healthy: null },
+      () => {
+        recorded = true;
+        return never;
+      },
+      5,
+    );
+    assert.deepEqual(up, { up: false, why: "no image" });
+    assert.equal(recorded, false);
   });
 });
 

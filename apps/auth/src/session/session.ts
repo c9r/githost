@@ -513,6 +513,11 @@ type SessionWakeCheck =
       readonly why: "no-session" | "budget" | "running" | "waiting";
     };
 
+/** POST /session/covered's answer: whether a budget with something left covers the agent. */
+interface SessionCovered {
+  readonly covered: boolean;
+}
+
 /** POST /session/heard. */
 interface SessionHeardBody {
   readonly at: number;
@@ -636,7 +641,11 @@ interface TranscriptCheckBody {
   readonly length: number;
 }
 
-type TranscriptRefusal = "closed" | "too-big" | "no-session";
+/**
+ * Why a part isn't taken. `not-chosen`: the agent's own session on a person's machine, whose person
+ * hasn't said its transcripts go to githost (requirements §7); it stays on the machine.
+ */
+type TranscriptRefusal = "closed" | "too-big" | "no-session" | "not-chosen";
 
 /** PUT's answer: go ahead, or the bytes already held. */
 type TranscriptCheck =
@@ -1183,6 +1192,7 @@ export type {
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
+  SessionCovered as Covered,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionListedStop as ListedStop,

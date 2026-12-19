@@ -234,6 +234,7 @@ const PARTS = [
   "scoped",
   "mcp",
   "plugin",
+  "wakes",
   "roles",
   "messages",
   "oauth",
@@ -2617,6 +2618,8 @@ async function main() {
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   // githost's Claude Code plugin against the real take_delivery (tests/api/plugin.ts).
   if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
+  // Who starts an agent's turns, with a budget and without (tests/api/wakes.ts).
+  if (part("wakes")) await (await import("./wakes.ts")).run(helpers);
   // A session's role and guide, read from its program (tests/api/roles.ts).
   if (part("roles")) await (await import("./roles.ts")).run(helpers);
   // Messages between accounts under one root (tests/api/messages.ts).

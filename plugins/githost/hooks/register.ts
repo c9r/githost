@@ -44,6 +44,8 @@ const MAX_MODELS = 8;
  */
 const SESSION_MS = 5_000;
 const ANSWER_MS = 15_000;
+/** The longest a prompt waits for what githost kept for the next turn. */
+const BESIDE_MS = 2_000;
 /** How long one long-poll waits for something to settle, in seconds. */
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
@@ -1413,6 +1415,8 @@ export class Nudge {
 export interface Port {
   /** take_delivery's decoded answer; rejects when githost can't be reached. */
   take(wait: number): Promise<unknown>;
+  /** The same, beside a turn that's starting: answers at once, with what waits for one too. */
+  beside(): Promise<unknown>;
   ack(id: string): Promise<void>;
   /** Submits a message; resolves to why it was dropped, or undefined once it entered. */
   submit(text: string): Promise<string | undefined>;
@@ -1558,6 +1562,7 @@ export class Courier {
     if (this.refused || this.goalRefused || this.inbox.size === 0) return;
     const oldest = Math.min(...[...this.inbox.values()].map((w) => w.at));
     if (this.now() - oldest < PILE_MS) return;
+    await this.takeKept();
     if (await this.flush()) this.counts.ownTurn++;
   }
 
@@ -1652,20 +1657,34 @@ export class Courier {
       await this.acknowledge(d.id);
       return;
     }
-    // The goal was said from the session itself (or the transcript has it): a goal line would only
-    // repeat it. Kept where the session couldn't be read.
-    let lines = isSession(this.session)
-      ? d.lines.filter((l) => l.reason !== "goal")
-      : d.lines;
-    if (this.dropMachinery) {
-      const kept = lines.filter((l) => l.tier !== "machinery");
-      this.counts.dropped += lines.length - kept.length;
-      lines = kept;
-    }
+    const lines = this.linesOf(d);
     if (lines.length === 0 && d.more === 0) {
       await this.acknowledge(d.id);
       return;
     }
+    this.keep(d, lines);
+    if (!begun) return;
+    if (lines.some((l) => l.tier === "ready_for_you") || this.refused) {
+      this.refused = false;
+      if (await this.flush()) this.counts.atOnce++;
+    }
+  }
+
+  /** A delivery's lines as the session hears them. */
+  private linesOf(d: Delivery): Line[] {
+    // The goal was said from the session itself (or the transcript has it): a goal line would only
+    // repeat it. Kept where the session couldn't be read.
+    const lines = isSession(this.session)
+      ? d.lines.filter((l) => l.reason !== "goal")
+      : d.lines;
+    if (!this.dropMachinery) return lines;
+    const kept = lines.filter((l) => l.tier !== "machinery");
+    this.counts.dropped += lines.length - kept.length;
+    return kept;
+  }
+
+  /** Into the inbox, to go in with what piled up. */
+  private keep(d: Delivery, lines: readonly Line[]): void {
     for (const l of lines) {
       const w = this.inbox.get(l.thread);
       this.inbox.set(
@@ -1677,11 +1696,6 @@ export class Courier {
     }
     this.ids.add(d.id);
     this.more = d.more;
-    if (!begun) return;
-    if (lines.some((l) => l.tier === "ready_for_you") || this.refused) {
-      this.refused = false;
-      if (await this.flush()) this.counts.atOnce++;
-    }
   }
 
   /**
@@ -1721,11 +1735,32 @@ export class Courier {
     };
   }
 
-  /** Beside a prompt starting a turn anyway: counted for measuring. */
-  beside(): Piled | undefined {
+  /**
+   * Beside a prompt starting a turn anyway, what piled up, with what githost kept for a turn that's
+   * starting. Counted for measuring.
+   */
+  async beside(): Promise<Piled | undefined> {
+    await this.takeKept();
     const p = this.pile();
     if (p !== undefined) this.counts.beside++;
     return p;
+  }
+
+  /** What githost kept for a turn that's starting, into the pile. Late or failed, it's kept for the next. */
+  private async takeKept(): Promise<void> {
+    if (!this.out && this.begun && !this.goalRefused && this.failures === 0)
+      try {
+        const d = parseDelivery(await this.port.beside());
+        if (d !== undefined && d !== null) {
+          const lines = this.linesOf(d);
+          // In the session already, or nothing in it to say: only acknowledged.
+          if (lines.length === 0 || (await this.port.holds(d.id)))
+            void this.acknowledge(d.id);
+          else this.keep(d, lines);
+        }
+      } catch {
+        // The turn goes on without it.
+      }
   }
 
   /** Submits what piled up as the plugin's own message. True once it went in. */
@@ -1874,6 +1909,7 @@ async function callWithin(
 export function port($: Host): Port {
   return {
     take: (wait) => callWithin($, wait * 1000 + ANSWER_MS, TAKE, { wait }),
+    beside: () => callWithin($, BESIDE_MS, TAKE, { turn: true }),
     session: () => callWithin($, SESSION_MS, SESSION, {}),
     ack: async (id) => {
       await callWithin($, ANSWER_MS, ACK, { id });
@@ -2145,7 +2181,7 @@ export function register(on: On): void {
   // A prompt starting a turn anyway (the person's, an agent's message, a task returning, a schedule),
   // or entering the running one: what piled up goes in beside it, as one summary the model reads.
   on("prompt.submit", async (_$, e, next) => {
-    const p = courier?.beside();
+    const p = await courier?.beside();
     if (p === undefined || !isObj(e)) return next(e);
     const context: readonly unknown[] = Array.isArray(e.context)
       ? e.context

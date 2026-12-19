@@ -31,4 +31,16 @@ async function tell(context: Repo.Context): Promise<void> {
   );
 }
 
-export { stateOf, tell };
+/**
+ * The repository is being purged: its wiki is to purge itself. The directory is asked which it is when
+ * the row doesn't say: a make may have died between the two (wiki-ops.ts make). ≤2 calls.
+ */
+async function purge(context: Repo.Context): Promise<void> {
+  const { repoId } = context.entity;
+  const wikiId =
+    context.entity.wikiId ?? (await context.ports.directory.wikiOf(repoId));
+  if (wikiId === null) return;
+  await (context.ports.wikis ?? wikiPort(context.env)).purge(wikiId, repoId);
+}
+
+export { purge, stateOf, tell };

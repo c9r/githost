@@ -14,6 +14,8 @@
     "./codespaces-client": "./src/codespaces/codespaces-client.ts",
     "./runner": "./src/runner/runner.ts",
     "./session": "./src/session/session.ts",
+    "./machine": "./src/machine/machine.ts",
+    "./machine-client": "./src/machine/machine-client.ts",
     "./goal": "./src/goal/goal.ts",
     "./goal-client": "./src/goal/goal-client.ts",
     "./ending": "./src/session/ending.ts",

@@ -303,6 +303,11 @@ const takeDelivery: Tool = {
         description:
           "Seconds to wait when nothing is ready; 0 (the default) answers at once.",
       },
+      turn: {
+        type: "boolean",
+        description:
+          "True when a turn is starting: answers at once, and adds what waits for your next turn (with no budget covering you, what's from people and agents who can't write there).",
+      },
     },
     [],
   ),
@@ -319,6 +324,7 @@ const takeDelivery: Tool = {
         { InboxDomain: ctx.bindings.InboxDomain, token },
         inboxOf(ctx),
         wait ?? 0,
+        a.turn === true,
       ),
     );
     return toolResult(false, {
