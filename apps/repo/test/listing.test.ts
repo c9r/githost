@@ -1008,9 +1008,7 @@ describe("the owner's listing row", () => {
       env.TenantDomain.getByName(T),
       (_instance: TenantDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
-        sql.exec(
-          "CREATE TABLE agent_spend (account_id INTEGER NOT NULL, day INTEGER NOT NULL, quarters TEXT NOT NULL, total INTEGER NOT NULL, leads TEXT, PRIMARY KEY (account_id, day)) STRICT, WITHOUT ROWID",
-        );
+        sql.exec("DELETE FROM agent_spend");
         const put = (id: number, d: number, n0: number) => {
           // Spread over the day's quarters as an agent's turns are.
           const quarters = Array.from({ length: 96 }, (_, k) =>
@@ -1109,10 +1107,8 @@ describe("the owner's listing row", () => {
           name: "",
           at: 1,
         });
-        // As listing-spend/1 made it, with a row a day.
-        sql.exec(
-          "CREATE TABLE agent_spend (account_id INTEGER NOT NULL, day INTEGER NOT NULL, quarters TEXT NOT NULL, total INTEGER NOT NULL, leads TEXT, PRIMARY KEY (account_id, day)) STRICT, WITHOUT ROWID",
-        );
+        // Kept from listing-spend/1, with a row a day.
+        sql.exec("DELETE FROM agent_spend");
         const q = (i: number, n: number) =>
           JSON.stringify(
             Array.from({ length: 96 }, (_, k) => (k === i ? n : 0)),
