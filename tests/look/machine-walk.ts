@@ -121,17 +121,21 @@ function host(at: string): http.Server {
         starts++;
         door?.kill();
         const { key } = JSON.parse(body.toString()) as { key: string };
-        setTimeout(() => {
-          door = spawn(
-            join(ROOT, "target/debug/examples/door"),
-            [at, String(DOOR)],
-            {
-              env: { ...process.env, GITHOSTD_DOOR_KEY: key, PS1: "$ " },
-              stdio: "inherit",
-            },
-          );
-          setTimeout(() => res.end("{}"), 500);
-        }, 300);
+        setTimeout(
+          () => {
+            door = spawn(
+              join(ROOT, "target/debug/examples/door"),
+              [at, String(DOOR)],
+              {
+                env: { ...process.env, GITHOSTD_DOOR_KEY: key, PS1: "$ " },
+                stdio: "inherit",
+              },
+            );
+            setTimeout(() => res.end("{}"), 500);
+            // A wake is as slow as a Container's, so the page that waits for one is seen.
+          },
+          sleep ? 15_000 : 300,
+        );
         return;
       }
       const file = url.startsWith("/file");
@@ -523,6 +527,12 @@ export default async function walk({
     await file("NOTES.md");
     await page.locator(".mc-dockbar").click();
     await type();
+    const foot = Number(
+      await page.evaluate(
+        "document.querySelector('.mc-dock.open').getBoundingClientRect().bottom",
+      ),
+    );
+    check("the shell beside the files is in sight", foot <= 900, foot);
     await shot("dock.1440.light");
     await each(
       "stream",
@@ -554,8 +564,18 @@ export default async function walk({
       });
       const was = starts;
       await page.getByRole("button", { name: "Wake its codespace" }).click();
-      await page.waitForTimeout(1500);
-      await shot("waking.1440.light");
+      for (const [width, theme] of VIEWS) {
+        await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForTimeout(1000);
+        await shot(`waking.${String(width)}.${theme}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ colorScheme: "light" });
+      check(
+        "it says it's waking while it waits",
+        (await page.getByRole("heading", { name: "Lately" }).count()) === 0,
+      );
       await page
         .getByRole("heading", { name: "Lately" })
         .waitFor({ timeout: 90_000 });
