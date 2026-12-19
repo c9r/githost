@@ -644,7 +644,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:733",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (AnonLimiter), 429 past it.",
-      system: "apps/web/src/middleware.ts:516",
+      system: "apps/web/src/middleware.ts:524",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "different",
       how: "A signed-out page view of a public repository is charged to the address's AnonLimiter, 60 a minute, with a 429 past it, as main's was. A raw file (/<owner>/<repo>/raw, the images a README embeds) is charged to RawLimiter instead: 600 a minute, under its own key (raw:<address>), so a stranger's images don't spend their page views. Main charged every web GET as a page view, so a README with ten screenshots turned a stranger away after five or six pages. GitHub serves raw files from a host of its own, with its own limits (platform-lead, 2026-12-15). Raw stays per-address limited; archives and release downloads stay on AnonLimiter.",
@@ -1246,7 +1246,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:705",
+      system: "apps/repo/src/refs/refs-sql.ts:749",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -1722,7 +1722,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1477",
       check:
         "Token exchange: the code is single-use, unexpired, bound to client, redirect, PKCE S256 verifier and resource; refresh tokens rotate; only a live person can hold a connection (account.ts:1447).",
-      system: "apps/auth/src/connector/connector-ops.ts:222",
+      system: "apps/auth/src/connector/connector-ops.ts:228",
       anchor: "function exchangeCode(",
       status: "same",
       how: "",
@@ -3291,7 +3291,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2055",
       check:
         "searchRepos (GET /search/repositories via auth/readable.ts:180-215): candidates are only repositories the reader ranks on here plus fed views, narrowed by token and grant and by the caller's readable list; site admins' private-only pass.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:443",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:462",
       anchor: "function search(",
       status: "different",
       how: "GET /directory/search ranks each row for the reader (public counted read, public repos being readable) within grantedIds; its count is capped at MAX_SEARCH_COUNT 1,000 (main counted unbounded).",
@@ -4347,7 +4347,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/names.ts:112",
       check:
         "validTeamSlug (/^[a-z0-9][a-z0-9_-]{0,99}$/) guards every team route's slug (create, get, delete, members, memberships, repos), so no slug can break `@org/slug` mentions, CODEOWNERS or paths.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:360",
+      system: "apps/repo/src/tenant/tenant-domain.ts:364",
       anchor:
         "if (!isStr(body.slug) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(body.slug))",
       status: "different",
@@ -4434,7 +4434,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:706",
       check:
         "authenticate() charges the caller's rate-limit meter (anonymous callers per IP) on every org, member, team and account-list route, and answers 429 past the limit.",
-      system: "apps/web/src/middleware.ts:401",
+      system: "apps/web/src/middleware.ts:409",
       anchor: 'if (id.kind === "limited") {',
       status: "different",
       how: "Org writes run through web, whose identify() charges the session's meter and the AnonLimiter (429 page). REST reads (/orgs/:org, /members, /teams, /user/orgs, /users/:u) charge READ_METER in callerOf (apps/api/src/rest/rest-ops.ts:270). Every path is still metered per caller.",
@@ -4592,7 +4592,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:246",
       check:
         "POST /orgs/:org/teams (and /api/orgs teams, orgs.ts:252): a team name is required, non-blank, and at most 100 characters.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:362",
+      system: "apps/repo/src/tenant/tenant-domain.ts:366",
       anchor:
         'if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 100)',
       status: "same",
@@ -4605,7 +4605,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:472",
       check:
         "PUT team repo grant: permission must be pull, triage, push, maintain or admin (422 otherwise).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:381",
+      system: "apps/repo/src/tenant/tenant-domain.ts:385",
       anchor:
         'return isRole(v) ? v : contract("role must be a repository role");',
       status: "same",
@@ -5049,7 +5049,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:995",
+      system: "apps/repo/src/record/record-numbers.ts:999",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -7500,7 +7500,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:463",
       check:
         "Every HTML page gets a CSP header with frame-ancestors 'none', object-src 'none', base-uri 'none' and img-src 'self' data: blob: (withPagePolicy).",
-      system: "apps/web/src/middleware.ts:661",
+      system: "apps/web/src/middleware.ts:669",
       anchor: 'res.headers.set("x-frame-options", "DENY");',
       status: "different",
       how: "frame-ancestors is replaced by X-Frame-Options: DENY on every rendered page (middleware.ts:425); object-src, base-uri and img-src are in Astro's meta policy (apps/web/astro.config.ts:189-198). As strong against framing and plugin/base injection.",
@@ -7524,7 +7524,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:737",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (anonymous limiter, key page:<ip>), 429 with Retry-After past it.",
-      system: "apps/web/src/middleware.ts:516",
+      system: "apps/web/src/middleware.ts:524",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "same",
       how: "",
@@ -8158,7 +8158,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:205",
+      system: "apps/mcp/src/tools/tools.ts:210",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8753,7 +8753,7 @@ export const area: Area = {
       main: "apps/web/src/lib/agents.ts:156",
       check:
         "Creating or restoring an agent in Settings › Agents (and an org's) sends the browser to the tokens page (/settings/tokens?for=<agent>&new=1) to make its token.",
-      system: "apps/web/src/lib/account/agents.ts:193",
+      system: "apps/web/src/lib/account/agents.ts:216",
       anchor: 'why: "created",',
       status: "different",
       how: "Stronger: auth makes the agent with its first token (and a restore with a new one), and the POST's own page shows it once, never in a URL or a later page; the flash says so (AgentsPanel: \"Its token is below.\"). Runners already showed their credential this way on main. platform-lead's call, 2026-12-15.",

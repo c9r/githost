@@ -177,7 +177,7 @@ rest. Remove whatever you don't recognize.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Collaborators** in each repository you
    administer.
-7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
+7. **Repositories.** Read what was pushed, in each repository's **Activity** and its workflow files.
    List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod
    ([Mods](mods.md)). Replace Actions secrets a changed workflow could have read.
 8. **If you administer the instance,** look for administrators you don't recognize on the

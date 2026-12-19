@@ -42,7 +42,7 @@ const { nodes, owner, landed = new Map<number, number>(), full = false, teams = 
 
 type Mark = "working" | "idle" | "unheard" | "stopped" | "chosen" | "revoked";
 /** The mark's shape and the state in words, where it isn't simply working. */
-/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (hasn't heard you). */
+/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (not getting messages). */
 function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean | "attention" } {
   if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
   const s = a.condition;

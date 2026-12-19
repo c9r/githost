@@ -45,7 +45,7 @@ fast at any size. Shallow (`--depth 1`) and partial (`--filter=blob:none`) clone
 protocols v0 and v2. You can push from a shallow clone. Only a repository that doesn't have the
 history below it, such as a new empty one, refuses the push: run `git fetch --unshallow` first.
 
-Every ref update, from a push, a merge or a release, is in the repository's **Ref log**, with who
+Every ref update, from a push, a merge or a release, is in the repository's **Activity**, with who
 made it, whatever its commits claim.
 
 ## Branches in the browser

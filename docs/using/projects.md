@@ -83,7 +83,7 @@ has the rest:
 | **Layout** | Switch between a table, a board and a roadmap |
 | **Column by** | Pick the field that makes a board's columns, instead of Status |
 | **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand |
+| **Sort by** | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
 | **Slice by** | List a field's values beside the view, and click one to see only its items |
 | **Field sum** | Total a number field for each column or group |
 
