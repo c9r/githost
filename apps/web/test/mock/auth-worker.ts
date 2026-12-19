@@ -386,8 +386,8 @@ function agents(): {
       ),
     },
     // builder-1 on atlas#3, which ada reads; helper on a file in a repository she doesn't, which
-    // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot
-    // started two below the depth read.
+    // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot,
+    // which ada stopped, started two below the depth read.
     trees: {
       a101: {
         agents: [
@@ -427,6 +427,12 @@ function agents(): {
           },
           {
             ...listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"),
+            stop: {
+              at: Date.UTC(2026, 11, 16, 9),
+              by: "ada",
+              rank: "owner",
+              why: "the ledger moved to books",
+            },
             creatorId: AGENT + 1,
             depth: 1,
             children: 2,
