@@ -4164,7 +4164,7 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
       expect(
         await mentioned("person", REPOS.personRepo, id, "stranger"),
         String(id),
-      ).toEqual({ reads: true, works: false });
+      ).toEqual({ reads: true, works: false, writes: false });
     await ok(
       tenantName("person"),
       "PUT",
@@ -4175,7 +4175,7 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
     // Two words, and never its role, even to someone who only reads.
     expect(
       await mentioned("person", REPOS.personRepo, A.agent, "stranger"),
-    ).toEqual({ reads: true, works: true });
+    ).toEqual({ reads: true, works: true, writes: false });
   });
 
   it("tells a reader of a private repository of an agent there, and an outsider nothing", async () => {
@@ -4188,15 +4188,32 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
       as("person"),
       { role: "write", refs: null, paths: null },
     );
-    expect(await at("member")).toEqual({ reads: true, works: true });
-    expect(await at("stranger")).toEqual({ reads: false, works: false });
+    expect(await at("member")).toEqual({
+      reads: true,
+      works: true,
+      writes: false,
+    });
+    expect(await at("person")).toEqual({
+      reads: true,
+      works: true,
+      writes: true,
+    });
+    expect(await at("stranger")).toEqual({
+      reads: false,
+      works: false,
+      writes: false,
+    });
   });
 
   it("knows an agent another agent made by the chain its Account gives", async () => {
     const by = (chain: readonly number[]): Promise<unknown> =>
       mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
     const made = [A.agent, A.person];
-    expect(await by(made)).toEqual({ reads: true, works: false });
+    expect(await by(made)).toEqual({
+      reads: true,
+      works: false,
+      writes: false,
+    });
     await ok(
       tenantName("person"),
       "PUT",
@@ -4205,8 +4222,12 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
       { role: "write", refs: null, paths: null },
     );
     // It works where its maker does; by its person alone, nowhere until it's let in.
-    expect(await by(made)).toEqual({ reads: true, works: true });
-    expect(await by([A.person])).toEqual({ reads: true, works: false });
+    expect(await by(made)).toEqual({ reads: true, works: true, writes: false });
+    expect(await by([A.person])).toEqual({
+      reads: true,
+      works: false,
+      writes: false,
+    });
   });
 
   it("is a front's on a viewer's seal, never a principal's own", async () => {
