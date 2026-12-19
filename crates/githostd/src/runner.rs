@@ -2599,8 +2599,6 @@ impl Runner {
 
     // ---- jobs ----
 
-    /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
-    /// clone, start or keep never delays it.
     /// Give githost a job's answer, owed until it has it. Lost (a connection dropped as a renewal
     /// was answered), githost would take the job as never answered: it would put back the session
     /// that ended here, and have the new one stopped.
@@ -2656,6 +2654,8 @@ impl Runner {
         g
     }
 
+    /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
+    /// clone, start or keep never delays it.
     /// `handle`, answering even when it panics: a job thread that dies takes its answer with it, and
     /// githost offers the job again for ever (keys-lead's stop, on a full disk).
     pub fn answer(&self, job: &Job) -> serde_json::Value {
