@@ -68,16 +68,13 @@ function listened(
 }
 
 /**
- * The session went to sleep: what settles is judged at once until the agent listens again, and a
- * wake already said counts for nothing (it was said to a session that has only now gone). An Inbox
- * nobody listened to stays so.
+ * The session went to sleep: what settles is judged at once until the agent listens again. A wake
+ * said since the agent last listened (sent_at, which a listen clears) is kept with its tries: a
+ * session that wakes and sleeps again without ever taking what waits is woken on the backoff
+ * (REWAKE_MS, at most WAKE_TRIES), never again at once. An Inbox nobody listened to stays so.
  */
 function slept(sql: SqlStorage): void {
-  sql
-    .exec(
-      "UPDATE wake SET sent_at = NULL, tries = 0, said = NULL, asleep = 1 WHERE id = 1 RETURNING id",
-    )
-    .toArray();
+  sql.exec("UPDATE wake SET asleep = 1 WHERE id = 1 RETURNING id").toArray();
 }
 
 /** The owed "took" is being sent (cleared first; set again if the send fails). */
