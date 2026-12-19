@@ -77,11 +77,11 @@ const REPO_ROUTES: readonly Route[] = [
   {
     aspect: "repo",
     method: "POST",
-    path: "/facts/backfill",
-    accepts: [service(["repo"], "facts-backfill")],
+    path: "/facts/archived",
+    accepts: [service(["repo"], "archived-facts")],
     subrequests: 0,
     summary:
-      "The owner's Tenant's backfill (directory 0011, 0012): an archived repository records its facts for the Tenant again, so its review lists learn it's archived, and one that hasn't worked out whether its default branch passes does, and sends it. 204.",
+      "The owner's Tenant's backfill (directory 0011): an archived repository records its facts for the Tenant again, so its review lists learn it's archived; one that isn't records nothing. 204.",
   },
   {
     aspect: "repo",

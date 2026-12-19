@@ -18,6 +18,7 @@ import migration0011 from "../../../migrations/views/0011-actor-repo.sql";
 import migration0012 from "../../../migrations/views/0012-branches-and-tags.sql";
 import migration0013 from "../../../migrations/views/0013-agent-ids-int.sql";
 import migration0014 from "../../../migrations/views/0014-mention-words.sql";
+import migration0015 from "../../../migrations/views/0015-ended-branches.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -42,6 +43,7 @@ const viewsMigrations: readonly Migration[] = [
   },
   { aspect: "views", version: 13, name: "agent-ids-int", sql: migration0013 },
   { aspect: "views", version: 14, name: "mention-words", sql: migration0014 },
+  { aspect: "views", version: 15, name: "ended-branches", sql: migration0015 },
 ];
 
 // ---- a home's sources ----

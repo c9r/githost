@@ -319,7 +319,11 @@ interface IssueCreate {
 /** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
 interface IssuePatch {
   readonly title?: string | undefined;
+  /** The title the edit began from: 409 when it has changed since (IssuesOps.mustBeAsRead). */
+  readonly titleWas?: string | undefined;
   readonly body?: string | undefined;
+  /** The body the edit began from, as `titleWas`. */
+  readonly bodyWas?: string | undefined;
   readonly state?: IssueState | undefined;
   readonly stateReason?: IssueStateReason | null | undefined;
   readonly labels?: readonly string[] | undefined;

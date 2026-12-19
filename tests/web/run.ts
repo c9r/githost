@@ -1159,6 +1159,13 @@ jobs:
       `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}/queue`,
       { auth: asBuilder, body: {} },
     );
+    // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+    // Here and not in atlas, whose inbox the notifications check finds empty.
+    await api(
+      "POST",
+      `${MQV}/pulls/${must(mqPulls[1], "the second mq pull").number}/requested_reviewers`,
+      { auth: asBuilder, body: { reviewers: ["ada"] } },
+    );
   });
   // atlas's wiki (program#395): started in the browser, as a writer starts one (New page, which makes
   // the repository atlas.wiki on its first page), then cloned and pushed with git as an agent would:
@@ -1203,7 +1210,7 @@ jobs:
   await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
-    ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
+    ["/", ["hm-answer", "Queue: add b.txt", "Review<span"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -2540,6 +2547,26 @@ jobs:
           afterEdit.html.includes("· edited"),
         `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
       );
+      // Edited from a copy opened before that: refused, both versions shown, and theirs kept.
+      const late = await b.post(pr, {
+        action: "edit-comment",
+        entry: String(id),
+        markdown: "No second pass needed.",
+        markdown_was: "The quoting notes need a second pass.",
+      });
+      expect(
+        late.status === 409 &&
+          /<textarea[^>]*name="markdown"[^>]*>\s*No second pass needed\./.test(
+            late.html,
+          ) &&
+          /name="markdown_was"[^>]*value="The quoting notes need a third pass\."/.test(
+            late.html,
+          ) &&
+          late.html.includes("Save my version"),
+        `an edit of a comment changed since: ${late.status} ${late.location}`,
+      );
+      const cv = await audit(`${pr} (edit conflict)`, late.html);
+      expect(cv.length === 0, cv.join("\n    "));
       const del = await b.get(`${pr}?delete-comment=${id}`);
       expect(del.html.includes("Delete this comment?"), "Delete asks first");
       const dv = await audit(`${pr}?delete-comment`, del.html);
@@ -4760,14 +4787,14 @@ jobs:
       const r = await b.post("/seen", { at });
       expect(r.status === 303, `mark as seen: ${r.status}`);
       expect(
-        (await b.get("/")).html.includes("Nothing new since then."),
+        (await b.get("/")).html.includes("nothing is new."),
         "still shows old activity",
       );
       // A second session for the same person (another device) has caught up too.
       const other = browser();
       await other.post("/signin", { name: "ada", token: ada.token });
       expect(
-        (await other.get("/")).html.includes("Nothing new since then."),
+        (await other.get("/")).html.includes("nothing is new."),
         "another session still shows old activity",
       );
     },
@@ -4797,6 +4824,15 @@ jobs:
         )
       ).find((r) => r.title === "Add dialect notes");
       expect(r3 !== undefined, "third review not opened");
+      // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+      await api(
+        "POST",
+        `/api/v3/repos/acceptance/atlas/pulls/${r3.number}/requested_reviewers`,
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { reviewers: ["ada"] },
+        },
+      );
       const section = (html: string, id: string) =>
         html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
       // The Overview reads the review index, which events reach through a queue: poll until it shows
@@ -4864,6 +4900,19 @@ jobs:
           "title=Turn lint on",
         );
         const sha = (await git(w, "rev-parse", "HEAD")).trim();
+        const lintPull = (
+          await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
+        ).find((p) => p.title === "Turn lint on");
+        expect(lintPull !== undefined, "the lint pull request not opened");
+        // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+        await api(
+          "POST",
+          `/api/v3/repos/acceptance/atlas/pulls/${lintPull.number}/requested_reviewers`,
+          {
+            auth: `Bearer ${builder.token}`,
+            body: { reviewers: ["ada"] },
+          },
+        );
         const status = (state: string) =>
           api("POST", `${A}/statuses/${sha}`, {
             auth: `Bearer ${builder.token}`,
