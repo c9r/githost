@@ -254,7 +254,11 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
     SHARED + " stateReason comments issueType issueDependenciesSummary",
     "issue",
   ),
-  ...fields("Issue", "parent subIssues subIssuesSummary blockedBy blocking", "family"),
+  ...fields(
+    "Issue",
+    "parent subIssues subIssuesSummary blockedBy blocking",
+    "family",
+  ),
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
     "PullRequest",

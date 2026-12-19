@@ -1123,6 +1123,49 @@
         "owner": "gwen",
         "repo": "proj-ghmxqnm9kl"
       }
+    },
+    {
+      "operation": "IssueNodeID",
+      "sha256": "8c020415ccdbb916",
+      "commands": [
+        "gh issue create",
+        "gh issue edit"
+      ],
+      "query": "query IssueNodeID($owner: String!, $name: String!, $number: Int!) {\n    repository(owner: $owner, name: $name) {\n      issue(number: $number) {\n        id\n      }\n    }\n  }",
+      "variables": {
+        "name": "issue-ghmxttp682",
+        "number": 4,
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "AddBlockedBy",
+      "sha256": "ba20e7ddfde5d94b",
+      "commands": [
+        "gh issue create",
+        "gh issue edit"
+      ],
+      "query": "mutation AddBlockedBy($input:AddBlockedByInput!){addBlockedBy(input: $input){issue{id}}}",
+      "variables": {
+        "input": {
+          "issueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NQ",
+          "blockingIssueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NA"
+        }
+      }
+    },
+    {
+      "operation": "RemoveBlockedBy",
+      "sha256": "cef6a9d566f3a9bb",
+      "commands": [
+        "gh issue edit"
+      ],
+      "query": "mutation RemoveBlockedBy($input:RemoveBlockedByInput!){removeBlockedBy(input: $input){issue{id}}}",
+      "variables": {
+        "input": {
+          "issueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NQ",
+          "blockingIssueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NA"
+        }
+      }
     }
   ],
   "rest": [
@@ -1395,6 +1438,13 @@
     {
       "method": "GET",
       "path": "/users/gwen/projectsV2/{n}/views/{n}/items",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}/issues/{n}/events",
       "commands": [
         "gh api"
       ]

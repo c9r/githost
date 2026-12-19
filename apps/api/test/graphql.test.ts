@@ -397,12 +397,6 @@ const ITEM: Projects.ItemVal = {
       milestone: null,
       parent: null,
       subIssues: { total: 0, completed: 0 },
-      dependencies: {
-        blockedBy: 0,
-        blocking: 0,
-        totalBlockedBy: 0,
-        totalBlocking: 0,
-      },
       createdAt: 1,
       updatedAt: 1,
       closedAt: null,

@@ -289,9 +289,17 @@ export default async function issue(t: GhCtx) {
     "gh issue create --blocked-by, edit --add-blocking and --remove-blocked-by: view shows both sides, and closing the blocker unblocks",
     async () => {
       const create = async (title: string, ...flags: string[]) => {
-        const r = await gina.gh(
-          ["issue", "create", "-R", full, "-t", title, "-b", "x", ...flags],
-        );
+        const r = await gina.gh([
+          "issue",
+          "create",
+          "-R",
+          full,
+          "-t",
+          title,
+          "-b",
+          "x",
+          ...flags,
+        ]);
         const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
         expect(m !== null, `no issue URL in: ${r.stdout}`);
         return m[1] ?? "";
@@ -316,19 +324,33 @@ export default async function issue(t: GhCtx) {
       );
       eq(await summary(then), [1, 1, 0, 0], "the blocked issue's summary");
       const last = await create("Throw a party");
-      await gina.gh(["issue", "edit", then, "-R", full, "--add-blocking", last]);
+      await gina.gh([
+        "issue",
+        "edit",
+        then,
+        "-R",
+        full,
+        "--add-blocking",
+        last,
+      ]);
       eq(await summary(last), [1, 1, 0, 0], "the second one blocked");
       await gina.gh(["issue", "close", first, "-R", full]);
       eq(await summary(then), [0, 1, 1, 1], "unblocked, its blocker closed");
-      await gina.gh(
-        ["issue", "edit", then, "-R", full, "--remove-blocked-by", first],
-      );
+      await gina.gh([
+        "issue",
+        "edit",
+        then,
+        "-R",
+        full,
+        "--remove-blocked-by",
+        first,
+      ]);
       eq(await summary(then), [0, 0, 1, 1], "the link taken off");
       const events = await gina.gh([
         "api",
         `repos/${full}/issues/${then}/events`,
         "--jq",
-        "[.[].event | select(startswith(\"block\"))]",
+        '[.[].event | select(startswith("block"))]',
       ]);
       eq(
         JSON.parse(events.stdout),

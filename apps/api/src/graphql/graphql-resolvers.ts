@@ -1327,10 +1327,11 @@ class IssueNode extends Conversation {
     const { field, direction } = a.orderBy ?? LATEST_LINKED;
     const at = (d: Issues.Dependency): number =>
       field === "CREATED_AT" ? d.createdAt : d.addedAt;
-    const items = [...found].sort(
-      (x, y) =>
-        (at(x) - at(y) || x.number - y.number) * (direction === "ASC" ? 1 : -1),
-    );
+    const sign = direction === "ASC" ? 1 : -1;
+    const items = [...found].sort((x, y) => {
+      const apart = at(x) - at(y);
+      return sign * (apart === 0 ? x.number - y.number : apart);
+    });
     return pageConnection(
       { items, next: null },
       cursorAfter(a.after),
