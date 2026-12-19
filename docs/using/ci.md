@@ -512,7 +512,9 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   A `pull_request_target` run is the repository's own, and gets what its `permissions:` ask for.
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
-  cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
+  cancels runs, through `gh`, `/api/v3` or `/api/graphql`. Where a repository keeps
+  [issues as files](../program/issues.md), `issues: write` is still all an issue or a comment takes: githost
+  commits it, as `github-actions[bot]`.
 - It is no account, so it does nothing that takes one: it gets GitHub's 403, "Resource not
   accessible by integration", for approving or requesting changes on a pull request, deciding,
   reacting, `GET /user`, notifications, and anything of an account's or organization's. Unlike
