@@ -16,6 +16,7 @@ import Step from "../components/Step.astro";
 import { AGENT_WORDS, CLONE_AS_AGENT } from "../lib/start";
 import Time from "../components/Time.astro";
 import StatusText from "../components/StatusText.astro";
+import LineCounts from "../components/LineCounts.astro";
 import { refKey, statusParts, statusRefs } from "../lib/status-refs";
 import Who from "../components/Who.astro";
 import IdentityMark from "../components/IdentityMark.astro";
@@ -239,7 +240,7 @@ const filling = totals?.stops.filling ?? [];
                 <li class="item-row hm-ask">
                   <div class="item-main">
                     <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                    <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{checksWords(r.checks) !== null && <> · {checksWords(r.checks)}</>}{r.size && <> · {plural(r.size.files, "file")}{r.size.adds > 0 && <> <span class="adds">+{r.size.adds}<span class="sr-only"> lines added</span></span></>}{r.size.dels > 0 && <> <span class="dels">−{r.size.dels}<span class="sr-only"> lines removed</span></span></>}</>}</p>
+                    <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{checksWords(r.checks) !== null && <> · {checksWords(r.checks)}</>}{r.size && <> · {plural(r.size.files, "file")} <LineCounts adds={r.size.adds} dels={r.size.dels} /></>}</p>
                   </div>
                   <a class="btn btn-sm item-act" href={`${reviewPath(r.repo, r.id)}#review`}>Review<span class="sr-only"> {r.title}</span></a>
                 </li>
@@ -347,6 +348,6 @@ const filling = totals?.stops.filling ?? [];
   .hm-caught { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
   .hm-caught-note { font-size: var(--text-sm); color: var(--fg-muted); }
   .flash { margin: 0; }
-  .adds { color: var(--fg-success); }
-  .dels { color: var(--fg-danger); }
+  .hm :global(.adds) { color: var(--fg-success); }
+  .hm :global(.dels) { color: var(--fg-danger); }
 </style>
