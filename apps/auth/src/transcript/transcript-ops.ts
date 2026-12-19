@@ -150,7 +150,8 @@ async function appendersSession(
  * The agent itself appends to its own session on a person's machine (githost's plugin, which has no
  * runner), only while its person says that machine's transcripts go to githost (requirements §7):
  * otherwise `not-chosen`, and the plugin keeps them on the machine. The person's own object is asked
- * at every append (1 call), so turning it off stops the next one, and a new owner is asked afresh. A runner's session is never the agent's
+ * at every append (1 call, and 1 to see they're still in the organization that owns the agent), so
+ * turning it off, or leaving, stops the next one. A runner's session is never the agent's
  * to append to: its runner holds it.
  */
 async function machinesSession(
@@ -169,10 +170,12 @@ async function machinesSession(
     session,
   );
   if (on === undefined) return "not-chosen";
-  const answer = await MachineOps.askOwner(access, agent, {
-    id: on.machineId,
-    name: on.name,
-  });
+  const answer = await MachineOps.askPerson(
+    access,
+    agent,
+    on.askedId ?? agent.ownerId,
+    { id: on.machineId, name: on.name },
+  );
   if (answer !== "githost") return "not-chosen";
   // After the await: the session as it stands now.
   return SessionSql.select(context.sql, ref) ?? "no-session";
@@ -209,7 +212,7 @@ function transcriptOf(
 
 /**
  * PUT /transcripts/:session: where would a part of `length` bytes at `start` stand? No subrequests
- * for a runner, 1 for a session on a person's machine (its person's answer);
+ * for a runner, at most 2 for a session on a person's machine (its person's answer);
  * a transcript at MAX_PARTS has its merge run armed (queued) on the way.
  */
 async function checkTranscript(

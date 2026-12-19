@@ -4899,11 +4899,11 @@ function endMachineSession(
 /**
  * POST /session/machine: the agent itself, from githost's plugin, as a Claude Code session starts on
  * a person's own machine with no runner. Its run (MECHANISMS §7): started by hand by the agent's
- * person, on that machine, idempotent on Claude Code's session id, so a resumed conversation is the
+ * person, on that machine, idempotent there on Claude Code's session id, so a resumed conversation is the
  * same run, woken if it was asleep. Another conversation of the agent's on a machine ends the one
  * before it, renewed. A live session on a runner refuses (409 busy): that one's runner holds it.
  * The answer says whether its transcript may go up now (the person's answer for the machine, asked
- * of them each time, 1 call). A first start writes 23 rows (measured); a repeat writes nothing unless something moved.
+ * of them each time, at most 2 calls). A first start writes 23 rows (measured); a repeat writes nothing unless something moved.
  */
 async function beginOnMachine(
   access: Account.ContextAccess,
@@ -4915,12 +4915,29 @@ async function beginOnMachine(
     throw forbidden("Only the agent itself starts its session on a machine");
   const budget = await BudgetSpendOps.standing(context, access.rid);
   const asked = requireRunnable(context, budget);
-  const transcripts = await MachineOps.askOwner(access, asked, body.machine);
+  const runner = Machine.runnerOf(body.machine.id);
+  // The same run is the same conversation on the same machine: its copy on another one is another
+  // run, as that machine has an answer of its own.
+  const same = (s: Session.Val): boolean =>
+    s.nativeId === body.nativeId && s.runner === runner;
+  const open = SessionSql.selectLive(context.sql, asked.accountId);
+  // Resumed, it's still asked of whoever it was: what's in it came off their machine, whichever
+  // token the agent holds now.
+  const askedId =
+    (open !== undefined && same(open)
+      ? MachineSql.selectSessionMachine(context.sql, asked.accountId, open.id)
+          ?.askedId
+      : null) ?? MachineOps.askedOf(access, asked);
+  const transcripts = await MachineOps.askPerson(
+    access,
+    asked,
+    askedId,
+    body.machine,
+  );
   // After the await: what the record holds now decides.
   const agent = requireRunnable(context, budget);
   const { sql } = context;
   const accountId = agent.accountId;
-  const runner = Machine.runnerOf(body.machine.id);
   const begun = context.storage.transactionSync(() => {
     const live = SessionSql.selectLive(sql, accountId);
     if (live !== undefined && !Machine.onMachine(live.runner)) throw busy();
@@ -4930,12 +4947,10 @@ async function beginOnMachine(
         machineId: body.machine.id,
         name: body.machine.name,
         transcripts,
+        askedId,
       });
-      // What waited on the machine follows the answer: its earlier sessions there upload once it's
-      // githost, and stop if it's no longer.
-      MachineSql.setMachineAnswer(sql, accountId, body.machine.id, transcripts);
     };
-    if (live !== undefined && live.nativeId === body.nativeId) {
+    if (live !== undefined && same(live)) {
       SessionSql.move(sql, live, "running", now, {});
       if (live.state === "asleep")
         recordMachineMoment(
@@ -4956,7 +4971,8 @@ async function beginOnMachine(
         ...ref,
         runner,
         runnerOwnerId: agent.ownerId,
-        startedBy: agent.ownerId,
+        // Whose machine it's on: never an organization, which starts nothing.
+        startedBy: askedId,
         // Started by its person by hand, on their machine: what it's on is theirs to say, or a
         // supervisor's (set_goal), never an older run's carried over unasked.
         goal: null,

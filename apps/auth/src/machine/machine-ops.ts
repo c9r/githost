@@ -2,10 +2,13 @@
 // through githost's plugin, and their answer for each machine's transcripts (requirements §7).
 // Nothing uploads from a machine until its answer is `githost`; the first time one of their
 // agents connects from it, it's ready for them ("Transcripts from <machine>").
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { signService } from "../sign.ts";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
+import * as EndingOps from "../credential/ending-ops.ts";
 import * as Machine from "./machine.ts";
 import * as MachineClient from "./machine-client.ts";
 import * as MachineSql from "./machine-sql.ts";
@@ -86,30 +89,71 @@ function askMachine(
 }
 
 /**
- * A machine's answer for its transcripts, asked of the agent's owner now (1 call, which keeps the
- * machine as unasked the first time), and kept beside the agent's sessions there. An organization's
- * object answers unasked: there's no one person to ask yet, so its agents' transcripts stay on the
- * machine.
+ * Whose machine an agent's session is on, so who is asked about its transcripts (requirements §7).
+ * A person's agent: that person. An organization's: the member who made the token it's connected
+ * with, since they're who connected it; where an agent made that token, or it's gone, the person at
+ * the top of the agent's chain. Never the organization: what goes up comes off a person's computer.
  */
-async function askOwner(
+function askedOf(access: Account.ContextAccess, agent: Account.BotDef): number {
+  const { context } = access;
+  const top = EndingOps.personOf(context, agent);
+  if (top === agent.ownerId) return top;
+  const credential = AccountOps.principalOf(access)?.credential;
+  if (credential?.kind !== "token") return top;
+  const by = CredentialSql.select(context.sql, {
+    accountId: agent.accountId,
+    tokenId: credential.id,
+  })?.madeBy;
+  return by == null || isAgentId(by) ? top : by;
+}
+
+/**
+ * That person's answer for the machine's transcripts, asked of their own object now (1 call, which
+ * keeps the machine as unasked the first time), and kept beside the agent's sessions there. For an
+ * organization's agent they're asked only while they're a member of it (its Tenant says, 1):
+ * someone who left answers for nothing there, and nothing more goes up from their machine.
+ */
+async function askPerson(
   access: Account.ContextAccess,
   agent: Account.BotDef,
+  askedId: number,
   machine: Machine.Ref,
 ): Promise<Machine.Answer> {
   const { context } = access;
+  const answer =
+    askedId === agent.ownerId ||
+    (await AccountOps.orgStandingOf(access, agent.ownerId, askedId)).member
+      ? await askAt(access, agent, askedId, machine)
+      : "unasked";
+  MachineSql.setMachineAnswer(
+    context.sql,
+    agent.accountId,
+    machine.id,
+    askedId,
+    answer,
+  );
+  return answer;
+}
+
+async function askAt(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  askedId: number,
+  machine: Machine.Ref,
+): Promise<Machine.Answer> {
+  const { env } = access.context;
   const token = await signService({
-    keys: context.env.SERVICE_KEYS,
+    keys: env.SERVICE_KEYS,
     purpose: "machine",
     aud: ["auth"],
     acting: { for: agent.accountId },
     rid: access.rid,
   });
   const { answer } = await MachineClient.askMachine(
-    { AccountDomain: context.env.AccountDomain, token },
-    { accountId: agent.ownerId },
+    { AccountDomain: env.AccountDomain, token },
+    { accountId: askedId },
     { machine },
   );
-  MachineSql.setMachineAnswer(context.sql, agent.accountId, machine.id, answer);
   return answer;
 }
 
@@ -121,7 +165,7 @@ function listMachines(access: Account.ContextAccess): Machine.List {
 
 /**
  * PUT /machines/:id: the person's answer for a machine (1 W when it changed). Later agents on it
- * follow it, and so do the sessions already there: each append asks (askOwner).
+ * follow it, and so do the sessions already there: each append asks (askPerson).
  */
 function answerMachine(
   access: Account.ContextAccess,
@@ -146,7 +190,8 @@ function answerMachine(
 export {
   answerMachine,
   askMachine,
-  askOwner,
+  askPerson,
+  askedOf,
   listMachines,
   parseAnswerBody,
   parseAskBody,

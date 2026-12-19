@@ -747,6 +747,7 @@ describe("each route's calls, within its row", () => {
         machineId: "0b5e2a4c",
         name: "Studio",
         transcripts: "githost",
+        askedId: ACCOUNTS.person,
       });
     });
     const check = "PUT /transcripts/:session";
@@ -759,7 +760,8 @@ describe("each route's calls, within its row", () => {
       ),
     );
     expect(asked).toEqual(["a" + String(ACCOUNTS.person)]);
-    expect(asked.length).toBe(ceiling(check));
+    // An organization's agent asks whether they're still a member too (org-agents.test.ts).
+    expect(asked.length + 1).toBe(ceiling(check));
   });
 });
 
