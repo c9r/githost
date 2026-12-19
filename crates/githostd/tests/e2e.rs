@@ -1220,11 +1220,86 @@ fn a_running_sessions_transcript_reaches_githost_once_its_turn_goes_quiet() {
         "the turn's end didn't reach githost while the session ran"
     );
     assert!(
-        fake.calls("/api/runner/sessions/s-finn-1/state").is_empty(),
+        !fake
+            .calls("/api/runner/sessions/s-finn-1/state")
+            .iter()
+            .any(|c| c.2["state"] == "asleep"),
         "it went to sleep first"
     );
     fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": { "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" }, "session": "s-finn-1" }));
     assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
+}
+
+/// A turn that writes as it goes, in a session that stays up after it: what the turn wrote last
+/// reaches githost when the turn ends, though an upload went while it ran.
+#[test]
+fn a_long_turns_last_lines_reach_githost_when_it_ends() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "stayAlive": true, "busyMs": 10000, "busyLines": 4 }).to_string(),
+    )
+    .unwrap();
+    let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
+    let a = ack_of(&fake, "f1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let sent = |f: &Fake| {
+        f.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-finn-1")
+            .map(|t| String::from_utf8_lossy(t).into_owned())
+            .unwrap_or_default()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while !sent(&fake).contains("done for now") && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let t = sent(&fake);
+    assert!(t.contains("step 4") && t.contains("done for now"), "{t}");
+    assert!(
+        !fake
+            .calls("/api/runner/sessions/s-finn-1/state")
+            .iter()
+            .any(|c| c.2["state"] == "asleep"),
+        "it went to sleep first"
+    );
+    fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": agent, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
+}
+
+/// The model gateway refuses with a little of the budget left, so githost's own count never says it's
+/// spent: what githostd says of the sleep is all that tells githost to wake the agent once it's funded.
+#[test]
+fn a_turn_the_gateway_refused_at_the_budget_says_so_as_it_sleeps() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "stayAlive": true, "answer": { "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "message": { "model": "<synthetic>", "content": [{ "type": "text",
+                "text": "API Error: 400 This agent's budget is spent, so the call wasn't made" }] } } })
+        .to_string(),
+    )
+    .unwrap();
+    let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f1", 60)["ok"], true);
+    let (_, _, said) = fake.wait_call(60, |c| {
+        c.1 == "/api/runner/sessions/s-finn-1/state" && c.2["state"] == "asleep"
+    });
+    assert_eq!(said["cause"], "budget-spent", "{said}");
+    let why = said["why"].as_str().unwrap_or_default();
+    assert!(why.contains("budget is spent"), "{said}");
+    assert!(!why.contains("API Error"), "the harness's words: {said}");
 }
 
 #[test]

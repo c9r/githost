@@ -9,7 +9,8 @@
  * read (AgentStream.latest), the state from its sessions, so it costs the page no call.
  *
  * The note box sits on it (the default slot), so the person answers where they read. The notes
- * sent since its status before this one sit on it too, each with whether it heard them, and that
+ * sent since its status before this one sit on it too, with the reader's comments to it, each with
+ * whether it heard them, and that
  * earlier status under them in gray: what was said, and how its words changed after.
  *
  * @example <OnCard status={a.stream.latest} login="ines/builder-7" short="builder-7" state={agentState(f)} viewer="ines" />
@@ -18,6 +19,7 @@ import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
 import { issueFilePath } from "../../lib/record";
 import { REACH, type AgentState } from "../../lib/account/agent-state";
+import type { SaidTo } from "../../lib/said-to";
 import type { AgentSession } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
@@ -43,22 +45,30 @@ interface Props {
   canAct?: boolean | undefined;
   /** Notes to it since `before`, newest first, with whether it heard them. */
   notes?: readonly Extract<StreamEntry, { kind: "note" }>[] | undefined;
+  /** The viewer's comments to it on the issue its status names, with whether it heard them. */
+  comments?: readonly SaidTo[] | undefined;
   /** Its live session, for Remote Control: Talk live where its runner has said the link. */
   live?: AgentSession | undefined;
   /** Its status before this one, shown under the notes when there are some. */
   before?: StreamStatus | null | undefined;
 }
-const { status, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], before = null, live } = Astro.props;
+const { status, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], comments = [], before = null, live } = Astro.props;
+const gone = shown.label === "Retired" || shown.label === "Revoked";
 // Remote Control: the link only reaches whoever the session reads it to (its person); others see
 // that it's on. Only while its session is up: a link that goes nowhere is never shown (githost#145).
 const up = live !== undefined && live.state !== "asleep" && live.state !== "ended";
-const remote = shown.label !== "Retired" && shown.label !== "Revoked" && up && live.remoteControl ? live.remoteControlUrl : undefined;
+const remote = !gone && up && live.remoteControl ? live.remoteControlUrl : undefined;
 const rcDown = live !== undefined && live.remoteControl && !up;
-// A note it hasn't taken yet, newest, with nothing said since: received at once; past REACH's
+// What was said to it, messages and the viewer's comments alike, newest first; a comment says where.
+const lines = [
+  ...notes.map((n) => ({ from: n.from, at: n.at, words: n.text, heard: n.heard, on: null })),
+  ...comments.map((x) => ({ from: viewer, at: x.at, words: x.words, heard: x.heard, on: { name: `${x.repo}#${x.issue}`, href: `${issuePath(x.repo, x.issue)}#issuecomment-${x.commentId}` } })),
+].sort((a, b) => b.at - a.at);
+// A line it hasn't taken yet, newest, with nothing said since: received at once; past REACH's
 // typical time, on its way; past its worst, githost couldn't bring it back (githost#145). A stopped
 // or unfunded one reads it when that's put right, said as that.
 const now = Date.now();
-const pending = notes.find((n) => n.heard === null && (status === null || status.at < n.at));
+const pending = lines.find((n) => n.heard === null && (status === null || status.at < n.at));
 const stopped = shown.label === "Stopped" || shown.state === "failed";
 const unfunded = shown.state === "exhausted";
 // Only between turns is githost bringing it back: working, it's acting already.
@@ -78,6 +88,8 @@ const next =
   : null;
 // Not live (stopped, done, failed): its status is what it said last, not what it's on now.
 const last = !shown.live && status !== null;
+// What sits under it, if anything: a retired agent has no box, and a rule over nothing is noise.
+const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).trim() : "";
 ---
 <section class="on" aria-labelledby="on-h" data-on data-tick={live !== undefined ? `/-/read/session?${new URLSearchParams({ agent: login, session: live.id })}` : undefined}>
   <header class="on-head">
@@ -96,27 +108,27 @@ const last = !shown.live && status !== null;
       </p>
     </>
   ) : (
-    <p class="on-none">{short} hasn't said what it's on yet.</p>
+    <p class="on-none">{short} {gone ? "never said what it was on" : "hasn't said what it's on yet"}.</p>
   )}
   {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.</p>}
-  {notes.length > 0 && (
+  {lines.length > 0 && (
     <ul class="on-notes" aria-label={`Said to ${short} lately`}>
-      {notes.map((n) => (
+      {lines.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} {n === pending ? (
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />{n.on !== null && <>, on <a href={n.on.href}>{n.on.name}</a></>}{n.words !== "" && <>: {n.words}</>} {n === pending ? (
             stopped ? <span class="on-heard">It reads this when it's started again.</span>
             : unfunded ? <span class="on-heard">It reads this once it's funded.</span>
             : reaching && !late ? <span class="on-heard" data-reaching={String(n.at)} data-typical={String(REACH.typicalMs)} data-worst={String(REACH.worstMs)} role="status">{pendingWords(n.at)}</span>
             : <span class="on-heard is-not">Not heard yet</span>
-          ) : <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span>}</p>
+          ) : <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>{n.heard.session !== null ? <a href={sessionPath(login, n.heard.session)}>Heard</a> : "Heard"} <Time at={n.heard.at} /></>}</span>}</p>
         </li>
       ))}
     </ul>
   )}
   {/* Past the worst case, githost's own failure, in its words, with the one act that brings it back. */}
   {reaching && <div class="on-failed" data-failed hidden={!late}>
-    <p class="on-why"><strong>githost couldn't bring {short} back.</strong> Your message is kept, and it reads it once it's back.</p>
+    <p class="on-why"><strong>githost couldn't bring {short} back.</strong> What you wrote is kept, and it reads it once it's back.</p>
     {canAct && live !== undefined && (
       <form method="post" action={sessionsPath(login)}>
         <input type="hidden" name="session" value={live.id} />
@@ -132,7 +144,7 @@ const last = !shown.live && status !== null;
     </p>
   )}
   {rcDown && <p class="on-remote">Write to {short} here: its Claude app link comes back when it does.</p>}
-  {Astro.slots.has("default") && <div class="on-box"><slot /></div>}
+  {box !== "" && <div class="on-box" set:html={box} />}
 </section>
 <script>
   // A note on its way (githost#145): "on its way" past the typical time, githost's failure past the

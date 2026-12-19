@@ -1693,6 +1693,34 @@ jobs:
         two.status === 200 && two.html.includes("streaming"),
         `two versions: ${two.status}`,
       );
+      // An edit whose words a later one changed can't come out alone: the editor, both as they are.
+      const [latest = ""] = oids((await b.get(`${at}/_history`)).html);
+      const now = await b.get(`${at}/_edit`);
+      const changed = await b.post(`${at}/_edit`, {
+        action: "save",
+        base: /name="base" value="([0-9a-f]{40,64})"/.exec(now.html)?.[1] ?? "",
+        content:
+          "# Product Status\n\nThe parser is quote-aware and fast.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nNext: **batching**. Back to [[Home]].\n",
+        message: "Batching first",
+      });
+      expect(changed.status === 303, `a later edit: ${changed.status}`);
+      const stuck = await b.post(`${at}/_edit`, {
+        action: "undo",
+        edit: latest,
+      });
+      expect(
+        stuck.status === 200 &&
+          stuck.html.includes("Later edits changed the same lines") &&
+          stuck.html.includes("Before the edit") &&
+          /<textarea[^>]*>[^]*quote-aware and fast[^]*<\/textarea>/.test(
+            stuck.html,
+          ),
+        `undoing an edit later ones overlap: ${stuck.status}`,
+      );
+      expect(
+        (await b.get(at)).html.includes("<strong>batching</strong>"),
+        "an undo that couldn't be made changed the page",
+      );
       const back = await b.get(`${at}/_edit?version=${fast}`);
       const base = /name="base" value="([0-9a-f]{40,64})"/.exec(back.html)?.[1];
       const text = /<textarea[^>]*>\n?([^]*?)<\/textarea>/.exec(back.html)?.[1];
@@ -1717,6 +1745,108 @@ jobs:
       }
       const none = await b.get(`${at}/_compare/${"0".repeat(40)}`);
       expect(none.status === 404, `no such version: ${none.status}`);
+    },
+  );
+
+  await check(
+    "wiki: a page is renamed, and its old address leads to it; deleted, it's brought back from its history; the sidebar is written here",
+    async () => {
+      const wiki = "/acceptance/atlas/wiki";
+      const baseOf = (html: string): string =>
+        /name="base" value="([0-9a-f]{40,64})"/.exec(html)?.[1] ?? "";
+      const made = await b.post(`${wiki}/_new`, {
+        action: "save",
+        name: "Field Notes",
+        base: "",
+        content: "Kept words.\n",
+        message: "",
+      });
+      expect(made.status === 303, `a page to rename: ${made.status}`);
+      const nav = await b.get(`${wiki}/_Sidebar/_edit`);
+      const written = await b.post(`${wiki}/_Sidebar/_edit`, {
+        action: "save",
+        base: baseOf(nav.html),
+        content: "- [[Home]]\n- [[Field Notes|The notes]]\n",
+        message: "",
+      });
+      expect(
+        nav.status === 200 &&
+          written.status === 303 &&
+          (await b.get(wiki)).html.includes("The notes"),
+        `the sidebar: ${nav.status}, ${written.status}`,
+      );
+      const edit = await b.get(`${wiki}/Field-Notes/_edit`);
+      const renamed = await b.post(`${wiki}/Field-Notes/_edit`, {
+        action: "save",
+        name: "Trail Notes",
+        base: baseOf(edit.html),
+        content: "Kept words.\n",
+        message: "",
+      });
+      expect(
+        renamed.status === 303 &&
+          renamed.location === `${wiki}/Trail-Notes?renamed=1`,
+        `renamed: ${renamed.status} ${renamed.location ?? ""}`,
+      );
+      const there = await b.get(`${wiki}/Trail-Notes`);
+      expect(
+        there.status === 200 &&
+          there.html.includes("Kept words.") &&
+          /href="[^"]*\/wiki\/Trail-Notes"[^>]*>The notes</.test(there.html),
+        `at its new name, the sidebar's link with it: ${there.status}`,
+      );
+      const old = await b.get(`${wiki}/Field-Notes`);
+      expect(
+        old.status === 302 && old.location === `${wiki}/Trail-Notes`,
+        `its old address: ${old.status} ${old.location ?? ""}`,
+      );
+      const record = await b.get(`${wiki}/Trail-Notes/_history`);
+      expect(
+        record.html.includes("Renamed from Field Notes.") &&
+          (await b.get(`${wiki}/Field-Notes/_history`)).status === 200,
+        `its history says what it was called: ${record.status}`,
+      );
+      // Deleted from what someone read before it changed: refused. From the page as it is: gone.
+      const stale = await b.post(`${wiki}/Trail-Notes/_edit`, {
+        action: "delete",
+        base: "0".repeat(40),
+      });
+      expect(
+        stale.location === `${wiki}/Trail-Notes/_edit?kept=changed`,
+        `a stale delete: ${stale.status} ${stale.location ?? ""}`,
+      );
+      const now = await b.get(`${wiki}/Trail-Notes/_edit`);
+      const deleted = await b.post(`${wiki}/Trail-Notes/_edit`, {
+        action: "delete",
+        base: baseOf(now.html),
+      });
+      expect(
+        deleted.status === 303 &&
+          (await b.get(`${wiki}/Trail-Notes`)).status === 404,
+        `deleted: ${deleted.status}`,
+      );
+      const history = await b.get(deleted.location ?? wiki);
+      const gone =
+        /Trail-Notes\/_compare\/([0-9a-f]{40})/.exec(history.html)?.[1] ?? "";
+      const last = await b.get(
+        `${wiki}/Trail-Notes/_compare/${gone}?file=Trail-Notes.md`,
+      );
+      expect(
+        history.status === 200 &&
+          last.status === 200 &&
+          last.html.includes("Bring this page back"),
+        `its history: ${history.status}, ${last.status}`,
+      );
+      const back = await b.post(`${wiki}/Trail-Notes/_edit`, {
+        action: "undo",
+        edit: gone,
+        file: "Trail-Notes.md",
+      });
+      const again = await b.get(`${wiki}/Trail-Notes`);
+      expect(
+        back.status === 303 && again.html.includes("Kept words."),
+        `brought back: ${back.status}, ${again.status}`,
+      );
     },
   );
 
@@ -8092,6 +8222,117 @@ jobs:
   );
 
   await check(
+    "Branches: a writer makes one from the branch picker and deletes it; one with an open pull request asks first; axe-clean",
+    async () => {
+      const R = "/api/v3/repos/ada/boughs";
+      await api("POST", "/api/v3/user/repos", {
+        body: { name: "boughs", private: false, auto_init: true },
+      });
+      const here = "/ada/boughs/branches";
+      const files = await b.get("/ada/boughs/tree");
+      const link = /<a href="([^"]*)" class="bpick-create/.exec(
+        files.html,
+      )?.[1];
+      const form = must(link, "the picker's New branch").replaceAll(
+        "&amp;",
+        "&",
+      );
+      const asked = await b.get(form);
+      expect(
+        asked.status === 200 && asked.html.includes("Create a branch"),
+        `${form}: ${asked.status}`,
+      );
+      let v = await audit(form, asked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const make = (name: string, next = "") =>
+        b.post(here, { action: "create", name, from: "main", next });
+      let r = await make("limb/one", "files");
+      expect(
+        r.status === 303 && r.location?.includes("limb%2Fone") === true,
+        `create: ${r.status} ${r.location}`,
+      );
+      expect((await b.get(r.location)).status === 200, "its files");
+      // Refused, with what was typed still there.
+      for (const [name, why] of [
+        ["limb/one", "already exists"],
+        ["two words", "be a branch name"],
+      ] as const) {
+        r = await make(name);
+        expect(
+          r.status === 200 &&
+            r.html.includes(why) &&
+            r.html.includes(`value="${name}"`),
+          `${name}: ${r.status} ${r.location}`,
+        );
+      }
+      v = await audit(here, r.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      // One with an open pull request asks first, and the pull request outlives it.
+      await api("PUT", `${R}/contents/LIMB.md`, {
+        body: {
+          message: "Add a limb",
+          content: Buffer.from("limb\n").toString("base64"),
+          branch: "limb/one",
+        },
+      });
+      const pull = await api<Pull>("POST", `${R}/pulls`, {
+        body: { title: "Grow a limb", head: "limb/one", base: "main" },
+      });
+      const list = await b.get(here);
+      expect(
+        list.html.includes("confirm=delete&amp;branch=limb%2Fone"),
+        "Delete doesn't ask first with a pull request open",
+      );
+      const confirm = `${here}?confirm=delete&branch=limb%2Fone`;
+      const ask = await b.get(confirm);
+      expect(
+        ask.html.includes("Delete limb/one?") &&
+          ask.html.includes("Grow a limb"),
+        "the question doesn't name the pull request",
+      );
+      v = await audit(confirm, ask.html);
+      expect(v.length === 0, v.join("\n    "));
+      r = await b.post(here, { action: "delete", branch: "limb/one" });
+      expect(
+        said(r, "done").startsWith("Deleted branch limb/one."),
+        `delete: ${r.status} ${r.location}`,
+      );
+      const after = await b.get(r.location!);
+      expect(
+        after.html.includes("Restore limb/one"),
+        "the deleted branch isn't offered back",
+      );
+      const still = await api<{ state: string }>(
+        "GET",
+        `${R}/pulls/${pull.number}`,
+      );
+      expect(still.state === "open", `its pull request is ${still.state}`);
+      // Never the default branch, whatever is posted.
+      r = await b.post(here, { action: "delete", branch: "main" });
+      expect(
+        r.status === 200 && r.html.includes("Not deleted."),
+        `delete main: ${r.status} ${r.location}`,
+      );
+      // A reader is offered neither.
+      const out = browser();
+      const seen = await out.get(here);
+      expect(
+        seen.status === 200 &&
+          !seen.html.includes("New branch") &&
+          !seen.html.includes('value="delete"'),
+        `a reader is offered a write (${seen.status})`,
+      );
+      const theirs = await out.get("/ada/boughs/tree");
+      expect(
+        theirs.html.includes("data-bpick") &&
+          !theirs.html.includes('class="bpick-create'),
+        "a reader's picker is missing, or offers New branch",
+      );
+    },
+  );
+
+  await check(
     "Danger zone: an admin deletes a scratch repository by typing its name; a wrong name deletes nothing",
     async () => {
       await api("POST", "/api/v3/user/repos", {
@@ -9083,6 +9324,7 @@ jobs:
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
+        paths: "",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -9115,6 +9357,7 @@ jobs:
         login: "nobody-here",
         permission: "push",
         patterns: "",
+        paths: "",
       });
       expect(
         bad.status === 200 && bad.html.includes("didn"),
@@ -12280,6 +12523,29 @@ jobs:
         "the linked Project isn't listed",
       );
       inBudget(barePath, after);
+      // It's linked in the menu now, and choosing it again unlinks it.
+      const pressed =
+        /value="unlink"[\s\S]{0,300}?value="Unlinked idea"[\s\S]{0,120}?aria-pressed="true"/;
+      expect(
+        pressed.test(after.html),
+        "the linked Project isn't offered to unlink",
+      );
+      const unlinked = await b.post(barePath, {
+        op: "unlink",
+        project: offered,
+        title: "Unlinked idea",
+      });
+      const gone = await b.get(
+        must(unlinked.location ?? undefined, "where unlinking went"),
+      );
+      expect(
+        unlinked.status === 303 &&
+          shows(gone.html, "Unlinked Unlinked idea.") &&
+          shows(gone.html, "No projects linked to this repository") &&
+          !pressed.test(gone.html),
+        `unlinking: ${unlinked.status} ${unlinked.location}`,
+      );
+      inBudget(barePath, gone);
       // New project: made for the owner and linked here in one post, then its page; listed after.
       expect(
         shows(page.html, "New project"),
