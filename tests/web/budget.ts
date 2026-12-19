@@ -238,6 +238,13 @@ export const CEILINGS: Record<string, number> = {
   // (1), its access (1). A form also names the account in the directory (1), then one PUT.
   "orgs/[org]/projects/[n]/settings/access.astro": 5,
   "users/[user]/projects/[n]/settings/access.astro": 5,
+  // A Project's fields (lib/projects/project-fields.ts): the shell's 2, the directory's number (1),
+  // the field and its use, or the Project for a new one (1). A form reads the field and writes it (2);
+  // a new field is one POST, and refused reads the Project (1).
+  "orgs/[org]/projects/[n]/settings/fields/new.astro": 5,
+  "users/[user]/projects/[n]/settings/fields/new.astro": 5,
+  "orgs/[org]/projects/[n]/settings/fields/[field].astro": 5,
+  "users/[user]/projects/[n]/settings/fields/[field].astro": 5,
   // A Project's insights (lib/projects/project-insights.ts): the shell's 2, the directory's number
   // (1), the chart (1), and the chart as saved (1) when the query asks for one that can't be drawn.
   "orgs/[org]/projects/[n]/insights.astro": 5,
@@ -441,6 +448,10 @@ export function budgetRecorder(pagesDir: string) {
   const checks = new Map<string, Set<string>>();
   let checking = "";
   return {
+    /** The page file a URL is served by, as the map names it; null where none is. */
+    pageOf(url: string): string | null {
+      return match(url);
+    },
     /** The check now running, whose requests are its own; "" between checks (the suite's setup). */
     checking(name: string) {
       checking = name;
@@ -539,7 +550,7 @@ export function budgetRecorder(pagesDir: string) {
     worstCase() {
       phase = "after";
     },
-    /** `whole`: every check ran, so every page should have been requested. */
+    /** `whole`: every check ran, so every page should have been requested, and what grew is growth. */
     report(whole: boolean) {
       const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
@@ -567,7 +578,10 @@ export function budgetRecorder(pagesDir: string) {
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
           );
-      problems.push(...over, ...grew);
+      // Growth with data is measured against what the whole suite made before the worst case: run alone, a page
+      // first read with whole kinds of data missing (no queue, no runs) grows by reading them, which says nothing
+      // about how it scales. Its ceiling still binds.
+      problems.push(...over, ...(whole ? grew : []));
       for (const u of unknown) problems.push(`no page matches ${u}`);
       const table = files
         .map(

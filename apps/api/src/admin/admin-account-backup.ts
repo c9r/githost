@@ -214,6 +214,8 @@ async function getAdminAccount(
     expires_at:
       g.expiresAt === null ? null : new Date(g.expiresAt).toISOString(),
     make_repositories: g.makesRepos,
+    models: g.models ?? null,
+    max_effort: g.effort ?? null,
   });
   return json({
     ...base,
