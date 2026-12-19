@@ -12320,6 +12320,17 @@ jobs:
       inBudget(`${base}/views/1`, table);
       let v = await audit(`${base}/views/1`, table.html);
       expect(v.length === 0, v.join("\n    "));
+      // Add item from repository: a repository's issues to check, at its most (the repository and them).
+      const adding = await b.get(
+        `${base}/views/1/add?repo=pj-org%2Fsite&state=all`,
+      );
+      expect(
+        adding.status === 200 && shows(adding.html, "Add selected items"),
+        `${base}/views/1/add: ${adding.status}`,
+      );
+      inBudget(`${base}/views/1/add`, adding);
+      v = await audit(`${base}/views/1/add`, adding.html);
+      expect(v.length === 0, v.join("\n    "));
       const boardPath = `${base}/views/${board.number}`;
       const shown = await b.get(boardPath);
       expect(shown.status === 200, `the board: ${shown.status}`);
@@ -12955,6 +12966,10 @@ jobs:
       inBudget(`${home}/views/1`, empty);
       v = await audit(`${home}/views/1`, empty.html);
       expect(v.length === 0, v.join("\n    "));
+      // With no repository named, the page offers the viewer's recent ones.
+      const choose = await b.get(`${home}/views/1/add`);
+      expect(choose.status === 200, `${home}/views/1/add: ${choose.status}`);
+      inBudget(`${home}/views/1/add`, choose);
     },
   );
 
