@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pagesFound, pagesQuery, passage } from "../src/lib/wiki-search.ts";
+import {
+  pagesFound,
+  pagesQuery,
+  passage,
+  wikiNamed,
+  wikisFound,
+} from "../src/lib/wiki-search.ts";
 
 const TERM = /(?:[^\s"]|"[^"]*"?)+/g;
 const at = (line: string, word: string) => ({
@@ -154,4 +160,87 @@ void test("what's found is a page by its name, with the folder it's in, its line
     ).incomplete_results,
     true,
   );
+});
+
+void test("across wikis, each page names its repository, links where the search says, and says its last edit", () => {
+  const line = "Deploy the **kiosk** at dawn";
+  const found = wikisFound({
+    items: [
+      {
+        repository: {
+          full_name: "geo/atlas",
+          private: true,
+          owner: { login: "geo", type: "Organization" },
+        },
+        name: "Release-Process",
+        path: "ops/Release-Process.md",
+        title: "Release Process",
+        title_ranges: [],
+        lines: [
+          {
+            line: 4,
+            text: line,
+            ranges: [[line.indexOf("kiosk"), line.indexOf("kiosk") + 5]],
+            more: true,
+          },
+        ],
+        page: "https://githost.example/geo/atlas/wiki/Release-Process",
+        updated_at: "2026-12-19T10:00:00Z",
+        updated_by: { login: "ada" },
+      },
+      {
+        repository: {
+          full_name: "mona/kiosk",
+          private: false,
+          owner: { login: "mona", type: "User" },
+        },
+        name: "Home",
+        path: "Home.md",
+        title: "Home",
+        title_ranges: [],
+        lines: [],
+        page: "https://githost.example/mona/kiosk/wiki/Home",
+        // Pushed with others: the time is the push's, so whose edit it was isn't known.
+        updated_at: "2026-12-18T09:00:00Z",
+        updated_by: null,
+      },
+    ],
+    next: "c2",
+    prev: null,
+    ignored: [],
+  });
+  const [first, second] = found.items;
+  assert.equal(first?.repo, "geo/atlas");
+  assert.equal(first?.folder, "ops");
+  assert.equal(
+    first?.href,
+    "https://githost.example/geo/atlas/wiki/Release-Process",
+  );
+  assert.deepEqual(first?.updated, {
+    at: Date.parse("2026-12-19T10:00:00Z"),
+    by: "ada",
+  });
+  // Read as words, its match marked, and "…" where the line goes on.
+  assert.deepEqual(first?.passages[0], [
+    ["Deploy the ", false],
+    ["kiosk", true],
+    [" at dawn", false],
+    [" …", false],
+  ]);
+  // Without both the time and who, it says nothing of the edit.
+  assert.equal(second?.updated, undefined);
+  assert.deepEqual(second?.passages, []);
+});
+
+void test("a repo: in a search across wikis is that wiki's own search, with the other words", () => {
+  assert.deepEqual(wikiNamed("deploy repo:geo/atlas kiosk"), {
+    repo: "geo/atlas",
+    q: "deploy kiosk",
+  });
+  assert.deepEqual(wikiNamed("repo:geo/atlas.wiki"), {
+    repo: "geo/atlas",
+    q: "",
+  });
+  assert.equal(wikiNamed("deploy user:geo"), null);
+  assert.equal(wikiNamed("norepo:geo/atlas"), null);
 });

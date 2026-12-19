@@ -989,6 +989,40 @@ export interface SearchIssue {
   repository: { name: string; full_name: string; owner: { login: string } };
   score: number;
 }
+/**
+ * GET /api/v3/search/wikis: pages of the wikis the reader may read, best first, ten a page. No count, as a
+ * count would tell of pages the reader can't see: `next` and `prev` are set only where confirmed
+ * results go on. Words match as typed there.
+ */
+export interface SearchWikis {
+  readonly items: readonly {
+    readonly repository: {
+      readonly full_name: string;
+      readonly private: boolean;
+      readonly owner: { readonly login: string; readonly type: string };
+    };
+    readonly name: string;
+    readonly path: string;
+    readonly title: string;
+    readonly title_ranges: readonly (readonly [from: number, to: number])[];
+    readonly lines: readonly {
+      readonly line: number;
+      readonly text: string;
+      readonly ranges: readonly (readonly [from: number, to: number])[];
+      /** The line goes on past `text`. */
+      readonly more: boolean;
+    }[];
+    /** The page's address. */
+    readonly page: string;
+    readonly updated_at?: string | null | undefined;
+    readonly updated_by?: { readonly login: string } | null | undefined;
+  }[];
+  readonly next: string | null;
+  readonly prev?: string | null | undefined;
+  /** Qualifiers it doesn't read, as typed. */
+  readonly ignored: readonly string[];
+}
+
 export interface SearchPage<T> {
   total_count: number;
   incomplete_results: boolean;
@@ -1563,6 +1597,9 @@ export function api(
       per_page?: number;
       sort?: string;
     }) => call<SearchPage<SearchIssue>>("GET", "/v3/search/issues", q),
+    /** The pages of the wikis the reader may read, ten a page, by cursor; no count. */
+    searchWikis: (q: { q: string; cursor?: string | undefined }) =>
+      call<SearchWikis>("GET", "/v3/search/wikis", q),
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
     /** 204; 422 for acceptance repositories; 503 (Retry-After) when it can't be deleted just now (nothing removed). */
     deleteRepo: (r: string) => call<void>("DELETE", repo(r)),

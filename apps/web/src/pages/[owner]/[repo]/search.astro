@@ -180,7 +180,7 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
         Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.
       </p>
     )}
-    <p slot="scope" class="sr-scope"><a href={searchPath(q, "repositories")}>Search all of githost</a></p>
+    <p slot="scope" class="sr-scope"><a href={isWiki ? searchPath(inWiki?.q ?? q, "wikis") : searchPath(q, "repositories")}>{isWiki ? "Search every wiki" : "Search all of githost"}</a></p>
   </SearchView>
 </Layout>
 <style>

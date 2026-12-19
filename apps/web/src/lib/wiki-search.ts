@@ -1,6 +1,7 @@
 // A wiki's pages found by what's in them (program#442): the repository search's Wiki kind, read from
 // the wiki's own index (apps/repo wiki-index-ops.ts), where a word matches in any of its forms.
 import type * as Wiki from "@githost/repo/wiki";
+import type { SearchWikis } from "./api";
 
 /** A piece of a passage, and whether the search matched it. */
 export type Piece = readonly [text: string, hit: boolean];
@@ -11,6 +12,10 @@ export interface WikiHit {
   /** The folder its file is in; undefined at the top. */
   readonly folder: string | undefined;
   readonly passages: readonly (readonly Piece[])[];
+  /** Across wikis: the repository whose wiki it is (`owner/name`), the page's address, and its last edit. */
+  readonly repo?: string | undefined;
+  readonly href?: string | undefined;
+  readonly updated?: { readonly at: number; readonly by: string } | undefined;
 }
 
 export interface WikiResults {
@@ -132,34 +137,94 @@ export function passage(
   return out;
 }
 
+/** A page's lines as passages: each read as words, "… " where the line goes on. */
+function passages(
+  lines: readonly {
+    readonly text: string;
+    readonly ranges: readonly Wiki.Range[];
+    readonly before: boolean;
+    readonly after: boolean;
+  }[],
+): (readonly Piece[])[] {
+  return lines.slice(0, LISTED).map((l) => {
+    const words = passage(
+      l.text,
+      l.ranges.map((indices) => ({ indices })),
+    );
+    return [
+      ...(l.before && words[0]?.[0].startsWith("… ") !== true
+        ? [["… ", false] as const]
+        : []),
+      ...words,
+      ...(l.after && words.at(-1)?.[0].endsWith(" …") !== true
+        ? [[" …", false] as const]
+        : []),
+    ];
+  });
+}
+
+/** The folder of a file's path; undefined at the top. */
+const folderOf = (path: string): string | undefined => {
+  const at = path.lastIndexOf("/");
+  return at === -1 ? undefined : path.slice(0, at);
+};
+
 /** The wiki's index's answer as the pages it found: the wiki's, while it's read the first time, among those not ready. */
 export function pagesFound(found: Wiki.Found, wiki: string): WikiResults {
   return {
     total_count: found.total,
     incomplete_results: found.state === "behind" || found.truncated,
     ...(found.state === "new" ? { unindexed: [wiki] } : {}),
-    items: found.pages.map((p) => {
-      const at = p.path.lastIndexOf("/");
+    items: found.pages.map((p) => ({
+      name: p.name,
+      title: p.title,
+      folder: folderOf(p.path),
+      passages: passages(p.lines),
+    })),
+  };
+}
+
+/** The search across wikis as the rows the page lists: each with its repository, address and last edit. */
+export function wikisFound(answer: SearchWikis): WikiResults {
+  return {
+    total_count: answer.items.length,
+    incomplete_results: false,
+    items: answer.items.map((p) => {
+      const at = p.updated_at == null ? Number.NaN : Date.parse(p.updated_at);
       return {
         name: p.name,
         title: p.title,
-        folder: at === -1 ? undefined : p.path.slice(0, at),
-        passages: p.lines.slice(0, LISTED).map((l) => {
-          const words = passage(
-            l.text,
-            l.ranges.map((indices) => ({ indices })),
-          );
-          return [
-            ...(l.before && words[0]?.[0].startsWith("… ") !== true
-              ? [["… ", false] as const]
-              : []),
-            ...words,
-            ...(l.after && words.at(-1)?.[0].endsWith(" …") !== true
-              ? [[" …", false] as const]
-              : []),
-          ];
-        }),
+        folder: folderOf(p.path),
+        passages: passages(
+          p.lines.map((l) => ({
+            text: l.text,
+            ranges: l.ranges,
+            before: false,
+            after: l.more,
+          })),
+        ),
+        repo: p.repository.full_name,
+        href: p.page,
+        // Only when both are known: a push's tip isn't necessarily who changed the page.
+        ...(Number.isNaN(at) || p.updated_by == null
+          ? {}
+          : { updated: { at, by: p.updated_by.login } }),
       };
     }),
+  };
+}
+
+/** A `repo:owner/name` in a search across wikis: that wiki's own search, with the rest of the words. */
+export function wikiNamed(
+  q: string,
+): { readonly repo: string; readonly q: string } | null {
+  const m = /(?:^|\s)repo:([\w.-]+\/[\w.-]+)(?=\s|$)/i.exec(q);
+  if (m === null) return null;
+  const repo = (m[1] ?? "").replace(/\.wiki$/i, "");
+  return {
+    repo,
+    q: (q.slice(0, m.index) + " " + q.slice(m.index + m[0].length))
+      .replace(/\s+/g, " ")
+      .trim(),
   };
 }
