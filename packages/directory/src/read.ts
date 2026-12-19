@@ -971,6 +971,28 @@ const MAKER =
   // Before the directory kept makers, a person's agent was its owner's; an organization made none.
   "COALESCE(g.maker_id, (SELECT o.id FROM accounts o WHERE o.id = g.owner_id AND o.type = 'User'))";
 
+/**
+ * Of `pairs` ([agent, root]), those whose root is the agent itself or an agent above it, by who made
+ * each (MAKER), up to MAX_CLIMB: where a role an agent of `root`'s tree gave is its own tree's, so the
+ * agent counts as its maker in a required review (access.giver_root). A restored grant's giver is
+ * taken only so: any other would make the agent count as someone it isn't. One query.
+ */
+export function inOwnTreeQuery(
+  pairs: readonly (readonly [number, number])[],
+): Query<{ agent: number; root: number }[]> {
+  return {
+    sql:
+      "WITH RECURSIVE p (agent, root) AS (SELECT value ->> 0, value ->> 1 FROM json_each(?1)), " +
+      "up (agent, root, at, depth) AS (SELECT agent, root, agent, 0 FROM p " +
+      "UNION ALL SELECT up.agent, up.root, " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < " +
+      String(MAX_CLIMB) +
+      ") SELECT DISTINCT agent, root FROM up WHERE at = root",
+    params: [JSON.stringify(pairs)],
+  };
+}
+
 /** Who stands in for a retired agent: an agent (`login` is `owner/name`) or a person. */
 export interface StandIn {
   readonly id: number;
