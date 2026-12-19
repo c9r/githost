@@ -9,6 +9,7 @@ import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
 import left0001 from "../../migrations/runner-queue/runner-left/0001-left.sql";
+import conditions0001 from "../../migrations/runner-queue/runner-conditions/0001-conditions.sql";
 import machine0001 from "../../migrations/runner-queue/runner-machine/0001-machine.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
@@ -28,6 +29,12 @@ const runnerMigrations: readonly Migration[] = [
   // An aspect of its own, so no other branch's next number on `runner-queue` can be taken for it. It
   // changes only this table.
   { aspect: "runner-left", version: 1, name: "left", sql: left0001 },
+  {
+    aspect: "runner-conditions",
+    version: 1,
+    name: "conditions",
+    sql: conditions0001,
+  },
   { aspect: "runner-machine", version: 1, name: "machine", sql: machine0001 },
 ];
 
@@ -49,6 +56,7 @@ type RunnerRow = {
   readonly image: AgentImage | null;
   readonly leftAt: number | null;
   readonly leftHow: RunnerQueue.LeftHow | null;
+  readonly conditions: string | null;
   readonly machineState: MachineState | null;
   readonly machineIdleMinutes: number | null;
 };
@@ -57,12 +65,29 @@ const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
   "agent_id AS agentId, " +
   "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image, left_at AS leftAt, left_how AS leftHow, " +
-  "machine_state AS machineState, machine_idle_minutes AS machineIdleMinutes";
+  "machine_state AS machineState, machine_idle_minutes AS machineIdleMinutes, conditions";
 
 const valOf = (row: RunnerRow | undefined): RunnerQueue.Val | undefined =>
   row === undefined
     ? undefined
-    : { ...row, budgets: row.budgets === null ? null : row.budgets === 1 };
+    : {
+        ...row,
+        budgets: row.budgets === null ? null : row.budgets === 1,
+        conditions: conditionsOf(row.conditions),
+      };
+
+/** The stored conditions; anything unreadable is none. */
+function conditionsOf(text: string | null): readonly string[] {
+  if (text === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed)
+      ? parsed.filter((c): c is string => typeof c === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 function selectRunner(sql: SqlStorage): RunnerQueue.Val | undefined {
   return valOf(
@@ -140,20 +165,22 @@ function setImage(sql: SqlStorage, image: AgentImage): void {
   sql.exec("UPDATE runner SET image = ? WHERE k = 1", image);
 }
 
-/** The runner reported in: when, its free disk, and whether it can keep a budget. */
+/** The runner reported in: when, its free disk, whether it can keep a budget, and what stands on it. */
 function seen(
   sql: SqlStorage,
   now: number,
   diskFree: number | null,
   budgets: boolean,
+  conditions: readonly string[],
 ): RunnerQueue.Val | undefined {
   const rows = sql
     .exec<RunnerRow>(
-      "UPDATE runner SET seen_at = ?, disk_free = ?, budgets = ? WHERE k = 1 RETURNING " +
+      "UPDATE runner SET seen_at = ?, disk_free = ?, budgets = ?, conditions = ? WHERE k = 1 RETURNING " +
         COLUMNS,
       now,
       diskFree,
       budgets ? 1 : 0,
+      JSON.stringify(conditions),
     )
     .toArray();
   return valOf(rows[0]);
