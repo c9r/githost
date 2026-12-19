@@ -4787,6 +4787,21 @@ jobs:
   await check(
     "mark as seen empties 'since you last looked', on every device: the marker is the person's, not a cookie",
     async () => {
+      // Home offers "I'm caught up" once an agent ada answers for has said something: one of her own
+      // says so here, so this doesn't rest on an earlier check having got that far.
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const noter = await api<{ token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          ...ada$,
+          body: { name: "noter" },
+        },
+      );
+      await api("POST", "/api/v3/user/statuses", {
+        auth: `Bearer ${noter.token}`,
+        body: { text: "Reading the notes." },
+      });
       const home = await b.get("/");
       const at = /name="at" value="(\d+)"/.exec(home.html)?.[1];
       expect(at !== undefined, "no mark-as-seen form");
