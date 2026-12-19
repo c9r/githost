@@ -402,6 +402,34 @@ try {
   );
   expect("the harness was given", launched(s), ["claude-opus-5-5", "high"]);
 
+  console.log(
+    "\n## An effort its harness doesn't know: what was asked for, and what ran",
+  );
+  const before = field(await settled(token, plain), "id");
+  await tool(token, "renew_agent", {
+    agent: plain,
+    message: "again",
+    effort: "hihg",
+  });
+  await settled(token, plain, String(before));
+  const ran = await until("what it ran on", async () => {
+    const now = field(await must("GET", sessions(plain), token), "sessions", 0);
+    return field(now, "ran") === null ? undefined : now;
+  });
+  expect(
+    "asked for, and ran",
+    [field(ran, "effort"), field(ran, "ran")],
+    ["hihg", { model: "claude-opus-5-5", effort: "medium" }],
+  );
+  await tool(token, "renew_agent", { agent: plain, effort: null });
+  s = await settled(token, plain, String(field(ran, "id")));
+  expect("null chooses none again", ranOn(s), [
+    "claude-opus-5-5",
+    "medium",
+    "default",
+    "default",
+  ]);
+
   console.log("\n## What can't be used");
   const bad = await rest("POST", sessions(plain), token, { model: "--print" });
   expect("a start with a flag for a model", bad.status, 422);
@@ -426,7 +454,7 @@ try {
 
   console.log("\n## Rows, each use of these");
   const keep =
-    /AccountDomain (POST \/session$|PUT \/session\/model|GET \/session\/runs-on|GET \/session\/list|message session\/prepare)/;
+    /AccountDomain (POST \/session$|PUT \/session\/model|GET \/session\/runs-on|GET \/session\/list|POST \/session\/moved|message session\/prepare)/;
   console.log(
     table(
       summarize(await readRows(BASE, since)).filter((x) => keep.test(x.key)),

@@ -492,6 +492,7 @@ const WHO: Account.WhoAmI = {
     effort: null,
     modelFrom: null,
     effortFrom: null,
+    ran: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -553,6 +554,7 @@ const SCOUT_SESSION: Session.View = {
   effort: null,
   modelFrom: null,
   effortFrom: null,
+  ran: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -3142,7 +3144,8 @@ describe("the issue tools", () => {
     const file = {
       path: "issues/flaky.md",
       branch: null,
-      author: "Mona L.",
+      author: "ghost",
+      claimed: "Mona L.",
       assignees: ["scout", "someone-else"],
       truncated: true,
     };
@@ -3172,8 +3175,10 @@ describe("the issue tools", () => {
       number: 7,
       file: "issues/flaky.md",
       truncated: true,
-      // Neither the author nor one assignee has an account here: they're named as git and the file do.
-      author: "Mona L.",
+      // githost saw no push of it: nobody's, with the name its commit gives as a claim.
+      author: "ghost",
+      claimed_author: "Mona L.",
+      // One assignee has no account here: named as the file does.
       assignees: ["scout", "someone-else"],
     });
     // What agents said, by its number or its path: an agent may name it either way.
@@ -4984,6 +4989,8 @@ describe("the supervisor tools", () => {
     await callTool(w, token, "renew_agent", {
       agent: "scout",
       message: "again",
+      model: null,
+      effort: "high",
     });
     const starts = w
       .repoCalls()
@@ -5014,6 +5021,8 @@ describe("the supervisor tools", () => {
         role: null,
         fresh: true,
         resume: false,
+        model: null,
+        effort: "high",
       },
     ]);
     const noGoal = await callTool(w, token, "set_goal", { agent: "scout" });
@@ -7403,6 +7412,16 @@ function projectAnswer(s: Sent): Answer {
         page: { rows: [{ ...P_ITEM, archivedAt: 2 }], total: 4, after: "a1" },
       } satisfies Projects.FramedArchive,
     };
+  if (s.path === "/items/batch")
+    return {
+      status: 201,
+      body: {
+        ...framed,
+        added: [P_ITEM],
+        already: [8],
+        unreadable: [9],
+      } satisfies Projects.FramedItemsAdded,
+    };
   if (s.path.startsWith("/views"))
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -7481,6 +7500,45 @@ describe("the Projects tools", () => {
     expect(String(at(archived.body, "result", "content", 0, "text"))).toContain(
       "until project_set_item with archived false brings it back",
     );
+  });
+
+  it("project_add_item adds several of a repository's issues in one write", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_add_item", {
+      owner: "mona",
+      number: 1,
+      repo: "mona/kiosk",
+      issues: [7, 8, 9],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const posted = w.sent.filter((c) => c.to === "project");
+    expect(posted.map((c) => [c.method, c.path])).toEqual([
+      ["POST", "/items/batch"],
+    ]);
+    expect(at(posted[0]?.body, "numbers")).toEqual([7, 8, 9]);
+    expect(at(r.body, "result", "structuredContent", "already")).toEqual([8]);
+    expect(at(r.body, "result", "structuredContent", "unreadable")).toEqual([
+      9,
+    ]);
+    for (const wrong of [
+      { issues: [] },
+      { issues: [7], issue: 7 },
+      { issues: Array.from({ length: 51 }, (_, i) => i + 1) },
+    ])
+      expect(
+        at(
+          (
+            await callTool(w, w.accounts.person.token, "project_add_item", {
+              owner: "mona",
+              number: 1,
+              repo: "mona/kiosk",
+              ...wrong,
+            })
+          ).body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
   });
 
   it("project_add_field makes a date field, and a single select only with its options", async () => {

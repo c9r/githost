@@ -2,24 +2,43 @@
 /**
  * GitHub's slice panel: the slice field's values beside the view, each with its items under the
  * filter, "All items" first. A value is a link (`value=<key>`) that narrows the view to it; the one
- * shown links back to all. On a phone it's a strip above the view that scrolls sideways.
+ * shown links back to all. Its heading is a menu, as GitHub's is: another field to slice by, or none.
+ * On a phone it's a strip above the view that scrolls sideways.
  *
- * @example <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} />
+ * @example <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} saved={view.sliceBy} />
  */
 import type { FieldVal, Slice } from "@githost/repo/projects";
 import type { ViewHref } from "../../lib/projects/view-href";
 import HeadingName from "./HeadingName.astro";
+import Icon from "../Icon.astro";
+import Menu from "../Menu.astro";
 
 interface Props {
   slice: Slice;
   fields: readonly FieldVal[];
   href: ViewHref;
+  /** The saved view's slice field: choosing it again reads as no change. */
+  saved: number | null;
 }
-const { slice, fields, href } = Astro.props;
+const { slice, fields, href, saved } = Astro.props;
 const name = fields.find((f) => f.fieldId === slice.field)?.name ?? "Slice";
+// What a view slices by, as it groups by (ProjectViewTabs).
+const UNSLICEABLE: ReadonlySet<FieldVal["dataType"]> = new Set(["TITLE", "REVIEWERS", "LINKED_PULL_REQUESTS", "SUB_ISSUES_PROGRESS"]);
+const sliceable = fields.filter((f) => !UNSLICEABLE.has(f.dataType));
+// Another field's value means nothing in this one's panel.
+const by = (id: number | null) => href.with({ sliceBy: id === saved ? undefined : id, sliceValue: undefined });
 ---
 <nav class="pj-slice" aria-label={`Slice by ${name}`}>
-  <p class="pj-slice-h small muted">{name}</p>
+  <Menu label={`Slice by: ${name}`} caret summaryClass="btn btn-sm btn-invisible pj-slice-h" panelClass="pj-slice-menu">
+    <span slot="summary"><span class="sr-only">Slice by </span>{name}</span>
+    <p class="menu-head small">Slice by</p>
+    <ul class="menu-list">
+      {/* First, so it's in sight however many fields the list scrolls through. */}
+      <li><a href={by(null)}>No slice</a></li>
+      <li class="pj-slice-sep" role="separator"></li>
+      {sliceable.map((f) => <li><a href={by(f.fieldId)} aria-current={f.fieldId === slice.field ? "true" : undefined}>{f.name}{f.fieldId === slice.field && <Icon name="check" class="pj-slice-check" />}</a></li>)}
+    </ul>
+  </Menu>
   <ul>
     <li><a href={href.with({ sliceValue: undefined })} aria-current={slice.applied === null ? "true" : undefined}>All items</a></li>
     {slice.values.map((v) => {
@@ -30,14 +49,17 @@ const name = fields.find((f) => f.fieldId === slice.field)?.name ?? "Slice";
 </nav>
 <style>
   .pj-slice { min-width: 0; }
-  .pj-slice-h { margin: 0 0 var(--space-1); padding-inline: var(--space-2); font-weight: var(--fw-semibold); }
-  .pj-slice ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .pj-slice a { display: flex; align-items: center; min-height: 32px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); color: var(--fg-default); font-size: var(--text-sm); text-decoration: none; }
-  .pj-slice a:hover { background: var(--bg-hover); }
-  .pj-slice a[aria-current] { background: var(--bg-hover); font-weight: var(--fw-semibold); }
+  .pj-slice :global(.pj-slice-h) { margin: 0 0 var(--space-1); padding-inline: var(--space-2); color: var(--fg-muted); font-weight: var(--fw-semibold); }
+  .pj-slice :global(.pj-slice-menu) { max-height: min(28rem, 70vh); overflow-y: auto; }
+  .pj-slice :global(.pj-slice-menu a) { justify-content: space-between; gap: var(--space-2); min-height: 32px; border: 0; }
+  .pj-slice-sep { height: 1px; margin: var(--space-1) 0; background: var(--border-default); }
+  .pj-slice > ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .pj-slice > ul a { display: flex; align-items: center; min-height: 32px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); color: var(--fg-default); font-size: var(--text-sm); text-decoration: none; }
+  .pj-slice > ul a:hover { background: var(--bg-hover); }
+  .pj-slice > ul a[aria-current] { background: var(--bg-hover); font-weight: var(--fw-semibold); }
   @media (max-width: 719.98px) {
-    .pj-slice ul { display: flex; overflow-x: auto; padding-block-end: var(--space-1); }
-    .pj-slice li { flex: none; max-width: 80vw; }
-    .pj-slice a { min-height: 44px; border: 1px solid var(--border-default); }
+    .pj-slice > ul { display: flex; overflow-x: auto; padding-block-end: var(--space-1); }
+    .pj-slice > ul li { flex: none; max-width: 80vw; }
+    .pj-slice > ul a { min-height: 44px; border: 1px solid var(--border-default); }
   }
 </style>

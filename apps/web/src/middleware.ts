@@ -10,6 +10,7 @@ import {
   addressKey,
   chargeAddress,
   identify,
+  limitedLine,
   tokenOf,
   type Identity,
 } from "./lib/services/identity";
@@ -407,6 +408,10 @@ const handle = async (
       id.kind === "anonymous" && id.dropCookie && !download,
     );
     if (id.kind === "limited") {
+      if (id.by === "address")
+        console.log(
+          limitedLine({ limiter: "AnonLimiter", route: ctx.routePattern, rid }),
+        );
       // The 429 page renders the header, which reads services: they exist, with no viewer.
       setServices();
       ctx.locals.retryAfter = id.retryAfter;
@@ -516,20 +521,29 @@ const handle = async (
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
   if (charged && !rendering) {
-    // A raw file is what a page embeds (a README's images): charged on its own, more generous
-    // limit (RawLimiter), under its own key, so a stranger's images don't spend their page views.
+    // A page view is charged to PageLimiter, apart from the address's API calls (AnonLimiter), so
+    // many readers behind one address (a phone network, an office) can read together. A raw file is
+    // what a page embeds (a README's images): charged on RawLimiter, under its own key, so a
+    // stranger's images don't spend their page views. Archives and release downloads are bytes a
+    // script fetches, not pages, so they stay on AnonLimiter.
     const raw = download && /\/raw$/.test(path);
     const limiters = await boundEnv();
+    const limiter = raw
+      ? "RawLimiter"
+      : download
+        ? "AnonLimiter"
+        : "PageLimiter";
     const ok = await chargeAddress(
       raw ? `raw:${addressKey(ip)}` : addressKey(ip),
+      { name: limiter, binding: limiters[limiter] },
       {
-        AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
         spend: (what) => budget.spend(what),
         now: Date.now(),
         over: browsing,
       },
     );
     if (!ok) {
+      console.log(limitedLine({ limiter, route: ctx.routePattern, rid }));
       ctx.locals.retryAfter = 60;
       ctx.locals.limitedBy = "address";
       ctx.locals.retryPath = path + ctx.url.search;

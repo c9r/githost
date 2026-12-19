@@ -8,7 +8,7 @@
 // agent's chain sees the agent's session, and is tried on what shows it. They get every GET in api's route table,
 // every web page the app has (by its files) and every page those link to, every read-only MCP tool,
 // GraphQL, and the repository's webhook deliveries. No answer may hold the marker, nor the
-// transcript's R2 keys. A future surface that forgets the rule fails here, whether or not anyone
+// transcript's R2 keys. An owner who adopts the agent reads it from then on, and its maker no more. A future surface that forgets the rule fails here, whether or not anyone
 // thought of it. A refusal reads like a session that doesn't exist, so a stranger can't tell one
 // from the other. The chain still reads it all.
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
@@ -569,32 +569,37 @@ void describe("an agent's transcript, read from outside its chain", () => {
       },
     );
     const id = String(field(started, "id"));
-    for (let i = 0; ; i++) {
-      const taken = await did(asRunner, "POST", "/api/runner/jobs/take", {
-        wait: 0,
-      });
-      const job = field(taken, "job");
-      if (job !== undefined && job !== null) {
-        await did(
-          asRunner,
-          "POST",
-          `/api/runner/jobs/${String(field(job, "id"))}/ack`,
-          { ok: true },
-        );
-        break;
+    /** The runner takes session `of`'s job and sends its transcript. */
+    const runs = async (of: string): Promise<void> => {
+      for (let i = 0; ; i++) {
+        const taken = await did(asRunner, "POST", "/api/runner/jobs/take", {
+          wait: 0,
+        });
+        const job = field(taken, "job");
+        if (job !== undefined && job !== null) {
+          await did(
+            asRunner,
+            "POST",
+            `/api/runner/jobs/${String(field(job, "id"))}/ack`,
+            { ok: true },
+          );
+          if (field(job, "session") === of) break;
+          continue;
+        }
+        ok(i < 100, "no job queued for the session");
+        await new Promise((r) => setTimeout(r, 200));
       }
-      ok(i < 100, "no job queued for the session");
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    const put = await fetch(
-      `${base}/api/runner/sessions/${id}/transcript?offset=0`,
-      {
-        method: "PUT",
-        headers: { Authorization: "Bearer " + String(asRunner.token) },
-        body: transcriptText(),
-      },
-    );
-    strictEqual(put.status, 200, await put.text());
+      const put = await fetch(
+        `${base}/api/runner/sessions/${of}/transcript?offset=0`,
+        {
+          method: "PUT",
+          headers: { Authorization: "Bearer " + String(asRunner.token) },
+          body: transcriptText(),
+        },
+      );
+      strictEqual(put.status, 200, await put.text());
+    };
+    await runs(id);
     // A runner from before it kept a failed turn's text to itself says it: nobody is shown it.
     await did(asRunner, "POST", `/api/runner/sessions/${id}/state`, {
       state: "asleep",
@@ -614,47 +619,110 @@ void describe("an agent's transcript, read from outside its chain", () => {
       ok(i < 100, "the failed turn never reached the session: " + r.text);
       await new Promise((r) => setTimeout(r, 200));
     }
+    // Its maker, signed in, opens its pages as they are: the agent, its sessions, and the one asleep
+    // after its failed turn, with its conversation and never the error's own words.
+    const samIn: Who = { name: OWNER, token: null, cookie: sam.session };
+    for (const path of [
+      `/agents/${org}/helper`,
+      `/agents/${org}/helper?tab=sessions`,
+      `/agents/${org}/helper/sessions/${id}`,
+    ]) {
+      const r = await ask(samIn, path);
+      strictEqual(
+        r.status,
+        200,
+        `${path}: ${r.location ?? r.text.slice(0, 300)}`,
+      );
+      ok(!r.text.includes(`${MARK}-error`), path);
+      if (path.endsWith(id)) {
+        ok(r.text.includes("Asleep"), "its page says how it stands");
+        ok(r.text.includes(`${MARK}-said`), "its maker reads its conversation");
+      }
+    }
 
     const rexIn = outsiders.find((w) => w.name === "a stranger signed in");
     ok(rexIn !== undefined);
     const seen = await ask(rex, one);
     strictEqual(seen.status, 200, "an owner sees the session itself");
-    const found: string[] = [];
-    for (const [who, path] of [
-      [rex, one],
-      [rex, `/api/v3/users/${helper}/sessions`],
-      [rex, `/api/v3/users/${helper}/goal`],
-      [rex, `/api/v3/users/${helper}/goal/history`],
-      [rex, `/api/v3/users/${helper}/timeline`],
-      [rex, `/api/v3/users/${org}/timeline/agents`],
-      [rex, `/api/v3/users/${helper}`],
-      [rex, `/api/v3/orgs/${org}/agents`],
-      [rex, `/api/v3/orgs/${org}/runners`],
-      [rex, `/api/v3/orgs/${org}/runners/${String(field(runner, "id"))}`],
-      [rex, `${one}/transcript?offset=0`],
-      [rex, `${one}/transcript.jsonl`],
-      [rexIn, `/agents/${org}/helper`],
-      [rexIn, `/agents/${org}/helper/sessions`],
-      [rexIn, `/agents/${org}/helper/sessions/${id}`],
-      [rexIn, `/-/read/session?agent=${helper}&session=${id}`],
-      [rexIn, `/-/read/transcript?agent=${helper}&session=${id}`],
-      [rexIn, `/agents`],
-      [rexIn, `/`],
-    ] as const) {
-      const r = await ask(who, path);
-      const leaked = leaks(r.text);
-      if (leaked !== null) found.push(`${who.name} ${path}:\n    …${leaked}…`);
-      if (path.includes("/transcript")) ok(r.status >= 400, path);
+    /** Every surface that shows the agent or its first session, as rex reads it: none of its words. */
+    const unread = async (when: string): Promise<void> => {
+      const found: string[] = [];
+      for (const [who, path] of [
+        [rex, one],
+        [rex, `/api/v3/users/${helper}/sessions`],
+        [rex, `/api/v3/users/${helper}/goal`],
+        [rex, `/api/v3/users/${helper}/goal/history`],
+        [rex, `/api/v3/users/${helper}/timeline`],
+        [rex, `/api/v3/users/${org}/timeline/agents`],
+        [rex, `/api/v3/users/${helper}`],
+        [rex, `/api/v3/orgs/${org}/agents`],
+        [rex, `/api/v3/orgs/${org}/runners`],
+        [rex, `/api/v3/orgs/${org}/runners/${String(field(runner, "id"))}`],
+        [rex, `${one}/transcript?offset=0`],
+        [rex, `${one}/transcript.jsonl`],
+        [rexIn, `/agents/${org}/helper`],
+        [rexIn, `/agents/${org}/helper/sessions`],
+        [rexIn, `/agents/${org}/helper/sessions/${id}`],
+        [rexIn, `/-/read/session?agent=${helper}&session=${id}`],
+        [rexIn, `/-/read/transcript?agent=${helper}&session=${id}`],
+        [rexIn, `/agents`],
+        [rexIn, `/`],
+      ] as const) {
+        const r = await ask(who, path);
+        const leaked = leaks(r.text);
+        if (leaked !== null)
+          found.push(`${who.name} ${path}:\n    …${leaked}…`);
+        if (path.includes("/transcript")) ok(r.status >= 400, path);
+      }
+      for (const name of ["transcript", "sessions", "agent"]) {
+        const r = await mcp(rex, "tools/call", {
+          name,
+          arguments: { agent: `${org}/helper`, session: id },
+        });
+        const leaked = leaks(r.text);
+        if (leaked !== null) found.push(`MCP ${name}:\n    …${leaked}…`);
+      }
+      strictEqual(found.join("\n"), "", when);
+    };
+    await unread("as an owner outside its chain");
+
+    // rex adopts it: they read it from then on, and nothing from before. sam, who made it, reads its
+    // transcripts no more, and is told.
+    await did(rex, "POST", `/api/v3/users/${helper}/adopt`);
+    for (let i = 0; ; i++) {
+      const r = await ask(asSam(), "/api/v3/user/notices?all=true");
+      if (r.text.includes(`${STRANGER} adopted ${org}/helper`)) break;
+      ok(i < 100, "its maker was never told: " + r.text.slice(0, 500));
+      await new Promise((res) => setTimeout(res, 200));
     }
-    for (const name of ["transcript", "sessions", "agent"]) {
-      const r = await mcp(rex, "tools/call", {
-        name,
-        arguments: { agent: `${org}/helper`, session: id },
-      });
-      const leaked = leaks(r.text);
-      if (leaked !== null) found.push(`MCP ${name}:\n    …${leaked}…`);
-    }
-    strictEqual(found.join("\n"), "");
+    await unread("once they adopted it");
+    const page = await ask(rexIn, `/agents/${org}/helper/sessions/${id}`);
+    strictEqual(page.status, 200, "they see the session itself");
+    ok(
+      page.text.includes("began before helper answered to you"),
+      "its page says why its conversation isn't there",
+    );
+    const gone = await ask(asSam(), `${one}/transcript?offset=0`);
+    strictEqual(gone.status, 404, "its maker, adopted away");
+    // The computer sam registered starts agents for whoever is on its list: sam puts rex there.
+    await did(
+      asSam(),
+      "PUT",
+      `/api/v3/orgs/${org}/runners/${String(field(runner, "id"))}/allowed/${STRANGER}`,
+    );
+    const renewed = await did(rex, "POST", `${one}/renew`, {
+      message: "told by its adopter",
+    });
+    const next = String(field(renewed, "id"));
+    await runs(next);
+    const read = await ask(
+      rex,
+      `/api/v3/users/${helper}/sessions/${next}/transcript?offset=0`,
+    );
+    strictEqual(read.status, 200, read.text);
+    ok(read.text.includes(`${MARK}-said`), "its adopter reads what's said now");
+    const still = await ask(rex, `${one}/transcript?offset=0`);
+    strictEqual(still.status, 404, "and still nothing from before");
   });
 
   void it("is in no answer to anyone outside the chain, on any surface", async (t) => {
