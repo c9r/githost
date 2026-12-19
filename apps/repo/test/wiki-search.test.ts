@@ -284,6 +284,55 @@ describe("a wiki's search", () => {
     expect(await names(w, "fox")).toEqual(["C"]);
   });
 
+  it("answers each page with its own title and lines, after a wiki is started, replaced and edited", async () => {
+    // As the seed's geo/atlas: a first page through MCP, a pushed history in its place, then one
+    // page saved again.
+    const w = await wiki();
+    await commit(w, { "Home.md": "# atlas\n" });
+    expect(await names(w, "atlas")).toEqual(["Home"]);
+    const story = {
+      "Home.md": "Home: from the query to the gazetteer.\n",
+      "Getting-Started.md": "Getting Started: as the gazetteer spells it.\n",
+      "_Sidebar.md": "- [[Home]]\n",
+      "_Footer.md": "Kept by the geo team.\n",
+      "design/Architecture.md": "Architecture: then the gazetteer.\n",
+      "design/Data-Sources.md": "Data Sources: the old gazetteer's table.\n",
+      "ops/On-Call.md": "On Call: one person.\n",
+      "ops/Release-Process.md": "Release Process: a pull request.\n",
+    };
+    await commit(w, story);
+    await queued(w);
+    await commit(w, {
+      ...story,
+      "Getting-Started.md":
+        "Getting Started: as the gazetteer spells it. A miss answers 404.\n",
+    });
+    const found = await search(w, "gazetteer");
+    expect(found.total).toBe(4);
+    expect(
+      found.pages
+        .map((p) => [p.path, p.title, p.lines.map((l) => l.text)] as const)
+        .toSorted(([a], [b]) => a.localeCompare(b)),
+    ).toEqual([
+      [
+        "Getting-Started.md",
+        "Getting Started",
+        ["Getting Started: as the gazetteer spells it. A miss answers 404."],
+      ],
+      ["Home.md", "Home", ["Home: from the query to the gazetteer."]],
+      [
+        "design/Architecture.md",
+        "Architecture",
+        ["Architecture: then the gazetteer."],
+      ],
+      [
+        "design/Data-Sources.md",
+        "Data Sources",
+        ["Data Sources: the old gazetteer's table."],
+      ],
+    ]);
+  });
+
   it("drops a page's old words even when its new ones can't be read, and says it's behind", async () => {
     const w = await wiki();
     await commit(w, { "A.md": "a secret walrus\n", "B.md": "fox\n" });
