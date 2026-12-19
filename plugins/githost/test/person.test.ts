@@ -150,6 +150,30 @@ void describe("a person's own session", () => {
     assert.deepEqual(f.acks, ["d1"]);
   });
 
+  void test("each agent's line says how long ago it was written, in the order githost gave them", async () => {
+    const now = Date.parse("2026-12-18T15:20:00Z");
+    const f = new Fake();
+    const d = new Desk(f, () => now);
+    const sent = (thread: number, from: string, at: string): unknown =>
+      Object.assign({}, message(thread, from, "hi"), { updated_at: at });
+    f.takes.push(
+      answer("d1", [
+        sent(1, "ada/night", "2026-12-18T09:14:00Z"),
+        sent(2, "ada/now", "2026-12-18T15:15:00Z"),
+      ]),
+    );
+    const words = (await d.beside()) ?? "";
+    assert.deepEqual(
+      [...words.matchAll(/Message from (\S+) \(agent\), sent (.+?) \(/g)].map(
+        (m) => [m[1], m[2]],
+      ),
+      [
+        ["ada/night", "6 hours ago"],
+        ["ada/now", "5 minutes ago"],
+      ],
+    );
+  });
+
   void test("only counted: acknowledged at once, and nothing goes to Claude", async () => {
     const f = new Fake();
     const d = new Desk(f, () => 0);

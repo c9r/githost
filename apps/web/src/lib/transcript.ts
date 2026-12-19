@@ -346,7 +346,7 @@ export function deliveryOf(
   };
   for (const line of text.slice(head[0].length).split("\n")) {
     const from =
-      /^- Message from (.+?) \(([^)]*)\)(?: \(meant for [^)]*\))?:\s*$/.exec(
+      /^- Message from (.+?) \(([^)]*)\)(?: \(meant for [^)]*\))?(?:, sent (.+))?:\s*$/.exec(
         line,
       );
     if (from !== null) {

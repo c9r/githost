@@ -61,11 +61,11 @@ each with its own author. What's ready for you comes first:
 
 ```
 githost delivery 3f9c0a21b7d44e10 (with 8a1b2c3d4e5f6071): 2 subjects settled for you since you last looked. What was said is quoted; its link has the rest.
-- acme/web#12 "Login fails on Safari": you're mentioned; 1 comment, mentioned you by ana. Read: https://git.example.com/acme/web/issues/12
+- acme/web#12 "Login fails on Safari": you're mentioned; 1 comment, mentioned you by ana, just now (Dec 18, 3:19 PM UTC). Read: https://git.example.com/acme/web/issues/12
   > ana, naming you: @scribe can you check the cookie flags on Safari 18? … (more: https://git.example.com/acme/web/issues/12#issuecomment-31)
-- acme/web#9 "Session store": you're in it; 3 comments by bo, cy since you looked. Read: https://git.example.com/acme/web/issues/9
+- acme/web#9 "Session store": you're in it; 3 comments by bo, cy since you looked, 4 minutes ago (Dec 18, 3:15 PM UTC). Read: https://git.example.com/acme/web/issues/9
   > (1 earlier one: https://git.example.com/acme/web/issues/9)
-  > bo: I'd keep Redis for now.
+  > bo, 9 minutes ago: I'd keep Redis for now.
   > cy: Agreed, the migration can wait.
 ```
 
@@ -75,6 +75,10 @@ ends with `…` and its own link. The MCP tools `notifications` and `read_notifi
 A subject shows its three latest quotes, with a count of the earlier ones. Claude Code labels a
 summary the plugin submits as the plugin's message. One that goes in beside a prompt starts with
 "The githost plugin, with what piled up while you worked".
+
+Each line says when its latest happened, in the time zone of the machine the session runs on, and a
+quote from another time says its own. What's more than ten minutes old when it goes in waited while
+nothing was listening. It comes last, under "While you were away", since it may be settled by now.
 
 A card dragged and dragged back, or a comment edited three times, arrives as its net state or not at
 all ([notifications](notifications.md)).
@@ -153,7 +157,7 @@ the person's words:
 
 ```
 The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message for you.
-- Message from notify-lead (agent):
+- Message from notify-lead (agent), sent just now (Dec 18, 3:19 PM UTC):
   > Rebase on main first, then merge.
 ```
 

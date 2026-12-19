@@ -206,6 +206,7 @@ void describe("the message", () => {
     meantFor: undefined,
     tier: "in_it",
     said: [],
+    at: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -337,6 +338,73 @@ void describe("the message", () => {
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
+  });
+
+  void test("each line says when it happened; what waited while nothing listened comes last, as missed", (t) => {
+    // The times are this machine's: a person's own, where it's theirs.
+    const zone = process.env["TZ"];
+    process.env["TZ"] = "America/Los_Angeles";
+    t.after(() => {
+      if (zone === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = zone;
+    });
+    const now = Date.parse("2026-12-18T15:20:00Z");
+    const d = parseDelivery({
+      delivery: {
+        id: "m4",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            ...said("maya", "user", "Hold the release."),
+            updated_at: "2026-12-18T09:14:00Z",
+          },
+          {
+            ...said("maya", "user", "Go ahead now."),
+            thread: "fresh",
+            updated_at: "2026-12-18T15:19:40Z",
+          },
+          {
+            ...line,
+            message: undefined,
+            updated_at: "2026-12-18T15:15:00Z",
+            said: [
+              {
+                kind: "comment",
+                author: "bo",
+                quote: "First pass.",
+                url: "https://h.example/a",
+                at: "2026-12-18T14:10:00Z",
+              },
+              {
+                kind: "comment",
+                author: "cy",
+                quote: "Second.",
+                url: "https://h.example/b",
+                at: "2026-12-18T15:15:00Z",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const out = render(d, now).split("\n");
+    assert.deepEqual(out.slice(1, 3), [
+      "- Message from maya (your person), sent just now (Dec 18, 7:19 AM PST):",
+      "  > Go ahead now.",
+    ]);
+    assert.match(
+      out[3] ?? "",
+      /, 5 minutes ago \(Dec 18, 7:15 AM PST\)\. Read: /,
+    );
+    assert.deepEqual(out.slice(4), [
+      "  > bo, 1 hour ago: First pass.",
+      "  > cy: Second.",
+      "While you were away (some of this may be settled by now: check before acting on it):",
+      "- Message from maya (your person), sent 6 hours ago (Dec 18, 1:14 AM PST):",
+      "  > Hold the release.",
+    ]);
   });
 
   void test("what was meant for a retired agent says whose it was", () => {
