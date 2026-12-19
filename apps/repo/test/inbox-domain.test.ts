@@ -4772,6 +4772,41 @@ describe("who's asking", () => {
     expect(fake.wakes.every(isWakeQueueMessage)).toBe(true);
   });
 
+  it("says which comment the wake came from: its first author's, the one that mentions someone, and none for a message", async () => {
+    const name = await gone();
+    const wrote = (by: number, at: number, passages: readonly string[]) =>
+      JSON.stringify({ by, at, words: "Look", more: false, passages });
+    const said = (v: number, now: Record<string, string>, who = member) =>
+      delivery(v, { event: `m${v}`, actor: who, state: { v, now, was: {} } });
+    await deliver(
+      name,
+      said(1, { "wrote:comment:31": wrote(A.member, 1, ["@scout look"]) }),
+    );
+    await deliver(
+      name,
+      said(2, {
+        "wrote:comment:32": wrote(A.stranger, 2, ["@scout me too"]),
+        "wrote:review:33": wrote(A.member, 3, []),
+      }),
+    );
+    await settle(name);
+    const [w] = fake.wakes.filter((m) => m.kind === "wake");
+    expect(w).toMatchObject({
+      from: {
+        by: A.member,
+        repoId: REPOS.personRepo,
+        what: "comment",
+        id: 31,
+      },
+    });
+    fake.wakes = [];
+    const other = await gone();
+    await deliver(other, delivery(1, { event: "bare", actor: member }));
+    await settle(other);
+    expect(wakes()).toEqual([[A.member]]);
+    expect(fake.wakes.some((m) => "from" in m)).toBe(false);
+  });
+
   describe("with no budget covering the agent", () => {
     const given = (role: Role | null, agent: Role | null = "read"): void => {
       fake.covered = false;
