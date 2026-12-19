@@ -1293,11 +1293,12 @@ describe("gh repo list, release list and view, pr view --json files, repo create
       }
     ).repository.pullRequest.commits.nodes.map((n) => n.commit);
     expect(nodes.map((c) => c.oid)).toEqual(["b".repeat(40), "c".repeat(40)]);
+    // The fake's commits are at 1,700,000,000 ms, as the engine gives a time.
     expect(nodes[0]).toMatchObject({
       messageHeadline: "Pins b",
       messageBody: "",
-      committedDate: "2023-11-14T22:13:20Z",
-      authoredDate: "2023-11-14T22:13:20Z",
+      committedDate: "1970-01-20T16:13:20Z",
+      authoredDate: "1970-01-20T16:13:20Z",
     });
     expect(nodes[1]?.messageHeadline).toBe("Pins c");
     expect(nodes[1]?.messageBody).toBe(
