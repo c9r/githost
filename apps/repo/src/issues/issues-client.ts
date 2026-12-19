@@ -514,7 +514,11 @@ async function editComment(
   access: CollabAccess,
   repoId: number,
   commentId: number,
-  edit: { readonly body: string } & Mentions,
+  edit: {
+    readonly body: string;
+    /** The text the edit began from: 409 when it has changed since. */
+    readonly bodyWas?: string | undefined;
+  } & Mentions,
 ): Promise<Issues.CommentVal> {
   return (
     await callRepo(access, repoId, "PATCH", commentPath(commentId), edit)

@@ -66,6 +66,7 @@ export const CEILINGS: Record<string, number> = {
   "404.astro": 2,
   "-/kept.astro": 2, // a save that wasn't made, with its words: counted in the page it stands for; asked for directly, the shell's alone
   "-/refused.astro": 2, // a 403 the middleware rewrites to, counted in the page it stands for; requested directly, the shell's alone
+  "-/edit-conflict.astro": 2, // an edit refused because its text changed since, with both versions: counted in the page it stands for; asked for directly, the shell's alone
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 10, // the login (4 with a base role) and a page of repositories (1), plus the shell's 2; to a member, the team: its members and their names (2) and its agents (1)
@@ -488,7 +489,7 @@ export function budgetRecorder(pagesDir: string) {
       for (const f of Object.keys(CEILINGS))
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404.astro, 429.astro, 500.astro and -/refused.astro render inside another page's invocation
+      // 404.astro, 429.astro, 500.astro, -/refused.astro and -/edit-conflict.astro render inside another page's invocation
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
@@ -496,7 +497,8 @@ export function budgetRecorder(pagesDir: string) {
           f !== "404.astro" &&
           f !== "429.astro" &&
           f !== "500.astro" &&
-          f !== "-/refused.astro"
+          f !== "-/refused.astro" &&
+          f !== "-/edit-conflict.astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,

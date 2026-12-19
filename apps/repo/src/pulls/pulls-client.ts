@@ -365,6 +365,8 @@ async function editReview(
   number: number,
   reviewId: number,
   body: string,
+  /** The text the edit began from: 409 when it has changed since. */
+  bodyWas?: string,
 ): Promise<Pulls.ReviewVal> {
   return (
     await callRepo(
@@ -372,7 +374,7 @@ async function editReview(
       repoId,
       "PUT",
       pullPath(number) + "/reviews/" + seg(reviewId),
-      { body },
+      { body, bodyWas },
     )
   ).json<Pulls.ReviewVal>();
 }
@@ -534,9 +536,14 @@ async function editLineComment(
   repoId: number,
   commentId: number,
   body: string,
+  /** The text the edit began from: 409 when it has changed since. */
+  bodyWas?: string,
 ): Promise<Pulls.ReviewCommentVal> {
   return (
-    await callRepo(access, repoId, "PATCH", linePath(commentId), { body })
+    await callRepo(access, repoId, "PATCH", linePath(commentId), {
+      body,
+      bodyWas,
+    })
   ).json<Pulls.ReviewCommentVal>();
 }
 
