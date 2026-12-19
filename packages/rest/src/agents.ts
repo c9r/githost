@@ -12,13 +12,19 @@ import {
   revokeAccount,
 } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
-import { accountsByIds, isAgentId } from "@githost/directory/read";
+import {
+  accountsByIds,
+  isAgentId,
+  namedByIds,
+  type Named,
+} from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { iso, textOrNull } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import type { Caps } from "@githost/lib/ratelimit";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import * as Tenant from "@githost/repo/tenant";
+import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { notFound, orgNamed, signedIn, splitAgentLogin } from "./names.ts";
 import {
@@ -413,9 +419,6 @@ export function listingAskOf(params: URLSearchParams): ListingAsk | null {
   };
 }
 
-const invalid = (message: string): HttpError =>
-  new HttpError({ status: 422, type: "validation", message });
-
 /** Micro-dollars as US dollars. */
 const usd = (micro: number): number => micro / 1_000_000;
 
@@ -452,6 +455,18 @@ function unreachableOf(r: Tenant.Listing.Run) {
   return r.state === "unheard"
     ? { cause: "not-taking" as const, since: iso(r.since) }
     : null;
+}
+
+/** Who made a listed agent, by name: a person, or another agent as `owner/name`. */
+export function creatorIn(
+  names: Named,
+  creatorId: number | null,
+): { readonly login: string; readonly type: string } | undefined {
+  if (creatorId === null) return undefined;
+  const agent = names.agents.get(creatorId);
+  return agent === undefined
+    ? names.accounts.get(creatorId)
+    : { login: agent.login, type: "Bot" };
 }
 
 /** An agent as the listing answers it: main's list shape, and its home Tenant's listing row. */
@@ -612,15 +627,15 @@ async function listingPage(
     a.creatorId === null ? [] : [a.creatorId],
   );
   const [names, stats] = await Promise.all([
-    accountsByIds(deps.directory, [...new Set([ownerId, ...creators])]),
+    namedByIds(deps.directory, [ownerId, ...creators]),
     statsOf(
       deps,
       ownerId,
       page.agents.map((a) => a.accountId),
     ),
   ]);
-  const o = names.get(ownerId);
-  if (o === undefined) throw notFound();
+  const o = names.accounts.get(ownerId);
+  if (o === undefined || o.type === "Bot") throw notFound();
   const owner: Owner = { login: o.login, type: o.type };
   return {
     items: page.agents.map((a) =>
@@ -629,7 +644,7 @@ async function listingPage(
         owner,
         a,
         stats.get(a.accountId),
-        a.creatorId === null ? undefined : names.get(a.creatorId),
+        creatorIn(names, a.creatorId),
       ),
     ),
     next: page.next === null ? null : cursorOf("agents", page.next),
