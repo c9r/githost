@@ -242,6 +242,11 @@ async function postWakeCheck(
   return AccountOps.json(await SessionOps.wakeCheck(access, body, Date.now()));
 }
 
+/** POST /session/covered. */
+async function postCovered(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.covered(access));
+}
+
 /** POST /session/heard. */
 async function postHeard(
   access: Account.ContextAccess,
@@ -274,6 +279,7 @@ export {
   getEnds,
   getStartOf,
   getToken,
+  postCovered,
   postHeard,
   postMod,
   postDisk,
