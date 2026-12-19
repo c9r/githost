@@ -60,4 +60,4 @@ function closest<T extends Titled>(
     .map(({ item }) => item);
 }
 
-export { alike, closest, wordsOf };
+export { closest };

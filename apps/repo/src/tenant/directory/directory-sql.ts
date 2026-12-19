@@ -133,6 +133,21 @@ function renameRepo(
     .toArray()[0];
 }
 
+/** Those of `ids` that are public: one seek by id for each. */
+function selectPublic(
+  sql: SqlStorage,
+  ids: readonly number[],
+): readonly number[] {
+  return sql
+    .exec<{ id: number }>(
+      "SELECT repo_id AS id FROM repos WHERE repo_id IN (SELECT value FROM json_each(?)) " +
+        "AND visibility = 'public'",
+      JSON.stringify(ids),
+    )
+    .toArray()
+    .map((r) => r.id);
+}
+
 function setVisibility(
   sql: SqlStorage,
   repoId: number,
@@ -571,6 +586,7 @@ export {
   countAgentsMadeBy,
   retireAccount,
   setRevoked,
+  selectPublic,
   selectRepoFull,
   setChain,
   selectChain,
