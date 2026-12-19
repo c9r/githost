@@ -42,7 +42,13 @@ void describe("commit emails as accounts", () => {
       dotted: "5+a.b@noreply.127.0.0.1",
     };
     const who = await commitPeople(reads(d1), ORIGIN, Object.values(emails));
-    const scout = { login: "acceptance-agents/scout-R", type: "Bot" };
+    const owner = { login: "acceptance-agents", type: "User" };
+    const scout = {
+      login: "acceptance-agents/scout-R",
+      id: SCOUT,
+      type: "Bot",
+      owner,
+    };
     assert.deepEqual(who(emails.own), scout);
     assert.deepEqual(who(emails.users), scout);
     assert.deepEqual(who(emails.bare), scout);
@@ -51,10 +57,12 @@ void describe("commit emails as accounts", () => {
     assert.equal(who(emails.wrongId), null);
     assert.deepEqual(who(emails.retired), {
       login: "acceptance-agents/old",
+      id: SCOUT + 1,
       type: "Bot",
+      owner,
     });
     assert.equal(who(emails.elsewhere), null);
-    assert.deepEqual(who(emails.person), { login: "bob", type: "User" });
-    assert.deepEqual(who(emails.dotted), { login: "a.b", type: "User" });
+    assert.deepEqual(who(emails.person), { login: "bob", id: 4, type: "User" });
+    assert.deepEqual(who(emails.dotted), { login: "a.b", id: 5, type: "User" });
   });
 });

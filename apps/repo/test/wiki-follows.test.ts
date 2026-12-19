@@ -275,6 +275,7 @@ describe("a wiki follows its repository", () => {
       async (instance: RepoDomain, state: DurableObjectState) => {
         await state.storage.deleteAll();
         instance.context = undefined;
+        instance.schema.forget();
       },
     );
     expect((await stored(p)).visibility).toBe("public");

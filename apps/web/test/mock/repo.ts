@@ -2419,6 +2419,7 @@ export class RepoDomain {
         autoMerge: null,
         canMerge: false,
         canAutoMerge: false,
+        codeOwners: null,
       });
     }
     // The pull requests a commit landed in: a1… merged as #3.
@@ -2532,6 +2533,7 @@ export class RepoDomain {
         // Through the queue, not by this caller (the merge_queue blocker is scope "you").
         canMerge: !conflict && p.number !== 2,
         canAutoMerge: true,
+        codeOwners: null,
       });
     }
     // main's merge queue: #2 in line, queued by ada.

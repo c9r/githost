@@ -532,14 +532,36 @@ export async function mergeQueue(t: Helpers) {
         "three groups chain",
       );
       await ci(gb.head_sha, "failure");
-      // #b leaves (CI_FAILURE, auto-merge off); #c is rebuilt on #a's group.
+      // Groups are cumulative: #b's holds #a, which is undecided, so the failure may be #a's. #b
+      // waits, unmergeable, until #a's own group is judged (merge-queue-ops.ts failedOwn).
+      const held = await wait(
+        queue,
+        (q) =>
+          q.entries.find((e) => e.pull_number === b.number)?.state ===
+          "UNMERGEABLE",
+        "#b unmergeable",
+      );
+      eq(
+        held.entries.map((e) => e.pull_number),
+        [a.number, b.number, c.number],
+        "#b waits for #a's verdict",
+      );
+      // #a passes, so the failure was #b's own: it leaves (CI_FAILURE), and #c is rebuilt on #a's group.
+      await ci(ga.head_sha, "success");
       const gc2 = await wait(
         queue,
         (q) =>
-          q.entries.length === 2 &&
-          q.entries[1]?.merge_group?.base_sha === ga.head_sha,
+          q.entries.every((e) => e.pull_number !== b.number) &&
+          q.entries.find((e) => e.pull_number === c.number)?.merge_group
+            ?.base_sha === ga.head_sha,
         "#c rebuilt",
-      ).then((q) => must(q.entries[1], "#c's entry").merge_group!);
+      ).then(
+        (q) =>
+          must(
+            q.entries.find((e) => e.pull_number === c.number),
+            "#c's entry",
+          ).merge_group!,
+      );
       expect(gc2.head_sha !== gc.head_sha, "a new group for #c");
       const pb = await pull(b.number);
       eq(
@@ -558,7 +580,6 @@ export async function mergeQueue(t: Helpers) {
         "CI_FAILURE",
         `timeline: ${JSON.stringify(tl.map((e) => e.event))}`,
       );
-      await ci(ga.head_sha, "success");
       await ci(gc2.head_sha, "success");
       await wait(
         () => pull(c.number),

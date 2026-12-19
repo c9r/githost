@@ -1158,7 +1158,8 @@ export function api(
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
-  const HTML_JSON = "application/vnd.github.html+json";
+  // full+json: the notes as written and as HTML both (html+json alone drops `body`, as GitHub's does).
+  const HTML_JSON = "application/vnd.github.full+json";
   // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
   const v3 = (r: string) =>
     r.includes("/")

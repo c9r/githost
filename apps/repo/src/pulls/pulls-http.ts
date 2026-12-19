@@ -108,13 +108,23 @@ async function reviewer(
   access: Repo.ContextAccess,
   number: number,
   event: Pulls.ReviewVerdict | undefined,
-): Promise<Issues.Acting> {
+): Promise<{
+  readonly acting: Issues.Acting;
+  /**
+   * The reviewer's teams in the organization that owns the repository, as can() was answered just
+   * now: an approval keeps them, and meets a code-owner set that names one (docs/api/pulls.md "Code
+   * owners"). Empty for anything but a verdict.
+   */
+  readonly teams: readonly number[];
+}> {
   // A CI job comments, and never approves or asks for changes: its own change would pass its own gate.
-  if (event === "COMMENT") return writerOrJob(access, "pulls:write");
+  if (event === "COMMENT")
+    return { acting: await writerOrJob(access, "pulls:write"), teams: [] };
   if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
-    return writer(access, "pulls:write");
+    return { acting: await writer(access, "pulls:write"), teams: [] };
   const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
-  return actingOf(access, await can(access, "pulls:review", { ref }));
+  const answer = await can(access, "pulls:review", { ref });
+  return { acting: actingOf(access, answer), teams: answer.teams };
 }
 
 /** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */
@@ -445,7 +455,7 @@ async function routePulls(
     }
     case "POST /pulls/:number(\\d+)/reviews": {
       const asked = PullsParse.parseReview(await readBody(request));
-      const acting = await reviewer(access, number(), asked.event);
+      const { acting, teams } = await reviewer(access, number(), asked.event);
       // A pending review tells nobody yet: its mentions are asked when it's submitted. Before
       // the hunks, after which nothing may wait (withHunks).
       const teamMentions =
@@ -458,6 +468,8 @@ async function routePulls(
             );
       const review = {
         ...asked,
+        // The route resolves the reviewer's teams; a body's own say nothing.
+        teams,
         comments: await withHunks(
           access,
           number(),
@@ -573,7 +585,11 @@ async function routePulls(
       const { event, body, mentions, teams } = PullsParse.parseSubmit(
         await readBody(request),
       );
-      const acting = await reviewer(access, number(), event);
+      const { acting, teams: reviewerTeams } = await reviewer(
+        access,
+        number(),
+        event,
+      );
       const teamMentions = await NotifyTeams.expand(
         access.context,
         teams,
@@ -589,6 +605,7 @@ async function routePulls(
             body,
             now,
             { mentions, teamMentions },
+            reviewerTeams,
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
