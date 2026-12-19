@@ -3954,7 +3954,6 @@ describe("the wake check", () => {
           written: cursors.reduce((n, k) => n + k.rowsWritten, 0),
         };
       });
-      console.log("session/unheard rows", JSON.stringify(spent));
       const ceiling = AccountActor.policies["session/unheard"].rows;
       expect(spent.read).toBeLessThanOrEqual(ceiling?.read ?? 0);
       expect(spent.written).toBeLessThanOrEqual(ceiling?.written ?? 0);
