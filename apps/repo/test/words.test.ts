@@ -14,6 +14,7 @@ import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import {
+  OTHER,
   OWNER,
   PERSON,
   T0,
@@ -221,8 +222,27 @@ describe("words taken back leave every copy", () => {
       // The one asked takes it back themselves: their own copy goes too.
       const byAsked = ask();
       IssuesOps.deleteComment(access, admin, byAsked, T0 + 4);
+      const team = IssuesOps.commentOn(
+        access,
+        owner,
+        {
+          number,
+          body: SECRET,
+          mentions: [],
+          teamMentions: { members: [OTHER], rest: null },
+        },
+        T0 + 5,
+      ).commentId;
       return {
         asked,
+        team: {
+          ofIt: last(team),
+          told: ReplicationOps.pending(access.context).some(
+            (r) =>
+              r.dest === "inbox:" + String(OTHER) &&
+              /team_mention/.test(r.event),
+          ),
+        },
         edited: last(edited),
         byWriter: last(byWriter),
         byAsked: last(byAsked),
@@ -231,6 +251,8 @@ describe("words taken back leave every copy", () => {
     const person = "inbox:" + String(PERSON);
     expect(out).toEqual({
       asked: { [person]: SECRET },
+      // Through a team: told, with no copy of the words, since no edit would reach it.
+      team: { ofIt: {}, told: true },
       edited: { [person]: "never mind" },
       byWriter: { [person]: "" },
       byAsked: { [person]: "" },

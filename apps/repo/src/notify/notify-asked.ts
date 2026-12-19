@@ -43,7 +43,8 @@ function issueFor(row: IssuesSql.IssueRow): number | null {
 
 /**
  * What `event` asks of an account told by `reason`: `named` when the event names it (a review or an
- * assignment). Null when it asks nothing.
+ * assignment). Null when it asks nothing. One told through their team gets no words: an edit tells
+ * those `askedOn` names, which no team's members are, and a copy that can't follow isn't kept.
  */
 function asked(
   sql: SqlStorage,
@@ -54,6 +55,16 @@ function asked(
 ): Inbox.Asked | null {
   const mentioned = reason === "mention" || reason === "team_mention";
   if (!named && !mentioned) return null;
+  const by = event.actor?.accountId ?? null;
+  if (!named && reason === "team_mention")
+    return {
+      from: "",
+      by,
+      words: "",
+      more: false,
+      issue: issueFor(row),
+      edited: false,
+    };
   const from = mentioned ? textOf(event) : undefined;
   const words =
     from === undefined
@@ -61,7 +72,7 @@ function asked(
       : Words.written(sql, event)?.excerpt;
   return {
     from: from ?? BODY,
-    by: event.actor?.accountId ?? null,
+    by,
     words: words?.text ?? "",
     more: words?.truncated ?? false,
     issue: issueFor(row),
