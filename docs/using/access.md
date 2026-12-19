@@ -228,6 +228,9 @@ and end with a version and an account number) where they shouldn't be, and ends 
   once. The agent's own, and its people's, stay working, since an agent shows its own token in its work.
   The exception is one split across two pieces of the transcript, which is revoked.
 
+A connected app's token (`ghu_` or `ghr_`) ends its whole connection, with every token it was given:
+connect the app again.
+
 Whoever holds a revoked token hears it in their Inbox: which token (its name, never its text), where it
 was found, and when it was revoked. A private repository is named only to the person who pushed it.
 Anyone else hears it was a repository on githost.
