@@ -455,6 +455,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
                 sessions: [],
                 folders: [],
                 budgets: context.entity.budgets ?? true,
+                conditions: context.entity.conditions,
               },
               now,
             ).moved,
@@ -603,7 +604,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
   /**
    * The owner, or 404: the person on the row, or an owner of the org on the row (one read of its
    * Tenant). Never an agent, even its owner's: a runner runs its owner's agents' sessions, so only
-   * the person registers, sizes or revokes it, as auth's runner routes hold (and main's did).
+   * the person registers, sizes or revokes it, as auth's runner routes hold (and main's did). The
+   * runner itself may revoke only its own queue, on its seal, as it removes itself (requireRunner).
    */
   async requireOwner(
     opened: OpenedClaims | undefined,

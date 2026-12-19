@@ -1099,6 +1099,78 @@ describe("its fields and items", () => {
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
   });
 
+  it("says what a field's values are used by, changes one only as it was read, and keeps Status's workflows through a rename", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Fields");
+    const P = projectOf(p.id);
+    const { field: size } = await ok(
+      call<Projects.FramedField>(P, owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: ["S", "M", "L"].map((name) => ({ name, color: "GRAY" })),
+      }),
+    );
+    const at = "/fields/" + String(size.fieldId);
+    const [s, m] = size.options;
+    for (const [i, o] of [s, s, m].entries()) {
+      const { item } = await ok(
+        call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+          title: "Draft " + String(i),
+        }),
+      );
+      await ok(
+        call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+          values: [{ fieldId: size.fieldId, value: { optionId: o?.id } }],
+          // An archived item's value goes with the field too, so it's counted.
+          ...(i === 0 ? { archived: true } : {}),
+        }),
+      );
+    }
+    const use = await ok(
+      call<Projects.FramedFieldUse>(P, owner, "GET", at + "/use"),
+    );
+    expect([use.used, use.usedBy]).toEqual([
+      3,
+      { [String(s?.id)]: 2, [String(m?.id)]: 1 },
+    ]);
+    const stranger = await sealOf(STRANGER);
+    expect((await call(P, stranger, "GET", at + "/use")).status).toBe(404);
+
+    const stale = await call(P, owner, "PATCH", at, {
+      name: "Effort",
+      expectUpdatedAt: use.field.updatedAt - 1,
+    });
+    expect(stale.status).toBe(409);
+    const { field: named } = await ok(
+      call<Projects.FramedField>(P, owner, "PATCH", at, {
+        name: "Effort",
+        expectUpdatedAt: use.field.updatedAt,
+      }),
+    );
+    expect(named.name).toBe("Effort");
+
+    // Status: never renamed, and "Done" under another name is still what closing sets.
+    const status = use.fields.find((f) => f.name === "Status");
+    const statusAt = "/fields/" + String(status?.fieldId);
+    expect(
+      (await call(P, owner, "PATCH", statusAt, { name: "Stage" })).status,
+    ).toBe(422);
+    const done = status?.options.find((o) => o.name === "Done");
+    await ok(
+      call(P, owner, "PATCH", statusAt, {
+        options: status?.options.map((o) =>
+          o === done ? { ...o, name: "Shipped" } : o,
+        ),
+      }),
+    );
+    const { workflows } = await ok(
+      call<Projects.FramedWorkflows>(P, owner, "GET", "/workflows"),
+    );
+    expect(workflows.find((w) => w.kind === "item_closed")?.optionId).toBe(
+      done?.id,
+    );
+  });
+
   /** A day `days` from today (UTC), as an iteration's startDate. */
   const dayFrom = (days: number): string =>
     new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -2168,6 +2240,70 @@ describe("its items follow their issues", () => {
     );
     expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
     expect(cold.written).toBe(warm.written);
+  });
+
+  it("finds its archive's repositories one index entry each, however many items are archived", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Shelved a lot");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (let i = 1; i <= 12; i++)
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title: "Shelf " + String(i),
+              },
+            ),
+          )
+        ).number,
+      );
+    const added = await ok(
+      call<Projects.FramedItemsAdded>(P, owner, "POST", "/items/batch", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        numbers,
+        values: [],
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: added.added.map((i) => i.itemId),
+        archived: true,
+      }),
+    );
+    let repos: number[] = [];
+    const used = await rowsOf(P, () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) => {
+        repos = ProjectsSql.selectArchivedRepos(state.storage.sql);
+      }),
+    );
+    expect(repos).toEqual([repo.id]);
+    // A few rows for the repository and the step past it (5 measured), not the twelve items.
+    expect(used.read).toBeLessThanOrEqual(6);
+    const plan = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ detail: string }>(
+          "EXPLAIN QUERY PLAN SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL AND repo_id > 0",
+        )
+        .toArray()
+        .map((r) => r.detail)
+        .join("; "),
+    );
+    expect(plan).toContain("items_archived_repo");
+    expect(plan).not.toContain("TEMP B-TREE");
+    // And a search of the archive still finds them.
+    const found = await ok(
+      call<Projects.FramedArchive>(P, owner, "GET", "/archive?query=Shelf"),
+    );
+    expect(found.page.total).toBe(12);
   });
 
   it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {

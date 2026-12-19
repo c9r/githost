@@ -1585,7 +1585,11 @@ describe("sessions", () => {
     await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
     await drain();
     const told = f.sent.length;
-    const body = (diskFree: number, bytes: number): RunnerQueue.Report => ({
+    const body = (
+      diskFree: number,
+      bytes: number,
+      conditions: readonly string[] = [],
+    ): RunnerQueue.Report => ({
       sessions: [
         {
           session: "s-1",
@@ -1597,6 +1601,7 @@ describe("sessions", () => {
       folders: [{ agent: "mona-agent", bytes }],
       disk_free: diskFree,
       budgets: true,
+      conditions,
     });
     /** The rows a report writes in the object, alarm and outbox included. */
     const written = (report: RunnerQueue.Report): Promise<number> =>
@@ -1621,8 +1626,12 @@ describe("sessions", () => {
           context.storage.transactionSync(() =>
             SessionsOps.reconcile(counted, report, Date.now()),
           );
-          // What it heard, it holds: the next request reads it.
-          instance.context = { ...context, heard: counted.heard };
+          // What it heard, and the row as it now stands, it holds: the next request reads them.
+          instance.context = {
+            ...context,
+            heard: counted.heard,
+            entity: counted.entity,
+          };
           return cursors.reduce((n, c) => n + c.rowsWritten, 0);
         },
       );
@@ -1643,6 +1652,19 @@ describe("sessions", () => {
     expect(f.sent.length).toBe(told);
     // A disk that dropped by more than its step is written: it's what's read once the runner is gone.
     expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
+    // What stands on the computer is written when it changes, and only then, and the view says it.
+    const mode =
+      "sessions here run in acceptEdits, not the auto this computer was set to";
+    expect(await written(body(40e9, 11e6, [mode]))).toBeGreaterThan(0);
+    expect(await written(body(40e9, 11e6, [mode]))).toBe(0);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      runner: { conditions: [mode] },
+    });
+    // And when it no longer stands, it's gone.
+    expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      runner: { conditions: [] },
+    });
     // And an object started since writes its first report again.
     await runInDurableObject(
       env.RunnerQueueDomain.getByName(RN1),
@@ -1725,6 +1747,23 @@ describe("who may call", () => {
     expect(taken.status).toBe(403);
     const view = await call(RN1, "GET", "/", runnerSeal);
     expect(view.status).toBe(200);
+  });
+
+  it("lets the runner revoke its own queue on its seal, and no other runner's seal", async () => {
+    await buildWorld();
+    for (const other of [
+      { kind: "runner", runner: "rn9", owner: "person" },
+      { kind: "runner", runner: "rn1", owner: "stranger" },
+    ] as const)
+      expect((await call(RN1, "POST", "/revoke", other)).status).toBe(401);
+    expect((await call(RN1, "POST", "/jobs/take", runnerSeal)).status).toBe(
+      200,
+    );
+    await ok(RN1, "POST", "/revoke", runnerSeal);
+    const taken = await call(RN1, "POST", "/jobs/take", runnerSeal);
+    expect(taken.status).toBe(403);
+    const again = await call(RN1, "POST", "/revoke", runnerSeal);
+    expect(again.status).toBe(403);
   });
 
   it("lets the owner and an owner of the owning org in, and never an agent", async () => {

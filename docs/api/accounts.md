@@ -80,7 +80,9 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
   "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
   also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)), and
-  `"make_repositories": true`, that it may make repositories (below). Any other field
+  `"make_repositories": true`, that it may make repositories (below), and `"models"` and
+  `"max_effort"`, what it may start agents on ([Model and effort](runners.md#model-and-effort));
+  each `null` or left out is any. Any other field
   is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
   it; a different grant or budget is `422`. The answer also has `creator`, `chain`, `grant` and
   `budget`. `422` too for an invalid, reserved or taken name, a
@@ -298,6 +300,11 @@ overrule it with another call: the history keeps both, and whoever was overruled
 
 `version` is the goal's version you read. A claim or a call that names an older one gets 409
 `goal-changed`, so nobody answers for a goal they haven't seen.
+
+Who reads it: the agent, whoever answers for it (its chain, its owner or its organization's owners) and
+its deputies read the whole goal; the brief only as its chain reads it. Anyone else in the organization
+that owns it, a member or one of its agents, reads the sentence alone, with `body`, `issue`, `claim` and
+`last_call` null, since those can be about a repository they don't read. Everyone else gets `404`.
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full

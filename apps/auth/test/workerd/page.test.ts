@@ -139,10 +139,11 @@ describe("GET /page", () => {
       ],
       ["itself", await sealOf(agent), []],
       ["a deputy", await sealOf(deputy), ["tokens"]],
+      // Its organization's: the goal's sentence, as its status on the organization's Agents tab.
       [
         "an agent beside it",
         await sealOf(sibling),
-        ["grant", "goal", "sessions", "budget", "tokens"],
+        ["grant", "sessions", "budget", "tokens"],
       ],
       [
         "an administrator",
@@ -160,6 +161,51 @@ describe("GET /page", () => {
       expect(page, who).toEqual(await apart(agent.id, seal));
       expect(refusedOf(page), who).toEqual(refused);
     }
+  });
+
+  it("gives the goal's sentence to anyone in the agent's organization, and its brief only to those who answer for it", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const sibling = await ofOrg("sibling", GRANT);
+    expect((await construct("stranger")).status).toBe(201);
+    const owner = await principalSeal("person", "session");
+    const set = await send(agent.id, owner, "PUT", "/goal", {
+      goal: {
+        sentence: "Ship the agents page",
+        body: "The brief.",
+        issue: { repository: "org/secret", number: 3 },
+      },
+    });
+    expect(set.status, await set.text()).toBeLessThan(300);
+    const goalOf = async (seal: string): Promise<unknown> => {
+      const response = await send(agent.id, seal, "GET", "/goal");
+      return response.ok ? await response.json() : response.status;
+    };
+    expect(await goalOf(owner)).toMatchObject({
+      goal: {
+        sentence: "Ship the agents page",
+        body: "The brief.",
+        issue: { number: 3 },
+      },
+    });
+    // One of its organization's agents: the sentence alone; nothing about a repository it may not read.
+    const beside = await sealOf(sibling);
+    expect(await goalOf(beside)).toMatchObject({
+      goal: {
+        sentence: "Ship the agents page",
+        body: null,
+        issue: null,
+        claim: null,
+      },
+      lastCall: null,
+      mayCall: false,
+    });
+    expect((await pageOf(agent.id, beside)).goal).toMatchObject({
+      value: { goal: { sentence: "Ship the agents page", body: null } },
+    });
+    // Anyone else, and the agent beside it once its person has left the organization: nothing.
+    expect(await goalOf(await principalSeal("stranger", "session"))).toBe(404);
+    await setMembers("org", [], []);
+    expect(await goalOf(beside)).toBe(404);
   });
 
   it("asks the organization who the caller is once, not once a part", async () => {
