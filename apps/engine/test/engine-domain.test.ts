@@ -1380,6 +1380,44 @@ void describe("engine clients", () => {
     assert.deepEqual(await listed(), [packKey]);
   });
 
+  void it("lifts a forgotten pack's tombstone under a job grant, saying so, and only this repository's", async () => {
+    const put = `${REPO}/1700000000010-put.pack`;
+    const forgets: GrantScope = { read: [REPO], keys: [], forget: [put] };
+    const first = await client("revive", {
+      grant: await grant("job", forgets, REPO),
+      scope: forgets,
+      revive: [],
+    });
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.deepEqual(record(await first.json()), {
+      revived: [],
+      forgotten: [put],
+    });
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const fetched = await client("revive", {
+      grant: await grant("fetch", scope),
+      scope,
+      revive: [put],
+    });
+    assert.equal(fetched.status, 403);
+    const job = await grant("job", scope, REPO);
+    const elsewhere = await client("revive", {
+      grant: job,
+      scope,
+      revive: [put, "r2/1700000000010-put.pack"],
+    });
+    assert.equal(elsewhere.status, 400);
+    // Asked again (an answer lost on the way back), it's said lifted again.
+    for (let i = 0; i < 2; i++) {
+      const res = await client("revive", { grant: job, scope, revive: [put] });
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.deepEqual(record(await res.json()), {
+        revived: [put],
+        forgotten: [],
+      });
+    }
+  });
+
   void it("puts a pack Repo built under its own push grant, once, and nowhere else", async () => {
     const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
     const push = await grant("push", scope, REPO);
