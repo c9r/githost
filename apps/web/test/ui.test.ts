@@ -447,36 +447,71 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     // identify, the unread count; the review index three ways (open, requesting her review,
-    // mentioning her), the feed and its marker, her own agents from auth, where to read her agents'
-    // words and each owner's (lib/home/read.ts); the people and repositories named. Fixed, however
-    // many agents or pull requests: well inside web's budget of 20.
+    // mentioning her), the feed and its marker, whose agents she answers for; each owner's words and
+    // totals, and the owners' names (lib/home/read.ts); the people and repositories named. Fixed, however
+    // many agents or pull requests: well inside web's budget.
     const used = Number(res.headers.get("x-githost-web-subrequests"));
     assert.ok(used > 0 && used <= 17, `Home made ${String(used)} subrequests`);
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     // What comes first, then what's ready, then what the agents say.
-    const at = ["order-none", "ready-h", "agents-h"].map((id) => html.indexOf(`id="${id}"`));
-    assert.ok(at.every((n, i) => n > 0 && (i === 0 || n > at[i - 1]!)), `sections out of order: ${at.join(",")}`);
+    const at = ["order-none", "ready-h", "agents-h"].map((id) =>
+      html.indexOf(`id="${id}"`),
+    );
+    assert.ok(
+      at.every((n, i) => n > 0 && (i === 0 || n > at[i - 1]!)),
+      `sections out of order: ${at.join(",")}`,
+    );
     // No agent has said which issue it's on, so there's no order to show: it says why.
-    assert.match(section("order-none"), /None of your agents has said which issue it(?:'|&#39;)s on/);
+    assert.match(
+      section("order-none"),
+      /None of your agents has said which issue it(?:'|&#39;)s on/,
+    );
     // builder-1's pull request mentions her: ready for her, with its one act. It conflicts, so it
     // isn't offered to review (readyFor), and the one already in the merge queue asks no one to merge.
     assert.match(
       section("ready-h"),
       /href="\/acceptance\/atlas\/pull\/4"[^>]*>Stream large files<[\s\S]*?mentions you[\s\S]*?>Open #4<span class="sr-only"[^>]*> Stream large files</,
     );
-    assert.doesNotMatch(section("ready-h"), />Review<span class="sr-only"[^>]*> Stream large files/);
-    assert.doesNotMatch(section("ready-h"), /Merge<span class="sr-only"[^>]*> Parse quoted fields/);
-    // An offer, so never counted; and none of her agents is stuck, so nothing has gone wrong.
+    assert.doesNotMatch(
+      section("ready-h"),
+      />Review<span class="sr-only"[^>]*> Stream large files/,
+    );
+    assert.doesNotMatch(
+      section("ready-h"),
+      /Merge<span class="sr-only"[^>]*> Parse quoted fields/,
+    );
+    // An offer, so never counted.
     assert.match(html, /id="ready-h"[^>]*>Ready for you<\/h2>/);
     assert.doesNotMatch(html, /(?:is|are) ready for you\.|Show all \d/);
-    assert.doesNotMatch(html, /id="wrong-h"/);
+    // The opening line is the answer: the cause first, and spend far past usual with it. One entry a
+    // cause, with the one thing a person could do, never a name it can't back.
+    const text = (s: string) => s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+    assert.match(
+      text(html.split("<h1")[1]?.split("</h1>")[0] ?? ""),
+      /2 agents are out of budget\. Spend is three times the usual\./,
+    );
+    assert.match(
+      section("wrong-h"),
+      /<h3[^>]*>2 agents are out of budget<\/h3>[\s\S]*?The money comes from scout\.[\s\S]*?href="\/agents\/acceptance\/scout\?tab=sessions&(?:amp;|#38;)?fund=1"[^>]*>Fund scout</,
+    );
+    assert.match(
+      text(section("spend-h")),
+      /\$6\.30 today so far ?Three times the usual, about \$2\.00 a day/,
+    );
+    assert.match(
+      text(section("spend-h")),
+      /\$12\.50 left in your agents’ budgets/,
+    );
     // Decisions aren't a githost mechanism: none here.
     assert.doesNotMatch(html, /the secret plan|Approve the CI run/);
     // The words keep the person in charge.
     assert.doesNotMatch(html, /needs you|waiting on you|asked of you/i);
     // Each agent that did something says what, with none of the machinery.
-    assert.match(section("agents-h"), />builder-1<[\s\S]*?(?:Lately|Since): [\s\S]*?opened #4/);
+    assert.match(
+      section("agents-h"),
+      />builder-1<[\s\S]*?(?:Lately|Since): [\s\S]*?opened #4/,
+    );
     assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|merges cleanly/);
     assert.doesNotMatch(html, /Couldn’t read/);
   });
@@ -491,6 +526,18 @@ void describe("server rendering", () => {
       const html = await res.text();
       return html.split('id="agents-h"')[1]?.split("</section>")[0] ?? "";
     };
+    // One owner's totals failing is said by name, and the answer doesn't say none is stuck.
+    await failRead("t1", "GET", "/agents/home", 503);
+    try {
+      const res = await fetch(`${base}/`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      const html = await res.text();
+      assert.match(html, /acceptance’s agents couldn’t be read just now\./);
+      assert.doesNotMatch(html, /None of your agents is stuck/);
+    } finally {
+      await failRead("t1", "GET", "/agents/home", null);
+    }
     // ada's own Tenant failing to answer her agents' words is a read that failed, not silence.
     await failRead("t101", "GET", "/statuses/latest", 503);
     try {
@@ -499,7 +546,10 @@ void describe("server rendering", () => {
         agents,
         /Couldn’t read (some of )?your agents just now\. <a href="\/"[^>]*>Reload</,
       );
-      assert.doesNotMatch(agents, /No agents at work yet|Nothing new from your agents/);
+      assert.doesNotMatch(
+        agents,
+        /No agents at work yet|Nothing new from your agents/,
+      );
     } finally {
       await failRead("t101", "GET", "/statuses/latest", null);
     }

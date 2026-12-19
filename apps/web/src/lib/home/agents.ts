@@ -5,14 +5,11 @@
 //
 // Bounds, in subrequests: where to read (1: the viewer's Tenant's sources, or the directory for an
 // agent), then each Tenant's newest words (at most HOME_OWNERS, together). Names are the caller's
-// people read, from the agent ids this returns. And a person's own agents as auth lists them
-// (ownAgents, 1): what only auth knows of a live session (a spent budget, nothing hearing it).
+// people read, from the agent ids this returns.
 
-import * as AgentsClient from "@githost/auth/agents-client";
-import type * as Agents from "@githost/auth/agents";
-import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import { isAgentId, namedByIds } from "@githost/directory/read";
+import { ownersIn, type Owners } from "@githost/rest/home";
 import type { Services } from "../services/request";
 import { onTenant } from "../account/on-tenant";
 import { orgReads } from "./whose";
@@ -55,9 +52,11 @@ export async function readsOf(s: Services): Promise<{
   readonly reads: readonly Read[];
   /** A read the viewer is entitled to failed: what Home shows of their agents is partial. */
   readonly unread: boolean;
+  /** The owners whose agents the viewer answers for, for the totals (@githost/rest/home); null for an agent, a stranger, or where it couldn't be read. */
+  readonly owners: Owners | null;
 }> {
   const viewer = s.viewerId;
-  if (viewer === null) return { reads: [], unread: false };
+  if (viewer === null) return { reads: [], unread: false, owners: null };
   if (isAgentId(viewer)) {
     s.budget.spend("directory names by id");
     const a = (await namedByIds(await s.directory(), [viewer])).agents.get(
@@ -69,6 +68,7 @@ export async function readsOf(s: Services): Promise<{
           ? []
           : [{ tenantId: a.ownerId, creatorId: viewer, entitled: true }],
       unread: false,
+      owners: null,
     };
   }
   // The viewer's own sources: a refusal or a failure here is "couldn't read", never "none".
@@ -81,6 +81,7 @@ export async function readsOf(s: Services): Promise<{
       ...orgReads(sources?.sources ?? [], viewer),
     ].slice(0, HOME_OWNERS),
     unread: sources === null,
+    owners: sources === null ? null : ownersIn(viewer, sources.sources),
   };
 }
 
@@ -95,9 +96,14 @@ export interface AgentsSaid {
   readonly unread: boolean;
 }
 
-/** What the agents the viewer answers for said last: at most 1 + HOME_OWNERS calls. */
-export async function agentsSaid(s: Services): Promise<AgentsSaid> {
-  const { reads, unread } = await readsOf(s);
+/** What the agents the viewer answers for said last, where readsOf says to read: at most HOME_OWNERS calls. */
+export async function agentsSaid(
+  s: Services,
+  {
+    reads,
+    unread,
+  }: Pick<Awaited<ReturnType<typeof readsOf>>, "reads" | "unread">,
+): Promise<AgentsSaid> {
   const pages = await Promise.all(
     reads.map(async ({ tenantId, creatorId, entitled }) => {
       const page = await onTenant(s, "tenant statuses latest", (a) =>
@@ -137,45 +143,4 @@ export async function agentsSaid(s: Services): Promise<AgentsSaid> {
       ];
     });
   return { agents, unread: unread || pages.some((p) => p.failed) };
-}
-
-/** One of the viewer's own agents, as auth lists it. */
-export interface OwnAgent {
-  readonly id: number;
-  readonly login: string;
-  readonly listed: Agents.Listed;
-}
-
-/** The agents of the viewer's own Home reads from auth: one page of the tree. */
-const OWN_READ = 100;
-/** How deep: every agent they answer for, whoever started it. */
-const OWN_DEPTH = 8;
-
-/**
- * A person's own agents, as auth lists them (revoked ones left out): 1 call; none for an agent or
- * no one. Refused (403, 404) is none of their own; any other failure throws, for Home to say so.
- */
-export async function ownAgents(s: Services): Promise<readonly OwnAgent[]> {
-  const viewer = s.viewerId;
-  if (viewer === null || isAgentId(viewer)) return [];
-  const page = await s
-    .withSeal(async (on) => {
-      s.budget.spend("auth agents tree");
-      return AgentsClient.agentTree(
-        {
-          AccountDomain: (await s.env()).AccountDomain,
-          token: on ?? undefined,
-        },
-        { accountId: viewer },
-        { under: null, depth: OWN_DEPTH, after: null, limit: OWN_READ },
-      );
-    })
-    .catch((e: unknown) => {
-      if (e instanceof HttpError && (e.status === 403 || e.status === 404))
-        return null;
-      throw e;
-    });
-  return (page?.agents ?? [])
-    .filter((a) => !a.key.revoked)
-    .map((a) => ({ id: a.key.accountId, login: a.key.login, listed: a }));
 }

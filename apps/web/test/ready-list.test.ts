@@ -10,7 +10,11 @@ const ME = 1;
 const AGENT = 2 ** 40 + 5;
 const PERSON = 9;
 
-const entry = (number: number, authorId: number, o: Partial<Listed> = {}): Listed => ({
+const entry = (
+  number: number,
+  authorId: number,
+  o: Partial<Listed> = {},
+): Listed => ({
   repoId: 7,
   number,
   kind: "pull",
@@ -54,11 +58,14 @@ const list = (i: Partial<ReadyInputs>) =>
     ...i,
   });
 const brief = (items: ReturnType<typeof list>) =>
-  items.map((x) => (`${x.kind} #${String(x.entry.number)}`));
+  items.map((x) => `${x.kind} #${String(x.entry.number)}`);
 
 void test("the longest waiting first, a mention among the pull requests", () => {
   const got = list({
-    open: [entry(3, AGENT, { waitingSince: 80 }), entry(4, AGENT, { waitingSince: 20 })],
+    open: [
+      entry(3, AGENT, { waitingSince: 80 }),
+      entry(4, AGENT, { waitingSince: 20 }),
+    ],
     mentioned: [entry(5, PERSON, { kind: "issue", pull: null, updatedAt: 60 })],
   });
   assert.deepEqual(brief(got), ["review #4", "mention #5", "review #3"]);
@@ -66,7 +73,9 @@ void test("the longest waiting first, a mention among the pull requests", () => 
 
 void test("a pull request that requests, mentions and is open to them shows once", () => {
   const e = entry(3, AGENT);
-  assert.deepEqual(brief(list({ open: [e], requested: [e], mentioned: [e] })), ["review #3"]);
+  assert.deepEqual(brief(list({ open: [e], requested: [e], mentioned: [e] })), [
+    "review #3",
+  ]);
 });
 
 void test("one in the merge queue is no one's move; their own words don't mention them", () => {
@@ -77,8 +86,13 @@ void test("one in the merge queue is no one's move; their own words don't mentio
 
 void test("an item carries the agent it's from, and none for a person's", () => {
   const named = entry(6, PERSON);
-  const pull = { ...named.pull!, waitingOn: { kind: "reviewers" as const, accounts: [ME] } };
-  const got = list({ open: [entry(3, AGENT, { waitingSince: 1 }), { ...named, pull }] });
+  const pull = {
+    ...named.pull!,
+    waitingOn: { kind: "reviewers" as const, accounts: [ME] },
+  };
+  const got = list({
+    open: [entry(3, AGENT, { waitingSince: 1 }), { ...named, pull }],
+  });
   assert.deepEqual(
     got.map((x) => x.agentId),
     [AGENT, null],

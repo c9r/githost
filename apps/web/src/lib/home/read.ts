@@ -1,15 +1,16 @@
 // Home's reads: the open pull requests (longest waiting first) across every repository the viewer
 // reads, the feed since they last looked, and their feed marker, on repo's merged reads and the
-// Inbox; what the agents the viewer answers for said last, and how their own agents stand
-// (./agents.ts); the top of the order their work is in (./order.ts); and the people and
+// Inbox; what the agents the viewer answers for said last (./agents.ts), what stopped them and what
+// they spent (@githost/rest/home); the top of the order their work is in (./order.ts); and the people and
 // repositories these name, from the directory in one batch each.
 //
 // Each section's read stands alone: one that fails leaves its section saying so (githost#135), and
 // the rest of Home still shows. Only a spent subrequest budget fails the page, since that's a bug.
 //
-// Bounds, in subrequests: 8 first (the open pull requests, those requesting the viewer's review, the
-// open items mentioning them, events, the marker, the viewer's own agents from auth, and where to
-// read the agents' words), then each owner's newest words (at most HOME_OWNERS), then
+// Bounds, in subrequests: 6 first (the open pull requests, those requesting the viewer's review, the
+// open items mentioning them, events, the marker, and whose agents they answer for), then each owner's
+// newest words (at most HOME_OWNERS) beside each owner's totals (at most MAX_OWNERS) and the owners'
+// names (1), then
 // which Projects the named issues are on (at most ORDER_REPOS) and the orders shown (at most
 // ORDERS_SHOWN), beside the people and repositories (2), plus 1 on a first run (the viewer's
 // repositories), asked only when nothing is ready for them and they have no agents; then the feed's
@@ -29,8 +30,14 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { HOME_EVENTS, feedSince } from "./feed";
-import { agentsSaid, ownAgents, type AgentSaid, type OwnAgent } from "./agents";
-import { ORDER_REPOS, ORDERS_SHOWN, orderRepos, readOrders, type Order } from "./order";
+import { agentsSaid, readsOf, type AgentSaid } from "./agents";
+import {
+  ORDER_REPOS,
+  ORDERS_SHOWN,
+  orderRepos,
+  readOrders,
+  type Order,
+} from "./order";
 import { homeRow, type HomeRow } from "./row";
 import { feedSeen } from "../inbox/read";
 import { people, type People } from "../repo/collab";
@@ -43,8 +50,9 @@ import {
   type RepoNames,
 } from "../reviews/read";
 import { readyList, type ReadyItem } from "../ready-list";
-import { stuckGroups, stuckOf, type StuckGroup } from "../account/stuck";
-import { compactOf } from "../account/people-index";
+import { stuckOf, type Stuck } from "../account/stuck";
+import { currentZone } from "../format";
+import * as HomeRest from "@githost/rest/home";
 import type { Services } from "../services/request";
 
 /** The open pull requests Home reads. */
@@ -70,8 +78,14 @@ async function orUnread<T>(p: Promise<T>): Promise<T | Unread> {
 }
 
 export interface Home {
-  /** The stuck agents the viewer answers for, one group per cause, the latest first. */
-  readonly stuck: readonly StuckGroup[];
+  /**
+   * What stopped the agents the viewer answers for that nobody chose, by cause, and what those agents
+   * spent, in the viewer's days (@githost/rest/home): UNREAD where it failed, null for an agent or a
+   * stranger, who answer for none. An owner that failed alone is in its `left_out`.
+   */
+  readonly totals: HomeRest.Home | Unread | null;
+  /** Each of those agents whose newest session moment is a stop nobody chose, by id. */
+  readonly stuck: ReadonlyMap<number, Stuck>;
   /** What's ready for the viewer, by lib/ready-list.ts's one rule, the longest waiting first. */
   readonly ready: readonly ReadyItem[];
   /** A read of the pull requests and issues failed: what's ready from them may be missing. */
@@ -82,8 +96,6 @@ export interface Home {
   readonly rowOf: (e: Listed) => HomeRow | undefined;
   /** A repository's `owner/name` by id, where Home read it. */
   readonly repoOf: RepoNames;
-  /** The viewer's own agents, as auth lists them, for a group's act (Fund $N); empty where unread. */
-  readonly own: ReadonlyMap<string, OwnAgent>;
   /** The feed back to the marker (./feed.ts), oldest first; UNREAD where it failed. */
   readonly events: readonly GitEvent[] | Unread;
   /** Where the viewer's feed marker stands; undefined when never set. */
@@ -100,6 +112,18 @@ export interface Home {
   readonly named: boolean;
   /** Names the agents' ids (and the rest Home read). */
   readonly who: People;
+}
+
+/** What the owners' agents stopped on and spent, in the viewer's days: a call to each owner, and their names. */
+function totalsOf(
+  s: Services,
+  owners: HomeRest.Owners,
+): Promise<HomeRest.Home> {
+  return s.withSeal(async (on) => {
+    for (const id of owners.ids) s.budget.spend(`tenant home ${String(id)}`);
+    s.budget.spend("directory owners' names");
+    return HomeRest.home(await s.rest(on), currentZone() ?? null, owners);
+  });
 }
 
 /** Home's reads: see the bounds above. */
@@ -133,16 +157,25 @@ export async function readHome(s: Services): Promise<Home> {
     cursor: null,
     omitted: 0,
   });
-  const [reviews, requested, mentioned, newestPage, marker, own, saying] = await Promise.all([
-    open(undefined),
-    viewer === null ? none : open({ requestedId: viewer }),
-    viewer === null ? none : open({ mentionedId: viewer }, null),
-    orUnread(readEvents(s, ask)),
-    orUnread(feedSeen(s)),
-    orUnread(ownAgents(s)),
-    // The agents' words: 1 + HOME_OWNERS; its own failures are its `unread`.
-    agentsSaid(s),
-  ]);
+  const teams = readsOf(s);
+  const [reviews, requested, mentioned, newestPage, marker, saying, totals] =
+    await Promise.all([
+      open(undefined),
+      viewer === null ? none : open({ requestedId: viewer }),
+      viewer === null ? none : open({ mentionedId: viewer }, null),
+      orUnread(readEvents(s, ask)),
+      orUnread(feedSeen(s)),
+      // Whose agents (1), then their words, HOME_OWNERS at most; its own failures are its `unread`.
+      teams.then((t) => agentsSaid(s, t)),
+      // And beside the words, one call to each owner and their names: what stopped, and what they spent.
+      teams.then((t) =>
+        t.owners === null
+          ? t.unread
+            ? UNREAD
+            : null
+          : orUnread(totalsOf(s, t.owners)),
+      ),
+    ]);
   // Without the marker, what's new can't be told from what isn't: the feed reads as unread.
   const first = marker === UNREAD ? UNREAD : newestPage;
   const seen = marker === UNREAD ? undefined : marker;
@@ -178,43 +211,31 @@ export async function readHome(s: Services): Promise<Home> {
       ...reviewIds(listed),
       ...eventIds(kept),
     ]),
-    repoNames(s, [...listed.map((e) => e.repoId), ...kept.map((e) => e.repoId)]),
+    repoNames(s, [
+      ...listed.map((e) => e.repoId),
+      ...kept.map((e) => e.repoId),
+    ]),
   ]);
 
-  // Whom the viewer answers for: every agent whose words they read, and their own.
-  const ownList = own === UNREAD ? [] : own;
-  const answersFor = new Set<number>([
-    ...agents.map((a) => a.agentId),
-    ...ownList.map((a) => a.id),
-  ]);
+  // Whom the viewer answers for: every agent whose words they read, silent ones too.
+  const answersFor = new Set<number>(agents.map((a) => a.agentId));
   const rowOf = new Map<Listed, HomeRow>();
   for (const r of reviewRows(listed, who, repo)) {
     const row = homeRow(r);
     if (row !== null) rowOf.set(r.entry, row);
   }
-  // Stuck: auth's state for the viewer's own agents (it knows a spent budget and an unheard session
-  // while the session lives), the Tenant's newest moment for the rest. Retired and revoked aren't here.
-  const ownById = new Map(ownList.map((a) => [a.id, a]));
-  const nowOf = new Map(agents.map((a) => [a.agentId, a.now]));
-  const stuckIds = new Set<number>([...ownById.keys(), ...nowOf.keys()]);
-  stuckIds.delete(s.viewerId ?? -1);
-  const stuck = stuckGroups(
-    [...stuckIds].flatMap((id) => {
-      const o = ownById.get(id);
-      const login = o?.login ?? who(id).login;
-      return [
-        {
-          id,
-          login,
-          stuck: stuckOf({
-            creatorLeft: o?.listed.creatorLeft ?? false,
-            stopped: o !== undefined && o.listed.stop !== null,
-            compact: o === undefined ? null : compactOf(o.listed),
-            exhaustedAt: o?.listed.budget?.exhaustedAt ?? null,
-            now: nowOf.get(id) ?? null,
-          }),
-        },
-      ];
+  // Stopped, nobody having chosen it, by its newest moment: what its row says beside its name. The
+  // causes and their counts are `totals`, from where each agent's Account said what stopped it.
+  const stuck = new Map(
+    agents.flatMap((a): [number, Stuck][] => {
+      const st = stuckOf({
+        creatorLeft: false,
+        stopped: false,
+        compact: null,
+        exhaustedAt: null,
+        now: a.now,
+      });
+      return st === null ? [] : [[a.agentId, st]];
     }),
   );
 
@@ -227,13 +248,13 @@ export async function readHome(s: Services): Promise<Home> {
   });
 
   return {
+    totals,
     stuck,
     ready,
     pullsUnread,
     truncated: pages.some((p) => p !== UNREAD && p.cursor !== null),
     rowOf: (e) => rowOf.get(e),
     repoOf: repo,
-    own: new Map(ownList.map((a) => [a.login, a])),
     events: feed === UNREAD ? UNREAD : eventRows(kept, who, repo),
     seen,
     omitted: Math.max(
@@ -241,7 +262,7 @@ export async function readHome(s: Services): Promise<Home> {
       feed === UNREAD ? 0 : (feed.omitted ?? 0),
     ),
     agents,
-    agentsUnread: saying.unread || own === UNREAD,
+    agentsUnread: saying.unread,
     orders,
     named: named.length > 0,
     who,

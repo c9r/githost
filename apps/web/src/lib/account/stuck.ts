@@ -98,7 +98,10 @@ export interface StuckFacts {
   /** Someone stopped it, and the stop stands (auth's listing): meant, so not stuck; false where unread. */
   readonly stopped: boolean;
   /** Its compact state from auth's listing; null where unread (Home reads only the Tenant). */
-  readonly compact: { readonly state: string; readonly since: number | null } | null;
+  readonly compact: {
+    readonly state: string;
+    readonly since: number | null;
+  } | null;
   /** When its budget ran out, where auth said. */
   readonly exhaustedAt: number | null;
   /** Its newest session moment, whichever session (the Tenant's agentNow). */
@@ -160,7 +163,10 @@ export function stuckGroups(
     readonly stuck: Stuck | null;
   }[],
 ): StuckGroup[] {
-  const by = new Map<StuckCause, { id: number; login: string; stuck: Stuck }[]>();
+  const by = new Map<
+    StuckCause,
+    { id: number; login: string; stuck: Stuck }[]
+  >();
   for (const a of agents) {
     if (a.stuck === null) continue;
     by.set(a.stuck.cause, [

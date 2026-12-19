@@ -83,11 +83,21 @@ export function readyList(i: ReadyInputs): ReadyItem[] {
     if (e.queue !== null) continue;
     const kind = readyFor(e, i.viewer, i.answersFor);
     if (kind === null || !once(e)) continue;
-    items.push({ kind, entry: e, agentId: from(e), since: e.waitingSince ?? e.updatedAt });
+    items.push({
+      kind,
+      entry: e,
+      agentId: from(e),
+      since: e.waitingSince ?? e.updatedAt,
+    });
   }
   for (const e of i.mentioned) {
     if (e.state !== "open" || e.authorId === i.viewer || !once(e)) continue;
-    items.push({ kind: "mention", entry: e, agentId: from(e), since: e.updatedAt });
+    items.push({
+      kind: "mention",
+      entry: e,
+      agentId: from(e),
+      since: e.updatedAt,
+    });
   }
   return items.sort((a, b) => a.since - b.since);
 }

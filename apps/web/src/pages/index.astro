@@ -1,13 +1,12 @@
 ---
-// Home: where someone who leads many agents comes back to (program#393, journey 1). In the order
-// they read it: since when (their own marker); what's gone wrong, where an agent they answer for is
-// stuck, one line per cause, and no such part when none is; what comes first, from the Projects their
-// agents' issues are on; what's ready for them, lib/ready-list.ts's one list (/agents shows it narrowed to
-// its team), to merge, review or answer, each with its one act, a few and then Show all, never
-// counted; and what each agent they answer for said since.
-// /agents keeps the whole team, what's going wrong on its pull requests, what merged and the spend:
-// Home links there and counts none of it, so the two pages can't disagree (projects/design/home-feed/).
-// Each section says why it's empty, and says so when it couldn't read (githost#135).
+// Home: how the work is going, for someone who leads many agents and has come to look (program#393,
+// journey 1; projects/product/home.md). The opening line answers it (lib/home/answer.ts), from what stopped
+// the agents they answer for and what those spent. Under it: what's gone wrong, one entry a cause,
+// with what the agents do next and the one thing a person could; what comes first, from the Projects
+// their agents' issues are on; what's ready for them, lib/ready-list.ts's one list (/agents shows it
+// narrowed to its team), a few and then Show all, never counted; what it costs; and what each
+// agent they answer for said since. /agents keeps the whole team (projects/design/home-feed/).
+// Each part says why it's empty, and says so when it couldn't read (githost#135): the opening line too.
 // Opening the page moves nothing: "I'm caught up" at its foot does.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
@@ -20,17 +19,18 @@ import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
+import Spend from "../components/home/Spend.astro";
+import Troubles from "../components/home/Troubles.astro";
+import { answerOf, troublesOf } from "../lib/home/answer";
 import type { GitEvent } from "../lib/api";
 import { firstRunOf, HOME_PULLS, readHome, UNREAD } from "../lib/home/read";
 import type { AgentSaid } from "../lib/home/agents";
 import { onCard, type OrderCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
-import type { StuckGroup } from "../lib/account/stuck";
 import type { Listed as ReadyEntry } from "../lib/reviews/read";
-import { accountPath, agentShown, commitsPath, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath, sessionPath } from "../lib/format";
+import { accountPath, agentShown, commitsPath, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { issueFilePath } from "../lib/record";
 import { queueRef } from "../lib/feed";
-import { usdDown } from "../lib/money";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
 
@@ -56,35 +56,6 @@ const itemHref = (e: ReadyEntry) => (e.pull !== null ? pullPath(home.repoOf(e.re
 
 /** An agent's owner from its login (`owner/name`), where nothing else says it. */
 const ownerOfLogin = (login: string): string | undefined => (login.includes("/") ? login.slice(0, login.indexOf("/")) : undefined);
-const shownName = (login: string) => agentShown(login, ownerOfLogin(login));
-const nowByLogin = new Map(home.agents.map((a) => [home.who(a.agentId).login, a.now]));
-/**
- * A stuck line's one act, the one its cause names (lib/account/stuck.ts): open the agent, where what
- * to do is on its page; fund a spent budget by as much again; or read the transcript of the session
- * that failed, and with none to read, start it again. Several agents for one cause: their rows on
- * /agents, each with its own act.
- */
-function stuckAct(g: StuckGroup): { text: string; href: string } {
-  if (g.agents.length > 1) return { text: "Open Agents", href: "/agents" };
-  const login = g.agents[0]!.login;
-  const at = (q: Record<string, string>) => `${accountPath(login, "agent")}?${new URLSearchParams({ tab: "sessions", ...q }).toString()}`;
-  if (g.act === "open") return { text: "Open", href: accountPath(login, "agent") };
-  const own = home.own.get(login);
-  if (g.act === "fund") {
-    const b = own?.listed.budget?.budget ?? null;
-    const again = b !== null && b > 0 ? b / 1_000_000 : null;
-    return again === null ? { text: "Fund…", href: at({ fund: "1" }) } : { text: `Fund ${usdDown(again)}`, href: at({ fund: "1", amount: again.toFixed(2) }) };
-  }
-  const session = own?.listed.session.session ?? nowByLogin.get(login)?.session ?? null;
-  if (session !== null) return { text: "Transcript", href: sessionPath(login, session) };
-  return { text: "Start…", href: at({ start: "1" }) };
-}
-/** The names before a cause: "lead", "lead and scout", "lead, scout and 2 more". */
-function namesOf(g: StuckGroup): string {
-  const n = g.agents.map((a) => shownName(a.login));
-  if (n.length <= 3) return n.length === 1 ? n[0]! : `${n.slice(0, -1).join(", ")} and ${n.at(-1)!}`;
-  return `${n.slice(0, 2).join(", ")} and ${n.length - 2} more`;
-}
 
 // Since you last looked: the person's own marker (FEED_MARK), kept in their Inbox so a phone and a
 // laptop share one place; undefined when never set. With none, the page is simply where things stand.
@@ -118,9 +89,8 @@ function actsOf(list: readonly GitEvent[]): { text: string; href: string; title?
   return out;
 }
 
-// The agents What's gone wrong lists, so a row never says otherwise than the list above it.
-const stuckByLogin = new Map(home.stuck.flatMap((g) => g.agents.map((a) => [a.login, a.stuck] as const)));
-/** An agent's session beside its name, quietly, where it's worth saying: stuck (in stuck.ts's words), or waiting for its limit. */
+/** An agent's session beside its name, quietly, where it's worth saying: stopped (in stuck.ts's words), or waiting for its limit. */
+const stuckByLogin = new Map([...home.stuck].map(([id, st]) => [home.who(id).login, st] as const));
 function stateOf(login: string, now: AgentSaid["now"]): { words: string; tone: "quiet" | "attention" } | null {
   const st = stuckByLogin.get(login);
   if (st !== undefined) return { words: st.why, tone: "attention" };
@@ -154,7 +124,7 @@ for (const [login, mine] of byLogin) {
 const moved = (r: AgentRow) => (r.said !== null && since(r.said.at)) || r.acts.length > 0;
 const active = agentRows.filter(moved).sort((a, b) => b.last - a.last);
 const shown = active.slice(0, AGENTS_SHOWN);
-const anyAgents = agentRows.length > 0 || home.own.size > 0;
+const anyAgents = agentRows.length > 0;
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
 const onIt = (c: OrderCard) => agentRows.filter((r) => onCard(r.said, c));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious).
@@ -183,19 +153,35 @@ const quiet = me !== null && !home.pullsUnread && readyCount === 0 && !anyAgents
 const firstRun = quiet && (await firstRunOf(services)) === true;
 const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
 const back = "/";
+
+// The answer, from what stopped the agents they answer for and what those spent. An agent's own Home,
+// or a stranger's, has neither: then it's the page's name.
+const totals = home.totals === UNREAD ? null : home.totals;
+const troubles = totals === null ? [] : troublesOf(totals.stops, me?.name ?? null);
+const answer = home.totals === null ? null : answerOf({ stops: totals?.stops ?? null, spend: totals?.spend ?? null, troubles, anyAgents });
+/** What one agent last said, for the entry about it: what it was on when it stopped. */
+const saidBy = new Map(agentRows.flatMap((r) => (r.said === null ? [] : [[r.login, r.said.text] as const])));
+/** Owners past the last one Home reads: their agents are on their own pages, so this says which. */
+const past = (totals?.stops.left_out ?? []).filter((l) => l.reason === "past-the-last").map((l) => l.owner);
+const filling = totals?.stops.filling ?? [];
 ---
 <Layout title="Home" section="home">
   <div class="hm">
   <header class="hm-head">
-    <h1>{!firstRun && seen !== undefined ? "Since you last looked" : "Home"}</h1>
-    {!firstRun && (
+    {firstRun || answer === null ? <h1>Home</h1> : (
+      <h1 class="hm-answer">{answer.lead}{answer.rest !== "" && <>{" "}<span class="hm-rest">{answer.rest}</span></>}</h1>
+    )}
+    {!firstRun && (seen !== undefined || newsWords !== "") && (
       <p class="hm-lede">
         {seen !== undefined
-          ? <>{newsWords !== "" ? <>Since then, {newsWords}.</> : feedRead ? <>Nothing new since then.</> : null}</>
-          : newsWords !== "" ? <>Lately, {newsWords}.</> : <>What comes first, what's ready for you, and what your agents say they're on.</>}
+          ? <>Since you last looked, <Time at={seen} format="words" />{newsWords !== "" ? <>, {newsWords}.</> : feedRead ? <>, nothing is new.</> : "."}</>
+          : <>Lately, {newsWords}.</>}
       </p>
     )}
+    {!firstRun && home.totals === UNREAD && <CouldntRead what="what has stopped, or what your agents spent" />}
     {!firstRun && !feedRead && <CouldntRead what="what happened since you last looked" />}
+    {past.length > 0 && <p class="hint ink-links">Not counted here: {past.map((o, i) => <>{i > 0 && ", "}<a href={`/agents/tree?org=${encodeURIComponent(o)}`}>{o}’s agents</a></>)}.</p>}
+    {filling.length > 0 && <p class="hint">Still adding up {filling.join(", ")}’s agents, so there may be more here soon.</p>}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
@@ -220,26 +206,10 @@ const back = "/";
     </section>
   ) : (
     <>
-      {(home.stuck.length > 0 || home.agentsUnread) && (
-        <section aria-labelledby="wrong-h" class="hm-sec">
-          <div class="sec-head"><h2 id="wrong-h">What's gone wrong</h2></div>
-          {home.agentsUnread && <CouldntRead what="whether any of your agents is stuck" />}
-          {home.stuck.length > 0 && (
-            <ul class="sheet">
-              {home.stuck.map((g) => { const act = stuckAct(g); const one = g.agents.length === 1 ? g.agents[0]! : null; return (
-                <li class="item-row hm-ask">
-                  <div class="item-main">
-                    <p class="item-title hm-stuck">{one !== null ? <a href={accountPath(one.login, "agent")}>{shownName(one.login)}</a> : namesOf(g)} {g.after}</p>
-                    <p class="meta-line ink-links">{g.at > 0 && <Time at={g.at} />}{g.agents.length > 1 && <>{g.at > 0 && " · "}{g.agents.map((x, i) => <>{i > 0 && ", "}<a href={accountPath(x.login, "agent")}>{shownName(x.login)}</a></>)}</>}</p>
-                  </div>
-                  <a class="btn btn-sm item-act" href={act.href}>{act.text}<span class="sr-only"> {one !== null ? shownName(one.login) : namesOf(g)}</span></a>
-                </li>
-              ); })}
-            </ul>
-          )}
-        </section>
-      )}
+      {troubles.length > 0 && <Troubles troubles={troubles} more={(totals?.stops.incidents_count ?? 0) - troubles.length} said={saidBy} />}
 
+      <div class="hm-cols">
+      <div class="hm-col">
       {home.orders === UNREAD || (home.agentsUnread && orders.length === 0) ? (
         <section aria-labelledby="order-none" class="hm-sec">
           <div class="sec-head"><h2 id="order-none">What comes first</h2></div>
@@ -249,9 +219,9 @@ const back = "/";
         <section aria-labelledby="order-none" class="hm-sec">
           <div class="sec-head"><h2 id="order-none">What comes first</h2></div>
           <p class="hm-empty">{home.named
-            ? "None of the issues your agents are on is in a Project yet. Put them in one, in the order they come, and its top shows here."
+            ? "None of the issues your agents are on is in a Project yet."
             : anyAgents
-              ? "None of your agents has said which issue it's on, so Home can't tell which order the work is in. Once one does, the top of that issue's Project shows here."
+              ? "None of your agents has said which issue it's on, so there's no order to show."
               : "When your agents say which issues they're on, the top of the Projects those issues are in shows here."}</p>
         </section>
       ) : orders.map((o) => (
@@ -318,6 +288,10 @@ const back = "/";
         {home.truncated && <p class="hint ink-links">Home reads the {HOME_PULLS} pull requests waiting longest. <a href={pullsPath()}>All pull requests</a> has every one.</p>}
       </section>
 
+      </div>
+      <div class="hm-col">
+      {totals !== null && <Spend spend={totals.spend} />}
+
       <section aria-labelledby="agents-h" class="hm-sec">
         <div class="sec-head"><h2 id="agents-h">{seen !== undefined ? "What your agents said since" : "What your agents say"}</h2><a class="see-all" href="/agents">All agents</a></div>
         {home.agentsUnread && <CouldntRead what={shown.length === 0 ? "your agents" : "some of your agents"} />}
@@ -347,6 +321,9 @@ const back = "/";
         {active.length > shown.length && <p class="hint ink-links">{plural(active.length - shown.length, "more agent")} said or did something. <a href="/agents">See every agent</a>.</p>}
       </section>
 
+      </div>
+      </div>
+
       {me !== null && feedRead && newest > 0 && (
         <form method="post" action="/seen" class="hm-caught">
           <input type="hidden" name="at" value={String(newest)} />
@@ -359,11 +336,20 @@ const back = "/";
   </div>
 </Layout>
 <style>
-  /* One column, read top to bottom in under a minute: since when, what's gone wrong, what comes
-     first, what's ready for you, what each agent says. Sheets, rows, meta lines and section heads are the library's (styles/components/). */
-  .hm { max-width: 48rem; margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-6); }
+  /* The answer first, at the size of one; what's gone wrong across the page under it; then the work
+     on the left and what it costs and says on the right, one column where there isn't room. Sheets,
+     rows, meta lines and section heads are the library's (styles/components/). */
+  .hm { max-width: 75rem; margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-6); }
   .hm-head { display: flex; flex-direction: column; gap: var(--space-2); }
   .hm-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; }
+  .hm-answer { max-width: 26em; text-wrap: pretty; overflow-wrap: anywhere; }
+  .hm-rest { color: var(--fg-subtle); }
+  .hm-cols, .hm-col { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+  @media (min-width: 64rem) {
+    .hm-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+    .hm-head .hm-answer { font-size: var(--text-2xl); }
+  }
+  @media (max-width: 47.99rem) { .hm-head .hm-answer { font-size: var(--text-xl); } }
   .hm-lede { margin: 0; font-size: var(--text-md); color: var(--fg-muted); }
   .hm-lede strong { color: var(--fg-default); font-weight: var(--fw-normal); }
   .hm-sec { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -384,8 +370,6 @@ const back = "/";
   .hm-state.tone-attention { color: var(--fg-attention); }
   .hm-said { margin: var(--space-1) 0 0; font-size: var(--text-body); line-height: 1.5; color: var(--fg-default); overflow-wrap: anywhere; }
   .hm-empty { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .hm-stuck { margin: 0; }
-  .hm-stuck a { color: inherit; }
   .hm-agent .meta-line { margin-top: var(--space-1); }
   .hm-agent .meta-line + .meta-line { margin-top: 0; }
   /* The top of the order: its rank, its title, and who's on it; their words are in the agents below. */

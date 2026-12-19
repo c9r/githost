@@ -5128,6 +5128,44 @@ const FAILING = new Map<string, number>();
  */
 const FAILING = new Map<string, number>();
 
+/**
+ * `GET /agents/home?at=`: what stopped an owner's agents and what they spent (Home's totals). The org
+ * has two agents on scout's spent budget; ada's own spent three times what they usually do today.
+ */
+function agentsHome(url: URL, org: boolean): Response {
+  const at = (url.searchParams.get("at") ?? "").split(",").map(Number);
+  const days = at
+    .slice(1)
+    .map((_, i, all) => (i === all.length - 1 ? 6_300_000 : 2_000_000));
+  return json({
+    incidents: {
+      incidents: org
+        ? [
+            {
+              cause: "budget",
+              about: `account:${String(SCOUT)}`,
+              since: Date.now() - 3 * 3_600_000,
+              until: null,
+              agents: 2,
+              login: "acceptance/scout",
+            },
+          ]
+        : [],
+      total: org ? { incidents: 1, agents: 2 } : { incidents: 0, agents: 0 },
+      filling: false,
+    },
+    spend: {
+      days: org ? days.map(() => 0) : days,
+      lastHour: 0,
+      left: org ? 0 : 12_500_000,
+      unlimited: 0,
+      since: Date.now() - 20 * 86_400_000,
+      leads: [],
+      filling: false,
+    },
+  });
+}
+
 export class TenantDomain {
   readonly name: string;
   constructor(state: { id: { name?: string } }) {
@@ -5164,6 +5202,13 @@ export class TenantDomain {
         },
         failing,
       );
+    if (
+      request.method === "GET" &&
+      url.pathname === "/agents/home" &&
+      request.headers.get("authorization") !== null &&
+      (this.name === "t1" || this.name === "t101")
+    )
+      return agentsHome(url, this.name === "t1");
     // A stranger lists an owner's public repositories, and nothing else.
     if (request.headers.get("authorization") === null) {
       if (this.name === "t102" && url.pathname === "/directory/repos")

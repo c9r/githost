@@ -1201,7 +1201,7 @@ jobs:
   await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
-    ["/", [">Home</h1>", "Queue: add b.txt", "Review<span"]],
+    ["/", ["hm-answer", "Queue: add b.txt", "Review<span"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -4792,10 +4792,14 @@ jobs:
       ).find((r) => r.title === "Add dialect notes");
       expect(r3 !== undefined, "third review not opened");
       // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
-      await api("POST", `/api/v3/repos/acceptance/atlas/pulls/${r3.number}/requested_reviewers`, {
-        auth: `Bearer ${builder.token}`,
-        body: { reviewers: ["ada"] },
-      });
+      await api(
+        "POST",
+        `/api/v3/repos/acceptance/atlas/pulls/${r3.number}/requested_reviewers`,
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { reviewers: ["ada"] },
+        },
+      );
       const section = (html: string, id: string) =>
         html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
       // The Overview reads the review index, which events reach through a queue: poll until it shows
@@ -4868,10 +4872,14 @@ jobs:
         ).find((p) => p.title === "Turn lint on");
         expect(lintPull !== undefined, "the lint pull request not opened");
         // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
-        await api("POST", `/api/v3/repos/acceptance/atlas/pulls/${lintPull.number}/requested_reviewers`, {
-          auth: `Bearer ${builder.token}`,
-          body: { reviewers: ["ada"] },
-        });
+        await api(
+          "POST",
+          `/api/v3/repos/acceptance/atlas/pulls/${lintPull.number}/requested_reviewers`,
+          {
+            auth: `Bearer ${builder.token}`,
+            body: { reviewers: ["ada"] },
+          },
+        );
         const status = (state: string) =>
           api("POST", `${A}/statuses/${sha}`, {
             auth: `Bearer ${builder.token}`,

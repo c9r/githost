@@ -43,10 +43,7 @@ void test("a moment is stuck only where a person has to act", () => {
 
 void test("auth's state comes first; a live session that's fine hides an older failed moment", () => {
   const failed = now("failed", "turn", 5);
-  assert.equal(
-    stuckOf({ ...facts(failed), creatorLeft: true })?.cause,
-    "left",
-  );
+  assert.equal(stuckOf({ ...facts(failed), creatorLeft: true })?.cause, "left");
   const out = stuckOf({
     ...facts(failed),
     compact: { state: "exhausted", since: 3 },
@@ -54,8 +51,7 @@ void test("auth's state comes first; a live session that's fine hides an older f
   });
   assert.deepEqual([out?.cause, out?.since, out?.act], ["budget", 4, "fund"]);
   assert.equal(
-    stuckOf({ ...facts(null), compact: { state: "unheard", since: 2 } })
-      ?.after,
+    stuckOf({ ...facts(null), compact: { state: "unheard", since: 2 } })?.after,
     "hasn't heard you",
   );
   // A stop someone chose stands: it's meant, not stuck, whatever its last session said.
