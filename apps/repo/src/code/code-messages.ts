@@ -28,10 +28,27 @@ function parseCodeBody(body: unknown): CodeBody {
       type: "contract",
       message: "pull must be a pull request's number",
     });
+  const headRepoId = body.headRepoId;
+  if (
+    headRepoId !== undefined &&
+    headRepoId !== null &&
+    (typeof headRepoId !== "number" ||
+      !Number.isSafeInteger(headRepoId) ||
+      headRepoId < 1)
+  )
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "headRepoId must be a repository's id, or null",
+    });
   return {
     repo: repoName(body.repo),
     params,
     ...(pull === undefined ? {} : { pull }),
+    ...(body.headRepo === undefined
+      ? {}
+      : { headRepo: repoName(body.headRepo) }),
+    ...(headRepoId === undefined ? {} : { headRepoId }),
   };
 }
 

@@ -14,6 +14,7 @@ import {
 import {
   BOUNDS as COMMITS,
   compareCommits,
+  headIn,
   listCommits,
   MAX_WALK,
 } from "../src/commits.ts";
@@ -310,7 +311,21 @@ void describe("the commits list", () => {
 });
 
 void describe("compare, blame and archives", () => {
-  void it("compares base...head as GitHub's, an owner: prefix dropped, per_page capped, the next page said", async () => {
+  void it("reads a side as GitHub names it: a ref here, owner:branch, owner:repo:branch", () => {
+    const at = { owner: "mona", name: "kiosk" };
+    assert.deepEqual(headIn("docs/a-b", at), { ref: "docs/a-b", repo: null });
+    assert.deepEqual(headIn("Mona:main", at), { ref: "main", repo: null });
+    assert.deepEqual(headIn("ada:docs/x", at), {
+      ref: "docs/x",
+      repo: { owner: "ada", name: "kiosk" },
+    });
+    assert.deepEqual(headIn("mona:kiosk-2:main", at), {
+      ref: "main",
+      repo: { owner: "mona", name: "kiosk-2" },
+    });
+  });
+
+  void it("compares base...head as GitHub's, the repository's own owner: prefix dropped, per_page capped, the next page said", async () => {
     const { deps, counts } = world(mona);
     const out = await compareCommits(
       deps,
@@ -331,6 +346,28 @@ void describe("compare, blame and archives", () => {
     });
     assert.equal(out.next, true);
     within(counts, COMMITS.compareCommits, 3);
+    // A fork's branch, as GitHub names it: read there, and its commits' links open there.
+    for (const [spec, at] of [
+      ["main...ada:main", { owner: "ada", name: "kiosk" }],
+      ["main...ada:kiosk-2:main", { owner: "ada", name: "kiosk-2" }],
+    ] as const) {
+      const fork = await compareCommits(deps, "mona", "kiosk", spec, {
+        page: 1,
+        perPage: 30,
+      });
+      const [first] = fork.body["commits"] as { url: string }[];
+      assert.ok(
+        first?.url.includes(`/repos/${at.owner}/${at.name}/commits/`) === true,
+        first?.url,
+      );
+    }
+    await assert.rejects(
+      compareCommits(deps, "mona", "kiosk", "ada:main...main", {
+        page: 1,
+        perPage: 30,
+      }),
+      status(422),
+    );
     for (const bad of ["main", "main.."])
       await assert.rejects(
         compareCommits(deps, "mona", "kiosk", bad, { page: 1, perPage: 30 }),

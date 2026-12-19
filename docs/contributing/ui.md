@@ -888,7 +888,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/blob.astro`                     | 7       |
 | `[owner]/[repo]/commit/[oid].astro`             | 10      |
 | `[owner]/[repo]/commits.astro`                  | 8       |
-| `[owner]/[repo]/compare.astro`                  | 7       |
+| `[owner]/[repo]/compare.astro`                  | 18      |
 | `[owner]/[repo]/index.astro`                    | 11      |
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |

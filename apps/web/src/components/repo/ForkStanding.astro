@@ -2,7 +2,8 @@
 /**
  * On a fork's front pages: how the branch shown stands against its parent's, and Sync fork for
  * whoever may push to it, as GitHub has it there. The page says what a sync did. Nothing for a
- * repository that isn't a fork, or where the viewer can't read the parent.
+ * repository that isn't a fork, or where the viewer can't read the parent. Each count opens its
+ * commits: ahead in the parent's comparison, where they can be proposed; behind in this one's.
  * What a sync did comes back as the page's note, marked `at=sync` (pages/[owner]/[repo]/sync.ts), and
  * is said here, inside the card; the page shows it above only where there's no card to say it in.
  *
@@ -13,8 +14,9 @@ import Icon from "../Icon.astro";
 import Ref from "../Ref.astro";
 import type { RepoDetail } from "../../lib/api";
 import { viewerCan } from "../../lib/can";
-import { plural, repoPath, syncForkPath } from "../../lib/format";
+import { comparePath, plural, repoPath, syncForkPath } from "../../lib/format";
 import { flash } from "../../lib/page";
+import { headSpec } from "../../lib/repo/compare-forks";
 import { forkShown, type ForkOf } from "../../lib/repo/forks";
 
 interface Props {
@@ -37,9 +39,9 @@ const canSync = at !== null && at.behind > 0 && !repo.archived && viewerCan(repo
       <Ref name={at.branch} max={40} />
       {at.ahead === 0 && at.behind === 0 ? <> is up to date with </> : <>
         {" is "}
-        {at.ahead > 0 && <strong>{plural(at.ahead, "commit")} ahead of</strong>}
+        {at.ahead > 0 && <strong><a href={comparePath(fork.parent, at.branch, headSpec({ ref: at.branch, elsewhere: name }, fork.parent))}>{plural(at.ahead, "commit")} ahead of</a></strong>}
         {at.ahead > 0 && at.behind > 0 && " and "}
-        {at.behind > 0 && <strong>{plural(at.behind, "commit")} behind</strong>}
+        {at.behind > 0 && <strong><a href={comparePath(name, at.branch, headSpec({ ref: at.branch, elsewhere: fork.parent }, name))}>{plural(at.behind, "commit")} behind</a></strong>}
         {" "}
       </>}
       <a href={repoPath(fork.parent)}>{fork.parent}</a>.

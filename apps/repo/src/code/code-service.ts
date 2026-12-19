@@ -3,8 +3,8 @@
 // the claim, resolves `owner/name` in D1's directory, and forwards to the repository's RepoDomain
 // with the same claim, which decides and answers.
 //
-// - A JSON action: 2 subrequests (D1, RepoDomain, which calls the engine itself). Its answer is
-//   RepoDomain's, unchanged.
+// - A JSON action: 2 subrequests (D1, RepoDomain, which calls the engine itself), and 1 more (D1)
+//   for a compare whose head is in another repository. Its answer is RepoDomain's, unchanged.
 // - A streamed action (blob, archive, a pull's rawdiff): ≤ 5 (D1, RepoDomain's plan, then for a blob the cache's get;
 //   on a miss EngineDomain, and the cache's put for a blob of at most 1 MiB). The bytes are piped
 //   from the engine into the answer, never through a Domain (an archive's EngineDomain builds into
@@ -63,7 +63,13 @@ async function routeCodeService(
   const anonymous = await surfaceClaim(env, request);
   const raw = await readJson(request);
   const body = parseCodeBody(raw);
-  const repoId = await resolve(env, body.repo);
+  // A head's name that finds nothing goes on as null: RepoDomain says so, to whoever reads the base.
+  const [repoId, headRepoId] = await Promise.all([
+    resolve(env, body.repo),
+    body.headRepo === undefined
+      ? undefined
+      : resolve(env, body.headRepo).then((id) => id ?? null),
+  ]);
   if (repoId === undefined) return json(missing(anonymous));
   const res = await env.RepoDomain.getByName(storageKey(repoId)).fetch(
     "https://repo/code/" + action,
@@ -73,7 +79,7 @@ async function routeCodeService(
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, headRepoId }),
     },
   );
   if (!res.ok) throw await fromHttpErrorResponse(res);

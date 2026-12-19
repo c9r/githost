@@ -63,6 +63,10 @@ interface CodeBody {
   readonly params: Readonly<Record<string, unknown>>;
   /** The pull request the read is for: its head may be a fork's, whose packs the grant borrows. */
   readonly pull?: number | undefined;
+  /** A compare's `head` is a branch of this repository, in the same fork network. */
+  readonly headRepo?: RepoName | undefined;
+  /** RepoService's to RepoDomain: `headRepo`'s id, null when no repository has the name. */
+  readonly headRepoId?: number | null | undefined;
 }
 
 /** A JSON action's answer, from RepoDomain through RepoService unchanged. */

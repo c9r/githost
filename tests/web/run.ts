@@ -3435,6 +3435,98 @@ jobs:
   );
 
   await check(
+    "compare across forks: a fork's card opens its commits in the parent, which proposes them",
+    async () => {
+      // Its own pair, so the check runs alone too.
+      const parent = "/ada/crossed";
+      await api("POST", "/api/v3/user/repos", {
+        auth: `Bearer ${ada.token}`,
+        body: { name: "crossed", private: false, auto_init: true },
+      });
+      const made = await b.post(`${parent}/fork`, {
+        owner: "ada",
+        name: "crossed-copy",
+        default_branch_only: "on",
+      });
+      expect(made.status === 303, `the fork: ${made.status}`);
+      await api("PUT", "/api/v3/repos/ada/crossed-copy/contents/OFFER.md", {
+        auth: `Bearer ${ada.token}`,
+        body: {
+          message: "Offer a change",
+          content: btoa("offered\n"),
+          branch: "main",
+        },
+      });
+      const at = `${parent}/compare?base=main&head=${encodeURIComponent("ada:crossed-copy:main")}`;
+      const card = await b.get("/ada/crossed-copy");
+      expect(
+        card.html.includes(at.replace("&", "&amp;")) ||
+          card.html.includes(at.replace("&", "&#38;")) ||
+          card.html.includes(at),
+        "the card's count opens the parent's comparison",
+      );
+      const page = await b.get(at);
+      expect(
+        page.status === 200 &&
+          page.html.includes("1 commit ahead of") &&
+          page.html.includes("OFFER.md") &&
+          page.html.includes("Create pull request"),
+        `the comparison: ${page.status}`,
+      );
+      expect(
+        page.html.includes('href="/ada/crossed-copy/commit/'),
+        "its commits open in the fork",
+      );
+      const v = await audit(at, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The form's own address becomes the one to share; the parent offers the choice.
+      const picked = await b.get(
+        `${parent}/compare?base=main&head_repo=ada%2Fcrossed-copy&head=main`,
+      );
+      expect(
+        picked.status === 302 && picked.location === at,
+        `the picked repository: ${picked.status} ${picked.location ?? ""}`,
+      );
+      const plain = await b.get(`${parent}/compare`);
+      expect(
+        plain.html.includes("Compare across forks"),
+        "a repository with forks offers them",
+      );
+      const choose = await b.get(`${parent}/compare?forks=1`);
+      expect(
+        choose.html.includes('<option value="ada/crossed-copy"'),
+        "the fork is one to choose",
+      );
+      // A repository that isn't there, and one outside the network, read alike.
+      for (const other of ["ada:nowhere:main", "acceptance:atlas:main"]) {
+        const none = await b.get(
+          `${parent}/compare?base=main&head=${encodeURIComponent(other)}`,
+        );
+        expect(
+          none.status === 200 && none.html.includes("that you can read"),
+          `${other}: ${none.status}`,
+        );
+      }
+      const opened = await b.post(at, {
+        title: "Offer a change",
+        body: "",
+        base: "main",
+        head: "ada:crossed-copy:main",
+      });
+      expect(
+        opened.status === 303 &&
+          (opened.location ?? "").startsWith(`${parent}/pull/1`),
+        `opened: ${opened.status} ${opened.location ?? ""}`,
+      );
+      const again = await b.get(at);
+      expect(
+        again.html.includes("Already open for this branch"),
+        "it says the pull request is open",
+      );
+    },
+  );
+
+  await check(
     "forks: a fork says what it was forked from; its parent's forks page to a reader; a reader syncs nothing",
     async () => {
       // The fork (an earlier check), with ada invited to read it.

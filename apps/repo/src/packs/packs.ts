@@ -254,6 +254,11 @@ export interface CodeReadRequest<
   action: A;
   params: CodeActions[A]["params"];
   /**
+   * A compare's alone: `head` is a branch of this repository, in the same fork network, read as the
+   * caller (404 where they can't). Its packs are borrowed for the one read.
+   */
+  headRepo?: RepoName | undefined;
+  /**
    * The pull request the read is for, on its page: when its head is a fork's, the read's grant
    * borrows the head's packs (forks.md, fork reads). With no base or head (diff, compare,
    * rawdiff), the read is of the pull itself: its head against its base, as GitHub caps a pull's

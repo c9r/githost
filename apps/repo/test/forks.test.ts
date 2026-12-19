@@ -426,6 +426,96 @@ describe("forks", () => {
     });
     expect(none.compared).toEqual([]);
 
+    // The parent compares its main with the fork's: the fork's branch read there, its packs lent for
+    // the one read, which is never kept where the parent's other readers would be given it.
+    const across = async (
+      headRepoId: number | null,
+      head: string,
+      who: string | null = "upstreamer",
+      forks: Partial<ReturnType<typeof portsFromEnv>["forks"]> = {},
+    ): Promise<{ body: unknown; compared: unknown[]; keys: unknown[] }> => {
+      const compared: unknown[] = [];
+      const keys: unknown[] = [];
+      await runInDurableObject(domain(parentId), (instance: RepoDomain) => {
+        const ports = instance.portsOf();
+        instance.ports = {
+          ...ports,
+          forks: { ...ports.forks, ...forks },
+          engine: {
+            ...ports.engine,
+            code: async <T>(
+              grant: { scope: { keys: readonly string[] } },
+              action: string,
+              params: { base?: unknown; head?: unknown },
+            ) => {
+              compared.push([action, params.base, params.head]);
+              keys.push(JSON.stringify(grant));
+              return { ok: true as const, value: { commits: [] } as T };
+            },
+          },
+        };
+        instance.context = undefined;
+      });
+      const res = await domain(parentId).fetch("https://repo/code/compare", {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "api",
+              key: TEST_KEYS.apiPrivate,
+              sub:
+                who === null
+                  ? { kind: "service", purpose: "code", anonymous: true }
+                  : {
+                      kind: "service",
+                      purpose: "code",
+                      on: await seal(user(OWNER, who)),
+                    },
+            })),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          repo: { owner: "upstreamer", name: "upstream" },
+          params: { base: "main", head },
+          headRepoId,
+        }),
+      });
+      const body = await res.json();
+      await runInDurableObject(domain(parentId), (instance: RepoDomain) => {
+        instance.ports = undefined;
+        instance.context = undefined;
+      });
+      return { body, compared, keys };
+    };
+    // Both public, so a visitor reads it too; asked twice, the engine answers twice.
+    for (const who of ["upstreamer", null]) {
+      const read = await across(forkId, "main", who);
+      expect(read.body).toMatchObject({
+        ok: true,
+        value: { baseRef: "refs/heads/main", headRef: "refs/heads/main" },
+      });
+      expect(read.compared).toEqual([["compare", ahead, oid(9999)]]);
+      expect(read.keys[0]).toContain(second);
+    }
+    // One sentence for a branch it lacks, a commit id, no such repository, one outside the network
+    // and one the reader can't read, so it says nothing of which; and the engine isn't asked.
+    for (const refused of [
+      await across(forkId, "nothing-here"),
+      await across(forkId, oid(9999)),
+      await across(null, "main"),
+      await across(forkId, "main", "upstreamer", {
+        upstream: async () => "refused",
+      }),
+      await across(forkId, "main", "upstreamer", {
+        upstream: async () => "unreadable",
+      }),
+    ]) {
+      expect(refused.body).toMatchObject({ ok: false, status: 404 });
+      expect(JSON.stringify(refused.body)).toContain("that you can read");
+      expect(refused.compared).toEqual([]);
+    }
+
     const asked: unknown[] = [];
     const reserved: number[] = [];
     let changedPaths: readonly string[] = ["README.md"];

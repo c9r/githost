@@ -33,6 +33,9 @@ function post(access: SurfaceAccess, req: CodeReadRequest | CodeStreamRequest) {
         repo: req.repo,
         params: req.params,
         ...(req.pull === undefined ? {} : { pull: req.pull }),
+        ...("headRepo" in req && req.headRepo !== undefined
+          ? { headRepo: req.headRepo }
+          : {}),
       }),
     },
   );

@@ -146,11 +146,16 @@ async function json<A extends keyof CodeActions>(
   params: CodeActions[A]["params"],
   /** The pull request the read is for: its head may be a fork's, whose packs the grant borrows. */
   pull?: number,
+  /** The repository a compare's head is a branch of (`owner/name`), when it isn't `repo`. */
+  headRepo?: string | null,
 ): Promise<CodeActions[A]["answer"]> {
   const r = await d.client.read<A>(d.access, {
     repo: repoName(repo),
     action,
     params,
+    ...(headRepo === undefined || headRepo === null
+      ? {}
+      : { headRepo: repoName(headRepo) }),
     ...(pull === undefined ? {} : { pull }),
   });
   if (isRefused(r)) refusal(r);
@@ -417,6 +422,8 @@ export function codeReads(d: CodeReadDeps) {
         hl?: 1;
         path?: string;
         w?: boolean;
+        /** `head` is a branch of this repository (`owner/name`), in the same fork network. */
+        headRepo?: string | null;
       },
     ) =>
       json(
@@ -432,6 +439,8 @@ export function codeReads(d: CodeReadDeps) {
           path: q.path,
           ignoreWhitespace: q.w === true ? true : undefined,
         }),
+        undefined,
+        q.headRepo,
       ),
     /**
      * A pull request's commits, oldest first: compare's from `base` (the base branch's name for an

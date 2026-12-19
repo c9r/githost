@@ -16,6 +16,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as WikiClient from "@githost/repo/wiki-client";
 import type * as Wiki from "@githost/repo/wiki";
 import { repoAndLogins } from "@githost/directory/read";
+import { headIn } from "@githost/rest/commits";
 import type {
   CodeAnswered,
   CodeBytes,
@@ -119,6 +120,8 @@ async function readCode<A extends keyof CodeActions>(
   params: CodeActions[A]["params"],
   what: string,
   pull?: number,
+  /** The repository a compare's head is a branch of, when it isn't `repo`. */
+  headRepo: RepoArg | null = null,
 ): Promise<CodeActions[A]["answer"] | ToolResult> {
   const r: CodeAnswered<CodeActions[A]["answer"]> | CodeFailed | Refused =
     await ctx.call(
@@ -129,6 +132,7 @@ async function readCode<A extends keyof CodeActions>(
           action,
           params,
           ...(pull === undefined ? {} : { pull }),
+          ...(headRepo === null ? {} : { headRepo }),
         }),
       CODE_PURPOSE,
     );
@@ -559,7 +563,7 @@ const compare: Tool = {
   name: "compare",
   title: "Compare",
   description:
-    "What `head` has that `base` doesn't: its commits (oldest first) and the changed files, `files_per_page` files at a time from `files_page` (long patches are cut). Every file has its counts; a file without a patch says why. With `path`, that one changed file. Use it to read a branch's changes: base = the default branch, head = the branch.",
+    "What `head` has that `base` doesn't: its commits (oldest first) and the changed files, `files_per_page` files at a time from `files_page` (long patches are cut). Every file has its counts; a file without a patch says why. With `path`, that one changed file. Use it to read a branch's changes: base = the default branch, head = the branch. A fork's branch is a head too: `owner:branch`, or `owner:repo:branch` where the fork has another name.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -605,12 +609,21 @@ const compare: Tool = {
     if (typeof fp === "string") return badArguments(fp);
     const fper = int(a, "files_per_page", 1, 100);
     if (typeof fper === "string") return badArguments(fper);
+    const from = headIn(head, r);
     const c = await readCode(
       ctx,
       r,
       "compare",
-      { base, head, page: page ?? 1, perPage: per ?? 30, files: true },
+      {
+        base,
+        head: from.ref,
+        page: page ?? 1,
+        perPage: per ?? 30,
+        files: true,
+      },
       "compare",
+      undefined,
+      from.repo,
     );
     if (isError(c)) return c;
     const path = cleanPath(str(a, "path"));

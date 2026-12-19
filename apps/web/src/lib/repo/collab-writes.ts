@@ -318,6 +318,8 @@ export interface PullOpening {
   readonly head: string;
   readonly base: string;
   readonly draft: boolean;
+  /** The repository `head` is in, when it's a fork's: Repo checks the author reads it. */
+  readonly headRepoId?: number | undefined;
 }
 
 /**
@@ -334,7 +336,7 @@ export async function openPull(
   const create: Pulls.Create & IssuesClient.Mentions = {
     title: o.title,
     body: o.body,
-    head: { ref: o.head, repoId: repo.repoId },
+    head: { ref: o.head, repoId: o.headRepoId ?? repo.repoId },
     base: { ref: o.base, repoId: repo.repoId },
     ...told,
     ...(o.draft ? { draft: true } : {}),
