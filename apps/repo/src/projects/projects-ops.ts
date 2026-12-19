@@ -1159,20 +1159,6 @@ async function archive(
   };
 }
 
-/** A person archives an item or brings it back; one archived already keeps when it was. */
-function archiveByHand(
-  ctx: ProjectContext,
-  had: Pick<Projects.ItemVal, "itemId" | "archivedAt">,
-  archived: boolean,
-): void {
-  ProjectsSql.setArchived(
-    ctx.sql,
-    had.itemId,
-    archived ? (had.archivedAt ?? ctx.now) : null,
-    ctx.now,
-  );
-}
-
 /**
  * POST /archive: items archived, or brought back, in one write. One that's gone, or is already as
  * asked, is left as it is and out of the answer, so what it says changed did.
