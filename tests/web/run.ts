@@ -8501,7 +8501,9 @@ jobs:
         ).size;
         const html = (await b.get("/acceptance/brd/projects/launch/overview"))
           .html;
-        const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
+        // "Written by", or "Pushed by" where its commit names someone else (record-credit.ts).
+        const line =
+          /(?:Written|Pushed) by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const said =
           /<a href="\/acceptance\/brd\/projects\/launch"[^>]*>(\d+) cards? changed since<\/a>/.exec(
             line,
