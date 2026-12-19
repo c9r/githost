@@ -8,6 +8,7 @@ import {
   AGENT_TOOLS,
   ALL_TOOLS,
   CONNECTOR_TOOLS,
+  PLUGIN_ONLY,
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
@@ -507,6 +508,7 @@ const WHO: Account.WhoAmI = {
     cause: null,
     wokenBy: null,
     wokenAt: null,
+    wokenFrom: null,
     kept: null,
     guide: null,
   },
@@ -569,6 +571,7 @@ const SCOUT_SESSION: Session.View = {
   cause: null,
   wokenBy: null,
   wokenAt: null,
+  wokenFrom: null,
   kept: null,
   guide: null,
 };
@@ -2166,7 +2169,9 @@ describe("the tool table", () => {
       // Some tools call elsewhere for an agent than for a person, or for a person's connection.
       const ofAgents = AGENT_TOOLS.includes(t) || SUPERVISOR_TOOLS.includes(t);
       for (const { token } of [
-        ...(CONNECTOR_TOOLS.includes(t) ? [connector] : []),
+        ...(CONNECTOR_TOOLS.includes(t) || PLUGIN_ONLY.includes(t)
+          ? [connector]
+          : []),
         ...(ofAgents ? [person, agent] : []),
       ])
         await callTool(w, token, t.name, argsFor(t));
@@ -2354,6 +2359,21 @@ describe("the tool table", () => {
       {},
     );
     expect(at(r.body, "error", "code")).toBe(-32602);
+    // But githost's plugin, signed in as the person, takes and acknowledges their deliveries
+    // (githost#287), with neither in the list above.
+    const answered = fakeWorld({ inbox: answerFor });
+    for (const name of ["take_delivery", "ack_delivery"]) {
+      const t = PLUGIN_ONLY.find((x) => x.name === name);
+      expect(t, name).toBeDefined();
+      const c = await callTool(
+        answered,
+        answered.accounts.connector.token,
+        name,
+        t === undefined ? {} : argsFor(t),
+      );
+      expect(at(c.body, "error"), name).toBeUndefined();
+      expect(at(c.body, "result", "isError"), name).toBeUndefined();
+    }
   });
 });
 
@@ -6797,6 +6817,58 @@ describe("the code tools", () => {
     const down = await ask(world({ status: 503, body: {} }));
     expect(at(down, "wiki")).toEqual({ repo: "mona/kiosk.wiki", unread: true });
     expect(arrayAt(at(down, "items"))).toHaveLength(1);
+
+    // On the wiki's own repository, its index answers alone, page by page: no code search.
+    const own = world({ status: 200, body: found });
+    const wiki = at(
+      (
+        await callTool(own, own.accounts.person.token, "search", {
+          repo: "mona/kiosk.wiki",
+          query: "kiosk path:docs/",
+          page: 2,
+          per_page: 100,
+        })
+      ).body,
+      "result",
+      "structuredContent",
+    );
+    expect(wiki).toMatchObject({
+      total_count: 7,
+      incomplete_results: true,
+      index_behind: true,
+    });
+    expect(at(wiki, "items")).toBeUndefined();
+    expect(at(arrayAt(at(wiki, "pages"))[0], "name")).toBe("Release-Process");
+    expect(String(at(wiki, "page"))).toMatch(
+      /\/mona\/kiosk\/search\?q=kiosk&type=wiki&page=2$/,
+    );
+    const paged = own
+      .repoCalls()
+      .find((s) => s.path.startsWith("/wiki/search"));
+    const params = new URL("http://x" + (paged?.path ?? "")).searchParams;
+    expect([
+      params.get("q"),
+      params.get("page"),
+      params.get("per_page"),
+    ]).toEqual(["kiosk", "2", "50"]);
+    expect(own.repoCalls().some((s) => s.path.startsWith("/code/"))).toBe(
+      false,
+    );
+    // Not a wiki the caller reads: not found, as the repository's would be.
+    const hidden = world({
+      status: 404,
+      body: { type: "not-found", message: "Not Found" },
+    });
+    const refused = await callTool(
+      hidden,
+      hidden.accounts.person.token,
+      "search",
+      {
+        repo: "mona/kiosk.wiki",
+        query: "kiosk",
+      },
+    );
+    expect(at(refused.body, "result", "isError")).toBe(true);
   });
 });
 

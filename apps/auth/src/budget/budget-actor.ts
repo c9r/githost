@@ -1,7 +1,7 @@
 // The budget aspect's queued work: money on its way to another budget, what a budget that couldn't be
 // reached is owed, who's told that one is running low, spent, changed or raised, and closing the days
 // gone by.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Budget from "./budget.ts";
 import * as BudgetLowOps from "./budget-low-ops.ts";
@@ -86,6 +86,8 @@ async function receiveBudgetMessage(
       return await BudgetToldOps.tell(context);
     case "budget/close":
       return BudgetSpendOps.receiveClose(context);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

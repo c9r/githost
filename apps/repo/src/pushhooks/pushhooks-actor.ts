@@ -2,7 +2,7 @@
 // react to it (pushhooks-events.ts), the schedule hooks when they're due (pushhooks-schedule.ts),
 // what each asked for (pushhooks-effects.ts), and the agents they start (pushhooks-start.ts). Nothing
 // here runs inside the write that set a hook off.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksEvents from "./pushhooks-events.ts";
@@ -40,6 +40,8 @@ function receivePushHooksMessage(
       return Promise.resolve();
     case "pushhooks/schedule":
       return PushHooksSchedule.receiveSchedule(access, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

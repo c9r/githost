@@ -293,7 +293,7 @@ const takeDelivery: Tool = {
   name: "take_delivery",
   title: "Take a delivery",
   description:
-    "For githost's plugin: what has settled for you, as one delivery (`id`, and a line for each subject: why it's yours, what changed, a message's whole text), leased for two minutes until ack_delivery. With nothing ready it waits up to `wait` seconds for something to settle; `delivery` is null when nothing did.",
+    "For githost's plugin: what has settled for you, as one delivery (`id`, and a line for each subject: why it's yours, what changed, a message's whole text), leased for two minutes until ack_delivery. With nothing ready it waits up to `wait` seconds for something to settle; `delivery` is null when nothing did. A person's holds only what their own agents wrote or did: the rest is counted in `elsewhere`, whose `id` is acknowledged when no line came.",
   inputSchema: object(
     {
       wait: {
@@ -313,8 +313,9 @@ const takeDelivery: Tool = {
   ),
   annotations: { title: "Take a delivery", ...READ },
   purpose: INBOX_PURPOSE,
-  // The Inbox's take (or its channel, to wait on), then the directory batch that names its lines.
-  bound: 2,
+  // The Inbox's take (or its channel, to wait on), for a person which senders are their own agents
+  // (githost#287), then the directory batch that names its lines.
+  bound: 3,
   write: false,
   async handler(a, ctx) {
     const wait = int(a, "wait", 0, WAIT_MAX_S);

@@ -2446,6 +2446,20 @@ async function main() {
             );
         }
         eq(differ, [], "signed-out reads of a private repository");
+        // A public repository's route that wants a credential asks for one in GitHub's words.
+        const asks = await call<{ message?: string }>(
+          "GET",
+          `/api/v3/repos/${pub}/hooks`,
+          {
+            auth: null,
+            headers: { "cf-connecting-ip": addressOf("signed out pub hooks") },
+          },
+        );
+        eq(
+          [asks.status, asks.json.message],
+          [401, "Requires authentication"],
+          "a public repository's hooks, signed out",
+        );
         // An outsider follows a public repository's events; made private, its history hides again
         // (with repo=, a repository the reader can't read is 404: docs/api/events.md).
         const feed = () =>

@@ -588,6 +588,10 @@ type WaitingRow = {
   readonly actor: string | null;
   readonly by: string;
   readonly reason: string;
+  readonly repoId: number | null;
+  readonly subject: string;
+  readonly seen: string;
+  readonly now: string;
   /**
    * When its newest event happened (`at`, which only an event moves; a look or a lease doesn't): a
    * later one is something the last wake didn't name.
@@ -608,7 +612,8 @@ function waitingSlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.by, th.reason, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.actor, s.by, th.reason, s.repo_id AS repoId, s.subject, s.seen_facets AS seen, " +
+        "s.now_facets AS now, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
         "LEFT JOIN asks a ON a.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') " +

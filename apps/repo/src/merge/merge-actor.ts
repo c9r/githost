@@ -268,6 +268,8 @@ async function receiveMergeMessage(
     case "merge/sweep":
       receiveMergeSweep(access, message);
       return;
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
