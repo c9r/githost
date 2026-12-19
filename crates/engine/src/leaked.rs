@@ -75,7 +75,8 @@ pub fn hash(token: &[u8]) -> String {
 /// depends on their order, but past it the write is refused and none is named.
 #[derive(Debug, Default)]
 pub struct Seen {
-    pub by_hash: BTreeMap<String, (u64, gix::ObjectId)>,
+    /// By hash: whose, the object first seen in, and the line there (1-based, as GitHub's `path:line`).
+    pub by_hash: BTreeMap<String, (u64, gix::ObjectId, u32)>,
     pub more: bool,
 }
 
@@ -88,6 +89,7 @@ impl Seen {
         }
         for (account, token) in tokens(data) {
             let h = hash(token);
+            let at = token.as_ptr() as usize - data.as_ptr() as usize;
             if self.by_hash.contains_key(&h) {
                 continue;
             }
@@ -95,7 +97,17 @@ impl Seen {
                 self.more = true;
                 return;
             }
-            self.by_hash.insert(h, (account, object));
+            let line = 1 + memchr::memchr_iter(b'\n', &data[..at]).count() as u32;
+            self.by_hash.insert(h, (account, object, line));
+        }
+    }
+
+    /// Leave out the tokens whose hashes `allow` names: a push protection bypass the pusher took for each
+    /// (the Repo's `push_bypasses`), so they don't refuse this push. Past the bound nothing is left out:
+    /// what wasn't seen can't be known to be allowed.
+    pub fn allow(&mut self, allow: &[String]) {
+        if !self.more {
+            self.by_hash.retain(|h, _| !allow.contains(h));
         }
     }
 
@@ -115,6 +127,8 @@ pub struct Found {
     pub commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The line in the file (or the commit) it's on, 1-based: GitHub's `path:line`.
+    pub line: u32,
 }
 
 /// A write refused because it holds githost tokens: what was found (at most MAX_TOKENS), and whether more.
@@ -141,11 +155,11 @@ impl Seen {
     ) -> Result<Vec<Found>, Box<dyn std::error::Error + Send + Sync>> {
         let commits_here: std::collections::HashSet<gix::ObjectId> = commits.iter().copied().collect();
         let traced: std::collections::HashSet<gix::ObjectId> =
-            self.by_hash.values().map(|(_, o)| *o).filter(|o| !commits_here.contains(o)).collect();
+            self.by_hash.values().map(|(_, o, _)| *o).filter(|o| !commits_here.contains(o)).collect();
         // One walk for every token's object, bounded (bringing), never one a token.
         let brought = if traced.is_empty() { std::collections::HashMap::new() } else { bringing(db, commits, &traced)? };
         let mut out = Vec::with_capacity(self.by_hash.len());
-        for (h, (account, object)) in &self.by_hash {
+        for (h, (account, object, line)) in &self.by_hash {
             let (commit, path) = if commits_here.contains(object) {
                 (Some(object.to_string()), None)
             } else {
@@ -154,7 +168,7 @@ impl Seen {
                     None => (None, None),
                 }
             };
-            out.push(Found { account: *account, hash: h.clone(), object: object.to_string(), commit, path });
+            out.push(Found { account: *account, hash: h.clone(), object: object.to_string(), commit, path, line: *line });
         }
         Ok(out)
     }
@@ -282,6 +296,11 @@ mod tests {
         assert_eq!(many.by_hash.len(), MAX_TOKENS);
         assert!(many.more);
         let refused = TokensFound { found: vec![], more: true };
+        let mut lined = Seen::default();
+        lined.look(format!("a\nb\nKEY={same}\n").as_bytes(), id);
+        assert_eq!(lined.by_hash.values().next().map(|v| v.2), Some(3), "on its line");
+        lined.allow(&[hash(same.as_bytes())]);
+        assert!(lined.is_empty(), "a bypassed token is left out");
         assert!(refused.to_string().contains("+ found"));
     }
 }

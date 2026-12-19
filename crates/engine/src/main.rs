@@ -207,6 +207,14 @@ struct FramedHead {
     /// (readable.rs).
     #[serde(default)]
     readable: Option<readable::Readable>,
+    /// Secret scanning's push protection for githost's own tokens: the hashes of those the pusher took a
+    /// bypass for (the Repo's `push_bypasses`, at most leaked::MAX_TOKENS), which don't refuse the push.
+    #[serde(default)]
+    tokens_allow: Vec<String>,
+    /// The repository turned push protection off (`security_and_analysis`): a token found is answered, for
+    /// the Repo to have revoked, and doesn't refuse the push.
+    #[serde(default)]
+    tokens_report: bool,
 }
 
 /// Most bytes a framed head may take: a repository's whole pack list, with room to spare.
@@ -682,9 +690,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         } else {
             None
         };
-        let (head_packs, head_bytes, cfg) = match framed {
-            Some((h, n)) => (Some(h.packs), n, &with_grants(cfg, h.egress_grants)),
-            None => (None, 0, cfg),
+        let (head_packs, head_bytes, cfg, tokens_allow, tokens_report) = match framed {
+            Some((h, n)) => (Some(h.packs), n, &with_grants(cfg, h.egress_grants), h.tokens_allow, h.tokens_report),
+            None => (None, 0, cfg, Vec::new(), false),
+        };
+        if tokens_allow.len() > leaked::MAX_TOKENS {
+            drain(&mut req);
+            return respond_json(req, 400, &serde_json::json!({"error": "tokens_allow: too many", "capabilities": null}));
         };
         let list = |name: &'static str| -> Vec<String> {
             header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
@@ -704,6 +716,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             grant: None,
             default_update: None,
             updates: Vec::new(),
+            tokens_allow,
+            tokens_report,
             stored: header(&req, "x-githost-stored") == Some("1"),
         };
         // x-githost-hooks: the repository's push-hook matchers (pushhooks.rs), sent only when it has a
@@ -2200,6 +2214,9 @@ struct ReceiveReq {
     default_update: Option<(String, Option<ObjectId>, Option<ObjectId>)>,
     /// The push's commands as (ref, new), in the client's order, for `carried_by` (carry.rs).
     updates: Vec<(String, String)>,
+    /// FramedHead's `tokens_allow` and `tokens_report`: bypassed tokens, and push protection turned off.
+    tokens_allow: Vec<String>,
+    tokens_report: bool,
     /// The pack is already in R2 at `key` (`x-githost-stored: 1`, program push-via-r2.md): read from
     /// there, never uploaded, never deleted here (the Repo marks a pack no ref took as garbage), and
     /// the same answer however often it's asked, so a call cut short is retried from R2.
@@ -2782,6 +2799,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut paths = Vec::new();
     let mut hooks = pushhooks::Answer::default();
     let mut paths_outside = None;
+    // Tokens found with push protection off (FramedHead's tokens_report): answered, the push not refused.
+    let (mut reported_tokens, mut reported_more) = (Vec::new(), false);
     let mut used: Vec<String> = Vec::new();
     let mut carried_by = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
@@ -2824,9 +2843,17 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             commits = found.commits;
             // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
             // path below deletes what was staged. The Repo has them revoked and says where they are.
-            if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
+            // A token the pusher took a bypass for doesn't refuse it; with push protection off, none does, and
+            // what's found is answered for the Repo to have revoked.
+            let mut seen = found.tokens;
+            seen.allow(&r.tokens_allow);
+            if !seen.is_empty() && let Some(n) = new.as_ref() {
                 let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
-                return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
+                let tokens = seen.found(n, &ids)?;
+                if !r.tokens_report {
+                    return Err(Box::new(leaked::TokensFound { found: tokens, more: seen.more }));
+                }
+                (reported_tokens, reported_more) = (tokens, seen.more);
             }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
@@ -3040,6 +3067,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.paths = std::mem::take(&mut paths);
             res.hooks = std::mem::take(&mut hooks);
             res.paths_outside = paths_outside.take();
+            (res.tokens, res.tokens_more) = (std::mem::take(&mut reported_tokens), reported_more);
             Ok(res)
         }
         (Ok(tips), new_pack) => {
@@ -4122,7 +4150,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let protect = all.iter().filter(|(_, o, n)| !zero(o) && !zero(n)).take(protect::MAX_REFS).cloned().collect();
     let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
     let grant = grant_spec.map(|spec| (spec, pathgrant::wants(&all, head_ref)));
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { tokens_allow: Vec::new(), tokens_report: false, body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
