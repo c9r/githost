@@ -42,6 +42,9 @@ const confirm = refused === undefined ? q.get("confirm") : null;
 const part = confirm === "part" ? q.get("id") : null;
 const uses = (id: string): number => read?.usedBy[id] ?? 0;
 const inItems = (n: number): string => (n === 0 ? "Not used yet" : many(n, "item"));
+/** Each part says how many items it's in only once some item has a value: while none has, the
+ *  Danger zone says so once. */
+const counted = (read?.used ?? 0) > 0;
 const lost = (n: number): string => (n === 0 ? "No item has it." : `${many(n, "item has", "items have")} it, and will have no ${field?.name ?? "value"}.`);
 const options = field?.options ?? [];
 const nextColor = COLOR_NAMES[options.length % COLOR_NAMES.length]?.color ?? "GRAY";
@@ -97,7 +100,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                       <div class="set-row pfs-row">
                         <div class="set-row-main">
                           <p class="set-row-h pfs-name"><OptionDot color={o.color} />{o.name}</p>
-                          <p class="set-row-d">{o.description !== "" && <>{o.description} · </>}{inItems(uses(o.id))}</p>
+                          <p class="set-row-d">{[o.description, counted ? inItems(uses(o.id)) : ""].filter((s) => s !== "").join(" · ")}</p>
                         </div>
                         <div class="set-row-side">
                           <form method="post" action={here} class="pfs-move">
@@ -176,7 +179,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                         <div class="set-row pfs-row">
                           <div class="set-row-main">
                             <p class="set-row-h">{it.title}</p>
-                            <p class="set-row-d">{iterationWords(it.startDate, it.duration)} · {many(it.duration, "day")} · {inItems(uses(it.id)).toLowerCase()}</p>
+                            <p class="set-row-d">{iterationWords(it.startDate, it.duration)} · {many(it.duration, "day")}{counted && ` · ${inItems(uses(it.id)).toLowerCase()}`}</p>
                           </div>
                           <div class="set-row-side">
                             {i > 0 && <Button size="sm" href={`${here}?${new URLSearchParams({ break: it.id }).toString()}#iteration-${it.id}`} aria-label={`Put a break before ${it.title}`}>Add break</Button>}
