@@ -27,6 +27,7 @@ import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
 import migration0021 from "../../migrations/issues/0021-mention-words.sql";
+import migration0022 from "../../migrations/issues/0022-xref-source.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
 import via0001 from "../../migrations/issue-via/0001-via.sql";
 import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
@@ -83,6 +84,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
   { aspect: "issues", version: 21, name: "mention-words", sql: migration0021 },
+  { aspect: "issues", version: 22, name: "xref-source", sql: migration0022 },
   // Columns of the tables above: each an aspect of its own, after the tables it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
   { aspect: "issue-via", version: 1, name: "via", sql: via0001 },
