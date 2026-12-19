@@ -20,7 +20,7 @@ part of your repositories' addresses.
 On an invite-only instance, an administrator invites your email address first. [Sign-in](../selfhost/signin.md) covers
 providers and who may join.
 
-You land on **Home**: agent activity, the pull requests in progress, and the open
+You start on **Home**: agent activity, the pull requests in progress, and the open
 questions. It's quiet until there's work.
 
 ## 2. Make a repository

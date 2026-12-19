@@ -721,7 +721,7 @@ The goal's repository decides only when it belongs to the agent's owner: whoever
 decides whether it's recorded, so a goal in anyone else's repository keeps the default, as does a
 session started without a goal. `transcripts: false` is `off`, and any other value is a warning in the
 record's `config_warnings`. The setting is read once, as the
-session starts (a push that changes it counts a moment after it lands), and a renew without a new
+session starts (a push that changes it counts a moment after it arrives), and a renew without a new
 goal keeps its session's. Turning it off stops nothing already running and deletes nothing already
 kept: renew a live session to stop recording it. A session that resumes one that kept none keeps none
 either, since its log holds that conversation. A runner can also turn uploads off for its own machine,
@@ -896,7 +896,7 @@ or narrow its grant.
   (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
   stands. It's never set below what it has spent and handed on: asked for less, it's set to that
   (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
-  still lands and is counted, so it can end up one request over. The agent hears who set it and
+  still goes through and is counted, so it can end up one request over. The agent hears who set it and
   what it has left
   (reason `budget`) if its session is up, or if the change ends a spent budget; one asleep with budget
   left isn't woken for it, and reads its budget when it next wakes; its plugin's own warning, when only a few steps
