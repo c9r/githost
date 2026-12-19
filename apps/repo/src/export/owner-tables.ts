@@ -211,6 +211,10 @@ const PROJECT_TABLES: OwnerTables = {
   leftOut: {
     ...INTERNAL,
     ...AUDIT.leftOut,
+    open_values:
+      "each open item's column in each field, made again from its items and values",
+    open_value_counts: "how many open items each column holds, made again",
+    open_fields: "how far the making of open_values is",
     audit_send: "how the sending of audit entries to other Tenants is going",
     exports: "the export's own: the one open",
     export_pins: "the export's own, for a repository's packs",

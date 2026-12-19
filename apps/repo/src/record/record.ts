@@ -14,9 +14,8 @@ import type * as ViewsFile from "./record-views-file.ts";
 type Front = Readonly<Record<string, string | readonly string[]>>;
 
 /**
- * Who a commit is credited to. For a project's commits: the account its email names here (null when
- * none), and its git name. For an issue or comment file's commits (RecordCredit): whoever githost
- * saw push the commit, by account and the login it pushed as, with what the commit's author line
+ * Who a commit is credited to, a project's or an issue file's alike (RecordCredit): whoever githost
+ * saw push it, by account and the login it pushed as, with what the commit's author line
  * says only as `claimed` when it says someone else; with no push githost saw, no account, and the
  * author line as `claimed`.
  */
@@ -35,12 +34,17 @@ interface RecordWho {
   };
 }
 
-/** A commit: sha, subject, time (ms; git's are whole seconds) and author. */
+/**
+ * A commit: sha, subject, time (ms; git's are whole seconds) and author. A status's or a note's is
+ * credited to its pusher (RecordCredit); a branch's, a project's last and activity's are as git names
+ * them, with `pushedBy`, whom githost saw push it, where that's another account.
+ */
 interface RecordCommit {
   readonly sha: string;
   readonly subject: string;
   readonly at: number;
   readonly author: RecordWho;
+  readonly pushedBy?: RecordWho;
   readonly merge?: true;
 }
 

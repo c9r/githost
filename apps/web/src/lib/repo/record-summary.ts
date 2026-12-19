@@ -31,7 +31,11 @@ export function recordPeople(s: Record_.Summary): number[] {
     ),
   ];
   const authors = [
-    ...commits.flatMap((c) => (c === null ? [] : [c.author])),
+    ...commits.flatMap((c) =>
+      c === null
+        ? []
+        : [c.author, ...(c.pushedBy === undefined ? [] : [c.pushedBy])],
+    ),
     ...[s.project, ...s.projects].flatMap((p) => (p === null ? [] : p.authors)),
   ];
   return [
@@ -50,16 +54,21 @@ export function projectPeople(
   const named = l.projects
     .flatMap((p) => [
       ...(p.last === null ? [] : [p.last.author]),
+      ...(p.last?.pushedBy === undefined ? [] : [p.last.pushedBy]),
       ...(p.branch === null ? [] : [p.branch.last.author]),
+      ...(p.branch?.last.pushedBy === undefined
+        ? []
+        : [p.branch.last.pushedBy]),
       ...p.authors,
     ])
     .flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
   return [...named, ...l.workers];
 }
 
-/** A commit's author as a page names them: their login where the email names an account here. */
+/** Who a commit is credited to as a page names them: whoever githost saw push it, and any claim beside. */
 export function recordWhoOf(w: Record_.Who, who: People): Who {
   const id = w.accountId;
+  const claimed = w.claimed === undefined ? {} : { claimed: w.claimed.name };
   if (id === null)
     return {
       login: null,
@@ -67,6 +76,7 @@ export function recordWhoOf(w: Record_.Who, who: People): Who {
       email: "",
       kind: "unknown",
       owner: null,
+      ...claimed,
     };
   const u = who(id);
   return {
@@ -75,15 +85,23 @@ export function recordWhoOf(w: Record_.Who, who: People): Who {
     email: "",
     kind: u.type === "Bot" ? "agent" : "user",
     owner: u.agent_owner?.login ?? null,
+    ...claimed,
   };
 }
 
+/**
+ * A commit as a page names it: a status's or a note's credited to whoever githost saw push it, with
+ * any claim beside; a branch's or activity's by its author, with whoever else pushed it.
+ */
 function commitOf(c: Record_.Commit, who: People): Commit {
   return {
     sha: c.sha,
     subject: c.subject,
     date: iso(c.at),
     author: recordWhoOf(c.author, who),
+    ...(c.pushedBy === undefined
+      ? {}
+      : { pushedBy: recordWhoOf(c.pushedBy, who) }),
     ...(c.merge === true ? { merge: true } : {}),
   };
 }
