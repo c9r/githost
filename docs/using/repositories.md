@@ -133,13 +133,16 @@ every update applied, 409 otherwise; a pack with missing objects is 422, and not
 
 ## Forks
 
-If you may only read a repository, fork it and push to your fork:
-`POST /api/v3/repos/<owner>/<repo>/forks`. Forking copies nothing, so it's instant at any size.
+If you may only read a repository, fork it and push to your fork: **Fork**, beside the repository's
+name, asks where to put it (your account, or an organization you own) and what to call it. From the
+API it's `POST /api/v3/repos/<owner>/<repo>/forks`, and from a terminal `gh repo fork <owner>/<repo>`.
+Forking copies nothing, so it's instant at any size. A fork keeps the original's visibility.
 Propose changes back with a pull request.
 
 A fork's **Overview** and **Code** pages say what it was forked from, and how many commits the branch
 is ahead of and behind the original. **Sync fork** there brings the branch up to date, for whoever
-may push to it. If both changed the same lines, nothing changes and the page says so: merge it by hand.
+may push to it. If both changed the same lines, nothing changes and the page says so: pull the original's branch
+into a clone, settle the conflicts and push.
 From the API, it's `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`.
 The counts show once you're signed in. If you can't read the original, its name doesn't show.
 

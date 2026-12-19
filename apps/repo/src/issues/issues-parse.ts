@@ -347,6 +347,10 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
       b["said"] === undefined || b["said"] === null
         ? undefined
         : parseSaid(b["said"]),
+    ...(b["commentId"] === undefined || b["commentId"] === null
+      ? {}
+      : { commentId: id(b["commentId"], "commentId") }),
+    ...(b["rewrite"] === true ? { rewrite: true } : {}),
     // Only beside a public source's words (CrossRefsPort.Source.by).
     ...(b["by"] === undefined ||
     b["by"] === null ||

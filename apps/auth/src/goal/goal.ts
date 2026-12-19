@@ -31,8 +31,12 @@ interface GoalWords {
   readonly issue: GoalIssue | null;
 }
 
-/** A goal's words as a reader has them: `body` null for one who may see the goal and not its brief. */
-interface GoalShown extends Omit<GoalWords, "body"> {
+/**
+ * A goal's words as a reader has them: `body` null for one who may see the goal and not its brief, and
+ * `sentence` null for one who may not read its issue when the sentence was only the issue's reference.
+ */
+interface GoalShown extends Omit<GoalWords, "body" | "sentence"> {
+  readonly sentence: string | null;
   readonly body: string | null;
 }
 
