@@ -4754,14 +4754,14 @@ jobs:
       const r = await b.post("/seen", { at });
       expect(r.status === 303, `mark as seen: ${r.status}`);
       expect(
-        (await b.get("/")).html.includes("Nothing new since then."),
+        (await b.get("/")).html.includes("nothing is new."),
         "still shows old activity",
       );
       // A second session for the same person (another device) has caught up too.
       const other = browser();
       await other.post("/signin", { name: "ada", token: ada.token });
       expect(
-        (await other.get("/")).html.includes("Nothing new since then."),
+        (await other.get("/")).html.includes("nothing is new."),
         "another session still shows old activity",
       );
     },

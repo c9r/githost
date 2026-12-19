@@ -2,7 +2,8 @@
 // its team's agents, by a filter it names). One person asking one question gets one answer, and two
 // pages can differ only by a named filter, never by rule.
 //
-// The pull requests and issues, the longest waiting first, each once: a review or merge by readyFor's
+// The pull requests and issues, each once, those that ask the viewer by name first (a review requested of
+// them, a mention), then the rest, the longest waiting first in each: a review or merge by readyFor's
 // rule (below), and an open item someone else wrote that mentions them. A stuck agent
 // (lib/home/answer.ts) isn't here: that's something gone wrong, which a page says in a part of its
 // own, and this is what there is to look at when they like. No reads: the pages read the review index
@@ -99,5 +100,12 @@ export function readyList(i: ReadyInputs): ReadyItem[] {
       since: e.updatedAt,
     });
   }
-  return items.sort((a, b) => a.since - b.since);
+  const asked = (it: ReadyItem) =>
+    it.kind === "mention" ||
+    (i.viewer !== null &&
+      it.entry.pull?.waitingOn.accounts.includes(i.viewer) === true);
+  return items.sort((a, b) => {
+    const first = Number(asked(b)) - Number(asked(a));
+    return first === 0 ? a.since - b.since : first;
+  });
 }

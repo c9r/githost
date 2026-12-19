@@ -143,6 +143,9 @@ function aboutShape(
   };
 }
 
+/** A time that's always there, as the answer writes it. */
+const whenOf = (ms: number): string => iso(ms) ?? "";
+
 /** The one act beside a cause, and whether githost takes it by itself. */
 function nextShape(cause: string, until: number | null) {
   const act = Ending.isCause(cause)
@@ -212,7 +215,7 @@ function stopsShape(origin: string, r: OwnersRead<Tenant.Listing.Incidents>) {
     )
     .slice(0, Tenant.Listing.MAX_INCIDENTS);
   return {
-    as_of: iso(Date.now()),
+    as_of: whenOf(Date.now()),
     incidents_count: read.reduce((n, { a }) => n + a.total.incidents, 0),
     agents_count: read.reduce((n, { a }) => n + a.total.agents, 0),
     // An owner whose agents from before its listing are still being filled in: its counts are short.
@@ -227,7 +230,7 @@ function stopsShape(origin: string, r: OwnersRead<Tenant.Listing.Incidents>) {
         // Beside the owners, only a person can be named: someone who made or funded an agent.
         (id) => names.get(id)?.type ?? "User",
       ),
-      since: iso(i.since),
+      since: whenOf(i.since),
       until: iso(i.until),
       next: nextShape(i.cause, i.until),
       agents_count: i.agents,
@@ -402,7 +405,7 @@ function spendShape(
     .sort((x, y) => (y.l.days.at(-1) ?? 0) - (x.l.days.at(-1) ?? 0))
     .slice(0, MAX_LEADS);
   return {
-    as_of: iso(now),
+    as_of: whenOf(now),
     time_zone: zone,
     // When counting began: spend before it isn't here. Null before anything was heard.
     since: iso(since),
@@ -485,7 +488,7 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
   const login = (id: number): string =>
     names.accounts.get(id)?.login ?? String(id);
   return {
-    as_of: iso(Date.now()),
+    as_of: whenOf(Date.now()),
     agents: shown.map(({ owner, agent }) =>
       listedShape(
         deps.origin,

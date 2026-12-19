@@ -29,6 +29,8 @@ const actOf = (t: Trouble) =>
   : t.act.kind === "fund" ? { text: `Fund ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { fund: "1" }) }
   : t.act.kind === "restart" ? { text: `Restart ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { start: "1" }) }
   : { text: "See them on Agents", href: "/agents" };
+/** One trouble is the page's opening line word for word: its entry says the rest, and its title only to a screen reader. */
+const alone = troubles.length === 1 && more === 0;
 const groups = [troubles.slice(0, SHOWN), troubles.slice(SHOWN)];
 ---
 <section class="tr" aria-labelledby="wrong-h">
@@ -41,7 +43,7 @@ const groups = [troubles.slice(0, SHOWN), troubles.slice(SHOWN)];
           <li class="tr-one">
             <span class:list={["tr-tile", t.act === null && "quiet"]}><Icon name={t.act === null ? "clock" : "alert"} /></span>
             <div class="tr-main">
-              <h3>{t.title}</h3>
+              <h3 class:list={[alone && "sr-only"]}>{t.title}</h3>
               <p class="tr-why"><Time at={Date.parse(t.incident.since)} format="words" />.{t.detail !== null && <>{" "}{t.detail}</>}{t.until !== null && <>{" "}That’s <Time at={t.until} format={t.until - Date.now() < DAY ? "clock" : "moment"} />.</>}</p>
               {t.agent !== null && words !== undefined && (
                 <p class="tr-said ink-links"><a href={agentPath(t.agent)}><IdentityMark name={t.agent} kind="agent" size={16} /> {nameOf(t.agent)}</a> was on: “{words}”</p>

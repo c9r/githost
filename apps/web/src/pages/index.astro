@@ -72,7 +72,7 @@ function stateOf(now: AgentSaid["now"]): { words: string; tone: "quiet" | "atten
 
 // The agents the viewer answers for, by what they said. Only what's new since the marker: the whole
 // team, each with its newest words, is /agents'. With no marker, everyone who said something.
-const AGENTS_SHOWN = 20;
+const AGENTS_SHOWN = 6;
 type AgentRow = { login: string; owner: string | undefined; said: AgentSaid["said"]; now: AgentSaid["now"] };
 const agentRows: AgentRow[] = home.agents.flatMap((a) => {
   const u = home.who(a.agentId);
@@ -84,6 +84,8 @@ const shown = active.slice(0, AGENTS_SHOWN);
 /** Home read the agents who spoke last; whether others have spoken since, past the last one read. */
 const othersToo = home.readBackTo !== null && home.readBackTo > 0 && since(home.readBackTo);
 const anyAgents = agentRows.length > 0;
+/** The agents a card names as on it; past them, how many others. */
+const ON_SHOWN = 3;
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
 const onIt = (c: OrderCard) => agentRows.filter((r) => onCard(r.said, c));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious).
@@ -185,13 +187,13 @@ const filling = totals?.stops.filling ?? [];
                 <div class="item-main">
                   <p class="hm-card-head"><a class="item-title" href={c.href}>{c.title}</a>{c.state !== undefined && <span class="hm-card-state">{c.state}</span>}</p>
                   <p class="meta-line">{on.length > 0
-                    ? <>{on.map((r, j) => <>{j > 0 && ", "}<a class="hm-on" href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a></>)} {on.length === 1 ? "is" : "are"} on it</>
+                    ? <span>{on.slice(0, ON_SHOWN).map((r, j) => <>{j > 0 && (j === on.length - 1 ? " and " : ", ")}<a class="hm-on" href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a></>)}{on.length > ON_SHOWN && ` and ${plural(on.length - ON_SHOWN, "other")}`} {on.length === 1 ? "is" : "are"} on it</span>
                     : c.assignees.length > 0 ? <>Assigned to {c.assignees.map((a) => a.split("/").at(-1) ?? a).join(", ")}</> : <>Nobody's on this yet</>}</p>
                 </div>
               </li>
             ); })}
           </ol>
-          {o.more !== undefined && o.more > 0 && <p class="hint ink-links">{plural(o.more, "more open card")} in the order. <a href={o.href}>See the whole order</a>.</p>}
+          {o.more !== undefined && o.more > 0 && <p class="hint">{plural(o.more, "more open card")} after these.</p>}
         </section>
       ))}
 

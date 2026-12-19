@@ -60,15 +60,29 @@ const list = (i: Partial<ReadyInputs>) =>
 const brief = (items: ReturnType<typeof list>) =>
   items.map((x) => `${x.kind} #${String(x.entry.number)}`);
 
-void test("the longest waiting first, a mention among the pull requests", () => {
+void test("what asks them by name first, a mention or a review requested of them, then the longest waiting", () => {
+  const review = entry(6, AGENT, { waitingSince: 90 });
+  const requested = {
+    ...review,
+    pull: {
+      ...review.pull!,
+      waitingOn: { kind: "reviewers" as const, accounts: [ME] },
+    },
+  };
   const got = list({
+    requested: [requested],
     open: [
       entry(3, AGENT, { waitingSince: 80 }),
       entry(4, AGENT, { waitingSince: 20 }),
     ],
     mentioned: [entry(5, PERSON, { kind: "issue", pull: null, updatedAt: 60 })],
   });
-  assert.deepEqual(brief(got), ["review #4", "mention #5", "review #3"]);
+  assert.deepEqual(brief(got), [
+    "mention #5",
+    "review #6",
+    "review #4",
+    "review #3",
+  ]);
 });
 
 void test("a pull request that requests, mentions and is open to them shows once", () => {
@@ -95,6 +109,6 @@ void test("an item carries the agent it's from, and none for a person's", () => 
   });
   assert.deepEqual(
     got.map((x) => x.agentId),
-    [AGENT, null],
+    [null, AGENT],
   );
 });
