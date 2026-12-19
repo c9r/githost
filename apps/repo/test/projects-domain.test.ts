@@ -1761,7 +1761,6 @@ describe("its items follow their issues", () => {
           )
           .one().n,
     );
-    console.log("WAKE", JSON.stringify({ warm, cold, tables }));
     expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
     expect(cold.written).toBe(warm.written);
   });
