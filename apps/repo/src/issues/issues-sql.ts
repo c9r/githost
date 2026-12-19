@@ -1029,6 +1029,20 @@ function decodeCursor(cursor: string): ListCursor | undefined {
   return { key: Number(m[1]), number: Number(m[2]) };
 }
 
+/** The newest `limit` open issues and pull requests, by their titles. */
+function selectOpenTitles(
+  sql: SqlStorage,
+  limit: number,
+): { readonly number: number; readonly title: string; isPull: boolean }[] {
+  return sql
+    .exec<{ number: number; title: string; isPull: number }>(
+      "SELECT number, title, is_pull AS isPull FROM issues WHERE state = 'open' ORDER BY number DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...r, isPull: r.isPull === 1 }));
+}
+
 /** What a list query matches, in its order: the same rows whether they're read whole or by key. */
 interface IssueMatch {
   /** The column (or count) it's ordered by, `sortKey` in what's selected. */
@@ -3197,6 +3211,7 @@ export {
   countRepoComments,
   selectHeadlines,
   selectTitles,
+  selectOpenTitles,
   putClosing,
   selectClosing,
   startClosing,

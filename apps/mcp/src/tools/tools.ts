@@ -46,9 +46,9 @@ import {
   setGrant,
   removeFolder,
   startAgent,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   transcript,
 } from "./supervisor-tools.ts";
 import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
@@ -129,9 +129,9 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   statuses,
   timeline,
   setGoal,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   removeFolder,
   setGrant,
   renewAgent,

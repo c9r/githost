@@ -78,7 +78,6 @@ oauth	/docs/using/connect /docs/api/mcp
 connector	/docs/using/connect
 connections	/docs/using/connect
 claude	/docs/using/connect /docs/api/mcp
-not_yours	/docs/api/mcp
 pnpm selfhost	/docs/selfhost /docs/selfhost/deploy
 mod	/docs/using/mods
 start an agent when an issue is labeled	/docs/using/mods

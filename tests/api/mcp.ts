@@ -93,9 +93,9 @@ const TOOLS = [
   "statuses",
   "timeline",
   "set_goal",
-  "stop_agent",
+  "cancel_session",
   "suspend_agent",
-  "lift_suspension",
+  "unsuspend_agent",
   "remove_folder",
   "set_grant",
   "renew_agent",
@@ -133,9 +133,9 @@ const WRITES = [
   "report_usage",
   "start_agent",
   "set_goal",
-  "stop_agent",
+  "cancel_session",
   "suspend_agent",
-  "lift_suspension",
+  "unsuspend_agent",
   "remove_folder",
   "set_grant",
   "renew_agent",
@@ -529,7 +529,6 @@ export async function run(t: Helpers): Promise<void> {
 
     // Conversations: list, comment as the agent (a file beside the issue), read it back; a reader can't.
     // Issue tools name an issue by its number (an issue file has one too: `issues` lists its path).
-    const first = "file:projects/alpha/issues/first.md";
     const firstPath = "projects/alpha/issues/first.md";
     const { out: listed } = await tool<{
       issues: { number: number; file?: string }[];
@@ -635,7 +634,7 @@ export async function run(t: Helpers): Promise<void> {
     // promote: a checklist item the issue doesn't have is refused, naming it.
     const { out: noItem } = await tool(w, "promote", {
       repo,
-      subject: first,
+      number: firstNo,
       item: "No such item",
     });
     expect(
