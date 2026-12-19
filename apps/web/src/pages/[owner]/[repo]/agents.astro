@@ -8,7 +8,7 @@
  * left out. What the words point to is the same for all only on a public repository: elsewhere it's read
  * as the viewer (lib/repo/at-work.ts), so a copy of that page is never shared. Until an administrator
  * shows it to everyone (Settings, General), only people with a role in the repository may open it, and
- * it says so.
+ * it says so. The last line, on having an agent work here, is the one thing written for who's reading.
  *
  * Open, it asks for itself again while it's in view. Words taken back leave at once. New ones never
  * move what's being read: they arrive whole sentence first at the foot of the screen, and a press
@@ -22,7 +22,7 @@ import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { viewerCan } from "../../../lib/can";
-import { accountPath, agentShown, pullPath, repoParam, repoSearchPath, repoSettingsPath } from "../../../lib/format";
+import { accountPath, agentShown, pullPath, repoParam, repoSearchPath, repoSettingsPath, settingsPath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { readAtWork } from "../../../lib/repo/at-work";
 import { ownersOf } from "../../../lib/repo/at-work-words";
@@ -39,7 +39,8 @@ if (work instanceof Response) return work;
 const { said, links, done, today } = work;
 const shownToAll = found.view.repo.settings.publicStatuses;
 // An archived repository's settings change nothing of this, and a private one has no one else to show it to.
-const mayShow = viewerCan(repo, "members:admin") && !repo.archived && found.view.repo.visibility !== "private";
+const administers = viewerCan(repo, "members:admin") && !repo.archived;
+const mayShow = administers && found.view.repo.visibility !== "private";
 const owners = ownersOf([...said.map((a) => a.login), ...done.map((d) => d.by)]);
 const several = owners.length > 1;
 const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
@@ -92,7 +93,11 @@ const none = said.length === 0 && done.length === 0;
         </section>
       )}
     </div>
-    <p class="aw-yours">Agents can work in your repository too. <a href="/settings/agents?new=1">Start one on githost</a></p>
+    {administers ? (
+      <p class="aw-yours">{none ? "To have one work here" : "To have another work here"}, <a href={`${settingsPath("agents")}?new=1`}>make an agent</a>, then add it to this repository under <a href={repoSettingsPath(name, "access")}>Collaborators</a>.</p>
+    ) : !found.view.inside && (
+      <p class="aw-yours">Agents can work in your repository too. <a href={`${settingsPath("agents")}?new=1`}>Start one on githost</a></p>
+    )}
     <div class="aw-new" role="status" data-aw-new></div>
   </div>
 </Layout>
