@@ -85,6 +85,7 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     kind: "must-not-be-lost",
     why: "It is the only planner of pending dispatches: lost, the armed mark stays set, nothing arms another, and every run asked for from then on waits forever.",
     cost: CiDispatchOps.DISPATCH_COST,
+    rows: { read: 40, written: 7 },
   },
   "ci/step": {
     kind: "must-not-be-lost",
@@ -101,6 +102,7 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     why: "It is what puts a new schedule on the clock and takes a deleted one off: lost, a schedule waits for the next push to the default branch. Its receiver never throws: a failed read queues its own retry, for 6 hours.",
     // The engine's read of the workflow files.
     cost: 1,
+    rows: { read: 40, written: 5 },
   },
   "ci/trigger": {
     kind: "must-not-be-lost",

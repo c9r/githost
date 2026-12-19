@@ -162,6 +162,7 @@ const outboxPolicies: Queue.Policies<OutboxMessage> = {
     kind: "must-not-be-lost",
     why: "A move never told leaves the agent's Account showing the wrong state. Queued so sends run one at a time, in seq order, off the request path.",
     cost: 1,
+    rows: { read: 30, written: 9 },
   },
 };
 

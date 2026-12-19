@@ -15,6 +15,8 @@ export interface AgentState {
   readonly at: number | null;
   /** It's live: `at` is when it began, read "since". */
   readonly live: boolean;
+  /** Since when nothing has taken its messages, though it's running: said beside Working. */
+  readonly unheard?: number;
   /** Who stopped it, for a stop someone chose; null otherwise. */
   readonly by: string | null;
   /** Why it isn't working, in a person's words (a sentence); null when it's working or was stopped. */
@@ -60,11 +62,11 @@ export const fundedRecently = (fundedAt: number | null, now: number): boolean =>
   fundedAt !== null && now - fundedAt < FUNDED_WORKING_MS;
 
 /**
- * Its session runs but nothing takes what's sent to it: said as a person would, once, as the state's
- * word (lead, 2026-12-17). The page, /agents and the tree read it from here; its own last words
- * follow it, and Renew (under More) is the act.
+ * Its session runs but nothing takes what's sent to it: githost failing it, not one message it has yet
+ * to read ("Not heard yet", which the message says itself). A list has room for this one word; the
+ * agent's page says it beside Working. Renew (under More) is the act.
  */
-export const UNHEARD = "Hasn't heard you";
+export const UNHEARD = "Not getting messages";
 
 /** An asleep agent's state and word by what starts it again: funds, its Claude usage, or a person. */
 const AGAINST: Readonly<
@@ -109,14 +111,14 @@ export function agentState(f: AgentStateFacts): AgentState {
     // Out of budget is seen through its live session, as the session card says it.
     const out = budget?.exhausted === true && compact.state !== "stopping";
     // In the person's terms (githost#145): working, or done for now between turns. Whether its
-    // machine is up is githost's to manage, so asleep, starting and waking never show; nothing
-    // taking its messages is githost failing it, said as that.
+    // machine is up is githost's to manage, so asleep, starting and waking never show. Nothing
+    // taking its messages is githost failing it, said beside it (`unheard`).
     const word =
+      compact.state === "running" ||
+      compact.state === "starting" ||
       compact.state === "unheard"
-        ? UNHEARD
-        : compact.state === "running" || compact.state === "starting"
-          ? "Working"
-          : undefined;
+        ? "Working"
+        : undefined;
     // Asleep with something against it isn't done for now: its last turn was refused, or it waits
     // on its Claude usage. Why is its session's to say, as its session page does.
     const against =
@@ -145,17 +147,20 @@ export function agentState(f: AgentStateFacts): AgentState {
         : // Stopping is a session ending (End session): between turns, from the person's side.
           compact.state === "asleep" || compact.state === "stopping"
           ? "done"
-          : compact.state === "starting"
+          : compact.state === "starting" || compact.state === "unheard"
             ? "running"
             : compact.state,
       label: out ? undefined : word,
-      // Unheard has no time of its own here: the message it hasn't heard says when it was sent.
+      // Unheard, the time is when its messages stopped being taken, said with that.
       at: out
         ? (budget.exhaustedAt ?? compact.since)
         : compact.state === "unheard"
           ? null
           : compact.since,
       live: true,
+      ...(compact.state === "unheard" && compact.since !== null && !out
+        ? { unheard: compact.since }
+        : {}),
       by: null,
       why: out
         ? "Its budget is spent: it waits, its memory kept, until it's funded"

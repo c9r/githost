@@ -84,6 +84,7 @@ const issuesPolicies: Queue.Policies<IssuesMessage> = {
     why: "A page of a default-branch move's commits read for closing keywords (issues-closing.ts): ordered after the move, and paged so no step grows with the push. Its range row is its record; a failed read is counted and retried, and a range that keeps failing is dropped, logged. Lost, the issues it names would stay open.",
     // The engine's log, the directory's owner login, and canStill when a folder's Project holds one.
     cost: 4,
+    rows: { read: 40, written: 6 },
   },
   "issues/pull-closes": {
     kind: "must-not-be-lost",

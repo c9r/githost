@@ -360,8 +360,6 @@ function sessions(): Record<
  */
 function agents(): {
   readonly owners: Record<string, Agents.Page>;
-  /** By creator's id: the agents builder-1 made, which its Revoke confirm names. */
-  readonly made: Record<string, Agents.Page>;
   /** By owner, as GET /agents?tree=1 answers: builder-1 started two (and one the page doesn't hold). */
   readonly trees: Record<string, Agents.TreePage>;
   readonly created: Agents.Created;
@@ -399,14 +397,6 @@ function agents(): {
         listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"),
       ]),
       a1: page([listed(AGENT + 2, 1, "acceptance/scout", false, "scout")]),
-    },
-    made: {
-      [String(AGENT + 1)]: page(
-        [
-          listed(AGENT + 4, 101, "ada/helper", false, "helper"),
-          listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"),
-        ].map((a) => ({ ...a, creatorId: AGENT + 1 })),
-      ),
     },
     // builder-1 on atlas#3, which ada reads; helper on a file in a repository she doesn't, which
     // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot,
