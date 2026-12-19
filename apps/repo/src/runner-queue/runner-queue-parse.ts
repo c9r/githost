@@ -479,8 +479,22 @@ function parseReport(body: Json): Report {
         : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
+    conditions: conditionsOf(body.conditions),
     machine: machineSaid(body.machine),
   };
+}
+
+/** At most this many conditions are kept, each cut to MAX_CONDITION characters. */
+const MAX_CONDITIONS = 8;
+const MAX_CONDITION = 400;
+
+/** A report's `conditions`: strings, the first MAX_CONDITIONS, each cut; anything else is none. */
+function conditionsOf(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((c): c is string => typeof c === "string" && c.trim() !== "")
+    .slice(0, MAX_CONDITIONS)
+    .map((c) => c.slice(0, MAX_CONDITION));
 }
 
 /** A report's `machine`: what githostd can say from inside it. Its `since` isn't read: githost's clock is. */

@@ -74,6 +74,10 @@ export async function forkOf(
   };
 }
 
+/** Whether a fork's card (components/repo/ForkStanding.astro) shows: a fork whose parent the viewer reads. */
+export const forkShown = (fork: ForkOf | null): boolean =>
+  fork !== null && fork.parent !== null && fork.standing !== null;
+
 /** GitHub's "Sync fork" for `branch`: what it did, as a sentence. */
 export async function syncFork(
   s: Services,
@@ -93,7 +97,7 @@ export async function syncFork(
       throw new HttpError({
         status: 409,
         type: "conflict",
-        message: `${e.message.replace(/\.$/, "")}. Nothing changed here: pull the parent's ${branch} into a clone, settle it there and push`,
+        message: `Syncing would conflict with the parent's ${branch}, so nothing changed: pull it into a clone, settle the conflicts and push.`,
       });
     throw e;
   }

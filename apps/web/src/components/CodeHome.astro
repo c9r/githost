@@ -23,6 +23,7 @@ import { archivePath, branchesPath, cloneUrl, newBranchPath, refName, shortRef, 
 import { viewerCan } from "../lib/can";
 import { recentPushes } from "../lib/propose";
 import { proposedTips } from "../lib/repo/ref-log";
+import { forkShown } from "../lib/repo/forks";
 
 interface Props extends CodeHomeData {
   name: string;
@@ -55,7 +56,7 @@ const note = flash(Astro.url);
         <NoDefault name={name} repo={repo} missing={missing} refs={refs} />
       ) : (
         <>
-          {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+          {note && !(forkShown(fork) && Astro.url.searchParams.get("at") === "sync") && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
           <ForkStanding repo={repo} fork={fork} back={Astro.url.pathname + Astro.url.search} />
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
           <RefBar create={canAdd ? newBranchPath(name, refName(current)) : undefined} repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => shortRef(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped}>
