@@ -122,3 +122,33 @@ void test("sign-in failing after an upload rolls back what went up, the last fir
     /^NOT rolled back, still on this deploy: a\. .*after b's upload .*, so b went back\.$/,
   );
 });
+
+void test("a guard that holds says so after each upload, and none says nothing", async () => {
+  const said: string[] = [];
+  const deploys = ["a", "b"].map((worker): Deploy => ({
+    dir: ".",
+    worker,
+    instance: "i.json",
+  }));
+  const ports = {
+    deploy: () => Promise.resolve(ok),
+    say: (line: string) => {
+      said.push(line);
+    },
+    keep: (worker: string) => `${worker}.log`,
+  };
+  await deployInOrder(deploys, {
+    ...ports,
+    guard: () => Promise.resolve(undefined),
+  });
+  assert.deepEqual(
+    said.filter((l) => l.includes("sign-in held")),
+    [
+      "  a: sign-in held after its upload",
+      "  b: sign-in held after its upload",
+    ],
+  );
+  said.length = 0;
+  await deployInOrder(deploys, ports);
+  assert.equal(said.filter((l) => l.includes("sign-in held")).length, 0);
+});

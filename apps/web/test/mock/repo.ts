@@ -1987,6 +1987,49 @@ const ciCheck = (
   updatedAt: now - 4 * H,
   ...over,
 });
+// Two check runs tools reported on main's tip, each with a page of its own (/runs/<id>): lint
+// annotates a line; githost's overlaps says, in Markdown with HTML in it, what it found.
+const ciLint = ciCheck(30, {
+  kind: "check",
+  runId: null,
+  name: "lint",
+  output: {
+    title: "1 warning",
+    summary: null,
+    text: null,
+    annotations: 1,
+    annotationsDropped: 0,
+  },
+});
+const ciOverlaps = ciCheck(31, {
+  kind: "check",
+  runId: null,
+  name: "overlaps",
+  conclusion: "neutral",
+  creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
+  detailsUrl: "javascript:alert(1)",
+  output: {
+    title: "Overlaps fix/quotes on 1 file",
+    summary: "fix/quotes also changes `src/csv.ts`.<script>alert(1)</script>",
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+});
+const ciLintNote = {
+  repoId: 7,
+  checkId: 30,
+  annotationId: 1,
+  path: "src/parse.ts",
+  startLine: 3,
+  endLine: 3,
+  startColumn: null,
+  endColumn: null,
+  level: "warning",
+  title: "Undefined name",
+  message: "fields is not defined",
+  rawDetails: null,
+};
 const step = (number: number, name: string, conclusion: string) => ({
   number,
   name,
@@ -2217,17 +2260,7 @@ function ciAnswer(url: URL): Response | undefined {
   // githost's own.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
     return json({
-      items: [
-        ...ciJobs,
-        ciCheck(30, { kind: "check", runId: null, name: "lint" }),
-        ciCheck(31, {
-          kind: "check",
-          runId: null,
-          name: "overlaps",
-          conclusion: "neutral",
-          creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
-        }),
-      ],
+      items: [...ciJobs, ciLint, ciOverlaps],
       next: null,
     });
   // No statuses there: the page draws the checks only once this answers too.
@@ -2268,13 +2301,27 @@ function ciAnswer(url: URL): Response | undefined {
         : [];
     return json({ oid: notes[1], items, total: items.length, dropped: 0 });
   }
+  // Lint's one annotation, a page at a time: its cursor "1" is past it, any other isn't one.
+  const marks = /^\/ci\/checks\/30\/annotations$/.exec(p);
+  if (marks !== null) {
+    const cursor = url.searchParams.get("cursor");
+    if (cursor !== null && cursor !== "1")
+      return json({ type: "bad-request", message: "Bad cursor" }, 400);
+    return json({
+      items: cursor === null ? [ciLintNote] : [],
+      next: null,
+      headOid: CI_HEAD,
+      total: 1,
+      dropped: 0,
+    });
+  }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
     const found =
       [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
-      (job[1] === "checks" && id === 30
-        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+      (job[1] === "checks"
+        ? [ciLint, ciOverlaps].find((c) => c.checkId === id)
         : undefined);
     return found === undefined
       ? json({ type: "not-found", message: "Not Found" }, 404)
@@ -5025,6 +5072,47 @@ const TENANTS: Record<
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
     // atlas#3; back at work after waiting on its limit; an
     // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
+    // ada's conversation with builder-1 (with=101): its message, her reply after it, and an older
+    // reply from before it, which the message's page leaves out.
+    if (
+      method === "GET" &&
+      url.pathname === "/timeline" &&
+      url.searchParams.get("accountId") === String(BUILDER) &&
+      url.searchParams.get("with") === "101"
+    ) {
+      const one = (
+        id: string,
+        hoursAgo: number,
+        fromAda: boolean,
+        text: string,
+      ) => ({
+        id,
+        at: now - hoursAgo * H,
+        agentId: BUILDER,
+        kind: "message",
+        direction: fromAda ? "received" : "sent",
+        fromId: fromAda ? 101 : BUILDER,
+        fromKind: fromAda ? "user" : "agent",
+        toId: fromAda ? BUILDER : 101,
+        toKind: fromAda ? "agent" : "user",
+        text,
+        session: "s2",
+        steering: fromAda,
+        heard: null,
+      });
+      return json({
+        events: [
+          one("r2", 2, true, "Thanks, I'll review it this afternoon."),
+          one("m45", 3, false, "The parser fix is up for review"),
+          one("r1", 5, true, "Start on the parser when you can."),
+        ],
+        next: null,
+        retainedSince: 0,
+        unheard: null,
+        latest: null,
+        made: [],
+      });
+    }
     if (
       method === "GET" &&
       url.pathname === "/timeline" &&
@@ -5449,6 +5537,29 @@ const thread = (
   change: null,
   text: t.text ?? null,
 });
+/**
+ * Threads that open but aren't listed, so the lists' tests stay as they are: a message from ada's
+ * builder-1, three hours ago, which she answered (its timeline has her reply, githost/program#185).
+ */
+const unlisted = [
+  {
+    ...thread(45, {
+      repo: false,
+      subject: {
+        type: "Message",
+        id: "m45",
+        title: "The parser fix is up for review",
+        url: "/agents/ada/builder-1",
+      },
+      reason: "message",
+      unread: false,
+      ago: 3,
+      actor: BUILDER,
+      text: "The parser fix is up for review\nIt keeps quoted commas whole.",
+    }),
+    actor: { accountId: BUILDER, kind: "Bot", ownerId: 101 },
+  },
+];
 const threads = [
   thread(41, {
     repo: true,
@@ -5528,7 +5639,9 @@ export class InboxDomain {
     }
     const one = /^\/threads\/(\d+)$/.exec(path)?.[1];
     if (request.method === "GET" && one !== undefined) {
-      const t = threads.find((x) => x.threadId === Number(one));
+      const t = [...threads, ...unlisted].find(
+        (x) => x.threadId === Number(one),
+      );
       return t === undefined
         ? json({ type: "not-found", message: "Not Found" }, 404)
         : json(t);

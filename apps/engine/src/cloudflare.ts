@@ -1,7 +1,9 @@
 // The engine Worker's environment (config/workers.ts and resources.ts): its own Domains, R2, the
-// pack-job queue, its service key, and the verifier's public keys. It binds nothing in the platform.
+// pack-job queue, its service key, the verifier's public keys, and api, the one Worker it binds (for
+// the Containers that act for the instance: api-egress.ts).
 import type {
   DurableObjectNamespace,
+  Fetcher,
   Queue,
   R2Bucket,
 } from "@cloudflare/workers-types";
@@ -56,6 +58,11 @@ interface EngineEnv {
   readonly RUNNER_SECRET: string;
   /** The instance's public origin: where JobEgress sends a job's own calls. */
   readonly RUNNER_GATEWAY: string;
+  /**
+   * api's default entrypoint (config/workers.ts: engine → api, the one edge outside the graph): what a
+   * Container that acts for the instance calls through (api-egress.ts), never the public origin.
+   */
+  readonly ApiService: Fetcher;
   /**
    * What opens the Claude keys people give githost, `[{kid, privateJwk}]`: this Worker's alone, used for
    * one call at a time (agent-githost.ts). auth keeps them, sealed, and can't open them.

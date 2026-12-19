@@ -55,7 +55,6 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
-import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
@@ -838,11 +837,6 @@ function applyReceive(
         (u) => u.name === hooked.registration?.ref,
       );
       if (registered !== undefined) {
-        const note = PushHooksLanding.landingNote(
-          hooked.registration?.registration ?? null,
-          write.act,
-        );
-        if (note !== null) hookLines.push(note);
         PushHooksOps.registerIfApplied(
           sql,
           hooked,

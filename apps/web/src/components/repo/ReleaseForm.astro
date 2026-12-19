@@ -61,9 +61,11 @@ const differs = theirs === undefined ? [] : ([["Tag", theirs.tag, fields.tag], [
     </div>
     <div class="field">
       <label for="rel-target">Target</label>
-      <input id="rel-target" name="target" type="text" class="mono" value={fields.target} list="rel-branches" maxlength="250" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="rel-target-hint" />
-      <datalist id="rel-branches">{branches.map((b) => <option value={b} />)}</datalist>
-      <span class="hint" id="rel-target-hint">The branch or commit a new tag is made from.</span>
+      {/* A branch, as GitHub's picker offers; a commit someone set through the API stays one of the choices. */}
+      <select id="rel-target" name="target" class="mono" aria-describedby="rel-target-hint">
+        {[...(fields.target === "" || branches.includes(fields.target) ? [] : [fields.target]), ...branches].map((b) => <option value={b} selected={b === fields.target}>{b}</option>)}
+      </select>
+      <span class="hint" id="rel-target-hint">The branch a new tag is made from.</span>
     </div>
   </div>
   <div class="field">

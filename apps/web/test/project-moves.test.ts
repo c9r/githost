@@ -450,3 +450,64 @@ void test("Add item names an issue or pull request by owner/repo#n or its addres
     },
   );
 });
+
+void test("Add selected items names one repository and its numbers, each once, at most 50", () => {
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "add-batch"],
+        ["repo", "rhea/harbor"],
+        ["n", "3"],
+        ["n", "5"],
+        ["n", "3"],
+        ["v", "2:f75ad846"],
+      ]),
+    ),
+    {
+      op: "add-batch",
+      owner: "rhea",
+      repo: "harbor",
+      numbers: [3, 5],
+      values: [{ fieldId: 2, key: "f75ad846" }],
+    },
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add-batch"],
+          ["repo", "harbor"],
+          ["n", "1"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add-batch"],
+          ["repo", "rhea/harbor"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add-batch"],
+          ["repo", "rhea/harbor"],
+          ["n", "x"],
+        ]),
+      ),
+  );
+  const many = Array.from({ length: 51 }, (_, i): [string, string] => [
+    "n",
+    String(i + 1),
+  ]);
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([["op", "add-batch"], ["repo", "rhea/harbor"], ...many]),
+      ),
+  );
+});
