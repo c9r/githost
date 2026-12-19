@@ -151,6 +151,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
   "[owner]/[repo]/settings/keys/[number].astro": 10, // the key and its names; giving it, the agent by login and the write; and once that's refused, the agents to choose from and their names
   "[owner]/[repo]/forks.astro": 8, // the repository (2) and a page of its forks (4: its name, the list, which the viewer reads, their names), plus the shell's
+  "[owner]/[repo]/rules/[...id].astro": 5, // the repository (2) and its rules (1), plus the shell's
   "[owner]/[repo]/sync.ts": 5, // Sync fork: the repository (2) and the sync (1), plus the shell's
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 6,

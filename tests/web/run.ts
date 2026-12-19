@@ -3689,6 +3689,19 @@ jobs:
         "Add a required check",
       ])
         expect(r.html.includes(t), `rule page: missing "${t}"`);
+      // The API's link to a ruleset opens that rule's page, for anyone who reads the repository.
+      const sets = await api<{ _links: { html: { href: string } } }[]>(
+        "GET",
+        "/api/v3/repos/acceptance/atlas/rulesets",
+      );
+      const at = new URL(sets[0]?._links.html.href ?? BASE).pathname;
+      const rule = await b.get(at);
+      expect(
+        rule.status === 200 && rule.html.includes("has to pass"),
+        `a ruleset's link: ${at} ${rule.status}`,
+      );
+      const rv = await audit(at, rule.html);
+      expect(rv.length === 0, rv.join("\n    "));
       const v = await audit("/acceptance/atlas/settings/branches/main", r.html);
       expect(v.length === 0, `rule page: ${v.join("\n    ")}`);
     },
