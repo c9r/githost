@@ -1246,7 +1246,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:686",
+      system: "apps/repo/src/refs/refs-sql.ts:705",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -6877,10 +6877,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-overlaps.ts:78",
       check:
         "GET /repos/:o/:r/overlaps (who else is changing these paths) requires contents:read.",
-      system: "apps/repo/src/overlap/overlap-http.ts:20",
+      system: "apps/repo/src/overlaps/overlaps-http.ts:20",
       anchor: 'await can(access, "contents:read");',
       status: "different",
-      how: "The Repo route checks can(contents:read) and accepts only principals (overlap-routes.ts:11), so it is stronger: no anonymous callers. apps/api has no /api/v3 overlaps route, and only the web's pull page reaches it.",
+      how: "The Repo route checks can(contents:read) and accepts only a principal's credential or a front's read on its caller's seal (overlaps-routes.ts), so it is stronger: no anonymous callers. GET /api/v3/repos/:owner/:repo/overlaps, the MCP overlaps tool and the web's pull page all reach it.",
       owner: "collab-port",
     },
     {
@@ -6889,8 +6889,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-overlaps.ts:32",
       check:
         "GET overlaps answers at most 50 rows (per_page clamped to API_ROWS) and says when more were cut.",
-      system: "apps/repo/src/overlap/overlap-ops.ts:985",
-      anchor: "Overlap.API_ROWS + 1,",
+      system: "apps/repo/src/overlaps/overlaps-ops.ts:674",
+      anchor: "hits: hits.slice(0, Overlaps.API_ROWS),",
       status: "same",
       how: "",
       owner: "collab-port",
