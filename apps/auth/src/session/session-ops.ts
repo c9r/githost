@@ -1549,7 +1549,8 @@ function prepareRetryMs(attempt: number): number {
 
 /**
  * The session/prepare message: read the role's guide still to read, as whoever asked may (2), and
- * record it; then queue a start's job on its runner (1). A recast's guide is said to the agent
+ * record it; then read a start's devcontainer.json from its goal's repository (withDevcontainer, 2) and
+ * queue its job on its runner (1). A recast's guide is said to the agent
  * (session/line) and wakes it if asleep (1), as setRole did when it read the guide itself. Tried
  * again with backoff; a refusal that will answer the same (no such role, a runner that refuses), or
  * PREPARE_MS gone by, fails the start (its session ends `failed: …`), or lets a recast go with the
@@ -1647,13 +1648,19 @@ async function tellPrepare(
       return;
     }
     await fillRunsOn(access, ref);
+    const job = await withDevcontainer(
+      context,
+      access.rid,
+      p,
+      JSON.parse(next.job) as PrepareJob,
+    );
+    // After both awaits: the session as it stands now.
     const ready = open();
     if (ready === undefined) {
       context.storage.transactionSync(() => SessionSql.deletePrepare(sql, ref));
       return;
     }
     const queue = await runnerQueueAccess(access, "session");
-    const job = JSON.parse(next.job) as PrepareJob;
     try {
       await RunnerQueueClient.enqueue(
         queue,
@@ -1794,6 +1801,83 @@ async function setModel(
   return AuditActs.byCaller(access, now, () =>
     choose(access.context, body, by.id, now),
   );
+}
+
+/** The job kinds that begin a session in a container, and so read its devcontainer.json again. */
+const READS_DEVCONTAINER: ReadonlySet<RunnerQueue.JobKind> = new Set([
+  "start",
+  "fresh",
+  "resume",
+]);
+
+/**
+ * A start's job with its goal repository's devcontainer.json (lib's devcontainer.ts), read now as the
+ * starter may read it (2: the repository's id, then its Repo's GET /record/devcontainer): githostd
+ * applies it in the container, and its hostRequirements raise the container's size, never lower it.
+ * Only for githost's own container, whose machine it configures, and only as a session begins: a wake
+ * keeps what its start read, as a codespace keeps its config until it's rebuilt. A goal repository the
+ * starter or the agent can't read (gone, or not theirs) starts without one, as its clone will fail and
+ * say so. For another owner's repository, or a fork, the Repo answers one that applies nothing.
+ */
+async function withDevcontainer(
+  context: Account.Context,
+  rid: string,
+  starter: {
+    readonly byId: number;
+    readonly byOwner: number | null;
+  },
+  job: PrepareJob,
+): Promise<PrepareJob> {
+  const { spec, container } = job;
+  const agent = context.entity;
+  const goal = spec.goal;
+  if (
+    container === undefined ||
+    !READS_DEVCONTAINER.has(spec.kind) ||
+    goal === undefined ||
+    !("repo" in goal) ||
+    agent.type !== "Bot"
+  )
+    return job;
+  const [owner = "", name = ""] = goal.repo.split("/");
+  const repo = await repoByName(reads(context.env.directory), owner, name);
+  if (repo === undefined) return job;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "session",
+    aud: ["repo"],
+    acting: { for: starter.byId },
+    rid,
+  });
+  let read: Awaited<ReturnType<typeof RecordClient.readDevcontainer>>;
+  try {
+    read = await RecordClient.readDevcontainer(
+      { RepoDomain: context.env.RepoDomain, token },
+      repo.id,
+      null,
+      starter.byOwner,
+      { accountId: agent.accountId, ownerId: agent.ownerId },
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) {
+      console.error("session/prepare: no devcontainer read", repo.id, error);
+      return job;
+    }
+    throw error;
+  }
+  if (read === null) return job;
+  return {
+    ...job,
+    spec: { ...spec, devcontainer: read.devcontainer },
+    container: {
+      ...container,
+      ...(read.size === undefined ? {} : { sizeAtLeast: read.size }),
+      // An image the start named wins over the file's, as a machine type named at create does.
+      ...(read.image === undefined || container.image !== undefined
+        ? {}
+        : { image: read.image }),
+    },
+  };
 }
 
 /** A start's job with what its program gives its agents (its kit), read with the guide. */

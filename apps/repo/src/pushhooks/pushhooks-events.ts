@@ -34,7 +34,7 @@ import {
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { grantWith } from "../code/code-ops.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import type * as Events from "../events/events.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { storageKey } from "../git/git-fetch.ts";
@@ -195,8 +195,8 @@ async function changesOf(
 
 /**
  * `e.work` for each of `hooks` with `work: true`: the other work on the paths this push changed that
- * the hook covers (program #360). One lookup in the overlap index over every such hook's paths
- * (local SQL, OverlapOps.workOn), then each hook's own share of it; and one call for the logins of
+ * the hook covers (program #360). One page of the open branches' rows over every such hook's
+ * paths (local SQL, OverlapsOps.workOn), then each hook's own share of it; and one call for the logins of
  * whoever pushed the work, made only when there is some. Undefined when no hook asks.
  */
 async function workOf(
@@ -220,7 +220,7 @@ async function workOf(
   const found =
     all.size === 0
       ? { groups: [], more: false }
-      : OverlapOps.workOn(
+      : OverlapsOps.workOn(
           context,
           moved.ref,
           [...all],

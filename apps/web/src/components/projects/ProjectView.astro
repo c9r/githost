@@ -22,7 +22,7 @@ import ViewBar from "./ViewBar.astro";
 import ProjectFlash from "./ProjectFlash.astro";
 import ProjectDrag from "./ProjectDrag.astro";
 import ItemPane from "./ItemPane.astro";
-import { itemAction, reposOf, type Pane } from "../../lib/projects/item-pane";
+import { itemAction, reposOf, type Pane, type PaneRefused } from "../../lib/projects/item-pane";
 import { flash } from "../../lib/page";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
@@ -35,8 +35,11 @@ interface Props {
   base: string;
   /** The item open in the panel, read beside the view; undefined for none. */
   pane?: Pane | undefined;
+  /** The panel's write that was refused, drawn with what was typed. */
+  refused?: PaneRefused | undefined;
 }
-const { page: p, base, pane } = Astro.props;
+const { page: p, base, pane, refused } = Astro.props;
+const at = refused?.back ?? Astro.url;
 // The panel's convert suggests the repositories the view's items come from.
 const paneRepos = pane === undefined || p.grid === undefined ? [] : reposOf(p.grid.groups.flatMap((g) => g.cells.flatMap((c) => c.rows)));
 const { project, view, frame } = p;
@@ -88,7 +91,7 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     </div>
     </div>
   </div>
-  {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={paneRepos} note={flash(Astro.url)} />}
+  {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={at.pathname + at.search} can={p.can} repos={paneRepos} note={refused === undefined ? flash(Astro.url) : { kind: "bad", text: refused.why }} refused={refused} />}
   {p.can.write && <ProjectDrag />}
 </Layout>
 <style>

@@ -16,6 +16,7 @@ import type * as Forks from "../forks/forks.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
+import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -125,6 +126,8 @@ function constructRepo(
         message: "Already constructed",
       });
     const made = RepoSql.insert(context.sql, def, now);
+    // Made since overlaps kept rows: nothing was open before.
+    OverlapsSql.setBackfilled(context.sql, now);
     AuditSql.entry(context.sql, {
       what: "repository",
       who: null,
