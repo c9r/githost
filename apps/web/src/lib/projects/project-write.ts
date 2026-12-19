@@ -568,6 +568,16 @@ async function viewWrite(
     );
     return said(href.with({}), `Renamed the view “${view.name}”.`);
   }
+  if (form.op === "view-move") {
+    // Saved at once, as GitHub's: the order is the Project's, not an unsaved change of this view.
+    const { view } = await onProject(s, "project view move", (a) =>
+      ProjectsClient.patchView(a, projectId, form.view, {
+        ...PATCH_NONE,
+        after: { viewNumber: form.after },
+      }),
+    );
+    return said(href.with({}), `Moved the view “${view.name}”.`);
+  }
   if (form.op === "view-delete") {
     const { view } = await onProject(s, "project view delete", (a) =>
       ProjectsClient.deleteView(a, projectId, n),

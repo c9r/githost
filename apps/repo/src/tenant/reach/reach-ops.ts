@@ -860,7 +860,9 @@ async function putMember(
           MAX_INVITATIONS,
         ),
       );
-      ViewsOps.invited(context, toInvitation(made), now);
+      const invitation = toInvitation(made);
+      ViewsOps.invited(context, invitation, now);
+      ReachInvitedOps.queue(context, invitation);
       const member: Member = { accountId, role: memberRole, state: "pending" };
       return { member, home: null };
     }
