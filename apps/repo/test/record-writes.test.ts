@@ -13,7 +13,13 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
-import { JOB_ID, JOB_LOGIN } from "@githost/directory/read";
+import {
+  AGENT_IDS,
+  JOB_ID,
+  JOB_LOGIN,
+  MODS_LOGIN,
+} from "@githost/directory/read";
+import { MODS_USER } from "@githost/github-shapes/users";
 import type { Claims, JobPerms, Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
@@ -2105,6 +2111,170 @@ describe("record: writes", () => {
       [{ accountId: 9, reason: "mention", reach: "now" }],
     ]);
     expect(out.left).toBe(0);
+  });
+
+  it("asks the agent a mod's comment on an issue file names to look now, and no one else", async () => {
+    // An agent's id as one is given now (2^30 and up), and one given before (2^40 and up).
+    const tells = async (agent: number) => {
+      const fake: Fake = {
+        files: new Map([
+          ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+        ]),
+        records: [first()],
+        calls: [],
+      };
+      return withCollab(async (plain) => {
+        const faked = withFake(plain, fake);
+        const access: Repo.ContextAccess = {
+          ...faked,
+          context: {
+            ...faked.context,
+            ports: {
+              ...faked.context.ports,
+              directory: {
+                ...faked.context.ports.directory,
+                logins: (ids) =>
+                  Promise.resolve(
+                    new Map(
+                      ids.flatMap((id) =>
+                        id === agent ? [[id, "octo/scout"] as const] : [],
+                      ),
+                    ),
+                  ),
+                codeOwners: (_owner, names) =>
+                  Promise.resolve({
+                    owner: null,
+                    ids: new Map(
+                      names.flatMap((n) =>
+                        n === "octo/scout"
+                          ? [[n, agent] as const]
+                          : n === "bob"
+                            ? [[n, 9] as const]
+                            : [],
+                      ),
+                    ),
+                  }),
+              },
+            },
+          },
+        };
+        await started(access);
+        const written = await RecordWrites.openIssue(
+          access,
+          owner(),
+          {
+            project: "",
+            title: "Wrap the header",
+            body: "It overflows.",
+            state: "todo",
+            parent: null,
+            assignees: ["bob"],
+            labels: [],
+          },
+          T0 + 2_000,
+        );
+        await keep(fake, written.path, "# Wrap the header\n");
+        const body = "<sub>mod say</sub>\n\n@octo/scout please look at this.";
+        const mods: CanAnswer = {
+          ...owner(),
+          subject: {
+            ...owner().subject,
+            accountId: null,
+            login: MODS_LOGIN,
+            kind: "mods",
+          },
+          act: actOf(OWNER, null, { role: "admin", hook: "say" }),
+        };
+        const said = await RecordWrites.comment(
+          access,
+          mods,
+          { issue: written.path, body, mentions: [agent] },
+          T0 + 2_100,
+        );
+        const stored = RecordSql.selectCommentReach(
+          access.context.sql,
+          said.path,
+        );
+        const rowOf = (path: string) =>
+          RecordSql.selectFileRow(access.context.sql, "record_files", path);
+        const by = (sha: string) => ({
+          sha,
+          subject: "Comment",
+          at: SECOND + 10_000,
+          author: {
+            name: MODS_LOGIN,
+            email: `${String(MODS_USER.id)}+${MODS_LOGIN}@noreply.127.0.0.1`,
+          },
+        });
+        const opened = {
+          ...by(written.commit),
+          author: {
+            name: "octo",
+            email: String(OWNER) + "+octo@noreply.127.0.0.1",
+          },
+        };
+        fake.records.push(
+          first(said.commit, {
+            sig: "sig-1",
+            built_from: said.commit,
+            sources: {},
+            at: SECOND + 10_000,
+            mode: "diff",
+            files: [
+              {
+                path: written.path,
+                project: "",
+                kind: "issue",
+                title: "Wrap the header",
+                front: { state: "todo", assignees: ["bob"] },
+                body: "It overflows.",
+                body_truncated: false,
+                oid: rowOf(written.path)?.oid ?? "",
+                added_by: opened,
+                changed_by: opened,
+              },
+              {
+                path: said.path,
+                project: "",
+                kind: "comment",
+                issue: written.path,
+                title: "",
+                front: {},
+                body,
+                body_truncated: false,
+                oid: rowOf(said.path)?.oid ?? "",
+                added_by: by(said.commit),
+                changed_by: by(said.commit),
+              },
+            ],
+          }),
+        );
+        await RecordOps.compute(access, T0 + 5_000);
+        return {
+          stored,
+          events: access.context.sql
+            .exec<{ payload: string }>(
+              "SELECT payload FROM repo_events WHERE type = 'record.file_changed'",
+            )
+            .toArray()
+            .map((r) => ({
+              tell: (JSON.parse(r.payload) as { tell: unknown }).tell,
+            })),
+        };
+      });
+    };
+    for (const agent of [AGENT_IDS + 7, 2 ** 40 + 7]) {
+      const out = await tells(agent);
+      expect(JSON.parse(out.stored ?? "null")).toEqual({
+        "*": "send",
+        [String(agent)]: "now",
+      });
+      // bob, whose issue it is, hears it at his next pause.
+      expect(out.events.flatMap((e) => e.tell as unknown[])).toEqual([
+        { accountId: 9, reason: "assign" },
+        { accountId: agent, reason: "mention", reach: "now" },
+      ]);
+    }
   });
 
   it("makes an agent wait for a hook's comment on its issue, and for nothing that came with it", async () => {
