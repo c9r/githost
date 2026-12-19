@@ -105,11 +105,14 @@ export class AccountDomain {
       const q = new URL(request.url).searchParams;
       const part = async (route: string): Promise<unknown> => {
         const r = await this.fetch(
-          new Request(new URL(route, request.url), { headers: request.headers }),
+          new Request(new URL(route, request.url), {
+            headers: request.headers,
+          }),
         );
         if (r.status === 403 || r.status === 404) return { refused: r.status };
         if (!r.ok) throw new Error(`page part ${route}: ${String(r.status)}`);
-        return { value: await r.json() };
+        const value: unknown = await r.json();
+        return { value };
       };
       const [account, tree, grant, goal, sessions, budget, tokens] =
         await Promise.all([
@@ -122,7 +125,15 @@ export class AccountDomain {
           q.get("tokens") === "1" ? part("/tokens") : Promise.resolve(null),
         ]);
       return json(
-        JSON.stringify({ account, tree, grant, goal, sessions, budget, tokens }),
+        JSON.stringify({
+          account,
+          tree,
+          grant,
+          goal,
+          sessions,
+          budget,
+          tokens,
+        }),
       );
     }
     const runners = await runnerRoutes(this, request.method, path, request);
