@@ -621,7 +621,12 @@ type WakeMessage =
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number }
+  | {
+      /** It listens again after a wake or a gone; or nothing has listened for a while. */
+      readonly kind: "took" | "gone";
+      readonly agentId: number;
+      readonly at: number;
+    }
   /** Lines only others asked for wait: let in if a budget covers the agent. */
   | { readonly kind: "cover"; readonly agentId: number; readonly at: number };
 
