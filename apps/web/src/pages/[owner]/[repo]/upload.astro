@@ -405,7 +405,10 @@ const parts = dir === "" ? [] : dir.split("/");
   .up-list li[data-over] { box-shadow: inset 3px 0 0 var(--fg-danger); }
   .up-progress { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
   .up-progress progress { width: 6rem; height: 4px; accent-color: var(--fg-accent); }
-  .up-blocked { font-size: var(--text-sm); color: var(--fg-danger); align-self: center; }
+  /* Made by the script, so outside this page's scoped styles. */
+  :global(.up-blocked) { font-size: var(--text-sm); color: var(--fg-danger); align-self: center; }
+  /* While a file is sent, its progress says its size: the size alone goes. */
+  .up-list li:has(.up-progress:not([hidden])) .up-size { display: none; }
   @media (max-width: 47.99rem) { .up-progress progress { width: 3rem; } }
   .up-sending { margin: 0; padding: 0 var(--space-3) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
 </style>
