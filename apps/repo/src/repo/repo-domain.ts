@@ -50,8 +50,9 @@ import * as ExportSql from "../export/export-sql.ts";
 import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
-import { routeOverlap } from "../overlap/overlap-http.ts";
+import { routeOverlaps } from "../overlaps/overlaps-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
@@ -221,7 +222,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   deployments: routeDeployments,
   environments: routeDeployments,
   watches: routeWatches,
-  overlaps: routeOverlap,
+  overlaps: routeOverlaps,
   forks: routeForks,
   wiki: routeWiki,
   imports: routeImports,
@@ -359,6 +360,8 @@ class RepoDomain extends DurableObject<Env> {
       activeStream: undefined,
       ports: this.portsOf(),
     };
+    // Once a wake: branches open before overlaps kept rows get theirs. A fetch or alarm arms the alarm.
+    OverlapsOps.backfill(this.context, Date.now());
     return this.context;
   }
 

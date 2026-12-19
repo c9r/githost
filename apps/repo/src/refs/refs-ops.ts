@@ -32,6 +32,7 @@ import type * as Refs from "./refs.ts";
 import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
@@ -257,6 +258,8 @@ function applyRefs(
       WatchesOps.refMoved(access, write, c, now);
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
+      // And its own row of open work (overlaps, §5): rewritten, dropped, or the sweep armed.
+      OverlapsOps.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues. An issue or
     // a comment githost wrote closes nothing by its words: its writer may have no right to. Nor does
