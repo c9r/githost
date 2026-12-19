@@ -253,6 +253,10 @@ and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 
+Anyone who can read the repository can read its rules in words at `/<owner>/<repo>/rules`. A ruleset's
+`_links.html` in the API opens its own page there. Neither says who may merge past a rule: that's for
+administrators, in Settings.
+
 ## Related
 
 - [Agents](agents.md): starting agents, and the access you give them.
