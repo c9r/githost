@@ -962,6 +962,34 @@ class RepositoryNode {
    * says (gh sends its default order with a search, and tells people a search can't be ordered), with
    * their count (at most 100: a picker, so a page past them is refused).
    */
+  /**
+   * Who may be assigned (gh on an Enterprise host reads it for --add-assignee): the people and agents
+   * with triage or more, by login; `query` keeps those whose login starts with it, on the page read.
+   */
+  async assignableUsers(
+    a: PageArgs & { readonly query?: string | null | undefined },
+  ): Promise<Connection<ActorNode>> {
+    const r = this.opened();
+    const at = cursorAfter(a.after);
+    const n = wanted(a);
+    const page = await this.ctx.data.assignable(
+      r,
+      at.from === "" ? null : at.from,
+      Math.min(100, at.skip + Math.max(1, n)),
+    );
+    const q = (given(a.query) ?? "").toLowerCase();
+    const items =
+      q === ""
+        ? page.items
+        : page.items.filter((p) => p.login.toLowerCase().startsWith(q));
+    return pageConnection(
+      { items, next: page.next },
+      at,
+      n,
+      items.length,
+      (p) => new ActorNode(this.ctx, p),
+    );
+  }
   async labels(a: LabelsArgs) {
     const r = this.opened();
     const o = a.orderBy;
@@ -1104,7 +1132,9 @@ class RepositoryNode {
       givenNumber(a.first) === undefined && givenNumber(a.last) !== undefined,
     );
     const at = cursorAfter(a.after);
-    const n = wanted(a);
+    // By branch, asked what only a pull's own reads answer: the one pull gh takes (graphql-plan.ts).
+    const one = head !== undefined && this.ctx.plan.headOne;
+    const n = one ? Math.min(1, wanted(a)) : wanted(a);
     const q: Pulls.Query = {
       state,
       ...(head === undefined ? {} : { head: { repoId: r.dir.id, ref: head } }),
@@ -1113,9 +1143,10 @@ class RepositoryNode {
         ? {}
         : { sort: order.sort, direction: order.direction }),
       ...(at.from === "" ? {} : { cursor: at.from }),
-      limit: Math.min(100, at.skip + Math.max(1, n)),
+      // The one pull is chosen from the whole page asked.
+      limit: Math.min(100, at.skip + Math.max(1, wanted(a))),
       // Asked of one pull alone, its view answers (graphql-plan.ts has it so).
-      ...(this.ctx.plan.pullStatus && n > 1 ? { status: true } : {}),
+      ...(this.ctx.plan.pullStatus && wanted(a) > 1 ? { status: true } : {}),
     };
     const list = await this.ctx.data.pulls(r, q);
     const c = list.value.counts;
@@ -1125,7 +1156,14 @@ class RepositoryNode {
         : state === "closed"
           ? c.closed
           : c.open + c.closed;
-    const kept = list.value.items.filter(keep);
+    const listed = list.value.items.filter(keep);
+    // gh prefers an open pull, then the newest: the order it sorts what it finds in.
+    const kept = one
+      ? [...listed].sort(
+          (x, y) =>
+            Number(y.issue.state === "open") - Number(x.issue.state === "open"),
+        )
+      : listed;
     return pageConnection(
       { items: kept, next: list.value.next },
       at,

@@ -289,6 +289,8 @@ type Repository implements Node {
   issues(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [IssueState!], labels: [String!], filterBy: IssueFilters): IssueConnection!
   pullRequests(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [PullRequestState!], labels: [String!], headRefName: String, baseRefName: String): PullRequestConnection!
   labels(first: Int, after: String, last: Int, before: String, orderBy: LabelOrder, query: String): LabelConnection
+  "Who may be assigned: its people with triage or more, by login (gh on an Enterprise host asks it)."
+  assignableUsers(first: Int, after: String, last: Int, before: String, query: String): UserConnection!
   milestones(first: Int, after: String, last: Int, before: String, states: [MilestoneState!]): MilestoneConnection
   "Newest first (CREATED_AT DESC): drafts only to a writer."
   releases(first: Int, after: String, last: Int, before: String, orderBy: ReleaseOrder): ReleaseConnection!

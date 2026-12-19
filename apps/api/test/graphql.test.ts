@@ -709,6 +709,136 @@ describe("gh's recorded GraphQL texts", () => {
     });
 });
 
+describe("gh on an Enterprise host and from a branch", () => {
+  it("answers assignableUsers as gh asks it there: people and agents with triage or more, paged", async () => {
+    const w = fakeWorld({
+      repo: graphqlRepo,
+      project: graphqlProject,
+      tenant: (s) =>
+        s.path.split("?")[0] === "/reach/people"
+          ? {
+              status: 200,
+              body: {
+                people: [
+                  {
+                    accountId: 101,
+                    role: "write",
+                    sources: [],
+                    refs: null,
+                    paths: null,
+                    limitedBy: null,
+                  },
+                  {
+                    accountId: 102,
+                    role: "read",
+                    sources: [],
+                    refs: null,
+                    paths: null,
+                    limitedBy: null,
+                  },
+                ],
+                shutOut: [],
+                next: "102.olga",
+                trimmed: false,
+              },
+            }
+          : graphqlTenant(s),
+    });
+    // api/queries_repo.go RepoAssignableUsers, as gh 2.107 sends it.
+    const r = await gql(
+      w,
+      "query RepositoryAssignableUsers($endCursor:String$name:String!$owner:String!){repository(owner: $owner, name: $name){assignableUsers(first: 100, after: $endCursor){nodes{id,login,name},pageInfo{hasNextPage,endCursor}}}}",
+      { owner: PIN.owner, name: PIN.name, endCursor: null },
+    );
+    expect(r.status).toBe(200);
+    bounded(r);
+    const a = answerOf(r);
+    expect(a.errors).toEqual([]);
+    const got = (
+      a.data as {
+        repository: {
+          assignableUsers: {
+            nodes: { id: string; login: string }[];
+            pageInfo: { hasNextPage: boolean; endCursor: string | null };
+          };
+        };
+      }
+    ).repository.assignableUsers;
+    expect(got.nodes.map((n) => n.login)).toEqual(["mona"]);
+    expect(got.nodes[0]?.id).toMatch(/^VV8xMDE/);
+    // The Tenant's window has more past it: gh follows the cursor.
+    expect(got.pageInfo.hasNextPage).toBe(true);
+    expect(got.pageInfo.endCursor).not.toBeNull();
+  });
+
+  it("finds a branch's pull as gh pr view does, answering the open one with what only its own reads have", async () => {
+    const closed = {
+      ...PULL,
+      issue: { ...PULL.issue, number: 99, state: "closed" as const },
+    };
+    const heads: string[] = [];
+    const w = fakeWorld({
+      repo: (s) => {
+        const [path = "", query = ""] = s.path.split("?");
+        if (s.method === "GET" && path === "/pulls") {
+          heads.push(new URLSearchParams(query).get("head") ?? "");
+          return {
+            status: 200,
+            body: {
+              items: [closed, PULL],
+              next: null,
+              counts: { open: 1, closed: 1 },
+            },
+          };
+        }
+        return graphqlRepo(s);
+      },
+      project: graphqlProject,
+      tenant: graphqlTenant,
+    });
+    const text =
+      "query PullRequestForBranch($owner:String!$repo:String!$headRefName:String!$states:[PullRequestState!]){repository(owner:$owner,name:$repo){pullRequests(headRefName:$headRefName,states:$states,first:30,orderBy:{field:CREATED_AT,direction:DESC}){nodes{url id number title state body author{login} isDraft baseRefName headRefName isCrossRepository headRepositoryOwner{id login} reviews(first:100){totalCount nodes{state author{login}}} comments(first:100){totalCount nodes{body}} latestReviews(first:100){nodes{state}} reviewRequests(first:100){nodes{requestedReviewer{__typename}}} isInMergeQueue mergeable}} defaultBranchRef{name}}}";
+    const doc = parse(text);
+    const op = getOperationAST(doc) ?? undefined;
+    if (op === undefined) throw new Error("no operation");
+    const vars = {
+      owner: PIN.owner,
+      repo: PIN.name,
+      headRefName: "feature",
+      states: null,
+    };
+    const plan = planOf(schema, doc, op, vars);
+    expect(plan.errors.map((e) => e.message)).toEqual([]);
+    expect(plan.headOne).toBe(true);
+    const r = await gql(w, text, vars);
+    expect(r.status).toBe(200);
+    bounded(r);
+    const a = answerOf(r);
+    expect(a.errors).toEqual([]);
+    const nodes = (
+      a.data as {
+        repository: {
+          pullRequests: { nodes: { number: number; state: string }[] };
+        };
+      }
+    ).repository.pullRequests.nodes;
+    // The open one, though the closed one is newer: gh takes an open pull first.
+    expect(nodes.map((n) => [n.number, n.state])).toEqual([
+      [PULL.issue.number, "OPEN"],
+    ]);
+    expect(heads.length).toBeGreaterThan(0);
+    // Its heads alone stay a list: gh pr list --head.
+    const listDoc = parse(
+      'query{repository(owner:"acceptance",name:"pin"){pullRequests(headRefName:"feature",first:30){nodes{number state headRefName baseRefName}}}}',
+    );
+    const listOp = getOperationAST(listDoc) ?? undefined;
+    if (listOp === undefined) throw new Error("no operation");
+    const listPlan = planOf(schema, listDoc, listOp, {});
+    expect(listPlan.errors).toEqual([]);
+    expect(listPlan.headOne).toBe(false);
+  });
+});
+
 describe("the plan's sources", () => {
   it("charge what the rest functions they call may make (their BOUNDS)", () => {
     expect([
