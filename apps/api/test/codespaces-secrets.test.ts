@@ -157,7 +157,8 @@ describe("an account's codespace secrets over REST", () => {
       {
         auth,
         body: {
-          value: "made-up",
+          encrypted_value: "made-up",
+          key_id: "1",
           visibility: "selected",
           selected_repository_ids: [],
         },

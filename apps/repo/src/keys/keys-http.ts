@@ -73,13 +73,27 @@ function requireSaver(access: Repo.ContextAccess): void {
   requireChosen(access);
 }
 
-/** A body's value, opened here when it came sealed to the repository's public key; never repeated in an error. */
+/**
+ * A body's value: in clear over HTTPS, or sealed to the repository's public key and opened here; never repeated in
+ * an error. A saved key is githost's own API, which agents save to, so it takes a value in clear; GitHub's secrets
+ * API takes only the sealed form (ci-secrets-ops.ts parseSecretPut).
+ */
 async function plainValue(
   context: Repo.Context,
   body: Json,
 ): Promise<string | undefined> {
   if (body["encrypted_value"] === undefined && body["value"] === undefined)
     return undefined;
+  if (body["encrypted_value"] === undefined) {
+    const value = body["value"];
+    if (typeof value !== "string")
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "value must be a string",
+      });
+    return value;
+  }
   return await CiSecretsOps.openSecretPut(
     context,
     CiSecretsOps.parseSecretPut(body),

@@ -6,6 +6,7 @@ import {
   importSigningKey,
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
+import { sealValue } from "../../apps/repo/src/ci/secret-seal.ts";
 import { field } from "./rows.ts";
 import type { Action, Agent } from "./rows-world.ts";
 
@@ -106,14 +107,20 @@ export async function heldActions({
     }
   await takenUp("boxed");
   const heldBack = { hosts: ["example.com"] };
-  await rest(
-    "PUT",
-    `/api/v3/repos/${repo}/codespaces/secrets/OF_REPO`,
-    me.token,
-    { value: "made-up", held_back: heldBack },
-  );
+  // Sealed to each level's public key, as gh seals it: GitHub's PUT takes nothing else.
+  const sealed = async (at: string) => {
+    const key = await rest("GET", at + "/public-key", me.token);
+    const encrypted = sealValue("made-up", String(field(key, "key")));
+    if (encrypted === undefined) throw new Error(at + ": no public key");
+    return { encrypted_value: encrypted, key_id: field(key, "key_id") };
+  };
+  const ofRepo = `/api/v3/repos/${repo}/codespaces/secrets`;
+  await rest("PUT", ofRepo + "/OF_REPO", me.token, {
+    ...(await sealed(ofRepo)),
+    held_back: heldBack,
+  });
   await rest("PUT", "/api/v3/user/codespaces/secrets/OF_PERSON", me.token, {
-    value: "made-up",
+    ...(await sealed("/api/v3/user/codespaces/secrets")),
     held_back: heldBack,
     agents: "all",
     selected_repository_ids: [repoId],
