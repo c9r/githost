@@ -906,7 +906,8 @@ function viewItems(
     ),
   );
   const from = offsetOf("V", q.after);
-  const page = items.slice(from, from + q.first);
+  const asked = items.slice(from, from + q.first);
+  const page = q.texts ? Projects.withinTextRepos(asked) : asked;
   const next = from + page.length;
   return {
     items: page,

@@ -2,6 +2,7 @@
 // caller's seal, or none for a stranger; the Project decides who may (projects-ops.ts). Its owner's
 // Tenant alone constructs one. Bounds: the owner's Tenant for the caller's standing (1), and per
 // route what more it reaches: an item's Repo, the directory.
+import * as Projects from "./projects.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import {
   anonymous,
@@ -158,7 +159,16 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. The Tenant (1).",
+      "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. With ?texts=1 the page ends before its items come from more than MAX_TEXT_REPOS repositories. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items/texts",
+    accepts: READ,
+    subrequests: 1 + Projects.MAX_TEXT_REPOS,
+    summary:
+      "Projects.ItemTexts: what the issue or pull request of each of `items` (comma-separated ids, at most 100) says now, read from its repository as the caller may; one the caller can't read is left out. The Tenant (1), then each repository's GET /issues/texts (1 each, at most MAX_TEXT_REPOS: a page asked with `texts=1` holds no more; more is a 422).",
   },
   {
     aspect: "projects",
@@ -354,7 +364,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
+      "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
   },
 ];
 
