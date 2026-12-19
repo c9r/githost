@@ -1871,9 +1871,6 @@ describe("its items follow their issues", () => {
         `repoId=${String(repo.id)}&numbers=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}`,
       ),
     );
-    console.log("CONTAINS-ROWS", JSON.stringify(used));
-    console.log("CONTAINS-ROWS-1", JSON.stringify(await rowsOf(P, () => contains(owner, `repoId=${String(repo.id)}&numbers=1`))));
-    console.log("CONTAINS-ROWS-0", JSON.stringify(await rowsOf(P, () => contains(owner, `repoId=${String(repo.id)}&numbers=`))));
     const most = declared(PROJECTS_ROUTES, "GET", "/items/contains");
     expect(used.read).toBeLessThanOrEqual(most.read);
     expect(used.written).toBe(0);
