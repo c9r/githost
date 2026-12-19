@@ -43,19 +43,25 @@ const copied = (t: string): string => `_x_c_${t}`;
 interface UserTable {
   readonly name: string;
   readonly withoutRowid: boolean;
+  /** A virtual table (a search index), or one of those SQLite keeps it in. */
+  readonly virtual: boolean;
 }
 
 /** The Domain's own tables: not SQLite's, Cloudflare's, the migrations' or a snapshot's (`_…`). */
 function userTables(sql: SqlStorage): UserTable[] {
-  return sql
+  const all = sql
     .exec<{ name: string; sql: string }>(
       "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name",
     )
-    .toArray()
-    .map((t) => ({
-      name: t.name,
-      withoutRowid: /without\s+rowid/i.test(t.sql),
-    }));
+    .toArray();
+  const indexes = all
+    .filter((t) => /^create\s+virtual/i.test(t.sql))
+    .map((t) => t.name);
+  return all.map((t) => ({
+    name: t.name,
+    withoutRowid: /without\s+rowid/i.test(t.sql),
+    virtual: indexes.some((v) => t.name === v || t.name.startsWith(v + "_")),
+  }));
 }
 
 /** The tables the Domain has that the classification names neither way (export-tables.ts). */
@@ -179,22 +185,45 @@ type Top = number | "copied";
 
 /**
  * Snapshot every exported table and say what's in it. The caller's transaction; replaces any
- * snapshot open. Throws on a table the classification doesn't name, so none is exported or left
- * out by accident (export-tables.test.ts holds the same).
+ * snapshot open. One table the classification doesn't name mustn't cost the repository its whole
+ * backup, so it's said and the rest go on. `carry`, for the operator's copy of everything: its rows
+ * go along, marked `unknown`. Without it, for a repository's admin, it's left out: nobody has judged
+ * whether its rows may be handed out. A virtual one is always left out: it takes no triggers.
+ * export.test.ts holds that no migration makes a table the classification doesn't name.
  */
-function snapshot(sql: SqlStorage): {
+function snapshot(
+  sql: SqlStorage,
+  carry: boolean,
+): {
   tables: Table[];
   tops: Record<string, Top>;
+  unlisted: Record<string, number>;
 } {
   drop(sql);
-  const missing = unclassified(sql);
-  if (missing.length > 0)
-    throw new Error("export: unclassified tables " + missing.join(", "));
+  const unnamed = new Set(unclassified(sql));
+  const unlisted: Record<string, number> = {};
   const tables: Table[] = [];
   const tops: Record<string, Top> = {};
   for (const t of userTables(sql)) {
-    const ids = EXPORTED[t.name];
-    if (ids === undefined) continue;
+    const unknown = unnamed.has(t.name);
+    if (unknown && (!carry || t.virtual)) {
+      unlisted[t.name] = sql
+        .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${q(t.name)}`)
+        .one().n;
+      continue;
+    }
+    const named = unknown ? {} : EXPORTED[t.name];
+    if (named === undefined) continue;
+    const columns = columnsOf(sql, t.name);
+    // Only the id columns the table has: reading one it lacks fails the export. Those are said.
+    const missing = Object.keys(named).filter((c) => !columns.includes(c));
+    if (missing.length > 0)
+      console.warn(
+        `export: ${t.name} lacks id columns export-tables.ts names: ${missing.join(", ")}`,
+      );
+    const ids = Object.fromEntries(
+      Object.entries(named).filter(([c]) => columns.includes(c)),
+    );
     let rows: number;
     if (t.withoutRowid) {
       sql.exec(
@@ -219,7 +248,7 @@ function snapshot(sql: SqlStorage): {
       sql.exec(
         `CREATE UNIQUE INDEX ${q(`_x_ix_${t.name}`)} ON ${q(saved(t.name))} (_rowid_)`,
       );
-      installTriggers(sql, t.name, top, columnsOf(sql, t.name));
+      installTriggers(sql, t.name, top, columns);
     }
     // Who the rows name, as they are now: the moment. Only ids above 0, the ones an account can
     // have: not the ghost (GHOST_ID, 0), whom an earlier restore made of a login it didn't have,
@@ -245,7 +274,14 @@ function snapshot(sql: SqlStorage): {
           `export: ${t.name}.${column} has ${String(odd)} rows naming no account (an id at or below 0); people leaves them out`,
         );
     }
-    tables.push({ name: t.name, columns: columnsOf(sql, t.name), rows, ids });
+    tables.push({
+      name: t.name,
+      columns,
+      rows,
+      ids,
+      ...(unknown ? { unknown } : {}),
+      ...(missing.length > 0 ? { missing_ids: missing } : {}),
+    });
   }
   // AUTOINCREMENT counters: a restored repository mustn't reuse an id the export had used.
   sql.exec(
@@ -269,7 +305,15 @@ function snapshot(sql: SqlStorage): {
       .one().n,
     ids: { id: "account" },
   });
-  return { tables, tops };
+  if (unnamed.size > 0)
+    console.warn(
+      "export: tables export-tables.ts doesn't name: " +
+        JSON.stringify({
+          carried: tables.filter((t) => t.unknown).map((t) => t.name),
+          leftOut: unlisted,
+        }),
+    );
+  return { tables, tops, unlisted };
 }
 
 /** Record the snapshot's manifest and moment, and pin its packs (`r2` keys) against collection. */
