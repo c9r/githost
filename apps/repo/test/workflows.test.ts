@@ -453,6 +453,10 @@ const push = (
   );
 };
 
+/** What opens a mod's comment: which mod, where, on what by whom, and who answers for it. */
+const modLine = (hook: string, on: string, by: string, lander: string) =>
+  `<sub>mod [${hook}](http://127.0.0.1:8787/octo/flows/blob/${LANDED.new}/.githost/register.ts) in octo/flows, on ${on} by ${by} · ${lander} answers for it</sub>`;
+
 const comments = (w: World): { by: number | null; body: string }[] =>
   w.access.context.sql
     .exec<{ by: number | null; body: string }>(
@@ -484,7 +488,9 @@ describe("a hook on an issue", () => {
     expect(got.comments).toEqual([
       {
         by: ADMIN,
-        body: "<sub>register.ts's hook triage, when wren labeled #1</sub>\n\nA bug: It breaks",
+        body:
+          modLine("triage", "issues.labeled", "wren", "ada") +
+          "\n\nA bug: It breaks",
       },
     ]);
     // The opening sets off no hook on `issues.labeled`.
@@ -528,7 +534,7 @@ describe("a hook on an issue", () => {
     expect(got.first).toEqual([
       {
         by: WRITER,
-        body: "<sub>register.ts's hook thanks, on ada's push</sub>\n\nLanded",
+        body: modLine("thanks", "push", "ada", "wren") + "\n\nLanded",
       },
     ]);
     expect(got.after).toBe(1);
@@ -619,7 +625,9 @@ describe("a hook on an issue", () => {
       actor: null,
       reach: "send",
       state: {
-        now: { "said:tell": "when wren opened #1\nlook at #1" },
+        now: {
+          "said:tell": "when wren opened #1 · ada answers for it\nlook at #1",
+        },
       },
     });
   });
@@ -653,7 +661,8 @@ describe("a hook on an issue", () => {
       };
     });
     expect(got.body).toBe(
-      "<sub>register.ts's hook x\ufffd\ufffd--, when wren labeled #1</sub>\n\nada says so\n\n<!--",
+      modLine("x\\<\\!--", "issues.labeled", "wren", "ada") +
+        "\n\nada says so\n\n<!--",
     );
     expect(got.told).toEqual([[`inbox:${String(WRITER)}`, "send"]]);
   });
@@ -1199,9 +1208,9 @@ describe("everything a webhook is told", () => {
       };
     });
     expect(got.said).toEqual([
-      "<sub>register.ts's hook issue_comment, when wren commented on #1</sub>",
-      "<sub>register.ts's hook push, on wren's push</sub>",
-      "<sub>register.ts's hook create, when wren created new</sub>",
+      modLine("issue\\_comment", "issue\\_comment.created", "wren", "ada"),
+      modLine("push", "push", "wren", "ada"),
+      modLine("create", "create", "wren", "ada"),
     ]);
     expect(got.after).toBe(0);
   });
@@ -1709,6 +1718,98 @@ describe("a hook that starts an agent", () => {
       });
     });
   });
+
+  /** What starts when the file landed so: the starts queued, and the run's message. */
+  const startedBy = (
+    credential: Partial<Acts.Credential>,
+    over: Partial<Acts.Def> = {},
+  ) =>
+    inWorld(onBugStart, async (w) => {
+      await land(
+        w,
+        onBugStart,
+        landedBy(ADMIN, {
+          ...over,
+          credential: { ...LANDED.act.credential, ...credential },
+        }),
+      );
+      bug(w, WRITER);
+      await react(w);
+      const run = runs(w).find((r) => r.hook === "fix");
+      return {
+        starts: queued(w, "pushhooks/start").length,
+        outcome: run?.outcome,
+        message: run?.message ?? "",
+      };
+    });
+  const anAgents = { ownerId: OWNER, chain: [OWNER] };
+  const granted = {
+    scopes: { contents: "write", issues: "write", workflows: "write" },
+  } as const;
+
+  it.each([
+    ["signed in", {}, {}],
+    ["a full-access token", { kind: "token", id: "t", limited: false }, {}],
+    ["an agent's session", { kind: "session", ...granted }, anAgents],
+    [
+      "an agent's full token, whatever its grant",
+      { kind: "token", id: "t", limited: false, ...granted },
+      anAgents,
+    ],
+  ] as const)("starts it when register.ts was landed with %s", async (...c) => {
+    const got = await startedBy(c[1], c[2]);
+    expect([got.starts, got.outcome]).toEqual([1, "pass"]);
+    expect(got.message).not.toContain("didn't start");
+  });
+
+  it.each([
+    [
+      "a fine-grained token, whatever it may write",
+      { kind: "token", id: "t", limited: true, ...granted },
+      {},
+      "a fine-grained token",
+    ],
+    [
+      "an agent's fine-grained token",
+      { kind: "token", id: "t", limited: true, ...granted },
+      anAgents,
+      "a fine-grained token",
+    ],
+    [
+      "a token limited to some branches",
+      { kind: "token", id: "t", limited: true, refs: [["docs/*"]] },
+      {},
+      "a fine-grained token",
+    ],
+    [
+      "an agent's token, not recorded as limited or not",
+      { kind: "token", id: "t", ...granted },
+      anAgents,
+      "didn't record whether the token",
+    ],
+    [
+      "a connected app",
+      { kind: "connector", id: "app" },
+      {},
+      "a connected app",
+    ],
+    ["a CI job's token", { kind: "job" }, {}, "no one's own credential"],
+    [
+      "no one githost knows",
+      {},
+      { accountId: null, login: null },
+      "doesn't know who landed",
+    ],
+  ] as const)(
+    "starts nothing when register.ts was landed with %s, and the run says why",
+    async (_, credential, over, why) => {
+      const got = await startedBy(credential, over);
+      // The hook did what it should, so its run passes.
+      expect([got.starts, got.outcome]).toEqual([0, "pass"]);
+      expect(got.message).toContain("didn't start octo/fixer: ");
+      expect(got.message).toContain(why);
+    },
+  );
 
   it("starts at most 10 an hour from one hook", async () => {
     await inWorld(onBugStart, async (w) => {

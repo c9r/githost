@@ -232,16 +232,19 @@ an issue, `"issues.labeled"` that one.
 ### What a hook can do
 
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
-  login or a list of logins, each whole: an agent's is `owner/agent`. The notice is the hook's own: it names the hook and what set it off, its
-  title is `text`, and it links to what it's about. Notices from one hook with one `key` gather in one
+  login or a list of logins, each whole: an agent's is `owner/agent`. The notice is the hook's own: it names the hook, what set it off
+  and who answers for the hook (whoever githost saw land `register.ts`), its title is `text`, and it links to what it's about. Notices from one hook with one `key` gather in one
   thread. By default that's the issue's or pull request's number, the pushed ref, or a build's commit.
   Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues are then one thread,
   not a hundred. Whoever set the hook off isn't told of their own act, unless it's a build, and no one
   who can't read the repository is told anything.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
   whoever landed `register.ts`, never as whoever set it off, who may not have seen the hook (see "Who it
-  acts as"). It starts with a line saying which hook made it, and why:
-  `<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`. On an issue file (an issue that's a
+  acts as"). It starts with a line in small type saying which mod made it, in which repository, on what and by
+  whom, and who answers for it:
+  `mod needsSteps in acceptance/notes, on issues.labeled by cy · ana answers for it`. The mod's name
+  links to `register.ts` at the commit that landed the version that ran, and whoever answers for it is
+  whoever githost saw push or merge that version, never a commit's author line. On an issue file (an issue that's a
   file in the repository, numbered as GitHub's issue routes number it), the comment is a file beside
   it, committed on the default branch as whoever landed `register.ts`, with their authority as it stands
   then: their push to that branch, their path grants and its protection. A number that's neither a pull
@@ -265,7 +268,8 @@ an issue, `"issues.labeled"` that one.
   hold:
   - whoever set the hook off can push here: someone whose role lets them write, on a token or grant
     without `contents: write`, is heard by every hook, but sets off no start;
-  - whoever landed `register.ts` could start the agent by hand;
+  - whoever landed `register.ts` could start the agent by hand, with the credential they landed it
+    with: signed in, an agent's session, or a full-access token;
   - the agent has a budget with some of it left;
   - nobody has stopped it;
   - it isn't already running;
@@ -365,8 +369,11 @@ only while that person or agent has access to the repository and could comment t
   that file doesn't load, the change is refused with its error.
 - **Changing only `.githost/config` isn't landing `register.ts`:** whoever landed it stays.
 
-`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem}`.
-`problem` says why its comments can't be made, when how it landed decides that.
+`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem,
+start_problem}`. `problem` says why its comments can't be made, when how it landed decides that.
+`start_problem` says the credential it landed with couldn't start an agent by hand (a fine-grained
+token's, or a connected app's), when a hook in it starts one. Then its hooks start nothing, and each
+run says why, until someone lands the file again signed in or with a full-access token.
 
 ## On a schedule
 
@@ -512,7 +519,8 @@ the push lands, and a few seconds later the reaction shows:
   for 5 seconds before it's delivered, as a comment's does.
 - **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
   by ana, who landed `register.ts`, starting
-  `<sub>register.ts's hook decisionsChanged, on acceptance-agents/cy's push</sub>`.
+  `mod decisionsChanged in acceptance/notes, on push by acceptance-agents/cy · ana answers for it`,
+  with the mod's name linked to the `register.ts` that ran.
 - **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
   records").
 
@@ -606,7 +614,8 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
         "paths": ["decisions/**"], "content": true, "partial": false, "work": false, "from": null,
         "catches": false }
     ],
-    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null }
+    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null,
+      "start_problem": null }
   },
   "registering": { "today": 1, "limit": 100, "resets_at": "2026-12-15T00:00:00Z" },
   "runs": [

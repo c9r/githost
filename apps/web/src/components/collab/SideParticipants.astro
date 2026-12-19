@@ -27,6 +27,6 @@ const said = (login: string): string | undefined => {
 <section class="side-sec" aria-labelledby="side-people">
   <h2 id="side-people" class="side-h">Participants <span class="count-quiet">{participants.length}</span></h2>
   <ul class="people-list">
-    {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} saidFor={owners.get(u.login)} />{said(u.login) !== undefined && <span class="people-for">for {said(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "user"}{u.login === author ? " · author" : ""}</span></li>)}
+    {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} saidFor={owners.get(u.login)} />{said(u.login) !== undefined && <span class="people-for">for {said(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{[kindOf(u) === "agent" ? "agent" : kindOf(u) === "unknown" ? "" : "user", u.login === author ? "author" : ""].filter(Boolean).join(" · ")}</span></li>)}
   </ul>
 </section>
