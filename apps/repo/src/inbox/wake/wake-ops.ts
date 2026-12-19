@@ -20,6 +20,10 @@
 // The first listen after a wake was said owes a "took" on the same queue, so the consumer can clear
 // the session's "unheard" mark; wake/judge sends it.
 //
+// Waiting or not, once nothing has listened for GONE_AFTER_MS auth is told once ("gone"): a session on
+// a person's own machine has no runner to say it ended, so this is how githost knows the machine went
+// away. The listen after it owes a "took" too. A session its runner put to sleep tells nothing here.
+//
 // Interleaving (judge): the one await is the send. The wake is marked said before it, and unmarked
 // if it fails (only this mark: a listen or a newer wake since leaves theirs).
 import type * as Queue from "@githost/lib/queue";
@@ -63,6 +67,8 @@ const judgePolicy: Queue.TypePolicy = {
 
 /** A listen within this long means the agent's session is listening. */
 const WAKE_AFTER_MS = 60_000;
+/** Nothing listening for this long: the agent's session is gone, or its machine is. */
+const GONE_AFTER_MS = 5 * 60_000;
 /** The first re-wake waits this long; each next one twice the last. */
 const REWAKE_MS = 60_000;
 /** The most wakes said for the same causes before a listen. */
@@ -202,7 +208,7 @@ const saidOf = (text: string | null): string[] => {
 };
 
 type Judgment =
-  | { readonly kind: "took"; readonly message: Inbox.WakeMessage }
+  | { readonly kind: "took" | "gone"; readonly message: Inbox.WakeMessage }
   | { readonly kind: "cover"; readonly message: Inbox.WakeMessage }
   | {
       readonly kind: "wake";
@@ -212,7 +218,7 @@ type Judgment =
     }
   | { readonly kind: "none"; readonly next: number | undefined };
 
-/** The rule, DO-local. A wake to send is marked said here. */
+/** The rule, DO-local: a took owed, then whether it's gone, then a wake. What's sent is marked here. */
 function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
   const sql = context.sql;
   const row = WakeSql.select(sql);
@@ -221,16 +227,38 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
     WakeSql.setTookPending(sql, false);
     return { kind: "took", message: { kind: "took", agentId, at } };
   }
-  // Never listened to: no session to wake.
+  // Never listened to: no session to wake, and none to miss.
   if (row === undefined || row.tookAt === null)
     return { kind: "none", next: undefined };
+  const goneAt =
+    listening || row.goneAt !== null ? undefined : row.tookAt + GONE_AFTER_MS;
+  if (goneAt !== undefined && at >= goneAt) {
+    WakeSql.setGone(sql, at);
+    return { kind: "gone", message: { kind: "gone", agentId, at } };
+  }
   if (SlotsSql.askOutside(sql, ChainSql.selectScope(sql)))
     return { kind: "cover", message: { kind: "cover", agentId, at } };
+  const j = checkWake(context, row, row.tookAt, listening, at);
+  return goneAt === undefined
+    ? j
+    : { ...j, next: Math.min(j.next ?? goneAt, goneAt) };
+}
+
+/** Whether what waits wakes it. A wake to send is marked said here. */
+function checkWake(
+  context: Ctx.Context,
+  row: WakeSql.WakeRow,
+  tookAt: number,
+  listening: boolean,
+  at: number,
+): Extract<Judgment, { kind: "wake" | "none" }> {
+  const sql = context.sql;
+  const agentId = context.entity.accountId;
   const w = waiting(context);
   if (w.reasons.length === 0) return { kind: "none", next: undefined };
   // A channel is open: judged again in a while, in case it belongs to a session that's gone.
   if (listening) return { kind: "none", next: at + WAKE_AFTER_MS };
-  const quiet = row.tookAt + WAKE_AFTER_MS;
+  const quiet = tookAt + WAKE_AFTER_MS;
   if (at < quiet) return { kind: "none", next: quiet };
   const said = saidOf(row.said);
   if (row.sentAt !== null) {
@@ -303,6 +331,17 @@ async function judge(
         next = at + SEND_RETRY_MS;
       }
       break;
+    case "gone":
+      try {
+        await context.ports.wake.send(j.message);
+        // What waits is judged next, at once (a send a message).
+        next = at;
+      } catch (error) {
+        console.warn("inbox wake: the gone send failed", error);
+        WakeSql.unsayGone(sql, at);
+        next = at + SEND_RETRY_MS;
+      }
+      break;
     case "cover":
       try {
         await context.ports.wake.send(j.message);
@@ -344,7 +383,7 @@ function listen(context: Ctx.Context, at: number): void {
   armJudge(context, at);
 }
 
-/** The last channel closed: judged once the quiet minute has passed. In a transaction. */
+/** The last channel closed: judged once the quiet minute has passed, and for being gone after that. In a transaction. */
 function stopListening(context: Ctx.Context, at: number): void {
   if (WakeSql.select(context.sql) === undefined) return;
   WakeSql.stoppedListening(context.sql, at);
@@ -366,6 +405,7 @@ function asleep(context: Ctx.Context, at: number): void {
 
 export type { JudgeMessage };
 export {
+  GONE_AFTER_MS,
   WAKE_AFTER_MS,
   armJudge as arm,
   asleep,

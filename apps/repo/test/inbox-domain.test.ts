@@ -532,6 +532,10 @@ async function runQueue(name: string): Promise<void> {
   }
 }
 
+/** The wakes said, without the word that nothing listens any more (its own test has that). */
+const said = (): Inbox.WakeMessage[] =>
+  fake.wakes.filter((m) => m.kind !== "gone");
+
 /** Move the clock past every settle window, then run the queue. */
 async function settle(name: string, ms = 10 * 60_000): Promise<void> {
   fake.skew += ms;
@@ -1139,6 +1143,51 @@ describe("the Inbox's edge", () => {
     const stranger = await call(inbox, "GET", path, as("stranger"));
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("leaves a person's message unread when their session takes and acknowledges it, until they open it", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const inbox = await fresh("person");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), chain: [A.person] },
+    });
+    const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Which page first?", repoId: null }),
+    });
+    expect(res.status).toBe(201);
+    await res.text();
+    await settle(inbox);
+    const taken = (await ok(
+      inbox,
+      "POST",
+      "/deliveries/take",
+      as("person"),
+    )) as Inbox.TakeAnswer;
+    const id = taken.delivery?.deliveryId ?? "";
+    expect(id).not.toBe("");
+    await ok(inbox, "POST", "/deliveries/" + id + "/ack", as("person"));
+    await settle(inbox, 2 * 60_000);
+    const unread = async () =>
+      (await threadsOf(inbox, "person", "?all=true")).threads.find(
+        (t) => t.subject.type === "Message",
+      );
+    // Shown in their session, or only counted there: still unread on githost (githost#287).
+    const thread = await unread();
+    expect(thread?.unread).toBe(true);
+    await ok(
+      inbox,
+      "POST",
+      "/threads/" + String(thread?.threadId) + "/read",
+      as("person"),
+    );
+    expect((await unread())?.unread).toBe(false);
   });
 
   it("keeps a message in the timeline of each agent at either end, at its home, once the home answers", async () => {
@@ -3424,7 +3473,7 @@ describe("the agents' channel and the wake", () => {
     // Never listened: nothing to wake.
     await deliver(name, delivery(1, { event: "n1" }));
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     const first = await openChannel(name);
     await until(() => first.frames.length >= 2);
     first.ws.close(1000, "bye");
@@ -3439,16 +3488,16 @@ describe("the agents' channel and the wake", () => {
     // The wake queue refusing: nothing is marked said, and the successor sends it.
     fake.wakeThrows = true;
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     fake.wakeThrows = false;
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
-    expect(fake.wakes[0]).toMatchObject({
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toMatchObject({
       kind: "wake",
       agentId: A.agent,
       reasons: ["mention"],
     });
-    const w = fake.wakes[0];
+    const w = said()[0];
     expect(
       w?.kind === "wake" ? [...w.authors].toSorted((a, b) => a - b) : [],
     ).toEqual([A.stranger, A.member].toSorted((a, b) => a - b));
@@ -3469,19 +3518,19 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(2, { event: "m2" }));
     await settle(name);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // Nothing listened (its runner refused, say): said again after its backoff, then later each time.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(said()).toHaveLength(2);
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(said()).toHaveLength(2);
     // The same person, the same reason, a new message: woken a minute after the last, not at the backoff.
     await deliver(name, delivery(3, { event: "m3" }));
     await settle(name, 35_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(said()).toHaveLength(3);
     // And nothing new since: the backoff again.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(said()).toHaveLength(3);
   });
 
   it("offers again what a session that went asleep held, and closes its channels", async () => {
@@ -3500,6 +3549,29 @@ describe("the agents' channel and the wake", () => {
     expect(next.frames[0]).toEqual({ kind: "hello", pending: 1 });
     expect(next.frames[1]?.kind).toBe("ready");
     next.ws.close(1000, "bye");
+  });
+
+  it("says once that nothing listens any more, with nothing waiting, and that it's back when it listens again", async () => {
+    const name = await fresh("agent");
+    const { ws } = await openChannel(name);
+    ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    // The queue refusing: it isn't marked told, and goes a minute later.
+    fake.wakeThrows = true;
+    await settle(name, 6 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    fake.wakeThrows = false;
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([{ kind: "gone", agentId: A.agent }]);
+    await settle(name, 60 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    const back = await openChannel(name);
+    await runQueue(name);
+    expect(fake.wakes.at(-1)).toMatchObject({ kind: "took", agentId: A.agent });
+    expect(fake.wakes).toHaveLength(2);
+    back.ws.close(1000, "bye");
   });
 
   it("wakes an agent for what comes just after it went asleep, with its channel still open", async () => {
@@ -3531,7 +3603,7 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(1, { event: "u1" }));
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     const sleeps = async (n: number, everyMs: number): Promise<void> => {
       for (let i = 0; i < n; i++) {
         // Woken, it took a turn without taking what waits, and went to sleep again.
@@ -3544,13 +3616,13 @@ describe("the agents' channel and the wake", () => {
     };
     // Asleep every 2 s for 50 s: before, each sleep woke it again at once.
     await sleeps(25, 2_000);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // Then, for two hours: spaced by the backoff, at most WAKE_TRIES (6) in all.
     await sleeps(120, 60_000);
-    const said = fake.wakes.filter((m) => m.kind === "wake");
-    expect(said.length).toBeGreaterThan(1);
-    expect(said.length).toBeLessThanOrEqual(6);
-    const at = said.map((m) => m.at);
+    const woke = fake.wakes.filter((m) => m.kind === "wake");
+    expect(woke.length).toBeGreaterThan(1);
+    expect(woke.length).toBeLessThanOrEqual(6);
+    const at = woke.map((m) => m.at);
     for (let i = 1; i < at.length; i++)
       expect((at[i] ?? 0) - (at[i - 1] ?? 0)).toBeGreaterThanOrEqual(60_000);
   });
@@ -3563,7 +3635,7 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(1, { event: "l1" }));
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // It listened and took it.
     const second = await openChannel(name);
     await until(() => second.frames.length >= 2);
@@ -4092,10 +4164,10 @@ describe("what a credential's permissions show", () => {
     await ok(name, "POST", "/deliveries/take", as("agent"));
     await deliver(name, delivery(1, { event: "w1", repo: closed }));
     await settle(name, 5 * 60_000);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     await deliver(name, delivery(2, { event: "w2" }));
     await settle(name, 5 * 60_000);
-    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
+    expect(said()).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 });
 
@@ -4918,7 +4990,7 @@ describe("who's asking", () => {
       delivery(2, { event: "b1", actor: null, reason: "budget" }),
     );
     await settle(name);
-    expect(fake.wakes).toMatchObject([
+    expect(said()).toMatchObject([
       { kind: "wake", authors: [], reasons: ["budget"] },
     ]);
   });

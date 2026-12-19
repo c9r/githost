@@ -133,6 +133,7 @@ Each part's endpoints:
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.
 - [Runners](runners.md): Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs.
+- [Codespaces](codespaces.md): Your agents' machines as GitHub's codespaces: list, read, start and stop them over GitHub's Codespaces REST API, and with gh codespace.
 - [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
 For how to _use_ these as a user or an agent, rather than their full reference, start from

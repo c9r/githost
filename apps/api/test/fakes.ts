@@ -79,6 +79,7 @@ import type {
   Listing,
   Places,
   Reach,
+  Status,
   Timeline,
   Views,
   teamGrantBySlug,
@@ -1754,13 +1755,13 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
-    const commit = (oid: string, parents: string[]) => ({
+    const commit = (oid: string, parents: string[], body = "") => ({
       oid,
       tree: "d".repeat(40),
       parents,
       author: sig,
       committer: sig,
-      message: "Pins " + oid.slice(0, 1) + "\n",
+      message: "Pins " + oid.slice(0, 1) + "\n" + body,
       pushedBy: null,
       provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
     });
@@ -1783,7 +1784,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           perPage: 30,
           commits: [
             commit("b".repeat(40), ["a".repeat(40)]),
-            commit("c".repeat(40), ["b".repeat(40)]),
+            // A body and a co-author, for GraphQL's messageBody and authors.
+            commit(
+              "c".repeat(40),
+              ["b".repeat(40)],
+              "\nSo the version holds.\n\nCo-authored-by: Hubot <hubot@example.com>\n",
+            ),
           ],
           files: null,
           filesTruncated: false,
@@ -2313,8 +2319,22 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
   if (s.method === "DELETE" && member !== null)
     return { status: 204, body: null };
+  // An agent is never made a maintainer (reach-ops putTeamMember).
+  if (
+    s.method === "PUT" &&
+    member !== null &&
+    Number(member[1]) === 2 ** 40 + 1025 &&
+    field(s.body, "role") === "maintainer"
+  )
+    return {
+      status: 422,
+      body: {
+        type: "validation",
+        message: "An agent can't be a team's maintainer",
+      },
+    };
   if (s.method === "PUT" && member !== null)
-    return Number(member[1]) === 101
+    return Number(member[1]) === 101 || Number(member[1]) === 2 ** 40 + 1025
       ? {
           status: 200,
           body: {
@@ -2418,6 +2438,7 @@ async function fakeTenant(
               modelsAllowed: null,
               effortMax: null,
             },
+            machine: null,
             status: null,
             changedAt: 0,
             saidAt: 0,
@@ -2542,6 +2563,16 @@ async function fakeTenant(
       } satisfies Timeline.Page,
     };
   }
+  // The newest a caller may read (statuses-ops.ts getNewestStatus): asked as someone who doesn't read
+  // mona/scout's, so the repositories to ask, each at the bound.
+  if (s.path.startsWith("/statuses/newest"))
+    return {
+      status: 200,
+      body: {
+        reads: false,
+        named: [501, 502, 503, 504].map((repoId) => ({ repoId, statusId: 4 })),
+      } satisfies Status.Newest,
+    };
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
   if (s.path.startsWith("/statuses")) {
     const said = {
@@ -3108,6 +3139,20 @@ async function fakeRepo(
     };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
+    if (s.method === "GET" && /^\/statuses\/\d+\/\d+$/.test(s.path))
+      return {
+        status: 200,
+        body: {
+          homeId: 101,
+          statusId: 4,
+          agentId: 2 ** 40 + 1025,
+          at: Date.UTC(2026, 11, 3),
+          text: "On the carriers",
+          issue: { number: 7 },
+          first: null,
+          removed: null,
+        } satisfies Said.Val,
+      };
     if (s.method === "POST")
       return {
         status: 201,

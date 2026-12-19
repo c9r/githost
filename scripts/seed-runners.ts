@@ -607,7 +607,9 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
           {
             turn: "scout-survey-1",
             state: "idle",
-            at: ago(6),
+            // After the $0.50 above, which the ledger orders by time: a turn dated before the money
+            // that let it run would leave scout out of budget since it was made, not since this turn.
+            at: new Date().toISOString(),
             usage: [
               {
                 model: "claude-opus-5-5",

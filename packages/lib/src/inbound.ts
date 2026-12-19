@@ -7,7 +7,7 @@
 // (plat-retire removes auth's when auth imports this one). Pure: no Env and no I/O.
 //
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
-// repo's RunnerQueue puts `SessionMovedMessage` and `RunnerDiskMessage` on `githost-session-moved`, and repo's Tenant puts
+// repo's RunnerQueue puts `SessionMovedMessage` and its machine's messages (`runner/…`) on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
 // repository's `POST /push-hooks/start-answer`. repo's receive puts `CredentialLeakedMessage` on
@@ -16,6 +16,11 @@
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
 import { ranOnOf, type RanOn } from "./agent-model.ts";
+import {
+  isIdleMinutes,
+  isMachineState,
+  type MachineState,
+} from "./machine-state.ts";
 
 /** The queues auth consumes. */
 const WAKE_QUEUE = "githost-wake";
@@ -73,11 +78,19 @@ interface InboundWakeMessage {
   readonly at: number;
 }
 
-/** Something takes the agent's deliveries again, after a wake was asked for. */
+/** Something takes the agent's deliveries again, after a wake was asked for or it was said gone. */
 interface InboundTookMessage {
   readonly kind: "took";
   readonly agentId: number;
   /** The take's time on the Inbox's clock. A wake from before it marks nothing. */
+  readonly at: number;
+}
+
+/** Nothing has listened for the agent's deliveries for a while (the Inbox's GONE_AFTER_MS). */
+interface InboundGoneMessage {
+  readonly kind: "gone";
+  readonly agentId: number;
+  /** The Inbox's clock when it found so. A take after it wins, whichever arrives first. */
   readonly at: number;
 }
 
@@ -91,6 +104,7 @@ interface InboundCoverMessage {
 type InboundWakeQueueMessage =
   | InboundWakeMessage
   | InboundTookMessage
+  | InboundGoneMessage
   | InboundCoverMessage;
 
 /** A session's states, as the runner reports them. */
@@ -180,6 +194,20 @@ interface InboundRunnerDiskMessage {
   /** Bytes of the container's disk. */
   readonly total: number;
   /** When it reported, ms. */
+  readonly at: number;
+}
+
+/**
+ * A container's machine changed state (RunnerQueue's machine-ops.ts): told on a transition, never again
+ * while nothing changes. `at` orders them: Account drops one older than what it keeps.
+ */
+interface InboundRunnerMachineMessage {
+  readonly kind: "runner/machine";
+  readonly agentId: number;
+  readonly runner: string;
+  readonly state: MachineState;
+  /** The idle timeout githostd runs it with, in minutes (0: never); null when it didn't say. */
+  readonly idleMinutes: number | null;
   readonly at: number;
 }
 
@@ -310,7 +338,8 @@ function isWakeFrom(v: unknown): v is InboundWakeFrom {
 /** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
-  if (v["kind"] === "took" || v["kind"] === "cover") return true;
+  if (v["kind"] === "took" || v["kind"] === "gone" || v["kind"] === "cover")
+    return true;
   return (
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
@@ -442,6 +471,19 @@ function isRunnerDiskMessage(v: unknown): v is InboundRunnerDiskMessage {
   );
 }
 
+/** Is `v` a machine's transition, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerMachineMessage(v: unknown): v is InboundRunnerMachineMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/machine" &&
+    isId(v["agentId"]) &&
+    typeof v["runner"] === "string" &&
+    isMachineState(v["state"]) &&
+    (v["idleMinutes"] === null || isIdleMinutes(v["idleMinutes"])) &&
+    isBytes(v["at"])
+  );
+}
+
 /** Is `v` a remove job's answer, which auth's `githost-session-moved` consumer accepts too? */
 function isRunnerRemovedMessage(v: unknown): v is InboundRunnerRemovedMessage {
   return (
@@ -532,12 +574,14 @@ export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeFrom as WakeFrom,
   InboundWakeMessage as WakeMessage,
+  InboundGoneMessage as GoneMessage,
   InboundTookMessage as TookMessage,
   InboundCoverMessage as CoverMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
   InboundRunnerDiskMessage as RunnerDiskMessage,
+  InboundRunnerMachineMessage as RunnerMachineMessage,
   InboundRunnerRemovedMessage as RunnerRemovedMessage,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
@@ -565,6 +609,7 @@ export {
   isWakeFrom,
   isWakeQueueMessage,
   isRunnerDiskMessage,
+  isRunnerMachineMessage,
   isRunnerRemovedMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,

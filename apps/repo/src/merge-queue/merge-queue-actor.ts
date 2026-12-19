@@ -10,7 +10,7 @@
 // All three may be dropped: a step whose message is lost is queued again by the tick (its entry's
 // step time is past the stall), and a tick's mark is cleared as it runs, so the next change arms
 // another.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as MergeQueueOps from "./merge-queue-ops.ts";
 import * as Path from "./merge-queue-path.ts";
@@ -80,6 +80,8 @@ async function receiveWith(
     case "merge-queue/tick":
       MergeQueueOps.tick(access, path, message.base, message.due, Date.now());
       return;
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

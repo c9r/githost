@@ -11,6 +11,7 @@ import type { AgentImage } from "@githost/lib/agent-image";
 import type { RanOn } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { JobDevcontainer } from "@githost/lib/devcontainer";
+import type { MachineState } from "@githost/lib/machine-state";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -57,6 +58,10 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly leftAt: number | null;
   /** How it left then: githostd said it was shutting down, or the socket dropped or went silent. */
   readonly leftHow: LeftHow | null;
+  /** Its container's machine as its agent's Account was last told; null before any was. */
+  readonly machineState: MachineState | null;
+  /** The idle timeout told with it, in minutes: 0 never; null: githostd didn't say. */
+  readonly machineIdleMinutes: number | null;
 }
 
 /** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
@@ -341,6 +346,17 @@ interface Report {
   readonly disk_total?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
+  /**
+   * A container's machine, as its githostd says: said with every report, and told on only when it
+   * changes. Absent from a githostd older than it: it reports, so it's up.
+   */
+  readonly machine?:
+    | {
+        readonly state: "Starting" | "Available" | "ShuttingDown";
+        /** The idle timeout it runs with: 0 never shuts for idleness. */
+        readonly idle_timeout_minutes: number | null;
+      }
+    | undefined;
 }
 
 /**
