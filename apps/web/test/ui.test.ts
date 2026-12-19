@@ -1463,10 +1463,11 @@ void describe("server rendering", () => {
   });
 
   void test("an inbox narrowed to one repository says it's that one that's empty, and leads back to all", async () => {
-    const page = await getAs(
-      "/notifications?view=participating&repo=acceptance%2Fempty-repo",
-      SESSION,
+    const res = await fetch(
+      `${base}/notifications?view=participating&repo=acceptance%2Fempty-repo`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
     );
+    const page = await res.text();
     assert.match(page, /Nothing in empty-repo you(?:'|&#39;)re part of/);
     assert.match(
       page,
