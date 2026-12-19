@@ -3,7 +3,7 @@
 // ends), one message at a time under its wake mark (transcript-ops.ts scheduleAfterChange); and
 // merging small parts, one merge a message under its own mark (transcript-ops.ts mergeParts); and
 // assembling a whole transcript, a window a message under its own mark (transcript-ops.ts stepWholes).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import * as Transcript from "./transcript.ts";
 import * as TranscriptLeaks from "./transcript-leaks.ts";
@@ -71,6 +71,8 @@ async function receiveTranscriptMessage(
       return await TranscriptLeaks.receiveLeaked(access.context, message);
     case "transcript/whole":
       return await TranscriptOps.stepWholes(access.context, Date.now());
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
