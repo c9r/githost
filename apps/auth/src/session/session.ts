@@ -78,9 +78,8 @@ interface SessionRest {
   /** People are all it waits for. */
   readonly personOnly: boolean;
   readonly at: number;
-  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  /** When it asked to be woken, at the earliest; null: it didn't. */
   readonly wakeAt: number | null;
-  readonly wakeMessage: number | null;
 }
 
 /**
@@ -368,10 +367,11 @@ interface SessionReach {
     readonly refs: readonly string[] | null;
     readonly paths: readonly string[] | null;
   } | null;
-  /** Its live session's state and goal; null when none is live. */
+  /** Its live session's state and goal, and whether it's on a person's own machine; null when none is live. */
   readonly session: {
     readonly state: SessionState;
     readonly goal: SessionGoal | null;
+    readonly machine: boolean;
   } | null;
   /** Its budget is spent: nothing reaches it until it's funded. */
   readonly exhausted: boolean;
@@ -714,13 +714,6 @@ type TranscriptWholeState =
       readonly of: number;
       readonly failed: string | null;
     };
-
-/** A download link's key for a session's whole transcript, open until `until` (program#390). */
-interface TranscriptWholeLink {
-  readonly key: string;
-  readonly until: number;
-  readonly state: TranscriptWholeState;
-}
 
 /** A session's address: its agent and its id. */
 interface SessionRef {
@@ -1257,7 +1250,6 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
-  TranscriptWholeLink,
   TranscriptWholeState,
 };
 

@@ -29,7 +29,14 @@ interface Deputy {
  * agents are all rooted in that person. Its grant and its choice are read at its Account (1). Two
  * calls at most, and none for any other caller.
  */
-async function deputyOf(
+function deputyOf(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<Deputy | undefined> {
+  return AccountOps.askOnce(access, "deputy", () => askDeputy(access, now));
+}
+
+async function askDeputy(
   access: Account.ContextAccess,
   now: number,
 ): Promise<Deputy | undefined> {

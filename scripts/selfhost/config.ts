@@ -34,6 +34,11 @@ export interface Config {
    * deploy pushes there to know that agents can work (docs/selfhost/deploy.md, "Pushes, checked").
    */
   checkRepo?: string;
+  /**
+   * A repository on the instance, OWNER/NAME, whose deployments show each deploy
+   * (docs/selfhost/deploy.md, "The deploy on a repository"). Absent, none does.
+   */
+  deploysRepo?: string;
   rateLimitNamespace?: string | number;
   /**
    * The gateway's optional settings, as Worker vars (docs/selfhost/deploy.md, "Optional

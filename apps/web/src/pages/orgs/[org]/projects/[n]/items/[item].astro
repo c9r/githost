@@ -1,8 +1,11 @@
 ---
 // A Project item's writes (`/orgs/<org>/projects/<n>/items/<id>`), from its panel on a view
 // (lib/projects/item-pane.ts): a draft's title and body, or converting it to an issue. Each redirects
-// (303) back to the view it came from, the panel open. Nothing is drawn here: a GET goes to the Project.
-import { paneWrite } from "../../../../../../lib/projects/item-pane";
+// (303) back to the view it came from, the panel open; one that's refused draws that view here, the
+// panel holding what was typed. A GET goes to the Project.
+import ProjectView from "../../../../../../components/projects/ProjectView.astro";
+import { paneWrite, readPane, withoutPane } from "../../../../../../lib/projects/item-pane";
+import { projectPage } from "../../../../../../lib/projects/project-page";
 import { projectBase } from "../../../../../../lib/projects/project-settings";
 
 const route = { kind: "orgs" as const, owner: Astro.params.org ?? "", number: Astro.params.n ?? "" };
@@ -10,7 +13,14 @@ if (Astro.request.method !== "POST") {
   if (!/^[1-9]\d{0,9}$/.test(route.number)) return Astro.rewrite("/404");
   return Astro.redirect(projectBase(route, Number(route.number)), 302);
 }
-const to = await paneWrite(Astro.locals.services, route, Astro.params.item ?? "", Astro.request);
-if (to === undefined) return Astro.rewrite("/404");
-return Astro.redirect(to, 303);
+const outcome = await paneWrite(Astro.locals.services, route, Astro.params.item ?? "", Astro.request);
+if (outcome === undefined) return Astro.rewrite("/404");
+if ("to" in outcome) return Astro.redirect(outcome.to, 303);
+const { refused } = outcome;
+const page = await projectPage(Astro.locals.services, route, refused.view, withoutPane(refused.back));
+if (page === undefined) return Astro.rewrite("/404");
+const pane = await readPane(Astro.locals.services, page.project.id, refused.itemId);
+if (pane === undefined) return Astro.rewrite("/404");
+Astro.response.status = refused.status;
 ---
+<ProjectView page={page} base={`/orgs/${encodeURIComponent(page.project.ownerLogin)}/projects/${page.project.number}`} pane={pane} refused={refused} />

@@ -183,6 +183,29 @@ function narrowing(
 }
 
 /**
+ * The lowest rank over a principal and its chain (`accounts`, the principal first) here. An
+ * organization's agent ranks by its grant here, which a person in its chain caps: one with no person
+ * in its chain (none is made so: a person starts every chain) has nothing (rev-authority).
+ */
+function judgedRank(
+  context: Tenant.Context,
+  repoId: number,
+  accounts: readonly number[],
+): number {
+  const [principal] = accounts;
+  const unrooted =
+    principal !== undefined &&
+    accounts.every((id) => isAgentId(id)) &&
+    ReachSql.grantRankOn(context.sql, repoId, principal) !== undefined;
+  return unrooted
+    ? 0
+    : ReachSql.chainRankOn(context.sql, repoId, accounts, {
+        public: false,
+        direct: true,
+      });
+}
+
+/**
  * `GET /reach/role`: no role where a repository is only public, since its own row says whether it
  * still is (repo/can.ts adds that floor; this Tenant hears of a change later). Else the lowest role
  * over the principal and each link of its chain, each link's direct-grant narrowing where its other
@@ -201,17 +224,7 @@ async function role(
     );
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
-  // An organization's agent ranks by its grant here, which a person in its chain caps: one with no
-  // person in its chain (none is made so: a person starts every chain) has nothing (rev-authority).
-  const unrooted =
-    accounts.every((id) => isAgentId(id)) &&
-    ReachSql.grantRankOn(sql, q.repoId, q.accountId) !== undefined;
-  const lowest = unrooted
-    ? 0
-    : ReachSql.chainRankOn(sql, q.repoId, accounts, {
-        public: false,
-        direct: true,
-      });
+  const lowest = judgedRank(context, q.repoId, accounts);
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   for (const id of accounts) {
@@ -391,6 +404,7 @@ function roles(
     readonly people: boolean;
     readonly granted?: boolean | undefined;
     readonly limits?: boolean | undefined;
+    readonly judged?: boolean | undefined;
     readonly chains?: ReadonlyMap<number, readonly number[]> | undefined;
   } = {
     assignable: false,
@@ -419,13 +433,19 @@ function roles(
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
       if (retired.has(accountId)) continue;
-      const rank = MadeOps.rankOn(
-        context,
-        repoId,
-        accountId,
-        { public: !assignable && only.granted !== true, direct: true },
-        only.chains?.get(accountId),
-      );
+      const rank =
+        only.judged === true
+          ? judgedRank(context, repoId, [
+              accountId,
+              ...(only.chains?.get(accountId) ?? []),
+            ])
+          : MadeOps.rankOn(
+              context,
+              repoId,
+              accountId,
+              { public: !assignable && only.granted !== true, direct: true },
+              only.chains?.get(accountId),
+            );
       // An organization is never asked or assigned anything.
       if (
         (only.people || assignable) &&
@@ -860,7 +880,9 @@ async function putMember(
           MAX_INVITATIONS,
         ),
       );
-      ViewsOps.invited(context, toInvitation(made), now);
+      const invitation = toInvitation(made);
+      ViewsOps.invited(context, invitation, now);
+      ReachInvitedOps.queue(context, invitation);
       const member: Member = { accountId, role: memberRole, state: "pending" };
       return { member, home: null };
     }
@@ -1434,10 +1456,15 @@ function writeAccess(
     access,
     now,
     () => {
-      const grant = withLimits(
-        change,
+      const { was, ...asked } = change;
+      const whole = withLimits(
+        asked,
         ReachSql.limitsInForce(sql, repoId, accountId, now),
       );
+      const grant =
+        was === undefined
+          ? whole
+          : changedFrom(was, whole, standingGrant(sql, repoId, accountId));
       if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
@@ -1451,6 +1478,54 @@ function writeAccess(
     },
     why,
   );
+}
+
+/** The direct grant stored for an account, or null. */
+function standingGrant(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): GrantPut | null {
+  const row = ReachSql.selectAccess(sql, repoId, accountId);
+  return row === undefined
+    ? null
+    : {
+        role: row.role,
+        refs: ReachSql.patterns(row.refs),
+        paths: ReachSql.patterns(row.paths),
+      };
+}
+
+/**
+ * `asked`, from someone who was looking at `was`, over what's `stored` now: a part they left alone
+ * stays as stored, and one changed on both sides is refused, as is a grant given or taken away since.
+ */
+function changedFrom(
+  was: GrantPut | null,
+  asked: GrantPut,
+  stored: GrantPut | null,
+): GrantPut {
+  if (was === null && stored === null) return asked;
+  if (was === null || stored === null)
+    return refuse(
+      409,
+      "access-changed",
+      stored === null
+        ? "Their access here was removed meanwhile"
+        : "They have access here already",
+    );
+  const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const part = <K extends keyof GrantPut>(k: K): GrantPut[K] => {
+    if (same(asked[k], was[k])) return stored[k];
+    if (same(stored[k], was[k]) || same(stored[k], asked[k])) return asked[k];
+    return refuse(
+      409,
+      "access-changed",
+      "Someone else changed their access here meanwhile",
+    );
+  };
+  return { role: part("role"), refs: part("refs"), paths: part("paths") };
 }
 
 /** Where an agent is giving a role, the first agent of its tree (the one a person made); else null. */

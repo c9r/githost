@@ -298,6 +298,10 @@ overrule it with another call: the history keeps both, and whoever was overruled
 `version` is the goal's version you read. A claim or a call that names an older one gets 409
 `goal-changed`, so nobody answers for a goal they haven't seen.
 
+The brief is the first thing the agent's session hears, so it's read as the session's
+[transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
+credential, and by whoever wrote it. Anyone else who may see the goal gets `body` null.
+
 ### Stopping a session, and suspending an agent
 
 Two acts, kept apart, under GitHub's names (pages say **End session**, **Stop** and **Start it
@@ -426,12 +430,13 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     is removed and nobody is added;
   - the creator gets one notice: "<agent> was retired: N open items were handed to you; M
     items in repositories you can't reach were left unassigned; K agents it made report to you now", naming no
-    repository.
+    repository. Where items were handed over its reason is `account`, it's ready for them, and it
+    opens their open work; where none were, it's only information (`state_change`).
 - **What's addressed to it later** (a mention, an assignment in an issue file, a review request, a
   decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
   any retired or revoked ones, to the person it starts from. The reason stays what it was, and
   `retired_mention: {"login"}` on the thread says whom it was meant for. The ancestor is told only
-  what it can read itself. What the agent merely followed, its watches included, ends with it. A
+  what it can read itself. A CI run of the agent's that fails later is told to it too (`ci_activity`). What the agent merely followed, its watches included, ends with it. A
   message's sender is told who has it (`retired` in the answer); a comment or an issue that mentions
   a retired agent says so to whoever wrote it through MCP.
 - **What's addressed to it and not yet heard** when it's retired goes the same way, with

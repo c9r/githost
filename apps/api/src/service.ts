@@ -3,6 +3,7 @@
 // (rest/), through @githost/rest's compositions, and GraphQL (graphql/) on the same. routes.ts
 // API_ROUTES lists them, with what each accepts and its bound.
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { isWikiNamed, reads } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -63,6 +64,7 @@ import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as GoalOps from "./rest/goal-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
+import * as RepoAgentsOps from "./rest/repo-agents-ops.ts";
 import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TimelineOps from "./rest/timeline-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
@@ -403,6 +405,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
   const [a, b, c] = s;
   if (s.length === 0) return await get(() => RestOps.getRoot(call));
+  // A repository's wiki isn't a repository over REST, as on GitHub: git, the web and MCP read it. One
+  // read of the directory, for a name that could be one's.
+  if (
+    a === "repos" &&
+    b !== undefined &&
+    c !== undefined &&
+    /\.wiki$/i.test(c) &&
+    (await isWikiNamed(reads(routing.env.directory), b, c))
+  )
+    return notFound();
   // GitHub's Projects: /orgs|users/:owner/projectsV2/… and /user/:user_id/projectsV2/:n/drafts.
   if (b !== undefined && c === "projectsV2") {
     const answer = await ProjectsOps.routeProjects(call, s);
@@ -859,7 +871,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   // The caller's own Inbox (rest/user-inbox-ops.ts): push devices, mutes, watches, read markers.
   if (
     a === "user" &&
-    (b === "push" || b === "mutes" || b === "watches" || b === "marks")
+    (b === "push" ||
+      b === "mutes" ||
+      b === "watches" ||
+      b === "subscriptions" ||
+      b === "marks")
   ) {
     const m = routing.request.method;
     const d = s[3];
@@ -887,6 +903,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return m === "DELETE"
         ? await UserInbox.deleteMutes(call)
         : await get(() => UserInbox.getMutes(call));
+    if (s.length === 2 && b === "subscriptions")
+      return await get(() => UserInbox.getSubscriptions(call));
     if (s.length === 2 && b === "watches")
       return await get(() => UserInbox.getWatches(call));
     // A marker's thing may hold slashes (main's record:<repo id>/<project>): the rest of the path.
@@ -960,7 +978,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       if (s.length === 4)
         return method === "DELETE"
           ? await OrgV3Ops.deleteTeam(call, b, d)
-          : await get(() => RestOps.getOrgTeam(call, b, d));
+          : method === "PATCH"
+            ? await OrgV3Ops.patchTeam(call, b, d)
+            : await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
       if (s.length === 5 && e === "repos")
@@ -1260,6 +1280,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => WatchesOps.overlaps(call, b, c));
     // What agents said about the issues here (rest/statuses-ops.ts). An agent's login is one segment
     // (%2F) or two.
+    if (tail.length === 2 && tail[0] === "agents" && tail[1] === "now")
+      return await get(() => RepoAgentsOps.getAgentsNow(call, b, c));
     if (tail[0] === "agent-statuses") {
       if (tail.length === 1)
         return await get(() => StatusesOps.getRepoStatuses(call, b, c));
@@ -1279,7 +1301,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
     if (tail[0] === "watches" && tail.length <= 2)
       return await WatchesOps.watches(call, b, c, tail[1]);
-    // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
+    // The caller's subscription to the repository, and who watches it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "notifications") {
       if (routing.request.method === "GET")
         return await NotificationsOps.getRepoNotifications(call, b, c);
@@ -1296,6 +1318,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await WatchesOps.deleteSubscription(call, b, c);
       return notAllowed();
     }
+    if (tail.length === 1 && tail[0] === "subscribers")
+      return await get(() => WatchesOps.getSubscribers(call, b, c));
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
     // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`
@@ -2169,6 +2193,32 @@ async function routeIssues(
     return await only("PATCH", () =>
       IssuesOps.subIssueRoute(call, "reprioritize", owner, name, b),
     );
+  if (s.length === 4 && c === "dependencies") {
+    if (d === "blocking")
+      return await only("GET", () =>
+        IssuesOps.listDependencies(call, owner, name, b, "blocking"),
+      );
+    if (d === "blocked_by") {
+      if (method === "GET")
+        return await IssuesOps.listDependencies(
+          call,
+          owner,
+          name,
+          b,
+          "blocked_by",
+        );
+      return await only("POST", () =>
+        IssuesOps.addBlockedBy(call, owner, name, b),
+      );
+    }
+  }
+  if (s.length === 5 && c === "dependencies" && d === "blocked_by") {
+    const by = s[4];
+    if (by !== undefined)
+      return await only("DELETE", () =>
+        IssuesOps.removeBlockedBy(call, owner, name, b, by),
+      );
+  }
   if (s.length === 3 && c === "parent")
     return await only("GET", () => IssuesOps.getParent(call, owner, name, b));
   if (s.length === 3 && c === "lock")

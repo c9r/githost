@@ -1,0 +1,18 @@
+---
+/**
+ * What a form of the merge box just did, or why it didn't. Inside the box's own section, so the
+ * page, coming back to #merge, shows it.
+ *
+ * @example <MergeNote note={note} />
+ */
+import Flash from "../Flash.astro";
+interface Props {
+  note: { kind: "ok" | "bad"; text: string } | null;
+}
+const { note } = Astro.props;
+---
+{note && <div class="mb-note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash></div>}
+<style>
+  /* An open box has no padding of its own (its rows bring theirs). */
+  :global(.mb-open) > .mb-note { padding: var(--space-3) var(--card-pad); }
+</style>

@@ -37,6 +37,23 @@ export type { Resolved };
 export const fits = (name: string): boolean =>
   new TextEncoder().encode(`${name}.md`).length <= 255;
 
+/** Why a new page's name can't be used, or undefined when it can (GitHub's rule: no slash in a title). */
+export function nameProblem(title: string): string | undefined {
+  const t = title.trim();
+  if (t.includes("/"))
+    return "A page's title can't have a slash. Pages are organized in the sidebar.";
+  // `.md` alone too: the name is what's before it, and a file called `.md` is no page.
+  if (nameOfTitle(t) === "") return "Give the page a title.";
+  if (t.startsWith("_"))
+    return "A title starting with _ is the wiki's own (_Sidebar, _Footer).";
+  if (!fits(nameOfTitle(t))) return "That title is too long.";
+  return undefined;
+}
+
+/** Whether an edit's form gives the page another name: its title typed differently. */
+export const renames = (from: string, typed: string): boolean =>
+  nameOfTitle(typed) !== nameOfTitle(titleOf(from));
+
 /** The repository that holds `repo`'s wiki. */
 export const wikiRepo = (repo: string): string => `${repo}.wiki`;
 
@@ -60,6 +77,9 @@ export const wikiView = (
 /** One edit to a page, read as what it changed. */
 export const wikiEditPath = (repo: string, name: string, sha: string): string =>
   `${repoPath(repo)}/wiki/${seg(name)}/_compare/${encodeURIComponent(sha)}`;
+/** An edit from a list of the whole wiki's, which doesn't say which page it changed. */
+export const wikiChangePath = (repo: string, sha: string): string =>
+  `${repoPath(repo)}/wiki/_compare/${encodeURIComponent(sha)}`;
 /** A page's file as its record's links carry it once the page is gone, when no list says where it was. */
 export const withFile = (path: string, file: string | undefined): string =>
   file === undefined
@@ -98,6 +118,7 @@ export type WikiView =
   | "version"
   | "new"
   | "recent"
+  | "change"
   | "pages";
 /** The wiki's own views, and a page's, from a URL's segments; null for an address that's none of them. */
 export interface WikiRoute {
@@ -137,6 +158,9 @@ export function routeOf(param: string | undefined): WikiRoute | null {
     return { name: HOME, view: "new", arg: undefined };
   if (parts.length === 1 && first === "_history")
     return { name: HOME, view: "recent", arg: undefined };
+  // An edit by its commit alone: the page finds which of the wiki's pages it's of.
+  if (parts.length === 2 && first === "_compare" && /^[0-9a-f]{40}$/.test(last))
+    return { name: HOME, view: "change", arg: last };
   if (parts.length === 1 && first === "_pages")
     return { name: HOME, view: "pages", arg: undefined };
   if (first.startsWith("_") && !(isOwn(first) && second !== undefined))

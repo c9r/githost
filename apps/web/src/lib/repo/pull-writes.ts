@@ -260,6 +260,7 @@ export function repoPullWrites(
             ...(m.title !== undefined ? { commitTitle: m.title } : {}),
             ...(m.message !== undefined ? { commitMessage: m.message } : {}),
             ...(sha !== undefined ? { sha } : {}),
+            bypass: m.bypass,
           }),
         );
         return { sha: out.oid };

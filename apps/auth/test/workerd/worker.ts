@@ -240,6 +240,18 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         );
       return new Response(null, { status: 204 });
     }
+    // A repository's devcontainer.json, as a start reads it: what a test stored (`devcontainer`), else
+    // none. `devcontainerFor` keeps whom it was read for.
+    if (request.method === "GET" && url.pathname === "/record/devcontainer") {
+      await this.ctx.storage.put("devcontainerFor", {
+        owner: url.searchParams.get("owner"),
+        agent: url.searchParams.get("agent"),
+        agentOwner: url.searchParams.get("agentOwner"),
+      });
+      return Response.json(
+        (await this.ctx.storage.get<unknown>("devcontainer")) ?? null,
+      );
+    }
     if (request.method === "GET" && url.pathname === "/record/guide") {
       if ((await this.ctx.storage.get<boolean>("down")) === true) {
         await this.ctx.storage.delete("down");
@@ -375,9 +387,26 @@ class FakeInboxDomain extends FakeRepoDomainBase {}
 class FakeRepoDomain extends FakeRepoDomainBase {}
 class FakeRunnerQueueDomain extends FakeRepoDomainBase {}
 
+/** An account's keys object: whether it keeps a model credential, as a test set (`kept`; none), or `down`. */
+class FakeKeysDomain extends FakeRepoDomainBase {
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname !== "/codespaces/claude/kept")
+      return super.fetch(request);
+    if ((await this.ctx.storage.get<boolean>("down")) === true)
+      return Response.json(
+        { type: "unavailable", message: "The keys object is down" },
+        { status: 503 },
+      );
+    return Response.json(
+      (await this.ctx.storage.get("kept")) ?? { kept: false },
+    );
+  }
+}
+
 export type { Sent };
 export {
   FakeInboxDomain,
+  FakeKeysDomain,
   FakeRepoDomain,
   FakeRunnerQueueDomain,
   FakeTenantDomain,

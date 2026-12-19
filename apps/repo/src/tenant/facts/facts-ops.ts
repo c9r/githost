@@ -29,7 +29,7 @@ const BACKFILL_PAGE = 200;
 /** The store a Tenant records at its first write: the one taking new Tenants. */
 const NEW_STORE = 0;
 /** Search facts yield to every other piece of the Tenant's queued work: they're the least urgent. */
-const FACTS_PRIORITY = Queue.PRIORITY_BACKGROUND + 1;
+const FACTS_PRIORITY = Queue.PRIORITY_IDLE;
 /** How long a mark waits for others before its write: a burst of changes goes in one batch. */
 const COALESCE_MS = 2_000;
 /** A seq's room in a version: epoch × 2³² + seq stays a safe integer to epoch 2²⁰. */

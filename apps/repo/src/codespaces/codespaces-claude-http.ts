@@ -95,9 +95,22 @@ async function answer(
       type: "forbidden",
       message: "This claim isn't for these secrets",
     });
+  // auth asks one thing, whether there's a credential; everything that answers a box is api's alone.
+  if (
+    opened.iss !== (route.path === "/codespaces/claude/kept" ? "auth" : "api")
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "This claim isn't for these secrets",
+    });
   const now = Date.now();
   const b = await readObject(request);
   switch (route.path) {
+    case "/codespaces/claude/kept":
+      return json(
+        CodespacesClaudeOps.kept(context, idOf(b["agentId"], "agentId")),
+      );
     case "/codespaces/claude/runtime":
       // None named, as while a deploy has replaced this Worker and not yet its callers: only a credential
       // that's for all the person's agents, so no running agent's call fails and none gets one it isn't for.

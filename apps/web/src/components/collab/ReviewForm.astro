@@ -87,7 +87,7 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
         <input type="hidden" name="action" value="review" />
         {finishing && <input type="hidden" name="pending" value={String(pending.id)} />}
         <input type="hidden" name="head" value={pull.head.sha} />
-        {decision && <input type="hidden" name="decision" value={decision.id} />}
+        {decision?.kind === "merge" && <input type="hidden" name="merge_request" value={decision.id} />}
         {asked && <input type="hidden" name="handing_on" value={me} />}
         <fieldset class="rf-choices">
           <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
