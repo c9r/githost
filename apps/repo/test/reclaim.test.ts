@@ -3174,7 +3174,9 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
       // Unknown to a clone until a scan has looked.
       expect(restored?.stray).toEqual([PacksSql.UNKNOWN_TIP]);
       expect(PacksSql.selectGarbageAt(c.sql, pick)).toBe(undefined);
-      expect(PacksSql.selectForget(c.sql)).not.toContain(pick);
+      // Named to the engine again, beside the live list holding it: the engine lifts the
+      // tombstone its rewrite's forget left, or it would never fetch the pack (the walk's ENOENT).
+      expect(PacksSql.selectForget(c.sql)).toContain(pick);
       // Garbage due stays: collect deletes nothing while clean-up is stopped (noEngine throws if it tries).
       PacksSql.insertGarbage(c.sql, "r9607/old.pack", "test", 0);
       PacksSql.setWork(c.sql, "collect", 0);
@@ -3197,6 +3199,11 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
         Date.now(),
       );
     });
+    await step(9607);
+    const next = started.at(-1);
+    expect(started.length, "a job once restarted").toBeGreaterThan(before);
+    expect(next?.scope.keys).toContain(pick);
+    expect(next?.scope.forget).toContain(pick);
   });
 
   it("lets a removal someone asks for go through while clean-up is stopped", async () => {

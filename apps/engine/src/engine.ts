@@ -38,7 +38,8 @@ export interface GrantScope {
   keys: string[];
   /**
    * Packs a rewrite replaced whose engine copies aren't confirmed gone: the engine retires each
-   * and tombstones its key before serving the call, and echoes them in `forgotten`.
+   * and tombstones its key before serving the call, and echoes them in `forgotten`. One `keys`
+   * lists too was put back (the update's guard): the engine lifts its tombstone instead.
    */
   forget: string[];
 }

@@ -1474,7 +1474,9 @@ function putBack(
     { kind: "counted", duplicates: guarded.objects, against: [] },
     now,
   );
-  PacksSql.dropForgotten(sql, [key]);
+  // The rewrite's forget tombstoned its key in the engine, which never fetches a tombstoned pack:
+  // named again beside the live list that holds it, the engine lifts that (reclaim.rs forget).
+  PacksSql.addForget(sql, key);
   PacksSql.bumpCacheEpoch(sql);
   GuardSql.putBack(sql, key);
   GuardSql.stop(sql, `${key} was put back`, now);

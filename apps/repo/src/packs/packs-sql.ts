@@ -636,7 +636,10 @@ function addRewritten(sql: SqlStorage, key: string): void {
   );
 }
 
-/** The keys every grant must name in `forget` until the engine echoes them. */
+/**
+ * The keys every grant must name in `forget` until the engine echoes them: packs a rewrite replaced,
+ * which the engine retires, and packs put back, which it revives (those the grant lists live).
+ */
 function selectForget(sql: SqlStorage): string[] {
   const [row] = sql
     .exec<{ cursor: string | null }>(
@@ -1779,7 +1782,7 @@ function replaceInPlace(
   sql.exec("DELETE FROM pack_live WHERE key = ?", old);
 }
 
-/** A pack a rewrite replaced: every grant names it in `forget` until the engine echoes it. */
+/** A pack a rewrite replaced, or one put back: every grant names it in `forget` until the engine echoes it. */
 function addForget(sql: SqlStorage, key: string): void {
   const keys = selectForget(sql);
   if (keys.includes(key)) return;

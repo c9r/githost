@@ -349,12 +349,12 @@ async function grantFor(
   const own = packs.map((p) => p.key);
   // A fork pull's read: the head's live keys after this repository's own (forks.md, fork reads).
   const keys = [...own, ...borrowed.filter((k) => !own.includes(k))];
-  // Only the reclaim list's keys, and never a live one: the engine retires what `forget` names.
-  const live = new Set(keys);
   const scope: GrantScope = {
     read: readPrefixes(keys, repo),
     keys,
-    forget: PacksSql.selectForget(context.sql).filter((k) => !live.has(k)),
+    // The reclaim list's keys: the engine retires those not listed live, and revives a live one
+    // (a pack put back, reclaim-ops putBack).
+    forget: PacksSql.selectForget(context.sql),
   };
   const grant = await mintPacksGrant(context.env.SERVICE_KEYS, {
     purpose,
