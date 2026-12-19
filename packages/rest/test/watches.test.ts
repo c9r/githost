@@ -8,6 +8,8 @@ import {
   deleteRepoSubscription,
   listMutes,
   deleteRepoWatch,
+  listSubscribers,
+  listUserSubscriptions,
   listWatches,
   putRepoOnce,
   putRepoWatch,
@@ -34,10 +36,59 @@ const status =
   (e: unknown): boolean =>
     e instanceof HttpError && e.status === code && e.type === type;
 
+const WATCH_IT = { subscribed: true, ignored: false };
+const IGNORE = { subscribed: false, ignored: true };
+const NEITHER = { subscribed: false, ignored: false };
+
 void describe("a repository's subscription", () => {
+  void it("subscribed watches it: it says so, unmutes it, and the Repo is told last", async () => {
+    const { deps, counts, inboxCalls, collabCalls } = world(mona);
+    const s = await setRepoSubscription(deps, "hubber", "web", WATCH_IT);
+    assert.equal(s.subscribed, true);
+    assert.equal(s.ignored, false);
+    assert.notEqual(s.created_at, null);
+    assert.deepEqual(
+      inboxCalls.map((c) => c.method + " " + c.path),
+      ["DELETE /mutes/repo/" + String(WEB)],
+    );
+    assert.equal(
+      collabCalls.at(-1)?.method + " " + collabCalls.at(-1)?.path,
+      "PUT /subscription",
+    );
+    within(counts, BOUNDS.setRepoSubscription, 4);
+  });
+  void it("ignoring wins over watching, and stops it", async () => {
+    const { deps, collabCalls } = world(mona);
+    const s = await setRepoSubscription(deps, "hubber", "web", {
+      subscribed: true,
+      ignored: true,
+    });
+    assert.equal(s.subscribed, false);
+    assert.equal(s.ignored, true);
+    assert.equal(
+      collabCalls.at(-1)?.method + " " + collabCalls.at(-1)?.path,
+      "DELETE /subscription",
+    );
+  });
+  void it("lists a repository's watchers, and the repositories the caller watches", async () => {
+    const { deps, counts } = world(mona);
+    const watchers = await listSubscribers(deps, "hubber", "web", {});
+    assert.deepEqual(
+      watchers.items.map((a) => a.login),
+      ["mona"],
+    );
+    within(counts, BOUNDS.listSubscribers, 3);
+    const mine = world(mona);
+    const repos = await listUserSubscriptions(mine.deps, {});
+    assert.deepEqual(
+      repos.items.map((r) => r.full_name),
+      ["hubber/web"],
+    );
+    within(mine.counts, BOUNDS.listUserSubscriptions, 2);
+  });
   void it("ignored mutes a repository the caller reads, by id, labeled with its full name", async () => {
     const { deps, counts, inboxCalls } = world(mona);
-    const s = await setRepoSubscription(deps, "Hubber", "WEB", true);
+    const s = await setRepoSubscription(deps, "Hubber", "WEB", IGNORE);
     assert.equal(s.subscribed, false);
     assert.equal(s.ignored, true);
     assert.equal(s.url, ORIGIN + "/api/v3/repos/hubber/web/subscription");
@@ -47,14 +98,14 @@ void describe("a repository's subscription", () => {
       "PUT /mutes/repo/" + String(WEB),
     );
     assert.deepEqual(inboxCalls[0]?.body, { label: "hubber/web", until: null });
-    within(counts, BOUNDS.setRepoSubscription, 3);
+    within(counts, BOUNDS.setRepoSubscription, 4);
   });
   void it("not ignored, or deleted, unmutes it", async () => {
     const { deps, counts, inboxCalls } = world(mona);
-    const s = await setRepoSubscription(deps, "hubber", "web", false);
+    const s = await setRepoSubscription(deps, "hubber", "web", NEITHER);
     assert.equal(s.ignored, false);
     assert.equal(s.created_at, null);
-    within(counts, BOUNDS.setRepoSubscription, 3);
+    within(counts, BOUNDS.setRepoSubscription, 4);
     const del = world(mona);
     await deleteRepoSubscription(del.deps, "hubber", "web");
     for (const calls of [inboxCalls, del.inboxCalls])
@@ -62,7 +113,7 @@ void describe("a repository's subscription", () => {
         calls[0]?.method + " " + calls[0]?.path,
         "DELETE /mutes/repo/" + String(WEB),
       );
-    within(del.counts, BOUNDS.deleteRepoSubscription, 3);
+    within(del.counts, BOUNDS.deleteRepoSubscription, 4);
   });
   void it("refuses, 403, where the token or grant leaves a public repository out: nothing reaches the Inbox", async () => {
     const { deps, inboxCalls } = world(mona);
@@ -76,7 +127,7 @@ void describe("a repository's subscription", () => {
       },
     };
     await assert.rejects(
-      setRepoSubscription(as, "hubber", "web", true),
+      setRepoSubscription(as, "hubber", "web", IGNORE),
       status(403, "forbidden"),
     );
     await assert.rejects(
@@ -88,7 +139,7 @@ void describe("a repository's subscription", () => {
   void it("passes the Repo's not-found through for one the caller can't read", async () => {
     const { deps, counts } = world(stranger);
     await assert.rejects(
-      setRepoSubscription(deps, "hubber", "secret", true),
+      setRepoSubscription(deps, "hubber", "secret", IGNORE),
       (e) => {
         assert.equal(e, SECRET_ERROR);
         return true;
@@ -188,7 +239,7 @@ void describe("an anonymous caller", () => {
     const { deps, counts } = world();
     const unauthenticated = status(401, "unauthenticated");
     await assert.rejects(
-      setRepoSubscription(deps, "hubber", "web", true),
+      setRepoSubscription(deps, "hubber", "web", IGNORE),
       unauthenticated,
     );
     await assert.rejects(

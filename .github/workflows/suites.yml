@@ -89,6 +89,12 @@ jobs:
           }
       - name: Install
         run: pnpm install --frozen-lockfile
+      # The crates the lockfile names, which pnpm install's postinstall fetches only without
+      # GITHOST_SKIP_PREBUILD: the build runs cargo --offline, so a crate added or upgraded since the
+      # cached registry was saved failed every build ("attempting to make an HTTP request, but
+      # --offline was specified"). From the cache when it has them.
+      - name: Crates
+        run: cargo fetch --locked
       - name: Build
         run: pnpm build
       - name: Run

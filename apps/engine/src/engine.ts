@@ -431,6 +431,7 @@ export type CodeAction =
   | "merge3"
   | "tags"
   | "mergeability"
+  | "overlap-paths"
   | "hunks"
   | "suggest"
   | "dirs"
@@ -673,8 +674,8 @@ export interface CodeBranches {
   default: string | null;
   /** Every branch or tag, counted. */
   total: number;
-  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
-  truncated?: boolean;
+  /** How many are ordered and paged, when that's fewer than there are (the Repo DO's cap). */
+  listed?: number;
   page: number;
   perPage: number;
   branches: {
@@ -1303,6 +1304,30 @@ export interface CodeActions {
         /** The commit both share; absent when they share none. */
         base?: string | undefined;
       };
+    };
+  };
+  /**
+   * The overlap index's measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
+   * ≤ 25 pairs, the paths `theirs` changed since its merge base with `ours` that `ours` doesn't
+   * already have the same way, ≤ `paths` of them. Null: the call's time ran out first (ask again);
+   * `error`: the merge base is past compare's caps, or an object is missing.
+   */
+  "overlap-paths": {
+    params: {
+      pairs: { ours: string; theirs: string }[];
+      paths?: number;
+    };
+    answer: {
+      answers: (
+        | {
+            paths: string[];
+            truncated: boolean;
+            /** The two share no commit: nothing is held. */
+            unrelated?: true | undefined;
+          }
+        | { error: string }
+        | null
+      )[];
     };
   };
   /**

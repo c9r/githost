@@ -160,13 +160,13 @@ export async function overlap(t: Helpers) {
       expect(!/also chang/.test(first), `first push: ${first}`);
       const line = new RegExp(
         // Then who last pushed there and when: its own check below.
-        `remote: overlap: src/geo\\.ts also changing on pia/fix \\(pull request #${pr.number}\\)(, by \\S+)?(, pushed [^,]+)?\\s*$`,
+        `remote: also changing these files: pia/fix \\(#${pr.number}\\)(, by \\S+)?, pushed [^:]+: src/geo\\.ts\\s*$`,
         "m",
       );
       expect(line.test(second), `second push's output: ${second}`);
       expect(
         new RegExp(
-          `remote: overlap: .*(?:see|the newest is) pull request #${pr.number}: http://\\S+/acceptance/${R}/pull/${pr.number}/files\\s*$`,
+          `remote: also changing these files: see pull request #${pr.number}: http://\\S+/acceptance/${R}/pull/${pr.number}/files\\s*$`,
           "m",
         ).test(second),
         `link line: ${second}`,
@@ -176,17 +176,15 @@ export async function overlap(t: Helpers) {
     },
   );
 
-  // Who, for whom and how long ago: what the old gateway's lines said, and the
-  // system's (docs/api/overlaps.md) don't. Its own check, so the lines' other facts above and below
-  // are asserted whatever this one says.
+  // Who and how long ago, as docs/api/overlaps.md says. Its own check, so the lines' other facts above
+  // and below are asserted whatever this one says.
   let botPush = "";
   await check(
     "overlap: the push's lines name the agent, its owner, and how long ago",
     async () => {
       expect(
         new RegExp(
-          // The system's line (docs/api/overlaps.md): who last pushed the other work, by login, and when.
-          `src/geo\\.ts also changing on pia/fix \\(pull request #\\d+\\), by \\S*${pia.name}, pushed (just now|\\d+ min ago)\\s*$`,
+          `pia/fix \\(#\\d+\\), by \\S*${pia.name}, pushed (just now|\\d+ min ago): src/geo\\.ts\\s*$`,
           "m",
         ).test(second),
         `second push's output: ${second}`,
@@ -290,13 +288,13 @@ export async function overlap(t: Helpers) {
       const r = await sh("git", ["push", remote(R, quin), "quin/fix"], work);
       botPush = r.stderr;
       expect(
-        /remote: overlap: src\/geo\.ts also changing on bot\/fix/.test(
+        /remote: also changing these files: bot\/fix, .*: src\/geo\.ts/.test(
           r.stderr,
         ),
         `output: ${r.stderr}`,
       );
       expect(
-        /remote: .*the newest is bot\/fix compared with main: \S+\/compare\?base=main&head=bot(?:\/|%2F)fix\s*$/m.test(
+        /remote: .*see bot\/fix compared with main: \S+\/compare\?base=main&head=bot(?:\/|%2F)fix\s*$/m.test(
           r.stderr,
         ),
         `compare link: ${r.stderr}`,
@@ -405,7 +403,9 @@ export async function overlap(t: Helpers) {
     "overlap: a refs/for push into the default branch prints the overlap line",
     async () => {
       expect(
-        /remote: overlap: src\/geo\.ts also changing on /.test(forPushOutput),
+        /remote: also changing these files: .*: src\/geo\.ts/.test(
+          forPushOutput,
+        ),
         `refs/for push's output: ${forPushOutput}`,
       );
     },
@@ -416,7 +416,7 @@ export async function overlap(t: Helpers) {
     async () => {
       expect(
         new RegExp(
-          `src/geo\\.ts also changing on bot/fix.*, by \\S*${botLogin}, pushed (just now|\\d+ min ago)`,
+          `also changing these files: bot/fix.*, by \\S*${botLogin}, pushed (just now|\\d+ min ago): src/geo\\.ts`,
         ).test(botPush),
         `output: ${botPush}`,
       );
@@ -429,7 +429,7 @@ export async function overlap(t: Helpers) {
       const out = await branch("bot2/fix", bot2, ["src/geo.ts"]);
       // The line names the newest other push to the file; the API lists them all, bot/fix among them.
       expect(
-        /remote: overlap: src\/geo\.ts also changing on /.test(out),
+        /remote: also changing these files: .*: src\/geo\.ts/.test(out),
         `bot2's push: ${out}`,
       );
       // bot2/fix's own paths are indexed by the Repo DO's alarm after the push, so its overlaps
@@ -514,7 +514,7 @@ export async function overlap(t: Helpers) {
       const again = await sh("git", ["push", remote(R, quin), "st/feat"], work);
       eq(again.code, 0, `push st/feat again: ${again.stderr}`);
       expect(
-        !/on st\/base/.test(again.stderr),
+        !/st\/base, /.test(again.stderr),
         `st/feat's push names its own base: ${again.stderr}`,
       );
       // The rows are re-measured against the pull request's base after the push (the collab
@@ -570,7 +570,7 @@ export async function overlap(t: Helpers) {
       );
       const out = await branch("rel/other", bot2, ["src/stable.ts"]);
       expect(
-        !/on rel\/feat/.test(out),
+        !/rel\/feat/.test(out),
         `rel/other's push doesn't name rel/feat: ${out}`,
       );
       // As above: read once rel/other's rows show stable's change and not rel/feat's.
@@ -703,7 +703,7 @@ export async function overlap(t: Helpers) {
       const other = await push("quin/own", quin);
       expect(
         new RegExp(
-          `remote: overlap: src/own\\.ts also changing on pia/own-[12]`,
+          `remote: also changing these files: pia/own-[12], .*: src/own\\.ts`,
         ).test(other),
         `quin's push: ${other}`,
       );

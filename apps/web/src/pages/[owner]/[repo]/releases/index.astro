@@ -32,7 +32,7 @@ const note = flash(Astro.url);
 const writer = viewerCan(found.detail, "contents:write");
 ---
 <Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
-  <PageHeader title="Releases" named><Fragment slot="description">{items.length > 0 && "Newest first · "}<a href={tagsPath(name)}>Tags</a></Fragment>{writer && items.length > 0 && <Button slot="actions" variant="primary" size="sm" href={newReleasePath(name)}>Draft a new release</Button>}</PageHeader>
+  <PageHeader title="Releases" named>{items.length > 0 && <Fragment slot="description">Newest first</Fragment>}{writer && items.length > 0 && <Button slot="actions" variant="primary" size="sm" href={newReleasePath(name)}>Draft a new release</Button>}</PageHeader>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
   {items.length === 0 ? (
     <Blankslate icon="tag" title="No releases yet">

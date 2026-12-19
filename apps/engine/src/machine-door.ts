@@ -135,7 +135,14 @@ async function relay(
       ended: () => visits.closed(now()),
     });
   }
-  for (const name of ["content-type", "content-length", "if-none-match"]) {
+  // `content-digest` both ways: the door keeps nothing damaged on its way in, and the page checks
+  // what it reads.
+  for (const name of [
+    "content-type",
+    "content-length",
+    "content-digest",
+    "if-none-match",
+  ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
@@ -149,6 +156,7 @@ async function relay(
   for (const name of [
     "content-type",
     "content-length",
+    "content-digest",
     "x-size",
     "x-mtime",
     "x-truncated",

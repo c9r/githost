@@ -22,7 +22,13 @@ import {
   ACCOUNTS,
   type Account as FixtureAccount,
 } from "../fixtures/fixture.ts";
-import { construct, makeWorld, principalSeal, serviceSeal } from "./replay.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  serviceSeal,
+  stubOf,
+} from "./replay.ts";
 
 /** The world: the organization, its first owner the person (who owns the agent), and a stranger. */
 async function world(): Promise<void> {
@@ -648,6 +654,73 @@ describe("pick", () => {
     });
   });
 
+  it("starts in githost's container on the owner's Codespaces secret alone, and only for an agent it's for", async () => {
+    await world();
+    const keys = env.KeysDomain.getByName("a" + String(ACCOUNTS.person));
+    const answers = (value: object, down = false) =>
+      runInDurableObject(keys, async (_instance, state) => {
+        await state.storage.put("kept", value);
+        await state.storage.put("down", down);
+      });
+    // Kept for this agent: the container, named or not, with no Claude key given to githost.
+    await answers({ kept: true });
+    for (const runner of ["githost", null])
+      expect((await pickBy(ACCOUNTS.person, runner)).body).toMatchObject({
+        picked: true,
+        container: { ownerType: "User" },
+      });
+    // A resume or a renewal names that container by its id, and is decided the same.
+    const own = field(
+      (await pickBy(ACCOUNTS.person, "githost")).body,
+      "id",
+    ) as string;
+    expect((await pickBy(ACCOUNTS.person, own)).body).toMatchObject({
+      picked: true,
+      id: own,
+    });
+    // Kept, but not for this agent: its first model call would be refused, so the start is, saying which secret.
+    await answers({ kept: false, notChosen: "CLAUDE_CODE_OAUTH_TOKEN" });
+    for (const runner of ["githost", null, own])
+      expect((await pickBy(ACCOUNTS.person, runner)).body).toMatchObject({
+        picked: false,
+        because: "not-chosen",
+        secret: "CLAUDE_CODE_OAUTH_TOKEN",
+      });
+    // With a computer, one not named goes there.
+    const a = await register("person", "person", "a");
+    await standing(a.id, 1000, 0);
+    expect((await pickBy(ACCOUNTS.person, null)).body).toMatchObject({
+      picked: true,
+      id: a.id,
+      container: null,
+    });
+    // An old key doesn't change that: the model call decides in the same order.
+    const key = await stubOf("person").fetch("https://auth/claude-key", {
+      method: "PUT",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+      body: JSON.stringify({ key: "sk-ant-stand-in-a-for-tests" }),
+    });
+    expect(key.status).toBe(200);
+    expect((await pickBy(ACCOUNTS.person, "githost")).body).toMatchObject({
+      because: "not-chosen",
+    });
+    await answers({ kept: false });
+    expect((await pickBy(ACCOUNTS.person, "githost")).body).toMatchObject({
+      picked: true,
+    });
+    // Not answering isn't "there's no key"; a computer named doesn't ask.
+    await answers({ kept: true }, true);
+    const away = await pickBy(ACCOUNTS.person, "githost");
+    expect(away.status).toBe(503);
+    expect(JSON.stringify(away.body)).toContain("couldn't check");
+    expect((await pickBy(ACCOUNTS.person, a.id)).body).toMatchObject({
+      picked: true,
+      id: a.id,
+    });
+  });
+
   it("takes a start from an agent whose own session runs on the computer, for helpers beside it", async () => {
     await world();
     const a = await register("person", "person", "a");
@@ -837,6 +910,7 @@ async function counted(
       InboxDomain: counting(context.env.InboxDomain, calls),
       RepoDomain: counting(context.env.RepoDomain, calls),
       RunnerQueueDomain: counting(context.env.RunnerQueueDomain, calls),
+      KeysDomain: counting(context.env.KeysDomain, calls),
     };
     await run({
       context: { ...context, env: countedEnv },
@@ -900,7 +974,7 @@ describe("each route's calls, within its row", () => {
     }
   });
 
-  it("POST /runner/verify and POST /runners/pick: none", async () => {
+  it("POST /runner/verify: none; POST /runners/pick: the owner's keys object, once", async () => {
     await world();
     const { token } = await register("person", "person");
     const verified = await counted("person", token, (a) =>
@@ -918,7 +992,7 @@ describe("each route's calls, within its row", () => {
           Date.now(),
         ),
     );
-    expect(picked).toEqual([]);
+    expect(picked).toEqual(["a" + String(ACCOUNTS.person)]);
     expect(picked.length).toBe(ceiling("POST /runners/pick"));
   });
 });
