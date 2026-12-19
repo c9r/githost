@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // githostd against a served githost: the local runner end to end, through the public API only.
 //   node tests/runner/githostd.ts --serve    (serves its own host on a free port)
+//   GITHOSTD=<path> node tests/runner/githostd.ts --serve    (with an installed githostd, not one it builds)
 //
 // The host is serve:system, claimed by ada, who makes the person and hands them a sign-in link.
-// The person isn't an administrator: everything below is what an owner may do. A person makes an agent and a repository, registers this machine as a runner with
-// `githostd register`, and starts the agent (the start act). The session is a fake `claude`
+// The person isn't an administrator: everything below is what an owner may do. A person makes an agent and a repository, adds this machine as a runner on
+// githost, joins it with `githostd join` and the credential githost showed, and starts the agent (the start act). The session is a fake `claude`
 // (crates/githostd/tests/fake-claude.ts, as Claude Code's docs describe it): it clones and pushes
 // through githostd's credential helper with the agent's session token, calls githost's /mcp with
 // the headers githostd's headersHelper gives it, leaves a file uncommitted and a process running,
@@ -286,12 +287,14 @@ interface Sessions {
 async function main(): Promise<void> {
   children.push(await serve());
 
-  // githostd, as the person will have built it.
-  execFileSync("cargo", ["build", "--offline", "-q", "-p", "githostd"], {
-    cwd: root,
-    stdio: "inherit",
-  });
-  const githostd = join(root, "target", "debug", "githostd");
+  // githostd, as the person will have built it, or installed it.
+  const installed = process.env.GITHOSTD;
+  if (installed === undefined)
+    execFileSync("cargo", ["build", "--offline", "-q", "-p", "githostd"], {
+      cwd: root,
+      stdio: "inherit",
+    });
+  const githostd = installed ?? join(root, "target", "debug", "githostd");
 
   // The person, as an administrator hands one in: made, then signed in once through their link.
   // A sign-in link is made in the administrator's signed-in session, never with a token.
@@ -356,34 +359,23 @@ async function main(): Promise<void> {
   const dir = repo.full_name.split("/")[1] ?? "work";
   const sessionsPath = `/api/v3/users/${agent.login}/sessions`;
 
-  // Register this machine (the person's token, as the owner's run does), then point githostd at
-  // the fake claude. This sandbox refuses Unix sockets, so the helpers listen on loopback.
-  // A Claude Code login that has run once: register marks the agents' folder trusted in it
+  // Add this machine as the person does on githost's page, and join it with the credential they're
+  // shown, then point githostd at the fake claude. This sandbox refuses Unix sockets, so the helpers
+  // listen on loopback. A Claude Code login that has run once: join marks the agents' folder trusted in it
   // (the fake, like `claude --bg`, refuses an untrusted folder).
   mkdirSync(join(home, "claude"), { recursive: true });
   writeFileSync(join(home, "claude", ".claude.json"), '{"numStartups": 1}');
-  execFileSync(
-    githostd,
-    [
-      "register",
-      "--home",
-      home,
-      "--host",
-      BASE,
-      "--name",
-      `test-${R}`,
-      "--capacity",
-      "2",
-    ],
-    {
-      env: {
-        ...process.env,
-        GITHOST_TOKEN: person.token,
-        CLAUDE_CONFIG_DIR: join(home, "claude"),
-      },
-      stdio: "inherit",
-    },
+  const added = await ok<{ token: string }>(
+    "POST",
+    "/api/v3/user/runners",
+    person.token,
+    { name: `test-${R}`, capacity: 2 },
   );
+  execFileSync(githostd, ["join", "--home", home, "--host", BASE], {
+    env: { ...process.env, CLAUDE_CONFIG_DIR: join(home, "claude") },
+    input: `${added.token}\n`,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
   const cfg = JSON.parse(
     readFileSync(join(home, "config.json"), "utf8"),
   ) as Record<string, unknown>;
@@ -394,8 +386,6 @@ async function main(): Promise<void> {
     report_secs: 5,
     min_free_bytes: 0,
     pass_env: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
-    // githost's plugin, as the person's config names it: the fake takes deliveries as it does.
-    plugin_dir: join(root, "plugins", "githost"),
   });
   writeFileSync(join(home, "config.json"), JSON.stringify(cfg, null, 2));
   const runners = await ok<{ runners: Runner[] }>(
