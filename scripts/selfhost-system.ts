@@ -1198,7 +1198,7 @@ for (const w of WORKERS) {
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
     // The instance's config says what it means for the names it lists, over what's live: that's how
-    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    // an operator changes one (AGENT_CONTAINERS turned on, say, or blanked to turn it off again).
     const configured = cfg.vars?.[name];
     if (configured !== undefined) vars[name] = configured;
     else if (kept !== undefined) vars[name] = kept;
@@ -1209,7 +1209,7 @@ for (const w of WORKERS) {
     ) {
       // A key's public half is the same on every Worker that declares it (one ring, config/keys.ts),
       // so one Worker newly declaring it takes it from another that has it live: the engine's
-      // CLAUDE_PUBLIC_KEYS, say, which auth has held since the ring was made.
+      // KEYS_PUBLIC_KEYS, say, which repo holds too.
       const elsewhere = [...liveNow.values()]
         .map((l) => l.vars[name])
         .find((v) => v !== undefined);
