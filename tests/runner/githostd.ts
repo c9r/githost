@@ -307,7 +307,12 @@ async function main(): Promise<void> {
     adminSession,
     { login: OWNER },
   );
-  const { token } = await signInByLink(BASE, link.url, OWNER, OWNER);
+  const { token, session: webSession } = await signInByLink(
+    BASE,
+    link.url,
+    OWNER,
+    OWNER,
+  );
   const person: Person = { name: OWNER, token };
   // The person's agent, with a token of its own for this test's checks (the session never sees it).
   const repo = await ok<Repo>("POST", "/api/v3/user/repos", person.token, {
@@ -396,6 +401,8 @@ async function main(): Promise<void> {
     pass_env: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
     // githost's plugin, as the person's config names it: the fake takes deliveries as it does.
     plugin_dir: join(root, "plugins", "githost"),
+    // A mode githostd replaces on a person's computer: the computer's page says so while it stands.
+    permission_mode: "auto",
   });
   writeFileSync(join(home, "config.json"), JSON.stringify(cfg, null, 2));
   const runners = await ok<{ runners: Runner[] }>(
@@ -435,21 +442,36 @@ async function main(): Promise<void> {
   mkdirSync(stand, { recursive: true });
   for (const program of ["bwrap", "socat"])
     writeFileSync(join(stand, program), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  const runnerProc = spawn(githostd, ["run", "--home", home], {
-    env: {
-      ...process.env,
-      PATH: `${stand}:${process.env.PATH ?? ""}`,
-      CLAUDE_CONFIG_DIR: join(home, "claude"),
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GITHOSTD_CHANNEL: `ws://127.0.0.1:${net.port}/api/runner/channel`,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  runnerProc.stdout.pipe(log);
-  runnerProc.stderr.pipe(log);
-  children.push(runnerProc);
+  const startGithostd = (): ChildProcess => {
+    const proc = spawn(githostd, ["run", "--home", home], {
+      env: {
+        ...process.env,
+        PATH: `${stand}:${process.env.PATH ?? ""}`,
+        CLAUDE_CONFIG_DIR: join(home, "claude"),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GITHOSTD_CHANNEL: `ws://127.0.0.1:${net.port}/api/runner/channel`,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    proc.stdout.pipe(log, { end: false });
+    proc.stderr.pipe(log, { end: false });
+    children.push(proc);
+    return proc;
+  };
+  const runnerProc = startGithostd();
+  // The computer's page in settings, as the person sees it signed in.
+  const computerPage = async (): Promise<string> => {
+    const r = await fetch(new URL(`/settings/runners/${runner.id}`, BASE), {
+      headers: { cookie: `githost_session=${webSession}` },
+      redirect: "manual",
+    });
+    const text = await r.text();
+    must(r.status === 200, `the computer's page → ${r.status}`);
+    return text;
+  };
+  const SAYS = "githostd on this computer says";
 
   let session = "";
   const state = async (): Promise<Sessions> =>
@@ -498,6 +520,19 @@ async function main(): Promise<void> {
   }
   const runnerView = async (): Promise<RunnerView> =>
     ok<RunnerView>("GET", "/api/runner", runnerToken);
+
+  await check(
+    "conditions: the computer's page says githostd uses acceptEdits in place of the auto it was set to",
+    async () => {
+      await until("the condition on the page", 30, async () => {
+        const page = await computerPage();
+        return page.includes(SAYS) &&
+          page.includes("acceptEdits, not the auto this computer was set to")
+          ? true
+          : undefined;
+      });
+    },
+  );
 
   await check(
     "socket: the computer took its start down its socket, online, and never asked for work over HTTP",
@@ -891,6 +926,24 @@ async function main(): Promise<void> {
         const v = await runnerView();
         return !v.online && v.left_how === "failed" ? true : undefined;
       });
+    },
+  );
+
+  await check(
+    "conditions: with the mode taken out and githostd started again, the page no longer says it",
+    async () => {
+      const cfgNow = JSON.parse(
+        readFileSync(join(home, "config.json"), "utf8"),
+      ) as Record<string, unknown>;
+      delete cfgNow.permission_mode;
+      writeFileSync(join(home, "config.json"), JSON.stringify(cfgNow, null, 2));
+      startGithostd();
+      await until("back online", 60, async () =>
+        (await runnerView()).online ? true : undefined,
+      );
+      await until("the condition gone from the page", 30, async () =>
+        (await computerPage()).includes(SAYS) ? undefined : true,
+      );
     },
   );
 

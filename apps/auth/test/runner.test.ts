@@ -28,6 +28,7 @@ function load(
       createdAt: 0,
       lastUsedAt: seenAgo === null ? null : NOW - seenAgo,
       revokedAt: null,
+      revokedBy: null,
     },
     live,
   };
@@ -120,6 +121,7 @@ const row: Runner.Row = {
   createdAt: 5,
   lastUsedAt: null,
   revokedAt: null,
+  revokedBy: null,
 };
 
 void describe("fromRow and viewOf", () => {
@@ -135,11 +137,23 @@ void describe("fromRow and viewOf", () => {
       createdBy: 101,
       lastUsedAt: null,
       revokedAt: null,
+      revokedBy: null,
     });
   });
 
   void it("throws on a kind it doesn't know rather than pass it for one", () => {
     assert.throws(() => Runner.fromRow({ ...row, kind: "cloud" }));
+  });
+
+  void it("decodes who removed it, and throws on a remover it doesn't know", () => {
+    for (const revokedBy of ["owner", "self"] as const)
+      assert.equal(
+        Runner.fromRow({ ...row, revokedAt: 6, revokedBy }).revokedBy,
+        revokedBy,
+      );
+    assert.throws(() =>
+      Runner.fromRow({ ...row, revokedAt: 6, revokedBy: "admin" }),
+    );
   });
 });
 

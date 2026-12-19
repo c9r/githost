@@ -404,6 +404,7 @@ describe("a wiki's search", () => {
     const measured = (): Promise<{
       read: number;
       written: number;
+      changed: number;
       done: boolean;
     }> =>
       runInDurableObject(domain(w), async (instance: RepoDomain) => {
@@ -420,10 +421,15 @@ describe("a wiki's search", () => {
             };
           },
         });
+        // FTS5's own writes to its tables are in no cursor's count: total_changes() has them.
+        const changes = (): number =>
+          c.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+        const before = changes();
         const done = await WikiIndexOps.step({ ...c, sql });
         return {
           read: cursors.reduce((n, k) => n + k.rowsRead, 0),
           written: cursors.reduce((n, k) => n + k.rowsWritten, 0),
+          changed: changes() - before,
           done,
         };
       });
@@ -448,7 +454,40 @@ describe("a wiki's search", () => {
     expect(two.read).toBeLessThan(400 + 200);
     expect(two.written).toBeLessThan(400);
     // Nothing moved: the tip and the index's own row, and nothing written.
-    expect(idle).toEqual({ read: 3, written: 0, done: true });
+    expect(idle).toEqual({ read: 3, written: 0, changed: 0, done: true });
+  });
+
+  it("writes a long page's words in few rows: 100 pages of 16 KiB in one step", async () => {
+    const w = await wiki();
+    await commit(
+      w,
+      Object.fromEntries(
+        Array.from({ length: 100 }, (_, i) => [
+          "Long-" + String(i) + ".md",
+          Array.from(
+            { length: 1_700 },
+            (_, j) => "w" + String(i) + "x" + String(j),
+          ).join(" ") + "\n",
+        ]),
+      ),
+    );
+    const changed = await runInDurableObject(
+      domain(w),
+      async (instance: RepoDomain) => {
+        const c = instance.initContext();
+        if (c === undefined) throw new Error("not constructed");
+        const n = (): number =>
+          c.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+        const before = n();
+        expect(await WikiIndexOps.step(c)).toBe(true);
+        return n() - before;
+      },
+    );
+    console.log(
+      "wiki index rows, 100 pages of 16 KiB: " + JSON.stringify({ changed }),
+    );
+    // About 10 rows a page at FTS5's page size of 64,000 (0002-page-size.sql); about 60 at its default.
+    expect(changed).toBeLessThan(100 * 20);
   });
 
   it("finds a page too long to index by its title", async () => {

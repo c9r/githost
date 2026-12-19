@@ -15,6 +15,7 @@ const runnerView: Runner.View = {
   createdBy: ACCOUNTS.person,
   lastUsedAt: null,
   revokedAt: null,
+  revokedBy: null,
 };
 
 const register = {
@@ -68,8 +69,8 @@ const list = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: null,
   status: 200,
-  answer: { runners: [runnerView] },
-  match: ["runners"],
+  answer: { runners: [runnerView], removed: [] },
+  match: ["runners", "removed"],
 } satisfies Fixture<null, Runner.List>;
 
 const get = {
@@ -233,6 +234,32 @@ const verifyPersonal = {
   match: ["type", "message"],
 } satisfies Fixture<null, Runner.Verified>;
 
+const leave = {
+  name: "a runner removes itself with its own credential",
+  method: "POST",
+  route: "/runner/leave",
+  path: "/runner/leave",
+  account: "person",
+  caller: { kind: "raw", as: "person", token: "runner" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
+const leaveRemoved = {
+  name: "a removed runner's credential removes nothing",
+  method: "POST",
+  route: "/runner/leave",
+  path: "/runner/leave",
+  account: "person",
+  caller: { kind: "raw", as: "person", token: "runner-removed" },
+  body: null,
+  status: 401,
+  answer: { type: "bad_credentials", message: "Bad credentials" },
+  match: ["type", "message"],
+} satisfies Fixture<null, null>;
+
 const verifyNoContainer = {
   name: "the engine's claim for an agent with no container mints nothing",
   method: "POST",
@@ -325,6 +352,8 @@ const RUNNER_FIXTURES = {
   verifyOrgRunner,
   verifyRemoved,
   verifyPersonal,
+  leave,
+  leaveRemoved,
   verifyNoContainer,
   pick,
   picked,
