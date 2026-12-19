@@ -148,7 +148,9 @@ const gh = (
     env: {
       PATH: process.env.PATH ?? "",
       HOME: tmpdir(),
-      GH_TOKEN: token,
+      // To gh, this host is an enterprise one: it sends GH_ENTERPRISE_TOKEN, never GH_TOKEN (docs/api/codespaces.md).
+      GH_ENTERPRISE_TOKEN: token,
+      GH_NO_UPDATE_NOTIFIER: "1",
       GITHUB_API_URL: BASE + "/api/v3",
       GITHUB_SERVER_URL: BASE,
       GH_PROMPT_DISABLED: "1",
@@ -266,9 +268,15 @@ try {
   }
   step("its container", running().length === 0 ? "gone" : "still running");
   if (state !== "Shutdown") fail("its machine never listed as Shutdown");
+  // `gh api` asks GH_HOST over https, which this http serve isn't: the same POST, as gh api sends it.
   step(
-    `gh api -X POST user/codespaces/${name}/start (its agent suspended: nothing to wake)`,
-    gh(token, ["api", "-X", "POST", `user/codespaces/${name}/start`]),
+    `POST /api/v3/user/codespaces/${name}/start (its agent suspended: nothing to wake)`,
+    await rest(
+      "POST",
+      `/api/v3/user/codespaces/${name}/start`,
+      token,
+      {},
+    ).catch((e: unknown) => String(e)),
   );
 } catch (e) {
   failed = true;
