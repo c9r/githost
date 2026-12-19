@@ -20,11 +20,11 @@ pages are kept, and come back when you turn it on again. An archived repository'
 
 ## Write a page
 
-Choose **New page**, or **Edit** on a page. **Preview** shows it as it will read. Say what you changed,
-or keep the line githost offers, and save. Each save is one edit in your name.
+Choose **New page**, or **Edit** on a page. In a wiki with no pages, choose **Create the first page**. **Preview** shows it as it will read. Say what you changed
+in **Edit message**, or keep the line githost offers, and choose **Save page**. Each save is one edit in your name.
 
-Pages are written in the same [Markdown](markdown.md) as the rest of githost. Start a page that
-has none by following a link to it.
+Pages are written in the same [Markdown](markdown.md) as the rest of githost. To create a page
+that other pages already link to, follow the link.
 
 ## Link pages
 
@@ -60,16 +60,16 @@ changed different lines, and both edits are kept. If you changed the same lines,
 the editor shows each passage as it's saved and as you have it, with your text still there, for you
 to settle and save again.
 
-## See what changed, and undo it
+## See what changed, and revert it
 
 **History** on a page lists its edits, with who made each and when. Open one to see what it changed.
 
-- **Undo this edit** takes out that edit and keeps the later ones. If a later edit changed the same
+- **Revert changes** takes out that edit and keeps the later ones. If a later edit changed the same
   lines, the editor opens with both for you to settle.
 - **See the page as it was** opens that version, where you can go back to it.
-- **Compare two versions** shows everything that changed between them.
+- **Compare revisions**, on two edits you tick, shows everything that changed between them.
 
-Undoing and going back are new edits, so nothing in the history is lost. **Recent edits**, under the
+Reverting and going back are new edits, so nothing in the history is lost. **Recent edits**, under the
 sidebar, lists the edits to the whole wiki.
 
 ## Use git
