@@ -1,6 +1,7 @@
 // A repository's export (design/export-restore.md; parity B-1..B-5): every table classified, the
 // snapshot's moment held while writes go on, the people its rows name, and its objects by path,
 // all through RepoService as api calls it.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
@@ -1623,6 +1624,7 @@ describe("restore", () => {
     const restored = async (
       was: Repo.Visibility,
       madeBy: "restore" | "owner" = "restore",
+      before?: (s: SqlStorage) => void,
     ): Promise<{ name: string; repoId: number }> => {
       const src = await repository(was);
       const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
@@ -1631,6 +1633,7 @@ describe("restore", () => {
         madeBy === "restore" ? OTHER_ID : undefined,
       );
       await payer(dst.repoId);
+      if (before !== undefined) await sql(dst.repoId, before);
       const { id } = await body<{ id: string }>(
         await restore(dst.name, "POST", "", { manifest: m }),
         201,
@@ -1679,6 +1682,22 @@ describe("restore", () => {
     await edit(open.repoId, { visibility: "private" });
     expect(await publish(open.name)).toBe(409);
     expect(await visibility(open.repoId)).toBe("private");
+
+    // What the log carries for its destinations is nobody's act, before the creation or after it.
+    const put =
+      "INSERT INTO repo_events (seq, type, subject_kind, subject_id, payload, at) " +
+      "SELECT MIN(seq) - 1, 'stream.put', 'repo', '', '{}', 1 FROM repo_events";
+    const carried = await restored("public", "restore", (s) => {
+      s.exec(put);
+      expect(
+        s.exec("SELECT type FROM repo_events ORDER BY seq LIMIT 1").one(),
+      ).toEqual({ type: "stream.put" });
+    });
+    await sql(carried.repoId, (s) =>
+      s.exec(put.replace("MIN(seq) - 1", "MAX(seq) + 1")),
+    );
+    expect(await publish(carried.name)).toBe(200);
+    expect(await visibility(carried.repoId)).toBe("public");
 
     for (const was of ["private", "internal"] as const) {
       const shut = await restored(was);
