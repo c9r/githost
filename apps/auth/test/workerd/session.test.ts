@@ -34,6 +34,7 @@ import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as AgentsRetellOps from "../../src/agents/agents-retell-ops.ts";
+import * as AccountActor from "../../src/account/account-actor.ts";
 import * as StreamOps from "../../src/stream/stream-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
@@ -3931,12 +3932,32 @@ describe("the wake check", () => {
       const live = await inAccount(AGENT, (c) =>
         SessionSql.selectLive(c.sql, AGENT),
       );
-      await inAccount(AGENT, (c) =>
-        SessionOps.tellUnheard(c, {
-          session: live?.id ?? "",
-          at: live?.unheardAt ?? 0,
-        }),
-      );
+      // Each look's rows, as the drain's meter counts them, within what its message type declares.
+      const spent = await inAccount(AGENT, async (c) => {
+        const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+        const sql = new Proxy(c.sql, {
+          get: (target, name) =>
+            name === "exec"
+              ? (query: string, ...binds: unknown[]) => {
+                  const cursor = target.exec(query, ...binds);
+                  cursors.push(cursor);
+                  return cursor;
+                }
+              : (Reflect.get(target, name) as unknown),
+        });
+        await SessionOps.tellUnheard(
+          { ...c, sql },
+          { session: live?.id ?? "", at: live?.unheardAt ?? 0 },
+        );
+        return {
+          read: cursors.reduce((n, k) => n + k.rowsRead, 0),
+          written: cursors.reduce((n, k) => n + k.rowsWritten, 0),
+        };
+      });
+      console.log("session/unheard rows", JSON.stringify(spent));
+      const ceiling = AccountActor.policies["session/unheard"].rows;
+      expect(spent.read).toBeLessThanOrEqual(ceiling?.read ?? 0);
+      expect(spent.written).toBeLessThanOrEqual(ceiling?.written ?? 0);
     };
     const linesTo = async (to: number): Promise<unknown[]> =>
       (await sentTo(env.InboxDomain, "i" + String(to))).filter((s) =>
