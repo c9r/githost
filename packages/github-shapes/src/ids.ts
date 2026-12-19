@@ -128,6 +128,52 @@ export function issueTypeNodeId(owner: string, typeId: number): string {
   return `IT_${b64u(`${owner}:${typeId}`)}`;
 }
 
+/**
+ * A program's node id as performed_via_github_app's app (`A_`): by its app id alone (lib's
+ * viaAppOf), since it's no repository's.
+ */
+export function appNodeId(appId: number): string {
+  return `A_${b64u(String(appId))}`;
+}
+
+/**
+ * A program's slug, as GitHub's app has one (githost#112): its token's name, lowercased to letters,
+ * digits and dashes, then its person's account id and its app id in base 36. Token names aren't
+ * unique, even for one person, so the two ids are what find it (parseAppSlug); the name only reads.
+ */
+export function appSlug(name: string, ownerId: number, appId: number): string {
+  const readable = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return [readable, ownerId.toString(36), appId.toString(36)]
+    .filter((part) => part !== "")
+    .join("-");
+}
+
+/** The ids appSlug put in a slug, or undefined when it isn't one appSlug makes. */
+export function parseAppSlug(
+  slug: string,
+): { readonly ownerId: number; readonly appId: number } | undefined {
+  const m =
+    /^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?([0-9a-z]{1,11})-([0-9a-z]{1,11})$/.exec(
+      slug,
+    );
+  if (m === null) return undefined;
+  const [, owner, app] = m;
+  if (owner === undefined || app === undefined) return undefined;
+  const ownerId = Number.parseInt(owner, 36);
+  const appId = Number.parseInt(app, 36);
+  return Number.isSafeInteger(ownerId) &&
+    Number.isSafeInteger(appId) &&
+    ownerId > 0 &&
+    appId > 0 &&
+    ownerId.toString(36) === owner &&
+    appId.toString(36) === app
+    ? { ownerId, appId }
+    : undefined;
+}
+
 /** The kinds of a Project's node ids (GitHub's prefixes), each naming the Project by its id. */
 const PROJECT_PREFIX = {
   ProjectV2: "PVT",

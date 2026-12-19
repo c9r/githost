@@ -5230,6 +5230,8 @@ const TENANTS: Record<
         toKind: received ? "agent" : "user",
         text,
         session: "s2",
+        // The person's older note came through a program of theirs (githost#112).
+        via: id === "m1" ? "agent-programs" : null,
         steering: received,
         heard:
           received && heard

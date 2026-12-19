@@ -60,6 +60,7 @@ const fullToken: Credential.View = {
   createdAt: 0,
   madeBy: ACCOUNTS.person,
   madeWith: "signed-in",
+  ownHands: false,
 };
 
 const CREDENTIAL_FIXTURES = {
@@ -469,6 +470,18 @@ const CREDENTIAL_FIXTURES = {
     answer: { revoked: [], unknown: 1 },
     match: ["revoked", "unknown"],
   } satisfies Fixture<Credential.LeakedBody, Credential.LeakedResult>,
+  noSuchApp: {
+    name: "api asks for an app id no token has (githost#112)",
+    method: "GET",
+    route: "/apps/:appId",
+    path: "/apps/4242",
+    account: "person",
+    caller: { kind: "service", iss: "api", purpose: "apps", for: null },
+    body: null,
+    status: 404,
+    answer: { type: "not-found", message: "Not Found" },
+    match: ["type", "message"],
+  } satisfies Fixture<null, unknown>,
   noSuchDeviceCode: {
     name: "a person looks up a device code that isn't one",
     method: "POST",
