@@ -65,6 +65,9 @@ const JOB_SCOPE: PathScope = {
   except: true,
 };
 
+/** The same limit on a repository's mods: none lands another, or changes what the repository allows. */
+const MODS_SCOPE: PathScope = { ...JOB_SCOPE, source: "a repository's mods" };
+
 /** The permissions a narrowed credential needs to change some paths, and those paths. */
 type HeldBy = "workflows" | "administration";
 const HELD_PATHS: Readonly<Record<HeldBy, readonly string[]>> = {
@@ -217,6 +220,7 @@ export {
   CONFIG_PATH,
   HOOKS_PATH,
   JOB_SCOPE,
+  MODS_SCOPE,
   WORKFLOW_PATHS,
   engineScopes,
   pathsAllowed,

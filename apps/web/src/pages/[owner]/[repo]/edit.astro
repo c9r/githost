@@ -237,17 +237,21 @@ const other = overlap === undefined ? "" : overlap.mine ? "You" : (overlap.by?.n
     } catch {
       // No storage: nothing was kept.
     }
-    // The file's name decides whether there's a Preview, and the message offered.
+    // The file's name decides whether there's a Preview, how its text wraps, and the message offered.
     const tabs = form.querySelector<HTMLElement>("[data-text-tabs]");
     const named = (): void => {
       const was = form.dataset["was"] ?? "";
       const name = read("name");
       const summary = control("summary");
       if (summary !== null) summary.placeholder = offeredMessage(was, read("dir"), name);
-      const text = control("content");
+      const text = form.querySelector<HTMLTextAreaElement>("#fe-content");
+      const prose = isMarkdown(name === "" ? was : name);
+      // Prose wraps and code doesn't.
+      if (prose) text?.removeAttribute("wrap");
+      else text?.setAttribute("wrap", "off");
       // While the preview is shown, its way back to the text stays.
       if (tabs !== null && text?.hidden === false)
-        tabs.hidden = !isMarkdown(name === "" ? was : name);
+        tabs.hidden = !prose;
     };
     named();
     control("name")?.addEventListener("input", named);

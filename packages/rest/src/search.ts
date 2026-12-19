@@ -25,7 +25,7 @@ import {
   reposByIds,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import { nodeId } from "@githost/github-shapes/ids";
+import { issueId, nodeId } from "@githost/github-shapes/ids";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import type { Account } from "@githost/github-shapes/users";
 import * as ReadsClient from "@githost/repo/reads";
@@ -896,6 +896,7 @@ function issueShape(
     new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const pull = e.kind === "pull";
   return {
+    id: issueId(r.id, e.number),
     url: api + "/issues/" + String(e.number),
     repository_url: api,
     labels_url: api + "/issues/" + String(e.number) + "/labels{/name}",

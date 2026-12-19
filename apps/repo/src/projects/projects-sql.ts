@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
+import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -36,6 +37,7 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
+  { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
 ];
 
 // ---- the Project ----
@@ -232,40 +234,103 @@ function fieldsOf(
   });
 }
 
-/** Every field, in their order (at most MAX_FIELDS). */
-function selectFields(sql: SqlStorage): Projects.FieldVal[] {
-  return fieldsOf(
+// ---- what the object keeps while it's awake ----
+//
+// Nearly every request reads the Project's fields (with their options and iterations) and its
+// views: about 100 to 250 rows, before it does anything. They change only through this file's
+// writes, in this object, so the object keeps them in memory from the first read until a write
+// here changes them, and that write drops them, to be read again when next asked. A view
+// depends on the fields (it names only those still here), so a field's change drops the views
+// too. Nothing rolls back a write to these tables (no transaction holds one), so a dropped copy
+// can't outlive what the table holds. Keyed by the SqlStorage the Domain holds for its life
+// (projects-domain.ts): a new one, as after a restart, starts with nothing kept.
+
+interface Kept {
+  fields: readonly Projects.FieldVal[] | undefined;
+  views: readonly Projects.ViewVal[] | undefined;
+}
+
+const kept = new WeakMap<SqlStorage, Kept>();
+
+function keptOf(sql: SqlStorage): Kept {
+  const k = kept.get(sql);
+  if (k !== undefined) return k;
+  const made: Kept = { fields: undefined, views: undefined };
+  kept.set(sql, made);
+  return made;
+}
+
+/** A field's removal: the fields, and the views that name them, are read again. */
+const fieldsChanged = (sql: SqlStorage): void => {
+  kept.delete(sql);
+};
+
+/**
+ * Field `fieldId` made or changed: what's kept takes it as the table now holds it (one field's
+ * rows, not every field's), last if it's new. The views are read again: they name fields.
+ */
+function fieldChanged(sql: SqlStorage, fieldId: number): void {
+  const k = kept.get(sql);
+  if (k === undefined) return;
+  k.views = undefined;
+  if (k.fields === undefined) return;
+  const [now] = fieldsOf(
+    sql,
+    sql
+      .exec<FieldRow>("SELECT * FROM fields WHERE field_id = ?", fieldId)
+      .toArray(),
+  );
+  if (now === undefined) {
+    k.fields = undefined;
+    return;
+  }
+  const at = k.fields.findIndex((f) => f.fieldId === fieldId);
+  k.fields =
+    at === -1
+      ? [...k.fields, now]
+      : k.fields.map((f, i) => (i === at ? now : f));
+}
+
+/** A view changed: the views are read again. */
+const viewsChanged = (sql: SqlStorage): void => {
+  const k = kept.get(sql);
+  if (k !== undefined) k.views = undefined;
+};
+
+/** The Project's storage is gone (deleteAll): nothing of it is kept. */
+const forget = (sql: SqlStorage): void => {
+  kept.delete(sql);
+};
+
+/** The fields, read once while the object is awake (see Kept). */
+function keptFields(sql: SqlStorage): readonly Projects.FieldVal[] {
+  const k = keptOf(sql);
+  k.fields ??= fieldsOf(
     sql,
     sql.exec<FieldRow>("SELECT * FROM fields ORDER BY position").toArray(),
   );
+  return k.fields;
+}
+
+/** Every field, in their order (at most MAX_FIELDS). */
+function selectFields(sql: SqlStorage): Projects.FieldVal[] {
+  return [...keptFields(sql)];
 }
 
 function selectField(
   sql: SqlStorage,
   fieldId: number,
 ): Projects.FieldVal | undefined {
-  return fieldsOf(
-    sql,
-    sql
-      .exec<FieldRow>("SELECT * FROM fields WHERE field_id = ?", fieldId)
-      .toArray(),
-  )[0];
+  return keptFields(sql).find((f) => f.fieldId === fieldId);
 }
 
 function countFields(sql: SqlStorage): number {
-  return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM fields").toArray()[0]
-      ?.n ?? 0
-  );
+  return keptFields(sql).length;
 }
 
 function fieldNamed(sql: SqlStorage, name: string): number | undefined {
-  return sql
-    .exec<{ field_id: number }>(
-      "SELECT field_id FROM fields WHERE name_lc = ?",
-      name.toLowerCase(),
-    )
-    .toArray()[0]?.field_id;
+  const lc = name.toLowerCase();
+  return keptFields(sql).find((f) => f.name.toLowerCase() === lc)?.fieldId;
 }
 
 /** A new field, last in the list; its options and iterations as given (ids already chosen). */
@@ -279,13 +344,17 @@ function insertField(
   },
   at: number,
 ): number {
+  // Last, after the kept fields: a max over the table would read every field (fields.position has
+  // no index), and a field's own read is what the kept copy is for.
+  const position = Math.max(0, ...keptFields(sql).map((k) => k.position)) + 1;
   const [row] = sql
     .exec<{ field_id: number }>(
       "INSERT INTO fields (name, name_lc, data_type, position, config, created_at, updated_at) " +
-        "VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM fields), ?, ?, ?) RETURNING field_id",
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING field_id",
       f.name,
       f.name.toLowerCase(),
       f.dataType,
+      position,
       f.iteration === null
         ? null
         : JSON.stringify({
@@ -297,8 +366,9 @@ function insertField(
     )
     .toArray();
   if (row === undefined) throw new Error("field insert returned no row");
-  setOptions(sql, row.field_id, f.options);
-  if (f.iteration !== null) setIterations(sql, row.field_id, f.iteration);
+  writeOptions(sql, row.field_id, f.options);
+  if (f.iteration !== null) writeIterations(sql, row.field_id, f.iteration);
+  fieldChanged(sql, row.field_id);
   return row.field_id;
 }
 
@@ -315,10 +385,20 @@ function renameField(
     at,
     fieldId,
   );
+  fieldChanged(sql, fieldId);
 }
 
 /** A single select's options, replaced: values naming an option no longer there are cleared. */
 function setOptions(
+  sql: SqlStorage,
+  fieldId: number,
+  options: readonly Projects.FieldOption[],
+): void {
+  writeOptions(sql, fieldId, options);
+  fieldChanged(sql, fieldId);
+}
+
+function writeOptions(
   sql: SqlStorage,
   fieldId: number,
   options: readonly Projects.FieldOption[],
@@ -348,6 +428,15 @@ function setIterations(
   fieldId: number,
   c: Projects.IterationConfig,
 ): void {
+  writeIterations(sql, fieldId, c);
+  fieldChanged(sql, fieldId);
+}
+
+function writeIterations(
+  sql: SqlStorage,
+  fieldId: number,
+  c: Projects.IterationConfig,
+): void {
   sql.exec(
     "UPDATE fields SET config = ? WHERE field_id = ?",
     JSON.stringify({ startDay: c.startDay, duration: c.duration }),
@@ -372,10 +461,12 @@ function setIterations(
 
 function touchField(sql: SqlStorage, fieldId: number, at: number): void {
   sql.exec("UPDATE fields SET updated_at = ? WHERE field_id = ?", at, fieldId);
+  fieldChanged(sql, fieldId);
 }
 
 /** A field and its values go; the fields after it move up. */
 function deleteField(sql: SqlStorage, fieldId: number): void {
+  fieldsChanged(sql);
   const [row] = sql
     .exec<{ position: number }>(
       "DELETE FROM fields WHERE field_id = ? RETURNING position",
@@ -571,6 +662,29 @@ function selectContentRefs(
 }
 
 /**
+ * Which of one repository's `numbers` are items here, archived or not, ascending: each found on
+ * items_content, so only the ones that are items are read. `numbers` is at most a batch's (the caller
+ * bounds it), bound one placeholder each: json_each would read every number asked as a row.
+ */
+function selectContained(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): number[] {
+  if (numbers.length === 0) return [];
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM items WHERE repo_id = ? AND number IN (" +
+        numbers.map(() => "?").join(", ") +
+        ") ORDER BY number",
+      repoId,
+      ...numbers,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
  * The repositories of the archived items (drafts have none), the latest archived from first, at most
  * as many as one standing call takes: which of them a caller reads is asked before a search.
  */
@@ -661,6 +775,47 @@ function selectItemsById(
   );
 }
 
+/** An item's own row, less its values: one row, where selectItem reads its values too. */
+function selectItemRow(
+  sql: SqlStorage,
+  itemId: number,
+): Omit<Projects.ItemVal, "values"> | undefined {
+  const [row] = sql
+    .exec<ItemRow>(
+      "SELECT " + ITEM_COLUMNS + " FROM items WHERE item_id = ?",
+      itemId,
+    )
+    .toArray();
+  return row === undefined ? undefined : itemOfRow(row);
+}
+
+/** A value as setValue stores it, as selectItem reads it back. */
+function storedValue(
+  fieldId: number,
+  stored:
+    | { readonly kind: "number"; readonly number: number }
+    | {
+        readonly kind: "text" | "date" | "option" | "iteration";
+        readonly text: string;
+      },
+): Projects.ItemValue {
+  return stored.kind === "number"
+    ? valueOf({
+        item_id: 0,
+        field_id: fieldId,
+        kind: "number",
+        text: null,
+        number: stored.number,
+      })
+    : valueOf({
+        item_id: 0,
+        field_id: fieldId,
+        kind: stored.kind,
+        text: stored.text,
+        number: null,
+      });
+}
+
 function selectItem(
   sql: SqlStorage,
   itemId: number,
@@ -706,25 +861,71 @@ function itemOfContent(
     .toArray()[0]?.item_id;
 }
 
+/**
+ * The items of one repository's `numbers`, by number: one read, on items_content, of the ones that
+ * are items. `numbers` is at most a batch's (the caller bounds it), one placeholder each.
+ */
+function itemsOfContent(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): Map<number, number> {
+  if (numbers.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{ number: number; item_id: number }>(
+        "SELECT number, item_id FROM items WHERE repo_id = ? AND number IN (" +
+          numbers.map(() => "?").join(", ") +
+          ")",
+        repoId,
+        ...numbers,
+      )
+      .toArray()
+      .map((r) => [r.number, r.item_id]),
+  );
+}
+
+/**
+ * Its counts set from its items, every one read: for a restore, whose rows went in with counts of
+ * their own as well as the triggers' (projects-restore.ts commit). Nothing else needs it.
+ */
+function recountItems(sql: SqlStorage): void {
+  sql.exec(
+    "UPDATE project SET items_all = (SELECT count(*) FROM items), " +
+      "items_open = (SELECT count(*) FROM items WHERE archived_at IS NULL)",
+  );
+}
+
+/** Its items, archived or not: kept on its row (migration 0011's triggers), one row read. */
 function countItems(sql: SqlStorage): number {
   return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM items").toArray()[0]
+    sql.exec<{ n: number }>("SELECT items_all AS n FROM project").toArray()[0]
       ?.n ?? 0
   );
 }
 
-/** Its items not archived (GitHub's items totalCount by default). */
+/** Its items not archived (GitHub's items totalCount by default): kept on its row, one row read. */
 function countOpenItems(sql: SqlStorage): number {
   return (
-    sql
-      .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
-      )
-      .toArray()[0]?.n ?? 0
+    sql.exec<{ n: number }>("SELECT items_open AS n FROM project").toArray()[0]
+      ?.n ?? 0
   );
 }
 
 /** The next item id, given out once (migration 0002). */
+/** `count` new items' ids at once, in order: one write, however many a batch adds. */
+function takeItemIds(sql: SqlStorage, count: number): number[] {
+  if (count === 0) return [];
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + ? WHERE one = 1 RETURNING last",
+      count,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return Array.from({ length: count }, (_, i) => row.last - count + 1 + i);
+}
+
 function takeItemId(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ last: number }>(
@@ -1018,38 +1219,33 @@ function viewOf(r: ViewRow, fieldIds: ReadonlySet<number>): Projects.ViewVal {
   };
 }
 
-const fieldIdsOf = (sql: SqlStorage): Set<number> =>
-  new Set(
-    sql
-      .exec<{ field_id: number }>("SELECT field_id FROM fields")
+/** The views, read once while the object is awake (see Kept). */
+function keptViews(sql: SqlStorage): readonly Projects.ViewVal[] {
+  const k = keptOf(sql);
+  if (k.views === undefined) {
+    const ids = new Set(keptFields(sql).map((f) => f.fieldId));
+    k.views = sql
+      .exec<ViewRow>("SELECT * FROM views ORDER BY position, view_id")
       .toArray()
-      .map((r) => r.field_id),
-  );
+      .map((r) => viewOf(r, ids));
+  }
+  return k.views;
+}
 
 /** Every view, in order (≤ MAX_VIEWS). */
 function selectViews(sql: SqlStorage): Projects.ViewVal[] {
-  const ids = fieldIdsOf(sql);
-  return sql
-    .exec<ViewRow>("SELECT * FROM views ORDER BY position, view_id")
-    .toArray()
-    .map((r) => viewOf(r, ids));
+  return [...keptViews(sql)];
 }
 
 function selectView(
   sql: SqlStorage,
   number: number,
 ): Projects.ViewVal | undefined {
-  const [row] = sql
-    .exec<ViewRow>("SELECT * FROM views WHERE number = ?", number)
-    .toArray();
-  return row === undefined ? undefined : viewOf(row, fieldIdsOf(sql));
+  return keptViews(sql).find((v) => v.number === number);
 }
 
 function countViews(sql: SqlStorage): number {
-  return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM views").toArray()[0]
-      ?.n ?? 0
-  );
+  return keptViews(sql).length;
 }
 
 /** A new view, last, numbered after every view the Project has had. */
@@ -1096,6 +1292,7 @@ function insertView(
     at,
     at,
   );
+  viewsChanged(sql);
   const made = selectView(sql, number);
   if (made === undefined) throw new Error("view row missing after insert");
   return made;
@@ -1118,6 +1315,7 @@ function updateView(sql: SqlStorage, v: Projects.ViewVal, at: number): void {
     at,
     v.number,
   );
+  viewsChanged(sql);
 }
 
 /**
@@ -1125,21 +1323,19 @@ function updateView(sql: SqlStorage, v: Projects.ViewVal, at: number): void {
  * in its new order: a Project has at most MAX_VIEWS, so the rows this touches are bounded.
  */
 function moveView(sql: SqlStorage, number: number, after: number | null): void {
-  const order = sql
-    .exec<{ number: number }>(
-      "SELECT number FROM views WHERE number != ? ORDER BY position, view_id",
-      number,
-    )
-    .toArray()
-    .map((r) => r.number);
+  const order = keptViews(sql)
+    .filter((v) => v.number !== number)
+    .map((v) => v.number);
   order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, number);
   sql.exec(
     "UPDATE views SET position = (SELECT key + 1 FROM json_each(?) WHERE value = views.number)",
     JSON.stringify(order),
   );
+  viewsChanged(sql);
 }
 
 function deleteView(sql: SqlStorage, number: number): boolean {
+  viewsChanged(sql);
   return (
     sql
       .exec<{ number: number }>(
@@ -1480,12 +1676,14 @@ export {
   deleteView,
   moveView,
   insertView,
+  forget,
   selectView,
   selectViews,
   updateView,
   countFields,
   countItems,
   countOpenItems,
+  recountItems,
   deleteField,
   deleteItem,
   fieldNamed,
@@ -1500,7 +1698,10 @@ export {
   selectField,
   selectFields,
   selectContentRefs,
+  selectContained,
   selectItem,
+  selectItemRow,
+  storedValue,
   selectItems,
   selectProject,
   setArchived,
@@ -1525,6 +1726,8 @@ export {
   setWorkflow,
   convertItem,
   takeItemId,
+  takeItemIds,
+  itemsOfContent,
   setIterations,
   setOptions,
   setValue,

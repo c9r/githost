@@ -202,6 +202,16 @@ export function shots(s: Seed): Shot[] {
       path: "/orgs/routing/people",
     },
     {
+      id: "org-team",
+      title: "A team with a person and an agent in it, and its repository",
+      path: "/orgs/routing/teams/backend",
+    },
+    {
+      id: "repo-people",
+      title: "Who can reach a repository, and where each role comes from",
+      path: "/routing/dispatch/people",
+    },
+    {
       id: "agents",
       title:
         "Users and agents: who works in your repositories (the org switcher)",

@@ -1,0 +1,55 @@
+---
+/**
+ * An issue's dependencies, under Relationships in its sidebar as on GitHub: what it's blocked by and
+ * what it blocks, each with its state, title and number, and, for someone who may triage, a way to
+ * take each off. A blocker in a repository the viewer can't read is said to be there and nothing
+ * more. Adding one is in the section's Edit (Sidebar.astro).
+ *
+ * @example <SideDependencies repo={name} number={issue.number} dependencies={deps} can={can.ok} />
+ */
+import type { IssueDependencies, IssueDependency } from "../../lib/collab";
+import { issuePath } from "../../lib/format";
+import Icon from "../Icon.astro";
+interface Props {
+  repo: string;
+  number: number;
+  dependencies: IssueDependencies;
+  can: boolean;
+}
+const { repo, number, dependencies: d, can } = Astro.props;
+const sides = [
+  { side: "blocked_by", id: "side-blocked-by", title: "Blocked by", items: d.blocked_by, hidden: d.hidden, off: (n: number) => `#${n} no longer blocks #${number}` },
+  { side: "blocking", id: "side-blocking", title: "Blocking", items: d.blocking, hidden: false, off: (n: number) => `#${number} no longer blocks #${n}` },
+] as const;
+const word = (i: IssueDependency) => (i.state === "open" ? "Open" : i.state_reason === "not_planned" ? "Closed as not planned" : "Closed");
+---
+{sides.map(({ side, id, title, items, hidden, off }) => (items.length > 0 || hidden) && (
+  <div class="deps">
+    <h3 id={id} class="deps-h">{title}</h3>
+    <ul class="side-list" aria-labelledby={id}>
+      {items.map((i) => (
+        <li class="dep">
+          <span class:list={["dep-icon", i.state === "open" ? "open" : i.state_reason === "not_planned" ? "skipped" : "done"]} title={word(i)}><Icon name={i.state === "open" ? "issue-opened" : i.state_reason === "not_planned" ? "skip" : "issue-closed"} /><span class="sr-only">{word(i)}:</span></span>
+          <a href={issuePath(repo, i.number)}>{i.title} <span class="muted">#{i.number}</span></a>
+          {can && <form method="post"><input type="hidden" name="action" value="dependency" /><input type="hidden" name="side" value={side} /><input type="hidden" name="issue" value={String(i.number)} /><input type="hidden" name="off" value="1" /><button type="submit" class="dep-off" title={`Remove: ${off(i.number)}`} aria-label={`Remove: ${off(i.number)}`}><Icon name="x" /></button></form>}
+        </li>
+      ))}
+      {hidden && <li class="muted">An issue you can't see</li>}
+    </ul>
+  </div>
+))}
+<style>
+  .deps { display: flex; flex-direction: column; gap: var(--space-1); }
+  .deps-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); }
+  .dep { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: var(--space-2); align-items: start; }
+  .dep-icon { display: inline-flex; margin-top: 0.3rem; }
+  .dep-icon.open { color: var(--fg-success); }
+  .dep-icon.done { color: var(--fg-done); }
+  .dep-icon.skipped { color: var(--fg-muted); }
+  .dep a { color: var(--fg-default); overflow-wrap: anywhere; min-height: 1.75rem; padding: 0.2rem 0; }
+  .dep a:hover { color: var(--fg-accent); }
+  .dep form { margin: 0; }
+  .dep-off { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; }
+  .dep-off:hover { color: var(--fg-default); background: var(--bg-hover); }
+  .dep-off:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: 1px; }
+</style>

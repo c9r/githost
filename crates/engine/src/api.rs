@@ -10,6 +10,7 @@ use gix::bstr::ByteSlice;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::linediff::{LineDiff, Whitespace};
 use super::{Cfg, Res, View, odb_at};
 
 #[derive(Deserialize)]
@@ -399,21 +400,15 @@ pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tre
     Ok(g.find_blob(id)?.data.clone())
 }
 
-pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
-    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
+pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8], ws: Whitespace) -> Value {
     if is_binary(old) || is_binary(new) {
         return json!({"path": path, "oldPath": old_path, "status": status, "additions": 0, "deletions": 0,
             "binary": true, "patch": null});
     }
-    let input = InternedInput::new(old, new);
-    let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
-    let patch = if old.len() + new.len() > 4 * PATCH_LIMIT {
-        None
-    } else {
-        crate::rawdiff::hunks(&d, &input).ok().filter(|p| p.len() <= PATCH_LIMIT)
-    };
-    json!({"path": path, "oldPath": old_path, "status": status, "additions": d.count_additions(),
-        "deletions": d.count_removals(), "binary": false, "patch": patch})
+    let d = LineDiff::new(old, new, ws);
+    let patch = if old.len() + new.len() > 4 * PATCH_LIMIT { None } else { d.hunks().ok().filter(|p| p.len() <= PATCH_LIMIT) };
+    json!({"path": path, "oldPath": old_path, "status": status, "additions": d.additions(),
+        "deletions": d.deletions(), "binary": false, "patch": patch})
 }
 
 /// Most changes a tree diff lists before it stops (GitHub stops a pull request's files at 3,000):
@@ -530,9 +525,9 @@ fn side_size(g: &gix::Repository, (id, mode): &Side) -> Res<u64> {
 
 /// One changed file as a diff read returns it: `{path, oldPath, status, additions, deletions,
 /// binary, patch, lines, omitted, sha, changes}`. Its header (path, status, counts) always; its
-/// patch, and `hl`, only within `budget`. `omitted`: null (inline), "budget", "large", "binary" or
-/// "generated". `additions`, `deletions`, `lines` and `changes` are null where it wasn't read.
-pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl: Option<&mut super::code::DiffHl>) -> Res<Value> {
+/// patch, and `hl`, only within `budget`. `omitted`: null (inline), "budget", "large", "binary",
+/// "generated", or "whitespace" (with whitespace hidden, its only change was whitespace). `additions`, `deletions`, `lines` and `changes` are null where it wasn't read.
+pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, ws: Whitespace, hl: Option<&mut super::code::DiffHl>) -> Res<Value> {
     let (osize, nsize) = (side_size(g, &c.old)?, side_size(g, &c.new)?);
     let sha = if c.status == "deleted" { c.old.0 } else { c.new.0 }.to_string();
     let head = |omitted: &str| {
@@ -548,7 +543,7 @@ pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl
     budget.read -= osize + nsize;
     let od = blob_data(g, &c.old.0, c.old.1)?;
     let nd = blob_data(g, &c.new.0, c.new.1)?;
-    let mut v = file_diff(c.path.clone(), c.from.clone(), c.status, &od, &nd);
+    let mut v = file_diff(c.path.clone(), c.from.clone(), c.status, &od, &nd, ws);
     let lines = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
     v["lines"] = json!(lines);
     v["changes"] = json!(lines);
@@ -557,6 +552,9 @@ pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl
     let lines = lines as usize;
     let omitted = if v["binary"] == json!(true) {
         Some("binary")
+    } else if ws == Whitespace::Hidden && lines == 0 && od != nd {
+        // Listed still, and saying why there's nothing to show (GitHub: "Whitespace-only changes").
+        Some("whitespace")
     } else if !budget.asked && is_generated(&c.path) {
         Some("generated")
     } else if v["patch"].is_null() || lines > budget.file_lines {
@@ -598,7 +596,7 @@ pub(crate) struct Paged {
 
 #[cfg(test)]
 pub(crate) fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, hl: Option<&mut super::code::DiffHl>) -> Res<Vec<Value>> {
-    Ok(diff_paged(g, old, new, None, false, hl)?.files)
+    Ok(diff_paged(g, old, new, None, false, Whitespace::Shown, hl)?.files)
 }
 
 pub(crate) fn diff_paged(
@@ -607,6 +605,7 @@ pub(crate) fn diff_paged(
     new: ObjectId,
     range: Option<(usize, usize)>,
     stats: bool,
+    ws: Whitespace,
     mut hl: Option<&mut super::code::DiffHl>,
 ) -> Res<Paged> {
     let (changes, more) = tree_changes(g, old, new, MAX_CHANGES, "added")?;
@@ -619,13 +618,13 @@ pub(crate) fn diff_paged(
         h.prewarm(g, &page);
     }
     for c in page {
-        files.push(budgeted(g, c, &mut budget, hl.as_deref_mut())?);
+        files.push(budgeted(g, c, &mut budget, ws, hl.as_deref_mut())?);
     }
     let stats = if stats {
         let mut counting = Budget::counts();
         let (mut adds, mut dels, mut partial) = (0u64, 0u64, more);
         for c in &changes {
-            let v = budgeted(g, c, &mut counting, None)?;
+            let v = budgeted(g, c, &mut counting, ws, None)?;
             match (v["additions"].as_u64(), v["deletions"].as_u64()) {
                 (Some(a), Some(d)) => (adds, dels) = (adds + a, dels + d),
                 _ => partial = true,
@@ -642,7 +641,8 @@ pub(crate) fn diff_paged(
 const MAX_DIFF_PAGE: u64 = 100;
 
 /// `{head, base?, hl?, page?, perPage?, stats?}`: with `base`, diff from merge-base(base, head) to
-/// head; otherwise from head's first parent (or the empty tree). → `{mergeBase, files, totalFiles,
+/// head; otherwise from head's first parent (or the empty tree). `ignoreWhitespace` (default
+/// false): lines that differ only in whitespace aren't changes (linediff.rs). → `{mergeBase, files, totalFiles,
 /// additions?, deletions?}`: `files` only the page asked for (perPage default and most 100), sums with `stats`. `hl` (default false): each file's `hl`, per-line
 /// highlighting tokens as compare's files[] carry them (code.rs DiffHl: its cache and budget).
 pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
@@ -676,7 +676,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
     let page = o.get("page").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
     let range = Some(((page - 1).saturating_mul(per_page), per_page));
     let stats = o.get("stats").and_then(Value::as_bool).unwrap_or(false);
-    let d = diff_paged(g, old_tree, hc.tree_id()?.detach(), range, stats, hl.as_mut())?;
+    let d = diff_paged(g, old_tree, hc.tree_id()?.detach(), range, stats, Whitespace::of(o), hl.as_mut())?;
     let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total, "truncated": d.more});
     if let Some((a, del, partial)) = d.stats {
         v["additions"] = json!(a);
@@ -947,7 +947,8 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u6
             None => None,
         };
         let new_tree = g.find_commit(theirs)?.tree_id()?.detach();
-        let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
+        // A pull request's size counts every change, whitespace included, as GitHub's does.
+        let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, Whitespace::Shown, None)?;
         let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
         let mut size = json!({"files": d.total, "additions": a, "deletions": del});
         // What both sides share: whether the base moved on in code since is the caller's to say.
@@ -1158,7 +1159,7 @@ mod tests {
     /// GitHub's `patch`: a new file from nothing, one line without its count, carriage returns kept.
     #[test]
     fn patch_headers_as_git_writes_them() {
-        let patch = |old: &str, new: &str| super::file_diff("a".into(), None, "modified", old.as_bytes(), new.as_bytes())["patch"].clone();
+        let patch = |old: &str, new: &str| super::file_diff("a".into(), None, "modified", old.as_bytes(), new.as_bytes(), Whitespace::Shown)["patch"].clone();
         assert_eq!(patch("", "x\n"), "@@ -0,0 +1 @@\n+x\n");
         assert_eq!(patch("x\n", ""), "@@ -1 +0,0 @@\n-x\n");
         assert_eq!(patch("x\r\n", "y\r\n"), "@@ -1 +1 @@\n-x\r\n+y\r\n");

@@ -1,5 +1,5 @@
 ---
-title: Overlaps and watches
+title: Overlaps and watches API
 description: "Who else is changing these files, hearing when someone does, and what you last saw."
 order: 17
 ---

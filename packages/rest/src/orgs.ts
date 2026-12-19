@@ -387,16 +387,20 @@ export async function orgTeam(deps: Deps, orgLogin: string, slug: string) {
   return teamShape(deps.origin, org, teamOf(team));
 }
 
+/** `?role=` of `GET /orgs/:org/teams/:team_slug/members`, GitHub's. */
+export type TeamRoleFilter = "all" | "member" | "maintainer";
+
 /**
  * `GET /orgs/:org/teams/:team_slug/members`: the team's members by id, members only (others
- * 404, anonymous 401). Calls: teamAsking (3), Tenant teamMembers, then the directory batch of
- * the page's names (5).
+ * 404, anonymous 401); `role` `member` or `maintainer` keeps those with that role on the team,
+ * filtered in the Tenant's read, so pages stay full. Calls: teamAsking (3), Tenant teamMembers,
+ * then the directory batch of the page's names (5).
  */
 export async function orgTeamMembers(
   deps: Deps,
   orgLogin: string,
   slug: string,
-  q: PageQuery,
+  q: PageQuery & { readonly role?: TeamRoleFilter | undefined },
 ): Promise<Page<ReturnType<typeof simpleUser>>> {
   const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
@@ -406,6 +410,7 @@ export async function orgTeamMembers(
     { tenantId: org.id },
     team.teamId,
     { after, limit, skip },
+    q.role === undefined || q.role === "all" ? undefined : q.role,
   );
   const { accounts } = await namesOf(deps, [], answer.accountIds);
   const items: ReturnType<typeof simpleUser>[] = [];
@@ -420,8 +425,8 @@ export async function orgTeamMembers(
 }
 
 /**
- * `GET /orgs/:org/teams/:team_slug/memberships/:username`: their team membership (always
- * `member`, `active`, as the gateway's), 404 when they aren't on the team or there's no such user.
+ * `GET /orgs/:org/teams/:team_slug/memberships/:username`: their team membership (`active`, with
+ * their role on the team, `member` or `maintainer`), 404 when they aren't on the team or there's no such user.
  * Members only (others 404, anonymous 401). Calls: directory accountsByLogins, Tenant
  * membersWhich, Tenant teamNamed with the account (3).
  */
@@ -444,14 +449,14 @@ export async function orgTeamMembership(
   if (which.caller === null) throw notFound();
   const person = found.get(login.toLowerCase());
   if (person === undefined || person.type === "Organization") throw notFound();
-  const { onTeam } = await teamNamed(
+  const { onTeam, role } = await teamNamed(
     deps.tenant,
     { tenantId: org.id },
     slug,
     person.id,
   );
-  if (onTeam !== true) throw notFound();
-  return teamMembershipShape(deps.origin, org.login, slug, person.login);
+  if (onTeam !== true || role === null) throw notFound();
+  return teamMembershipShape(deps.origin, org.login, slug, person.login, role);
 }
 
 /**
