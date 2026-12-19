@@ -1286,6 +1286,56 @@ describe("restore", () => {
     });
   });
 
+  it("leaves every table as a new repository has it, what an aspect adds to another's table too", async () => {
+    const schema = (repoId: number): Promise<unknown[]> =>
+      sql(repoId, (s) =>
+        s
+          .exec(
+            "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '\\_r\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type, name",
+          )
+          .toArray(),
+      );
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.migrations).toContain("cancel-why/1");
+    const fresh = await schema((await repository("private")).repoId);
+    // This githost's export, then one from before cancel-why, which adds columns to ci_runs.
+    for (const migrations of [
+      m.migrations,
+      m.migrations.filter((k) => k !== "cancel-why/1"),
+    ]) {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: { ...m, migrations } }),
+        201,
+      );
+      for (const { name, rows } of m.tables)
+        if (rows > 0)
+          await body(
+            await restore(
+              dst.name,
+              "POST",
+              `/${id}/tables/${name}`,
+              await body<{ columns: string[]; rows: unknown[][] }>(
+                await call(src.name, "GET", `/${m.id}/tables/${name}`),
+              ),
+            ),
+          );
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      expect(await schema(dst.repoId)).toEqual(fresh);
+      expect(
+        await sql(dst.repoId, (s) =>
+          s
+            .exec(
+              "SELECT COUNT(canceled_why) AS n, (SELECT COUNT(*) FROM _migrations) AS applied FROM ci_runs",
+            )
+            .one(),
+        ),
+      ).toEqual({ n: 0, applied: MIGRATIONS.length });
+    }
+  });
+
   it("takes an export from before an aspect was retired, its tables dropped after (answers, 12-17)", async () => {
     const src = await repository("private");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
