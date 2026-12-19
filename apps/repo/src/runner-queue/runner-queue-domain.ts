@@ -358,7 +358,9 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const body = Parse.parseState(await readObject(request));
         const sessionId = params.sessionId ?? "";
         const out = storage.transactionSync(() =>
-          SessionsOps.sessionState(context, sessionId, body, now),
+          body.machineStopped === true
+            ? CutOps.stopped(context, sessionId, now)
+            : SessionsOps.sessionState(context, sessionId, body, now),
         );
         if (!out.found) return notFound();
         if (out.moved !== undefined) LinkOps.offer(context, Date.now());

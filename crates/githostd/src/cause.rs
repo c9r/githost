@@ -40,6 +40,9 @@ pub enum Cause {
     HarnessFailed,
     /// Its conversation or folder is gone from this machine.
     MachineLost,
+    /// Asleep: its machine stopped in the middle of its turn. Its session is kept, and githost wakes
+    /// it to carry on.
+    MachineStopped,
     /// A repository it works from couldn't be cloned or fetched.
     FetchFailed,
     /// Its role's guide couldn't be read.
@@ -66,6 +69,7 @@ const ALL: &[Cause] = &[
     Cause::Credential,
     Cause::HarnessFailed,
     Cause::MachineLost,
+    Cause::MachineStopped,
     Cause::FetchFailed,
     Cause::RoleUnread,
     Cause::DiskFull,
@@ -89,6 +93,7 @@ impl Cause {
             Cause::Credential => "credential",
             Cause::HarnessFailed => "harness-failed",
             Cause::MachineLost => "machine-lost",
+            Cause::MachineStopped => "machine-stopped",
             Cause::FetchFailed => "fetch-failed",
             Cause::RoleUnread => "role-unread",
             Cause::DiskFull => "disk-full",
@@ -120,6 +125,9 @@ impl Cause {
             Cause::Credential => "It has no working sign-in for the model.",
             Cause::HarnessFailed => "Its harness stopped on its own.",
             Cause::MachineLost => "Its conversation or folder is gone from the machine it ran on.",
+            Cause::MachineStopped => {
+                "Its machine stopped in the middle of its turn; its session is kept, asleep."
+            }
             Cause::FetchFailed => "A repository it works from couldn't be cloned or fetched.",
             Cause::RoleUnread => "Its role's guide couldn't be read.",
             Cause::DiskFull => "The machine's disk is full.",

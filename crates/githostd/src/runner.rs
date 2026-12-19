@@ -38,8 +38,8 @@ pub struct Session {
     pub workdir: PathBuf,
     /// `running` or `asleep`.
     pub state: String,
-    /// Its container ended while it ran, so it may have stopped in the middle of something. Until a
-    /// wake tells it.
+    /// Its machine stopped while it ran (its container ended, or a person's computer stopped in the
+    /// middle of its turn), so it may have stopped in the middle of something. Until a wake tells it.
     #[serde(default)]
     pub cut: bool,
     /// What it was launched with, until it answers: kept awake for it, and told again at its next
@@ -1531,6 +1531,11 @@ impl Runner {
         }
         let mut report = Report::status(crate::cause::WAITING);
         let why = self.session(session).and_then(|s| {
+            // Its machine stopped in the middle of its turn (`note_cut_off`): githost wakes it.
+            if s.cut {
+                report = Report::waiting(Some(Cause::MachineStopped), None);
+                return None;
+            }
             let ended = self.ended_without_answer(&s);
             match (ended, self.unheard(&s)) {
                 // Its budget spent: a hold, asleep until it's funded, which wakes it.
@@ -5417,6 +5422,49 @@ impl Runner {
         }
     }
 
+    /// At start, the sessions githostd had running whose process is gone: the machine stopped under
+    /// them (a person's computer shut down, githostd and Claude Code with it). One in the middle of
+    /// its turn is marked cut, so githost hears `machine-stopped` as the tick puts it to sleep, wakes
+    /// it, and the wake tells it to check its work before it carries on. One at rest is only asleep,
+    /// as the tick finds it, and isn't woken. A container's were laid down before this (`lay_down`),
+    /// with none running, and its stop reaches githost from outside it.
+    fn note_cut_off(&self) {
+        let running: Vec<Session> = self
+            .sessions()
+            .into_iter()
+            .filter(|s| s.state == "running" && !s.cut)
+            .collect();
+        if running.is_empty() {
+            return;
+        }
+        let Ok(rows) = self.claude.list(&self.base_env()) else {
+            return;
+        };
+        for s in running {
+            let alive = rows.iter().any(|r| {
+                (r.session_id.as_deref() == Some(&s.native.session_id)
+                    || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id)))
+                    && r.alive()
+            });
+            if alive
+                || !self
+                    .transcript_path(&s)
+                    .is_some_and(|p| crate::harness::mid_turn(&p))
+            {
+                continue;
+            }
+            record(
+                &self.home,
+                json!({ "session": s.session, "agent": s.agent.login, "cut": Cause::MachineStopped.name() }),
+            );
+            self.with_state(|st| {
+                if let Some(x) = st.sessions.get_mut(&s.session) {
+                    x.cut = true;
+                }
+            });
+        }
+    }
+
     /// A session this runner can't bring back: its conversation or its folder is gone from this
     /// machine. Reported ended, `machine-lost`.
     fn unresumable(&self, session: &str, agent: &str, why: &str) {
@@ -5438,6 +5486,7 @@ impl Runner {
         self.open_web_door();
         self.open_machine_door();
         self.adopt();
+        self.note_cut_off();
         record(
             &self.home,
             json!({ "started": self.cfg.host(), "capacity": self.cfg.capacity, "sessions": self.sessions().len() }),

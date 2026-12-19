@@ -30,46 +30,82 @@ function cutOff(
   now: number,
 ): RunnerQueue.QueueSession[] {
   if (context.entity.kind !== "container") return [];
-  const { sql } = context;
   const moved: RunnerQueue.QueueSession[] = [];
-  for (const s of SessionsSql.selectLive(sql)) {
-    if (s.state !== "running" || JobsSql.inFlight(sql, s.id)) continue;
-    const agent = JobsSql.selectAgent(sql, s.id);
-    const cuts = SessionsSql.setCuts(
-      sql,
-      s.id,
-      now - s.since >= RAN_WELL_MS ? 1 : s.cuts + 1,
-    );
-    const wakes = agent !== undefined && cuts < MAX_CUTS;
-    const m = SessionsOps.moveSession(
-      context,
-      s.id,
-      "asleep",
-      now,
-      wakes
-        ? {}
-        : {
-            why:
-              "failed: " +
-              (cuts < MAX_CUTS
-                ? how
-                : `stopped ${String(cuts)} times in a row while it worked, the last time because ${how}`),
-          },
-    );
+  for (const s of SessionsSql.selectLive(context.sql)) {
+    if (s.state !== "running" || JobsSql.inFlight(context.sql, s.id)) continue;
+    const m = cut(context, s, how, now);
     if (m !== undefined) moved.push(m);
-    if (!wakes) continue;
-    JobsSql.insertJob(
-      sql,
-      {
-        id: crypto.randomUUID().replace(/-/g, "").slice(0, 16),
-        agentId: s.agentId,
-        spec: { kind: "wake", agent, session: s.id, cut: how },
-      },
-      now,
-    );
-    BootActor.queueAsk(context, now);
   }
   return moved;
 }
 
-export { MAX_CUTS, RAN_WELL_MS, cutOff };
+/**
+ * Its runner says the machine stopped in the middle of the session's turn (`machine-stopped`): a
+ * person's computer shut down under it, its githostd with it, and the new githostd found it so. Its
+ * runner is up again, so its wake is taken there. Undefined for an unknown session (404); one that
+ * isn't running is already settled, and moves no further.
+ */
+function stopped(
+  context: Ctx.Context,
+  id: string,
+  now: number,
+): {
+  readonly found: boolean;
+  readonly moved: RunnerQueue.QueueSession | undefined;
+} {
+  const s = SessionsSql.selectSession(context.sql, id);
+  if (s === undefined) return { found: false, moved: undefined };
+  if (s.state !== "running" || JobsSql.inFlight(context.sql, s.id))
+    return { found: true, moved: undefined };
+  return { found: true, moved: cut(context, s, MACHINE_STOPPED, now) };
+}
+
+/** How a session's machine stopped under it, as its runner says it. */
+const MACHINE_STOPPED = "its machine stopped in the middle of its turn";
+
+/** One running session cut off: asleep, and woken to carry on unless it's been cut MAX_CUTS in a row. */
+function cut(
+  context: Ctx.Context,
+  s: SessionsSql.SessionRow,
+  how: string,
+  now: number,
+): RunnerQueue.QueueSession | undefined {
+  const { sql } = context;
+  const agent = JobsSql.selectAgent(sql, s.id);
+  const cuts = SessionsSql.setCuts(
+    sql,
+    s.id,
+    now - s.since >= RAN_WELL_MS ? 1 : s.cuts + 1,
+  );
+  const wakes = agent !== undefined && cuts < MAX_CUTS;
+  const m = SessionsOps.moveSession(
+    context,
+    s.id,
+    "asleep",
+    now,
+    wakes
+      ? {}
+      : {
+          why:
+            "failed: " +
+            (cuts < MAX_CUTS
+              ? how
+              : `stopped ${String(cuts)} times in a row while it worked, the last time because ${how}`),
+        },
+  );
+  if (!wakes) return m;
+  JobsSql.insertJob(
+    sql,
+    {
+      id: crypto.randomUUID().replace(/-/g, "").slice(0, 16),
+      agentId: s.agentId,
+      spec: { kind: "wake", agent, session: s.id, cut: how },
+    },
+    now,
+  );
+  // A container is asked up for it; a computer's githostd is there, and takes it.
+  if (context.entity.kind === "container") BootActor.queueAsk(context, now);
+  return m;
+}
+
+export { MACHINE_STOPPED, MAX_CUTS, RAN_WELL_MS, cutOff, stopped };

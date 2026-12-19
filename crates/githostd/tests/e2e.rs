@@ -1314,6 +1314,103 @@ fn a_lost_answer_is_given_again_before_any_more_work_is_asked_for() {
     }
 }
 
+/// A person's computer stops with two agents running, githostd and Claude Code with it: one in the
+/// middle of its turn, one at rest after answering. The githostd that starts next tells githost the
+/// first was cut off by its machine (`machine-stopped`), so githost wakes it to carry on, and the
+/// second only that it's asleep, so nothing wakes it for a turn it had finished.
+#[test]
+fn a_turn_its_computer_stopped_under_is_told_apart_from_an_agent_at_rest() {
+    let fake = Fake::start();
+    fake.agent("erin", "x");
+    fake.agent("fern", "y");
+    let mut r = start_runner(&fake, json!({}), json!({}));
+    for (login, script) in [
+        ("erin", json!({ "busyMs": 600_000 })),
+        ("fern", json!({ "stayAlive": true })),
+    ] {
+        std::fs::create_dir_all(r.home.join("agents").join(login)).unwrap();
+        std::fs::write(
+            r.home.join("agents").join(login).join(".fake-claude.json"),
+            script.to_string(),
+        )
+        .unwrap();
+    }
+    fake.push_job(
+        json!({ "id": "e1", "kind": "start", "agent": { "login": "erin" }, "session": "s-erin" }),
+    );
+    fake.push_job(
+        json!({ "id": "f1", "kind": "start", "agent": { "login": "fern" }, "session": "s-fern" }),
+    );
+    assert_eq!(ack_of(&fake, "e1", 60)["ok"], true);
+    assert_eq!(ack_of(&fake, "f1", 60)["ok"], true);
+    let roster = |home: &Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(home.join("claude/fake/roster.json")).unwrap())
+            .unwrap()
+    };
+    // fern has answered and waits, its process still up; erin is still at work.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let rows = roster(&r.home);
+        let idle = rows.as_array().unwrap().iter().any(|x| {
+            x["cwd"].as_str().is_some_and(|c| c.ends_with("/fern")) && x["status"] == "idle"
+        });
+        if idle {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fern never answered: {rows}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    // The computer stops: githostd and both sessions' processes go at once.
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGKILL) };
+    let _ = r.child.wait();
+    for x in roster(&r.home).as_array().unwrap() {
+        if let Some(pid) = x["pid"].as_i64() {
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        }
+    }
+    let home = std::mem::replace(
+        &mut r.home,
+        PathBuf::from("/nonexistent-kept-for-the-restart"),
+    );
+    let r2 = start_runner_in(home, &fake, json!({}), json!({}));
+    let told = |session: &str| {
+        fake.wait_call(60, |c| {
+            c.0 == "POST" && c.1 == format!("/api/runner/sessions/{session}/state")
+        })
+        .2
+    };
+    let erin = told("s-erin");
+    assert_eq!(
+        (&erin["state"], &erin["status"], &erin["cause"]),
+        (
+            &json!("asleep"),
+            &json!("waiting"),
+            &json!("machine-stopped")
+        ),
+        "{erin}"
+    );
+    assert!(erin.get("why").is_none(), "{erin}");
+    let fern = told("s-fern");
+    assert_eq!(fern["state"], "asleep", "{fern}");
+    assert!(
+        fern.get("cause").is_none() && fern.get("why").is_none(),
+        "{fern}"
+    );
+    let st: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r2.home.join("state.json")).unwrap()).unwrap();
+    assert_eq!(
+        (
+            &st["sessions"]["s-erin"]["cut"],
+            &st["sessions"]["s-fern"]["cut"]
+        ),
+        (&json!(true), &json!(false)),
+    );
+}
+
 /// On a socket, githost hands what it holds unanswered the moment it's accepted. A job done here whose
 /// answer was lost is answered then, before anything else handed runs, and isn't run again: at
 /// githostd's start, and when the socket comes back.

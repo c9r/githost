@@ -1444,6 +1444,102 @@ describe("a wake the runner refused", () => {
   });
 });
 
+describe("a turn its computer stopped under", () => {
+  /** The job githostd is handed next, as it sees it. */
+  const handed = async (): Promise<unknown> =>
+    Reflect.get(Object(await ok(RN1, "POST", "/jobs/take", runnerSeal)), "job");
+  const ackOk = async (job: unknown): Promise<void> => {
+    await ok(
+      RN1,
+      "POST",
+      "/jobs/" + String(Reflect.get(Object(job), "id")) + "/ack",
+      runnerSeal,
+      {
+        ok: true,
+        native_id: "n-1",
+      },
+    );
+  };
+
+  it("wakes a session its githostd says was cut off, saying how, and gives up after three in a row", async () => {
+    const f = await buildWorld();
+    await ackOk(await handed());
+    for (let i = 0; i < 2; i++) {
+      await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+        state: "asleep",
+        machineStopped: true,
+      });
+      const wake = await handed();
+      expect(wake).toMatchObject({
+        kind: "wake",
+        session: "s-1",
+        cut: "its machine stopped in the middle of its turn",
+      });
+      await ackOk(wake);
+    }
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+      machineStopped: true,
+    });
+    expect(await handed()).toBeNull();
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "s-1",
+      state: "asleep",
+      why: "failed: stopped 3 times in a row while it worked, the last time because its machine stopped in the middle of its turn",
+    });
+  });
+
+  it("wakes nothing for a session that went to sleep at rest, and starts the count again", async () => {
+    await buildWorld();
+    await ackOk(await handed());
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+      machineStopped: true,
+    });
+    await ackOk(await handed());
+    // At rest when its computer stopped: only asleep, and nothing wakes it.
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    expect(await handed()).toBeNull();
+    // Running again, and cut twice more: still woken, since sleeping by itself ended the row.
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "running",
+    });
+    for (let i = 0; i < 2; i++) {
+      await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+        state: "asleep",
+        machineStopped: true,
+      });
+      const wake = await handed();
+      expect(wake).toMatchObject({ kind: "wake", session: "s-1" });
+      await ackOk(wake);
+    }
+  });
+
+  it("moves nothing for a session that isn't running", async () => {
+    await buildWorld();
+    await ackOk(await handed());
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+      machineStopped: true,
+    });
+    expect(await handed()).toBeNull();
+    expect(
+      (
+        await call(RN1, "PUT", "/sessions/nope/state", runnerSeal, {
+          state: "asleep",
+          machineStopped: true,
+        })
+      ).status,
+    ).toBe(404);
+  });
+});
+
 describe("sessions", () => {
   it("reconciles: unknown reported back, ended told to stop, a running one left out is asleep", async () => {
     const f = await buildWorld();

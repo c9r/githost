@@ -780,6 +780,36 @@ pub(crate) fn turn_end(conversation: &Path) -> Option<TurnEnd> {
     Some(TurnEnd { cause, text, until })
 }
 
+/// Whether the conversation's last turn was under way when its process went: its last record said is
+/// a prompt or a tool's result the model hadn't answered, or the model asking for a tool. Read only
+/// where nothing ran it to its end, as when the machine stopped under it. One that ended, with an
+/// answer or without (`turn_end`), or was interrupted, wasn't; nor was a command a person ran at the
+/// terminal. A model cut off in the middle of plain text reads as ended: Claude Code writes no sign
+/// of a turn's end on every answer, so only a turn that certainly had more to do counts, and an
+/// agent at rest is never woken for one it had finished.
+pub(crate) fn mid_turn(conversation: &Path) -> bool {
+    let Some(last) = last_records(conversation).into_iter().find(is_said) else {
+        return false;
+    };
+    if last["isApiErrorMessage"] == json!(true) || last["isMeta"] == json!(true) {
+        return false;
+    }
+    let content = &last["message"]["content"];
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let text = content
+        .as_str()
+        .or_else(|| blocks.first().and_then(|b| b["text"].as_str()))
+        .unwrap_or_default();
+    match last["type"].as_str() {
+        Some("user") => !text.starts_with("[Request interrupted"),
+        Some("assistant") => {
+            last["message"]["stop_reason"] == json!("tool_use")
+                || blocks.iter().any(|b| b["type"] == json!("tool_use"))
+        }
+        _ => false,
+    }
+}
+
 /// What the conversation's newest answer really ran on.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Ran {
@@ -984,6 +1014,38 @@ mod tests {
         // Out of a turn, but read as still working: left for a while, not for good.
         assert!(!row(Some("idle"), Some("working")).may_sleep(WAITING_SECS - 1, 120));
         assert!(row(Some("idle"), Some("working")).may_sleep(WAITING_SECS, 120));
+    }
+
+    #[test]
+    fn a_turn_is_under_way_only_while_the_model_or_a_tool_had_more_to_do() {
+        let p = std::env::temp_dir().join(format!("githostd-mid-{}.jsonl", std::process::id()));
+        let at = |lines: &[&str]| {
+            std::fs::write(&p, lines.join("\n")).unwrap();
+            mid_turn(&p)
+        };
+        let prompt = r#"{"type":"user","message":{"content":"go"}}"#;
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}],"stop_reason":null}}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#;
+        let answer = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}}"#;
+        let plain = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"done"}],"stop_reason":null}}"#;
+        let after = r#"{"type":"system","subtype":"turn_duration"}"#;
+        let failed = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"API Error: 529"}]},"isApiErrorMessage":true,"apiErrorStatus":529}"#;
+        let stopped = r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        let command = r#"{"type":"user","isMeta":true,"message":{"content":"<local-command-stdout></local-command-stdout>"}}"#;
+        // Told something, a tool running, or its result not yet answered: under way.
+        assert!(at(&[prompt]));
+        assert!(at(&[prompt, tool]));
+        assert!(at(&[prompt, tool, result]));
+        // Answered, with or without Claude Code saying the turn ended, and whatever it notes after.
+        assert!(!at(&[prompt, tool, result, answer, after]));
+        assert!(!at(&[prompt, plain]));
+        // Ended without an answer, interrupted, or a person's own command: not under way.
+        assert!(!at(&[prompt, failed]));
+        assert!(!at(&[prompt, tool, stopped]));
+        assert!(!at(&[prompt, answer, command]));
+        // No conversation at all.
+        assert!(!at(&[]));
+        std::fs::remove_file(&p).ok();
     }
 
     #[test]

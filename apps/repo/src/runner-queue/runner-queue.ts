@@ -312,6 +312,11 @@ interface StateBody {
    * limit's resetsAt). The agent isn't woken before it, and is woken then.
    */
   readonly until?: number | undefined;
+  /**
+   * Asleep because its machine stopped in the middle of its turn (cause `machine-stopped`): the queue
+   * wakes it to carry on, as it does a container's cut off (cut-ops.ts).
+   */
+  readonly machineStopped?: true | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */

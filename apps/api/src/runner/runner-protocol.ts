@@ -823,7 +823,7 @@ async function ack(
 const untilOf = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
 
-/** POST /api/runner/sessions/:id/state {state, why?, until?}. */
+/** POST /api/runner/sessions/:id/state {state, why?, until?, cause?}. */
 async function state(
   call: ProtocolCall,
   who: Verified,
@@ -842,6 +842,10 @@ async function state(
         state: to,
         why: to === "asleep" ? str(b["why"], 500) : undefined,
         until: to === "asleep" ? untilOf(b["until"]) : undefined,
+        machineStopped:
+          to === "asleep" && b["cause"] === "machine-stopped"
+            ? true
+            : undefined,
       },
     );
   } catch (error) {
