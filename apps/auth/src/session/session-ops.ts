@@ -3117,10 +3117,15 @@ async function wakeSession(
  * and site-administrator branches), on a full credential; and where it runs on someone's Claude login, only
  * that person (Remote Control's `setBy`, as its link is shown). 404 to anyone else, as if there were no such agent.
  */
-async function requireMachineOpener(access: Account.ContextAccess): Promise<{
+/** Who passed the machine rule, and the agent whose machine it is, as requireMachineOpener found them. */
+interface MachineOpener {
   readonly principal: Principal;
   readonly agent: ReturnType<typeof refreshAgent>;
-}> {
+}
+
+async function requireMachineOpener(
+  access: Account.ContextAccess,
+): Promise<MachineOpener> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
   const principal = AccountOps.principalOf(access);
@@ -3219,7 +3224,14 @@ async function requireLoginPerson(
  * asks the door until it answers. Only a container runner's: a computer of someone's is theirs to reach.
  */
 async function wakeMachine(access: Account.ContextAccess): Promise<void> {
-  const { principal, agent } = await requireMachineOpener(access);
+  await wakeFor(access, await requireMachineOpener(access));
+}
+
+/** wakeMachine for one who has passed the machine rule already. */
+async function wakeFor(
+  access: Account.ContextAccess,
+  { principal, agent }: MachineOpener,
+): Promise<void> {
   const { context } = access;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (
@@ -3546,11 +3558,19 @@ async function codespaceOf(
   access: Account.ContextAccess,
   internal = false,
 ): Promise<Session.Codespace> {
-  const { agent, principal } = await requireMachineOpener(access);
+  return await codespaceFor(access, await requireCodespace(access), internal);
+}
+
+/** codespaceOf for one who has passed the machine rule already: its machine as it stands now. */
+async function codespaceFor(
+  access: Account.ContextAccess,
+  { agent, principal }: MachineOpener,
+  internal = false,
+): Promise<Session.Codespace> {
   const { context } = access;
   const { sql } = context;
   const machine = machineNow(sql, agent.accountId);
-  if (machine === null || agent.retiredAt !== null) throw notFound();
+  if (machine === null) throw notFound();
   const row = SessionSql.ensureState(sql, agent.accountId);
   return {
     agentId: agent.accountId,
@@ -3563,6 +3583,24 @@ async function codespaceOf(
       ? await tunnelTokens(context, agent.accountId, principal.id)
       : null,
   };
+}
+
+/**
+ * The agent's codespace, for one who may open its machine (requireMachineOpener), asked before anything
+ * else a codespace call does: 404 while it has none, so a start, a stop and a read agree on whether a
+ * codespace is there, whatever its agent is doing.
+ */
+async function requireCodespace(
+  access: Account.ContextAccess,
+): Promise<MachineOpener> {
+  const opener = await requireMachineOpener(access);
+  const { agent } = opener;
+  if (
+    agent.retiredAt !== null ||
+    machineNow(access.context.sql, agent.accountId) === null
+  )
+    throw notFound();
+  return opener;
 }
 
 /**
@@ -3619,8 +3657,9 @@ async function tunnelOf(
 async function startCodespace(
   access: Account.ContextAccess,
 ): Promise<Session.Codespace> {
-  await wakeMachine(access);
-  return await codespaceOf(access);
+  const opener = await requireCodespace(access);
+  await wakeFor(access, opener);
+  return await codespaceFor(access, opener);
 }
 
 /**
@@ -3632,7 +3671,8 @@ async function startCodespace(
 async function stopCodespace(
   access: Account.ContextAccess,
 ): Promise<Session.Codespace> {
-  const { agent } = await requireMachineOpener(access);
+  const opener = await requireCodespace(access);
+  const { agent } = opener;
   const { context } = access;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live !== undefined && live.state !== "asleep")
@@ -3678,7 +3718,7 @@ async function stopCodespace(
       );
     });
   }
-  return await codespaceOf(access);
+  return await codespaceFor(access, opener);
 }
 
 /** How often an open shell asks again whether its visitor may still be in it (rev-auth on #394). */
