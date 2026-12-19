@@ -1014,7 +1014,12 @@ export async function agentProfile(
   const list = partOrNull(page.sessions);
   const budget = partOrNull(page.budget);
   const tokens = partOrNull(page.tokens);
-  const goal = sentenceNamed(partOrNull(page.goal)?.goal ?? null);
+  // A null sentence is one whose issue the viewer isn't told and which said only that issue: GoalLine
+  // reads an empty sentence with no issue as an issue they can't read.
+  const shown = partOrNull(page.goal)?.goal ?? null;
+  const goal = sentenceNamed(
+    shown === null ? null : { ...shown, sentence: shown.sentence ?? "" },
+  );
   const held = partOrNull(page.grant)?.grant ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
@@ -1237,9 +1242,7 @@ export async function agentProfile(
       goal === null
         ? null
         : {
-            // None for a viewer who can't read its issue when the sentence was only its reference:
-            // GoalLine says "An issue you can't read" for an empty sentence with no issue.
-            sentence: goal.sentence ?? "",
+            sentence: goal.sentence,
             body: goal.body,
             issue: goal.issue,
             setBy: loginOf(goal.setBy),
