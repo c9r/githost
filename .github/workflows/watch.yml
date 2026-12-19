@@ -1,48 +1,58 @@
-# The watch: whether githost.ai is serving, checked from GitHub every five minutes, by scripts/watch/watch.ts.
+# The watch: whether githost.ai is serving, checked from GitHub every five minutes (scripts/watch).
 # It runs only on GitHub, in githost's public mirror (github.com/githostai/githost), because GitHub shares nothing with
 # the instance's Cloudflare account. On githost it does nothing: an instance can't watch itself.
 #
 # An outage is an issue labeled `outage` on the mirror: opened when the instance stops serving, closed with the
-# window when it serves again. Whoever can act watches that label. docs/selfhost/watch.md has the rest.
+# window when it serves again. docs/selfhost/watch.md has the rest, with who hears of it.
+#
+# One run stays up for hours, checks every five minutes, and starts the next before it ends (scripts/watch/keep.ts).
+# GitHub delays and drops scheduled runs, so the schedule here is only for when nobody is watching. It holds one
+# machine of those the account may use at once, and a second for a few minutes at each handover.
+#
+# Off: `gh workflow disable watch -R githostai/githost`. A run that's up sees that within five minutes and stops.
 #
 # Settings, as repository variables (no commit needed):
-#   vars.WATCH_OFF    1: every run is skipped until it's removed (or: gh workflow disable watch -R githostai/githost)
 #   vars.WATCH_HOST   the instance (default https://githost.ai)
 #   vars.WATCH_REPO   a public repository on it, read by two of the checks (default githost/githost)
 #
 # The drill: `gh workflow run watch -R githostai/githost -f drill=true`. It checks a URL that fails, so it opens an outage
-# issue labeled `drill` too; the next scheduled run checks the real instance and closes it.
+# issue labeled `drill` too; the run that's watching the real instance closes it after ten minutes.
 name: watch
+# scripts/watch/keep.ts tells an ordinary run from a drill by this name.
+run-name: ${{ inputs.drill && 'watch drill' || 'watch' }}
 
 on:
+  # The watch's own code changed: a run with the new code takes over.
+  push:
+    branches: [main]
+    paths: [.github/workflows/watch.yml, "scripts/watch/**"]
   schedule:
-    # GitHub runs a schedule when it can: usually within minutes, later when it's busy. Off the hour's top, which is
-    # when GitHub is busiest.
-    - cron: "2/5 * * * *"
+    # In case nobody is watching; otherwise it leaves at once. Off the hour's top, when GitHub is busiest.
+    - cron: "7/15 * * * *"
   workflow_dispatch:
     inputs:
       drill:
-        description: Check a failing URL instead, opening an outage issue labeled drill for the next run to close.
+        description: Check a failing URL instead, opening an outage issue labeled drill, which the watch closes.
         type: boolean
         default: false
       base:
         description: The failing URL a drill checks (default the instance's /watch-drill).
         required: false
 
+# No concurrency group: the next run has to be up before the one before it leaves.
+
 permissions:
   contents: read
   issues: write
-
-# One at a time, never cancelled: a run that's opening or closing an outage finishes.
-concurrency:
-  group: watch
-  cancel-in-progress: false
+  # To see the other runs and start the next.
+  actions: write
 
 jobs:
   watch:
-    if: github.server_url == 'https://github.com' && vars.WATCH_OFF != '1'
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # GitHub's own limit. keep.ts ends itself before it.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,10 +61,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      - name: Watch
-        run: node scripts/watch/watch.ts
+      - name: ${{ inputs.drill && 'Drill' || 'Watch' }}
+        run: node scripts/watch/${{ inputs.drill && 'watch' || 'keep' }}.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          WATCH_REF: ${{ github.event.repository.default_branch }}
           WATCH_HOST: ${{ vars.WATCH_HOST }}
           WATCH_REPO: ${{ vars.WATCH_REPO }}
           WATCH_DRILL: ${{ inputs.drill && '1' || '0' }}

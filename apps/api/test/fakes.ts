@@ -69,6 +69,7 @@ import type * as Subscriptions from "@githost/repo/subscriptions";
 import type * as Webhooks from "@githost/repo/webhooks";
 import { REACTIONS } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
+import type * as Wiki from "@githost/repo/wiki";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Pulls from "@githost/repo/pulls";
@@ -2274,6 +2275,24 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  if (s.method === "PUT" && s.path === "/reach/teams/7")
+    return field(s.body, "slug") === "scout"
+      ? {
+          status: 409,
+          body: {
+            type: "slug-taken",
+            message: "One of the organization's agents has that name",
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            teamId: 7,
+            slug: textOf(field(s.body, "slug")),
+            name: textOf(field(s.body, "name")),
+            members: 1,
+          } satisfies Reach.Team,
+        };
   if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
@@ -3051,6 +3070,24 @@ async function fakeRepo(
         next: null,
       } satisfies Subscriptions.Page,
     };
+  // What its agents are doing (repo-agents-ops.ts).
+  if (s.method === "GET" && s.path === "/agents/now")
+    return {
+      status: 200,
+      body: {
+        statuses: [
+          {
+            homeId: 101,
+            statusId: 4,
+            agentId: 2 ** 40 + 1025,
+            at: Date.UTC(2026, 11, 3),
+            text: "On the carriers",
+            issue: { number: 7 },
+            removed: null,
+          },
+        ],
+      } satisfies Said.Now,
+    };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
     if (s.method === "POST")
@@ -3159,6 +3196,16 @@ async function fakeRepo(
     return {
       status: 200,
       body: { id: "done", ...CHECKED } satisfies CheckState,
+    };
+  // A repository's wiki, made in it (an administrator's restore).
+  if (s.method === "POST" && s.path === "/wiki")
+    return {
+      status: 200,
+      body: {
+        wikiId: 7777,
+        name: "pin.wiki",
+        created: true,
+      } satisfies Wiki.Made,
     };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
@@ -4468,6 +4515,30 @@ function fakeIssues(s: Sent): Answer | undefined {
         subIssues: { total: 1, completed: 0 },
       } satisfies Issues.Val,
     };
+  if (
+    s.method === "GET" &&
+    /^\/issues\/\d+\/dependencies\/(blocked_by|blocking)(\?|$)/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: {
+        items: [{ ...issue, number: 2 }],
+        next: null,
+      } satisfies Repo.Page<Issues.Val>,
+    };
+  if (/^\/issues\/\d+\/dependencies\/blocked_by(\/\d+)?$/.test(s.path))
+    return {
+      status: s.method === "POST" ? 201 : 200,
+      body: {
+        ...issue,
+        dependencies: {
+          blockedBy: 1,
+          blocking: 0,
+          totalBlockedBy: 2,
+          totalBlocking: 0,
+        },
+      } satisfies Issues.Val,
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return {
@@ -4659,6 +4730,7 @@ const FAKE_PROJECT_ROW = {
   title: "Board",
   public: 1,
   closed: 0,
+  template: 0,
   folder: null,
   short_description: null,
   readme: null,
@@ -4667,6 +4739,16 @@ const FAKE_PROJECT_ROW = {
   created_at: 1,
   updated_at: 1,
 } as const;
+
+/** acceptance's one Project: an organization's. */
+const FAKE_ORG_PROJECT_ROW = {
+  ...FAKE_PROJECT_ROW,
+  id: 8,
+  owner_id: 1,
+  login: "acceptance",
+  type: "Organization",
+} as const;
+const FAKE_PROJECT_ROWS = [FAKE_PROJECT_ROW, FAKE_ORG_PROJECT_ROW];
 
 const WRITER_ID = DIRECTORY.agents[0].id;
 const READER_ID = DIRECTORY.agents[1].id;
@@ -4808,21 +4890,23 @@ function directoryRows(
         asked: a.login,
       }));
   }
-  // GitHub's Projects (project-reads.ts): mona's Project 7, number 1, by number and as a page.
+  // GitHub's Projects (project-reads.ts): mona's Project 7 and acceptance's 8, each number 1, by number and as a page.
   if (sql.includes("JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ?"))
-    return lc(params[0]) === "mona" ? [FAKE_PROJECT_ROW] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => p.login === lc(params[0]));
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.owner_id = ?",
     )
   )
-    return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => p.owner_id === params[0]).map(
+      (p) => ({ ...p, total: 1 }),
+    );
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",
     )
   )
-    return params.includes(7) ? [FAKE_PROJECT_ROW] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -4952,6 +5036,8 @@ interface FakeWorld {
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
   readonly verify: FakeLimiter;
+  /** Signed-out reads of Agents pages. */
+  readonly now: FakeLimiter;
   readonly credentials: FakeLimiter;
   /** Every subrequest made: the calls the fakes received and the limiters' charges. */
   subrequests(): number;
@@ -5017,6 +5103,7 @@ interface FakeReach {
       | { readonly repo: string; readonly number: number }
       | { readonly repo: string; readonly path: string }
       | null;
+    readonly machine: boolean;
   } | null;
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
@@ -5038,7 +5125,11 @@ interface FakeReach {
 }
 
 const REACH_DEFAULT: FakeReach = {
-  session: { state: "running", goal: { repo: "acceptance/pin", number: 7 } },
+  session: {
+    state: "running",
+    goal: { repo: "acceptance/pin", number: 7 },
+    machine: false,
+  },
   exhausted: false,
   roles: {},
 };
@@ -5188,6 +5279,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const anon = new FakeLimiter(options.anonAllow);
   const verify = new FakeLimiter(options.verifyAllow);
   const credentials = new FakeLimiter();
+  const now = new FakeLimiter();
   const accounts = newAccounts();
   const known = Object.values(accounts);
   const log = options.log ?? [];
@@ -5298,6 +5390,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       AnonLimiter: anon,
       CredentialLimiter: credentials,
       VerifyLimiter: verify,
+      NowLimiter: now,
       SERVICE_KEYS: env.SERVICE_KEYS,
       ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
@@ -5310,11 +5403,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     sent,
     anon,
     verify,
+    now,
     credentials,
     subrequests: () =>
       sent.length +
       anon.keys.length +
       verify.keys.length +
+      now.keys.length +
       credentials.keys.length,
     writes: () =>
       sent.filter(

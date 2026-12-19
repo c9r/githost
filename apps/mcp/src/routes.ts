@@ -14,12 +14,13 @@ import {
 } from "@githost/lib/route-table";
 
 /**
- * The most subrequests one tool may make (system-design.md: each tool declares a fixed bound). 7:
- * whoami for an agent on a fine-grained token: its Account, what those around it said and which of it
- * the agent reads, the names, the token's repositories, and a goal issue's repository and issue.
+ * The most subrequests one tool may make (system-design.md: each tool declares a fixed bound). 8:
+ * whoami for an agent on a fine-grained token: its Account, what those around it said, what its words
+ * name and which of it the agent reads, the names, the token's repositories, and a goal issue's
+ * repository and issue.
  * (send: the gateway's five recipients and the directory batch that resolves them, 6.)
  */
-const MAX_TOOL_BOUND = 7;
+const MAX_TOOL_BOUND = 8;
 
 /** What every session route accepts: mcp's service claims for the session, on the caller's seal. */
 const SESSION_ACCEPT = { iss: ["mcp"], purpose: "session" } as const;

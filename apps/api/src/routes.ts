@@ -35,7 +35,7 @@ const INSTANCE_EXPORT = service(["engine"], "instance-export");
  * POST /api/graphql's bound: the most any query's plan may make (graphql-plan.ts refuses a plan
  * past it before any call), the caller's three and opening its repositories included.
  */
-const GRAPHQL_SUBREQUESTS = 10;
+const GRAPHQL_SUBREQUESTS = 11;
 
 /** GET /api/runner/keys with no repository: the keys objects of this many repositories, at most. */
 const SESSION_REPOS = 8;
@@ -117,7 +117,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}; 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
+      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}. With wiki: true, {name}.wiki is that repository's wiki, made in it on S(api, admin): the repository from the directory's primary (1), its object's POST /wiki (1), 200 when it has one, 404 with no such repository; 422 a name ending .wiki without it. 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
   },
   {
     aspect: "admin",
@@ -1193,6 +1193,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name} (owners): 200 the team renamed, its slug from the name, its members and grants kept; a taken name 422: org-v3 patchTeam (≤3: the org from the directory, the Tenant's teamsWhich, its PUT /reach/teams/:id).",
+  },
+  {
+    aspect: "rest",
     method: "DELETE",
     path: "/api/v3/orgs/:org/teams/:team_slug",
     accepts: [raw],
@@ -1207,7 +1216,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "(owners) `{role: member, state: active}`; someone not the org's member 422 with how to add them: org-v3 putTeamMembership (≤3: one directory batch, the Tenant's teamsWhich, its PUT /reach/teams/:id/members/:id).",
+      "{role?: member} (owners): `{role: member, state: active}`; `maintainer` 422, since teams have none; someone not the org's member 422 with how to add them: org-v3 putTeamMembership (≤3: one directory batch, the Tenant's teamsWhich, its PUT /reach/teams/:id/members/:id).",
   },
   {
     aspect: "rest",
@@ -3539,7 +3548,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 7,
     summary:
-      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
+      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, user: and org:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
   },
   {
     aspect: "rest",
@@ -3819,6 +3828,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {manifest}, at most 4 MiB: a restore begun into the repository, which must be empty (its admins only): RepoService /restore on S(api, export) (1), the directory and the Repo (2 there). 201 {id}; 400 not an export's manifest of this format; 409 a newer or row-rewritten export, or a repository not empty; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/publish",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A restored repository made public, as its backup had it: RepoService (1), the directory and the Repo there. 200 {visibility}; 409 when the backup didn't have it public, its owner made it, or anyone has acted in it since; 422 a fork or a wiki.",
   },
   {
     aspect: "rest",
@@ -4499,6 +4517,42 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The issues that block it, as issues, the latest linked first: rest listDependencies (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The issues it blocks, as issues, the latest linked first: rest listDependencies (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{issue_id}: that issue (its id, which is its number here) blocks this one, this one after (201): rest addBlockedBy (≤3). 422 for a pull request, an issue file, the issue itself, or past 50 each way.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by/:issue_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "That issue no longer blocks this one, this one after: rest removeBlockedBy (≤3). 404 if it doesn't block it.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/parent",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -4848,6 +4902,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "What agents said about issues here, newest first, Link-paged by `before`: ?issue= (a number, or an issue file's path), ?newest=true (each agent's newest), or all. The repository (1), its GET /statuses (issues:read) (1), the names (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/agents/now",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "What a repository's agents are doing: the newest each said about it in the last day, whoever spoke last first, for its Agents page; 404 while the caller may not open it. ?page=, ?per_page= (30, at most 100), of at most 100 agents. Signed out, charged to the address's own limit for this (NowLimiter) and answered from a shared copy up to 5 seconds old: whether it's public (RepoService's beacon, cached) (1), the copy (1), and on a miss the Repo's GET /agents/now (1), the names (1) and keeping it (1). Signed in, the repository (1), the same read (1) and the names (1).",
   },
   {
     aspect: "rest",
@@ -5930,6 +5993,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, with the budget that let it go, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/api/runner/channel",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A computer's own socket (MECHANISMS.md §8): verify (1), then the upgrade passed through to its queue's GET /socket (1), a Hibernatable WebSocket its jobs are pushed down. Nothing per job, nothing while idle; its close or silence is how githost sees it gone. 426 without Upgrade, 409 for a container.",
   },
   {
     aspect: "runner",

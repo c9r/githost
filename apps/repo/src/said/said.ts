@@ -82,14 +82,23 @@ interface SaidList {
   readonly next: number | null;
 }
 
-/** The most issues one `GET /statuses/issues` names. */
-const MAX_ISSUES = 50;
+/** The most agents `GET /agents/now` answers, those who spoke last. */
+const NOW_AGENTS = 100;
 
-/** An issue a status named, as it stands now. One named by number is answered by it, file or not. */
+/** `GET /agents/now`: one for each agent, whoever spoke last first. Each issue is one here. */
+interface SaidNow {
+  readonly statuses: readonly SaidVal[];
+}
+
+/** The most issues one `GET /statuses/issues` names. */
+const MAX_ISSUES = 100;
+
+/** An issue or pull request a status named, as it stands now. One named by number is answered by it, file or not. */
 interface SaidIssueNow {
   readonly issue: SaidIssue;
   readonly title: string;
-  readonly open: boolean;
+  readonly isPull: boolean;
+  readonly state: "open" | "closed" | "merged";
 }
 
 export type {
@@ -102,5 +111,6 @@ export type {
   SaidOf as Of,
   SaidQuery as Query,
   SaidList as List,
+  SaidNow as Now,
 };
-export { MAX_ISSUES, MAX_PAGE, RESTORED };
+export { MAX_ISSUES, MAX_PAGE, NOW_AGENTS, RESTORED };

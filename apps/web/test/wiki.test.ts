@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   fits,
+  nameProblem,
+  renames,
   nameOfTitle,
   neighbors,
   otherFormats,
@@ -70,6 +72,13 @@ void test("routes: a page, its views, the wiki's own; anything else is none", ()
     view: "recent",
     arg: undefined,
   });
+  assert.deepEqual(routeOf(`_compare/${"a".repeat(40)}`), {
+    name: "Home",
+    view: "change",
+    arg: "a".repeat(40),
+  });
+  assert.equal(routeOf("_compare/abc123"), null);
+  assert.equal(routeOf("_compare"), null);
   assert.deepEqual(routeOf("_new"), {
     name: "Home",
     view: "new",
@@ -215,4 +224,14 @@ void test("pages in formats githost doesn't show are named, images and data aren
     otherFormats(["Home.md", "Old.textile", "a/B.mediawiki", "x.png", "d.csv"]),
     ["Old.textile", "a/B.mediawiki"],
   );
+});
+
+void test("a title that leaves no name for the page's file is refused, new or renamed", () => {
+  for (const title of ["", "  ", ".md", " .MD "])
+    assert.equal(nameProblem(title), "Give the page a title.", title);
+  // A rename is checked only when it is one, so `.md` has to count as another name.
+  assert.equal(renames("Plan", ".md"), true);
+  assert.equal(nameProblem("Plan.md"), undefined);
+  assert.equal(nameProblem("a".repeat(253)), "That title is too long.");
+  assert.equal(renames("Plan", "a".repeat(253)), true);
 });

@@ -1,5 +1,5 @@
 //! When the runner's own work last moved: the job's thread coming back to one of its loops, or bytes
-//! arriving on a transfer of its own (a checkout's pack). A report said again for the runner is not a
+//! moving through a transfer or an archive of its own (a checkout's pack and files, an artifact, a cache). A report said again for the runner is not a
 //! beat, so a call of its own that never returns shows here as silence, however alive the job looks.
 
 use std::io::Read;
@@ -18,6 +18,11 @@ impl Default for Pulse {
 impl Pulse {
     pub fn beat(&self) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// `inner`, beating this whenever bytes come from it.
+    pub fn reading<R>(&self, inner: R) -> Beating<R> {
+        Beating { inner, pulse: self.clone() }
     }
 
     /// Since the last beat.

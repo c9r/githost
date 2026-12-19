@@ -2,6 +2,7 @@
 import {
   anonLimiter,
   credentialLimiter,
+  nowLimiter,
   verifyLimiter,
   NONE,
   VERIFY_VARS,
@@ -16,7 +17,12 @@ export const resources: ResourcesOf = (mode) => ({
     { owner: "repo", kind: "d1", binding: "directory" },
     { owner: "repo", kind: "d1", binding: "facts" },
   ],
-  ratelimits: [anonLimiter(mode), credentialLimiter(mode), verifyLimiter(mode)],
+  ratelimits: [
+    anonLimiter(mode),
+    credentialLimiter(mode),
+    verifyLimiter(mode),
+    nowLimiter(mode),
+  ],
   // IMAGE_PROXY_KEYS: api signs image-proxy URLs in what it renders; web alone verifies
   // (design/secrets.md).
   secrets: ["SERVICE_KEYS", "ACCEPTANCE_TOKEN", "IMAGE_PROXY_KEYS"],

@@ -600,7 +600,7 @@
     {
       "operation": "RequestReviewsByLogin",
       "sha256": "29cfacb8c2ceb98a",
-      "commands": ["gh pr create"],
+      "commands": ["gh pr create", "gh pr edit"],
       "query": "mutation RequestReviewsByLogin($input:RequestReviewsByLoginInput!){requestReviewsByLogin(input: $input){clientMutationId}}",
       "variables": {
         "input": {
@@ -726,7 +726,9 @@
         "gh project item-add",
         "gh project delete",
         "gh project item-create",
-        "gh project item-list"
+        "gh project item-list",
+        "gh project copy",
+        "gh project mark-template"
       ],
       "query": "query UserOrgOwner($login:String!){user(login: $login){login,id},organization(login: $login){login,id}}",
       "variables": {
@@ -772,7 +774,9 @@
         "gh project field-create",
         "gh project item-add",
         "gh project delete",
-        "gh project item-create"
+        "gh project item-create",
+        "gh project copy",
+        "gh project mark-template"
       ],
       "query": "query UserProject($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$login:String!$number:Int!){user(login: $login){projectV2(number: $number){number,url,shortDescription,public,closed,title,id,readme,owner{__typename,... on User{login},... on Organization{login}},fields(first: $firstFields, after: $afterFields){totalCount,nodes{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},pageInfo{endCursor,hasNextPage}},items(first: $firstItems, after: $afterItems){pageInfo{endCursor,hasNextPage},totalCount,nodes{content{__typename,... on DraftIssue{id,body,title},... on PullRequest{body,title,number,url,repository{nameWithOwner}},... on Issue{body,title,number,url,repository{nameWithOwner}}},id,fieldValues(first: 100){nodes{__typename,... on ProjectV2ItemFieldDateValue{date,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldIterationValue{title,startDate,duration,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},iterationId},... on ProjectV2ItemFieldLabelValue{labels(first: 10){nodes{name}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldNumberValue{number,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldSingleSelectValue{name,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldTextValue{text,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldMilestoneValue{milestone{title,description,dueOn},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldPullRequestValue{pullRequests(first:10){nodes{url}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldRepositoryValue{repository{url},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldUserValue{users(first: 10){nodes{login}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldReviewerValue{reviewers(first: 10){nodes{__typename,... on Team{name},... on User{login}}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}}}}}}},login}}",
       "variables": {
@@ -934,6 +938,301 @@
         "number": 1,
         "owner": "gwen",
         "repo": "proj-ghmxqnm9kl"
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "2fbb2ff4038d858d",
+      "commands": ["gh repo list"],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean) {\n    repositoryOwner: viewer {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner,isPrivate}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "perPage": 100
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "bd03ef828a0b4d8d",
+      "commands": ["gh repo list"],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n    repositoryOwner(login: $owner) {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner,isPrivate}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "owner": "org-ghmxsdowqj",
+        "perPage": 30
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "a06a4dfcca9074f8",
+      "commands": ["gh repo list"],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n    repositoryOwner(login: $owner) {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "owner": "gwen",
+        "perPage": 30,
+        "privacy": "PRIVATE"
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "3a636729b3111abf",
+      "commands": ["gh repo list"],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n    repositoryOwner(login: $owner) {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner,description,isPrivate,isFork,isArchived,createdAt,pushedAt,visibility}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "owner": "org-ghmxsdowqj",
+        "perPage": 30
+      }
+    },
+    {
+      "operation": "LabelList",
+      "sha256": "deb0cfb57d4429af",
+      "commands": ["gh label list"],
+      "query": "fragment label on Label{name}\n  query LabelList($owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $query: String, $orderBy: LabelOrder) {\n    repository(owner: $owner, name: $repo) {\n      labels(first: $limit, after: $endCursor, query: $query, orderBy: $orderBy) {\n        totalCount,\n        nodes {\n          ...label\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 100,
+        "orderBy": {
+          "direction": "ASC",
+          "field": "CREATED_AT"
+        },
+        "owner": "acceptance",
+        "query": "",
+        "repo": "repo-ghmxsdowqj"
+      }
+    },
+    {
+      "operation": "LabelList",
+      "sha256": "6d9247ec529eba75",
+      "commands": ["gh label list"],
+      "query": "fragment label on Label{color,description,name}\n  query LabelList($owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $query: String, $orderBy: LabelOrder) {\n    repository(owner: $owner, name: $repo) {\n      labels(first: $limit, after: $endCursor, query: $query, orderBy: $orderBy) {\n        totalCount,\n        nodes {\n          ...label\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 30,
+        "orderBy": {
+          "direction": "ASC",
+          "field": "CREATED_AT"
+        },
+        "owner": "acceptance",
+        "query": "",
+        "repo": "repo-ghmxsdowqj"
+      }
+    },
+    {
+      "operation": "RepositoryReleaseList",
+      "sha256": "e7096f8b00c0a281",
+      "commands": ["gh release list"],
+      "query": "query RepositoryReleaseList($direction:OrderDirection!$endCursor:String$name:String!$owner:String!$perPage:Int!){repository(owner: $owner, name: $name){releases(first: $perPage, orderBy: {field: CREATED_AT, direction: $direction}, after: $endCursor){nodes{name,tagName,isDraft,isLatest,isPrerelease,createdAt,publishedAt},pageInfo{hasNextPage,endCursor}}}}",
+      "variables": {
+        "direction": "DESC",
+        "endCursor": null,
+        "name": "repo-ghmxsdowqj",
+        "owner": "acceptance",
+        "perPage": 30
+      }
+    },
+    {
+      "operation": "RepositoryReleaseByTag",
+      "sha256": "52a6343c19ea6caa",
+      "commands": ["gh release view"],
+      "query": "query RepositoryReleaseByTag($name:String!$owner:String!$tagName:String!){repository(owner: $owner, name: $name){release(tagName: $tagName){databaseId,isDraft}}}",
+      "variables": {
+        "name": "repo-ghmxsdowqj",
+        "owner": "acceptance",
+        "tagName": "v1"
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "022cd709e0ff89c0",
+      "commands": ["gh pr view"],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {files(first: 100) {nodes {additions,deletions,path,changeType}},id,number}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxsdowqj"
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "5a0c5a4478b28941",
+      "commands": ["gh issue list"],
+      "query": "fragment issue on Issue {number}query IssueSearch($repo: String!, $owner: String!, $type: SearchType!, $limit: Int, $after: String, $query: String!) {\n      repository(name: $repo, owner: $owner) {\n        hasIssuesEnabled\n      }\n      search(type: $type, last: $limit, after: $after, query: $query) {\n        issueCount\n        nodes { ...issue }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "query": "( author:acceptance-agents/igina-ghmxtkas6k ) repo:acceptance/issue-ghmxtkas6k state:open type:issue",
+        "repo": "issue-ghmxtkas6k",
+        "type": "ISSUE"
+      }
+    },
+    {
+      "operation": "PullRequestStatus",
+      "sha256": "5111a9a9885dc9d0",
+      "commands": ["gh pr status"],
+      "query": "fragment pr on PullRequest {number,title,state,url,isDraft,isCrossRepository,headRefName,headRepositoryOwner{id,login,...on User{name}},mergeStateStatus,baseRef{branchProtectionRule{requiresStrictStatusChecks}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts {checkRunCount,checkRunCountsByState {state,count},statusContextCount,statusContextCountsByState {state,count}}}}}}}\n  fragment prWithReviews on PullRequest {...pr,reviewDecision,latestReviews(first: 100) {nodes {author{login},authorAssociation,submittedAt,body,state}}}\n  \n  query PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) {\n    repository(owner: $owner, name: $repo) {\n      defaultBranchRef {\n        name\n      }\n      pullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) {\n        totalCount\n        edges {\n          node {\n            ...prWithReviews\n          }\n        }\n      }\n    }\n  \n      viewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...prWithReviews\n          }\n        }\n      }\n      reviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...pr\n          }\n        }\n      }\n    }",
+      "variables": {
+        "headRefName": "main",
+        "number": 0,
+        "owner": "acceptance",
+        "repo": "pr-ghmxtkas6k",
+        "reviewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open review-requested:@me",
+        "viewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open is:pr author:@me"
+      }
+    },
+    {
+      "operation": "PullRequestStatus",
+      "sha256": "72368ab3dbab2741",
+      "commands": ["gh pr status"],
+      "query": "fragment pr on PullRequest{number,title,mergeStateStatus,reviewDecision,isCrossRepository,headRepositoryOwner{id,login,...on User{name}},headRefName}fragment prWithReviews on PullRequest{...pr}\n  query PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) {\n    repository(owner: $owner, name: $repo) {\n      defaultBranchRef {\n        name\n      }\n      pullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) {\n        totalCount\n        edges {\n          node {\n            ...prWithReviews\n          }\n        }\n      }\n    }\n  \n      viewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...prWithReviews\n          }\n        }\n      }\n      reviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...pr\n          }\n        }\n      }\n    }",
+      "variables": {
+        "headRefName": "",
+        "number": 0,
+        "owner": "acceptance",
+        "repo": "pr-ghmxtkas6k",
+        "reviewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open review-requested:@me",
+        "viewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open is:pr author:@me"
+      }
+    },
+    {
+      "operation": "PullRequestSearch",
+      "sha256": "3a8cd317906d0e88",
+      "commands": ["gh pr list"],
+      "query": "fragment pr on PullRequest{number}\n    query PullRequestSearch(\n      $q: String!,\n      $type: SearchType!,\n      $limit: Int!,\n      $endCursor: String,\n    ) {\n      search(query: $q, type: $type, first: $limit, after: $endCursor) {\n        issueCount\n        nodes {\n          ...pr\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }",
+      "variables": {
+        "limit": 30,
+        "q": "( Feature ) repo:acceptance/pr-ghmxtkas6k state:open type:pr",
+        "type": "ISSUE"
+      }
+    },
+    {
+      "operation": "CopyProjectV2",
+      "sha256": "8d8803d7d1e78be6",
+      "commands": ["gh project copy"],
+      "query": "mutation CopyProjectV2($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$input:CopyProjectV2Input!){copyProjectV2(input:$input){projectV2{number,url,shortDescription,public,closed,title,id,readme,items(first: $firstItems, after: $afterItems){totalCount},fields(first: $firstFields, after: $afterFields){totalCount},owner{__typename,... on User{login},... on Organization{login}}}}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "input": {
+          "projectId": "PVT_MQ",
+          "ownerId": "VV8y",
+          "title": "Copy ghmxtqh8a3",
+          "includeDraftIssues": true
+        }
+      }
+    },
+    {
+      "operation": "OrgProject",
+      "sha256": "34316144deb4f988",
+      "commands": ["gh project mark-template"],
+      "query": "query OrgProject($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$login:String!$number:Int!){organization(login: $login){projectV2(number: $number){number,url,shortDescription,public,closed,title,id,readme,owner{__typename,... on User{login},... on Organization{login}},fields(first: $firstFields, after: $afterFields){totalCount,nodes{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},pageInfo{endCursor,hasNextPage}},items(first: $firstItems, after: $afterItems){pageInfo{endCursor,hasNextPage},totalCount,nodes{content{__typename,... on DraftIssue{id,body,title},... on PullRequest{body,title,number,url,repository{nameWithOwner}},... on Issue{body,title,number,url,repository{nameWithOwner}}},id,fieldValues(first: 100){nodes{__typename,... on ProjectV2ItemFieldDateValue{date,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldIterationValue{title,startDate,duration,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},iterationId},... on ProjectV2ItemFieldLabelValue{labels(first: 10){nodes{name}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldNumberValue{number,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldSingleSelectValue{name,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldTextValue{text,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldMilestoneValue{milestone{title,description,dueOn},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldPullRequestValue{pullRequests(first:10){nodes{url}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldRepositoryValue{repository{url},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldUserValue{users(first: 10){nodes{login}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldReviewerValue{reviewers(first: 10){nodes{__typename,... on Team{name},... on User{login}}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}}}}}}},login}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "login": "tmpl-ghmxtqh8a3",
+        "number": 1
+      }
+    },
+    {
+      "operation": "MarkProjectTemplate",
+      "sha256": "729dd3c64f08af84",
+      "commands": ["gh project mark-template"],
+      "query": "mutation MarkProjectTemplate($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$input:MarkProjectV2AsTemplateInput!){markProjectV2AsTemplate(input:$input){projectV2{number,url,shortDescription,public,closed,title,id,readme,items(first: $firstItems, after: $afterItems){totalCount},fields(first: $firstFields, after: $afterFields){totalCount},owner{__typename,... on User{login},... on Organization{login}}}}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "input": {
+          "projectId": "PVT_Mw"
+        }
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "abc31c6ea64c44aa",
+      "commands": ["gh api"],
+      "query": "query($login:String!,$number:Int!){organization(login:$login){projectV2(number:$number){template} projectsV2(first:5){nodes{template}}}}",
+      "variables": {
+        "login": "tmpl-ghmxtqh8a3",
+        "number": 1
+      }
+    },
+    {
+      "operation": "UnmarkProjectTemplate",
+      "sha256": "81c5ce351584960d",
+      "commands": ["gh project mark-template"],
+      "query": "mutation UnmarkProjectTemplate($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$input:UnmarkProjectV2AsTemplateInput!){unmarkProjectV2AsTemplate(input:$input){projectV2{number,url,shortDescription,public,closed,title,id,readme,items(first: $firstItems, after: $afterItems){totalCount},fields(first: $firstFields, after: $afterFields){totalCount},owner{__typename,... on User{login},... on Organization{login}}}}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "input": {
+          "projectId": "PVT_Mw"
+        }
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "7590e55cb7ce0239",
+      "commands": ["gh api"],
+      "query": "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}",
+      "variables": {
+        "name": "proj-ghmxtqh8a3",
+        "owner": "gwen"
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "771d52ce4d011d53",
+      "commands": ["gh api"],
+      "query": "mutation($i:ID!,$r:ID!){convertProjectV2DraftIssueItemToIssue(input:{itemId:$i,repositoryId:$r}){item{id type content{... on Issue{number title}}}}}",
+      "variables": {
+        "i": "PVTI_MToy",
+        "r": "R_MTpnd2VuL3Byb2otZ2hteHRxaDhhMw"
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "0f3a6b8ebb1d356b",
+      "commands": ["gh api"],
+      "query": "query($p:ID!){node(id:$p){... on ProjectV2{workflow(number:3){enabled} workflows(first:10){nodes{name}}}}}",
+      "variables": {
+        "p": "PVT_MQ"
+      }
+    },
+    {
+      "operation": "IssueNodeID",
+      "sha256": "8c020415ccdbb916",
+      "commands": ["gh issue create", "gh issue edit"],
+      "query": "query IssueNodeID($owner: String!, $name: String!, $number: Int!) {\n    repository(owner: $owner, name: $name) {\n      issue(number: $number) {\n        id\n      }\n    }\n  }",
+      "variables": {
+        "name": "issue-ghmxttp682",
+        "number": 4,
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "AddBlockedBy",
+      "sha256": "ba20e7ddfde5d94b",
+      "commands": ["gh issue create", "gh issue edit"],
+      "query": "mutation AddBlockedBy($input:AddBlockedByInput!){addBlockedBy(input: $input){issue{id}}}",
+      "variables": {
+        "input": {
+          "issueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NQ",
+          "blockingIssueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NA"
+        }
+      }
+    },
+    {
+      "operation": "RemoveBlockedBy",
+      "sha256": "cef6a9d566f3a9bb",
+      "commands": ["gh issue edit"],
+      "query": "mutation RemoveBlockedBy($input:RemoveBlockedByInput!){removeBlockedBy(input: $input){issue{id}}}",
+      "variables": {
+        "input": {
+          "issueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NQ",
+          "blockingIssueId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXh0dHA2ODI6NA"
+        }
       }
     },
     {
@@ -1118,7 +1417,12 @@
         "gh pr merge",
         "gh issue create",
         "gh issue edit",
-        "gh pr create"
+        "gh pr create",
+        "gh release list",
+        "gh search issues",
+        "gh issue list",
+        "gh pr status",
+        "gh pr list"
       ]
     },
     {
@@ -1224,6 +1528,61 @@
     {
       "method": "GET",
       "path": "/users/gwen/projectsV2/{n}/views/{n}/items",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/users/org-{R}",
+      "commands": ["gh repo create"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/org-{R}/inorg-{R}",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/users/gwen",
+      "commands": ["gh repo create"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/gwen/named-{R}",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/org-{R}/inorg-{R}",
+      "commands": ["gh repo edit"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/gwen/named-{R}",
+      "commands": ["gh repo edit"]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/repo-{R}/labels",
+      "commands": ["gh label create"]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/repo-{R}/releases",
+      "commands": ["gh release create"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/repo-{R}/releases/tags/v1",
+      "commands": ["gh release view"]
+    },
+    {
+      "method": "GET",
+      "path": "/search/issues",
+      "commands": ["gh search issues"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}/issues/{n}/events",
       "commands": ["gh api"]
     },
     {

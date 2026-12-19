@@ -319,6 +319,41 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     ]);
   });
 
+  it("lists, adds and removes what blocks an issue, in GitHub's shape", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const deps = PIN + "/issues/1/dependencies";
+    for (const side of ["blocked_by", "blocking"]) {
+      const list = await call(w, "GET", deps + "/" + side, { auth });
+      expect(list.status).toBe(200);
+      expect(listOf(list.body).map((i) => field(i, "number"))).toEqual([2]);
+    }
+    const add = await call(w, "POST", deps + "/blocked_by", {
+      auth,
+      body: { issue_id: 2 },
+    });
+    expect(add.status).toBe(201);
+    expect(field(add.body, "issue_dependencies_summary")).toEqual({
+      blocked_by: 1,
+      blocking: 0,
+      total_blocked_by: 2,
+      total_blocking: 0,
+    });
+    const none = await call(w, "POST", deps + "/blocked_by", {
+      auth,
+      body: {},
+    });
+    expect(none.status).toBe(422);
+    const remove = await call(w, "DELETE", deps + "/blocked_by/2", { auth });
+    expect(remove.status).toBe(200);
+    expect(repoCalls(w)).toEqual([
+      "GET /issues/1/dependencies/blocked_by?limit=30",
+      "GET /issues/1/dependencies/blocking?limit=30",
+      "POST /issues/1/dependencies/blocked_by",
+      "DELETE /issues/1/dependencies/blocked_by/2",
+    ]);
+  });
+
   it("answers an issue's events and timeline as GitHub's: a comment is `commented` with its author as actor", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;

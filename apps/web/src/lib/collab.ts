@@ -297,6 +297,8 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** head_ref_pushed and _force_pushed: the head the push moved (commit_id is the new one). */
+  before?: string | undefined;
   /** referenced: the commit closes it by its words, and the path rule held it open: why. */
   held_open?: string | undefined;
   label?: { name: string; color?: string };

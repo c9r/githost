@@ -30,6 +30,7 @@ const EVER = [
   "forks",
   "imports",
   "issue-counts",
+  "issue-dependencies",
   "issues",
   "job-cause",
   "merge",

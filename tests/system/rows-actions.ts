@@ -524,6 +524,7 @@ const added = await tool(me, "project_add_item", { ...at, title: "Plan it" });
 said("MCP project_add_item (a draft)", added);
 const itemId = Number(field(added, "item", "item"));
 let estimate = 0;
+let dateFields = 0;
 
 const PROJECTS: readonly [string, () => Promise<unknown>][] = [
   [
@@ -558,6 +559,18 @@ const PROJECTS: readonly [string, () => Promise<unknown>][] = [
         }),
       );
     },
+  ],
+  [
+    "MCP project_add_field (a date)",
+    async () =>
+      once(
+        "MCP project_add_field",
+        await tool(me, "project_add_field", {
+          ...at,
+          name: `Date ${String(++dateFields)}`,
+          type: "date",
+        }),
+      ),
   ],
   [
     "MCP project_save_view (group, sort, sums, moved first)",

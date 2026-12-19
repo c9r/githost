@@ -12,6 +12,9 @@
 //   never a capability.
 // - Only an answer is kept, never a refusal or a failure (an oid missing now may arrive with the
 //   next push), and never one past MAX_VALUE: those ask the engine each time.
+// - Nor an answer the engine says will be fuller next time (`hlLate`: a diff whose highlighting ran
+//   out of its second, crates/engine code.rs DiffHl). Kept, its first reader's plain lines would be
+//   everyone's for a day. The flag is for this file alone: it's taken out before anyone reads it.
 // - A KV failure is a miss, never the read's failure: the cache only saves the engine its work.
 //
 // Subrequests: one get; on a miss, the engine's call and one put. A blob's bytes (≤ MAX_VALUE) are
@@ -75,6 +78,15 @@ function storedValue(v: unknown): { readonly hit: unknown } | undefined {
     : undefined;
 }
 
+/** The engine's answer without its `hlLate`, and whether it said it: one not to keep. */
+function settled<T>(value: T): { readonly value: T; readonly late: boolean } {
+  if (typeof value !== "object" || value === null || !("hlLate" in value))
+    return { value, late: false };
+  const { hlLate, ...rest } = value;
+  // What's left is the answer as its caller types it: no action's type has the flag.
+  return { value: rest as T, late: hlLate === true };
+}
+
 /**
  * The engine's answer to `action` with `params`, from the cache when it holds it, else from
  * `ask` (the engine), kept when it's an answer of at most MAX_VALUE.
@@ -97,9 +109,12 @@ async function cachedRead<T>(
   // The engine's JSON as it answered it, kept whole: typed as the caller types the engine's
   // (ports.ts engineAnswer), unchecked here.
   if (held !== undefined) return { ok: true, value: held.hit as T };
-  const answer = await ask();
-  if (!answer.ok) return answer;
-  const body = JSON.stringify({ a: answer.value });
+  const asked = await ask();
+  if (!asked.ok) return asked;
+  const { value, late } = settled(asked.value);
+  const answer = { ...asked, value };
+  if (late) return answer;
+  const body = JSON.stringify({ a: value });
   if (new TextEncoder().encode(body).length <= MAX_VALUE)
     try {
       await kv.put(key, body, { expirationTtl: TTL_S });
