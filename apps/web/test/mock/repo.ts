@@ -2260,11 +2260,7 @@ function ciAnswer(url: URL): Response | undefined {
   // githost's own.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
     return json({
-      items: [
-        ...ciJobs,
-        ciLint,
-        ciOverlaps,
-      ],
+      items: [...ciJobs, ciLint, ciOverlaps],
       next: null,
     });
   // No statuses there: the page draws the checks only once this answers too.

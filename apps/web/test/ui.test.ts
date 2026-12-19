@@ -2114,7 +2114,11 @@ void describe("server rendering", () => {
         redirect: "manual",
         headers: { cookie: `githost_session=${SESSION}` },
       });
-      return { status: res.status, at: res.headers.get("location"), html: await res.text() };
+      return {
+        status: res.status,
+        at: res.headers.get("location"),
+        html: await res.text(),
+      };
     };
     const lint = await page("/acceptance/atlas/runs/30");
     assert.equal(lint.status, 200);
@@ -2123,8 +2127,14 @@ void describe("server rendering", () => {
     // Its annotation, linked to the file at its line, before who reported it.
     const note = lint.html.indexOf("fields is not defined");
     assert.ok(note > said, "its annotation, after the title");
-    assert.match(lint.html, /href="\/acceptance\/atlas\/blob\?ref=c{40}&amp;path=src%2Fparse\.ts#L3"/);
-    assert.ok(lint.html.indexOf("Reported by") > note, "who reported it, after what it said");
+    assert.match(
+      lint.html,
+      /href="\/acceptance\/atlas\/blob\?ref=c{40}&amp;path=src%2Fparse\.ts#L3"/,
+    );
+    assert.ok(
+      lint.html.indexOf("Reported by") > note,
+      "who reported it, after what it said",
+    );
     assert.match(lint.html, /href="\/acceptance\/atlas\/commit\/c{40}"/);
     // Its next page is empty; a cursor that isn't one reads from the first.
     assert.equal((await page("/acceptance/atlas/runs/30?after=1")).status, 200);

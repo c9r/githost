@@ -527,7 +527,8 @@ export interface CheckLinked {
 export function checkHref(repo: string, c: CheckLinked): string | null {
   if (c.workflow_run_id !== null) return jobPath(repo, c.id);
   const o = c.output;
-  if (!!o.summary || !!o.text || o.annotations_count > 0)
+  const wrote = (t: string | null) => t !== null && t !== "";
+  if (wrote(o.summary) || wrote(o.text) || o.annotations_count > 0)
     return checkPath(repo, c.id);
   return c.details_url !== null && /^https?:\/\//.test(c.details_url)
     ? c.details_url

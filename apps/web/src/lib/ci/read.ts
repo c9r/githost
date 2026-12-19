@@ -505,7 +505,7 @@ export async function checkPage(
         )
       : null,
     people(s, [c.creator.accountId]),
-    c.output.summary || c.output.text
+    (c.output.summary ?? "") !== "" || (c.output.text ?? "") !== ""
       ? bodies(s, repo, [c.output.summary, c.output.text])
       : [undefined, undefined],
   ]);
@@ -518,24 +518,22 @@ export async function checkPage(
     annotationsExpiredAt: isoOrNull(c.annotationsExpiredAt),
     summaryHtml,
     textHtml,
-    annotations: (found?.items ?? []).map(
-      (x): CheckAnnotation => ({
-        path: x.path,
-        start_line: x.startLine,
-        end_line: x.endLine,
-        start_column: x.startColumn,
-        end_column: x.endColumn,
-        annotation_level: x.level,
-        title: x.title,
-        message: x.message,
-        check_run: {
-          id: c.checkId,
-          name: c.name,
-          conclusion: check.conclusion,
-          html_url: checkPath(repo.full, c.checkId),
-        },
-      }),
-    ),
+    annotations: (found?.items ?? []).map((x): CheckAnnotation => ({
+      path: x.path,
+      start_line: x.startLine,
+      end_line: x.endLine,
+      start_column: x.startColumn,
+      end_column: x.endColumn,
+      annotation_level: x.level,
+      title: x.title,
+      message: x.message,
+      check_run: {
+        id: c.checkId,
+        name: c.name,
+        conclusion: check.conclusion,
+        html_url: checkPath(repo.full, c.checkId),
+      },
+    })),
     next: found?.next ?? null,
     total: found?.total ?? c.output.annotations,
     dropped: found?.dropped ?? c.output.annotationsDropped,
@@ -701,7 +699,9 @@ export async function commitAnnotations(
         name: x.checkName,
         conclusion: conclusionOf(x.conclusion),
         html_url:
-          x.kind === "job" ? jobPath(repo, x.checkId) : checkPath(repo, x.checkId),
+          x.kind === "job"
+            ? jobPath(repo, x.checkId)
+            : checkPath(repo, x.checkId),
       },
     })),
     total_count: found.total,
