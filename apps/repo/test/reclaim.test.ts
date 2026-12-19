@@ -718,8 +718,8 @@ describe("reclaim", () => {
       },
     };
     expect((await post(9272, "mixed", report)).status).toBe(200);
-    await inRepo(9272, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: "mixed" });
+    await inRepo(9272, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: "mixed" });
       expect(PacksSql.selectJob(c.sql, "mixed")?.state).toBe("refused");
       expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([p1, merged]);
       expect(ReadableOps.readableFor(c, [blob])).toEqual({
