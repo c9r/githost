@@ -1261,6 +1261,11 @@ void describe("server rendering", () => {
         `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*? to main on [\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
+    // githost's own check reads by its name, with no link (it has no page) and no "agent".
+    assert.match(
+      page,
+      /reported by <span class="who[^"]*"[^>]*>(?:(?!<a ).)*?<span[^>]*>githost\[bot\]<\/span>\s*<\/span>/s,
+    );
   });
 
   void test("a history pushed in one go reads old: legacy's pages date each commit by its own committer date", async () => {
