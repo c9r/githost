@@ -1,7 +1,8 @@
 //! Small things: randomness, time, records.
 
+use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -206,6 +207,30 @@ impl Write for Bounded {
     }
 }
 
+/// This program, by the path it was run as. `current_exe` on Linux is where that path's links lead,
+/// which for one Homebrew installed is a folder named for its version, deleted by the next upgrade.
+/// Sessions outlive an upgrade and run githostd by the path they were given (git's credential, the
+/// guard), so they're given the one that goes on leading to whichever version is installed.
+///
+/// `name` is `argv[0]`, which whoever runs a program chooses, so a path is taken only when it leads
+/// to this very program.
+pub fn run_as(exe: PathBuf, name: &OsStr, cwd: &Path, path: &OsStr) -> PathBuf {
+    let Ok(real) = exe.canonicalize() else {
+        return exe;
+    };
+    let name = Path::new(name);
+    let found = if name.components().count() > 1 {
+        Some(cwd.join(name))
+    } else {
+        std::env::split_paths(path)
+            .map(|d| cwd.join(d).join(name))
+            .find(|p| p.is_file())
+    };
+    found
+        .filter(|p| p.canonicalize().is_ok_and(|r| r == real))
+        .unwrap_or(exe)
+}
+
 /// Write a file readable only by this user, atomically.
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -295,6 +320,31 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn it_names_itself_by_the_path_it_was_run_as_when_that_leads_to_it() {
+        use super::run_as;
+        use std::ffi::OsStr;
+        let top = std::env::temp_dir().join(format!("githostd-run-as-{}", super::uuid()));
+        let (bin, cellar) = (top.join("bin"), top.join("Cellar/githostd/1/bin"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&cellar).unwrap();
+        let exe = cellar.join("githostd");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::write(cellar.join("other"), "").unwrap();
+        let link = bin.join("githostd");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        let path = std::env::join_paths([&top, &bin]).unwrap();
+        let run = |name: &OsStr| run_as(exe.clone(), name, &top, &path);
+        assert_eq!(run(link.as_os_str()), link, "by its whole path");
+        assert_eq!(run(OsStr::new("bin/githostd")), link, "from a folder");
+        assert_eq!(run(OsStr::new("githostd")), link, "found on PATH");
+        // A name that leads elsewhere, or nowhere, isn't believed.
+        assert_eq!(run(cellar.join("other").as_os_str()), exe);
+        assert_eq!(run(OsStr::new("missing")), exe);
+        assert_eq!(run(OsStr::new("")), exe);
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     #[test]

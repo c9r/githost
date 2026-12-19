@@ -1107,6 +1107,7 @@ export async function run(t: Helpers): Promise<void> {
         blob: string;
         path: string;
         page: string;
+        commit: string;
       }>(w, "save_wiki_page", {
         repo,
         page: "plan of record",
@@ -1126,12 +1127,61 @@ export async function run(t: Helpers): Promise<void> {
         ],
         "a name finds its page's file wherever it is",
       );
+      // The same text again is saved already: no commit of nothing.
+      type Again = {
+        saved: boolean;
+        unchanged: boolean;
+        blob: string;
+        commit: string;
+      };
+      const again = async (base: string): Promise<Again> =>
+        (
+          await tool<Again>(w, "save_wiki_page", {
+            repo,
+            page: "Product-Status",
+            content: "# Status\n\nBusy.\n",
+            base,
+          })
+        ).out.structuredContent;
+      const s2c = await again(s2.structuredContent.blob);
+      eq(
+        [s2c.saved, s2c.unchanged, s2c.blob, s2c.commit],
+        [true, true, s2.structuredContent.blob, f2.structuredContent.commit],
+        "a page saved as it is makes no commit",
+      );
+      // Names no clone could check out, and a file that would be no page.
+      for (const [page, why] of [
+        ["n".repeat(300), "a name too long for a file"],
+        ["é".repeat(130), "a name too long in bytes"],
+        ["d".repeat(256) + "/Page.md", "a folder too long"],
+        [".md", "no name"],
+        ["product/.md", "no name, in a folder"],
+      ] as const) {
+        const { out } = await tool<ToolError>(w, "save_wiki_page", {
+          repo,
+          page,
+          content: "x\n",
+          base: null,
+        });
+        eq([out.isError, out.structuredContent.status], [true, 422], why);
+      }
+      const { out: longest } = await tool<{ path: string }>(
+        w,
+        "save_wiki_page",
+        { repo: repo, page: "n".repeat(252), content: "x\n", base: null },
+      );
+      eq(
+        longest.structuredContent.path,
+        "n".repeat(252) + ".md",
+        "255 bytes fit",
+      );
       // The index reads them by name, as the wiki's own pages do, each with its blob to save against.
       const { out: idx } = await tool<{
         pages: { name: string; path: string; blob: string }[];
       }>(rd, "wiki_pages", { repo });
       eq(
         idx.structuredContent.pages
+          .filter((p) => !p.name.startsWith("nnn"))
           .map((p) => [p.name, p.path, p.blob])
           .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
         [

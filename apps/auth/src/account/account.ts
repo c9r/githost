@@ -192,6 +192,12 @@ interface AccountContextAccess {
   readonly caller: Caller;
   /** The request's id, carried into the seals it signs. */
   readonly rid: string;
+  /**
+   * Who the caller is to this agent, as another object said it during this request, by question
+   * (AccountOps.askOnce). Only a read that judges several things at once sets it (GET /page): a
+   * change judges with an answer of its own.
+   */
+  readonly asked?: Map<string, Promise<unknown>>;
 }
 
 /** GET /site-admin: whether this account is a site administrator (auth's own check). */

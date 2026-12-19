@@ -60,11 +60,14 @@ type WikiSaved =
       readonly saved: true;
       /** The file the page is in. */
       readonly path: WikiPath;
+      /** The save's commit; when it changed nothing, the one the page was read at. */
       readonly commit: Repo.Oid;
       /** The page's blob now: the next save's base. */
       readonly blob: Repo.Oid;
       /** Another edit landed since `base`, and this one was merged with it. */
       readonly merged: boolean;
+      /** The page already said this, so nothing was committed. */
+      readonly unchanged: boolean;
     }
   | {
       readonly saved: false;

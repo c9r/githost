@@ -1461,6 +1461,12 @@ const issue = (
   milestone: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
@@ -3395,6 +3401,7 @@ export class RepoDomain {
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
         types: [],
+        dependencies: { blockedBy: [], blocking: [] },
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
