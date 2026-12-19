@@ -621,6 +621,8 @@ describe("pages handed to the repository for searches across wikis", () => {
     return runInDurableObject(domain(w), async (instance: RepoDomain) => {
       const c = instance.initContext();
       if (c === undefined) throw new Error("not constructed");
+      // As the queue runs it: the message it runs is gone first.
+      c.sql.exec("DELETE FROM actor_queue WHERE type = 'wiki/share'");
       await WikiIndexOps.share(c);
       return (
         c.sql
