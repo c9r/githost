@@ -324,6 +324,8 @@ const filling = totals?.stops.filling ?? [];
   .hm-state.tone-attention { color: var(--fg-attention); }
   .hm-said { margin: var(--space-1) 0 0; font-size: var(--text-body); line-height: 1.5; color: var(--fg-default); overflow-wrap: anywhere; }
   .hm-empty { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  /* An empty state stands where a sheet would: its head and its words are inset as a sheet's (section-head.css), so heads line up down the column. */
+  .hm-sec:has(> .hm-empty) > :is(.sec-head, .hm-empty) { padding-inline: var(--head-inset); }
   .hm-agent .meta-line { margin-top: var(--space-1); }
   .hm-agent .meta-line + .meta-line { margin-top: 0; }
   /* The top of the order: its rank, its title, and who's on it; their words are in the agents below. */

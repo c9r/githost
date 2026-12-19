@@ -95,6 +95,11 @@ void test("a spent budget is one thing, however many agents it stopped, and says
   );
   assert.equal(own!.title, "An agent is out of budget");
   assert.match(own!.detail!, /^The money comes from you\. It goes on/);
+  const [org] = troublesOf(
+    stops([incident("budget", 1, { type: "Organization", login: "harbor" })]),
+    "mara",
+  );
+  assert.match(org!.detail!, /^The money comes from harbor\. It goes on/);
 });
 
 void test("the cause leads, spend far past usual joins it, and the rest is one clause", () => {

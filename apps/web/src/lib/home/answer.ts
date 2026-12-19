@@ -68,7 +68,10 @@ export function troubleOf(i: Incident, viewer: string | null): Trouble {
             ? `The money comes from ${shortOf(bot)}. ${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`
             : i.about.login !== null && i.about.login === viewer
               ? `The money comes from you. ${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`
-              : `${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`,
+              : i.about.login !== null
+                ? // Another person or an organization: named, so two budgets that ran out read apart.
+                  `The money comes from ${i.about.login}. ${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`
+                : `${cap(it)} ${n === 1 ? "goes" : "go"} on from where ${it} stopped once there’s more.`,
         act: bot !== null ? { kind: "fund", agent: bot } : many,
       };
     case "limit":
