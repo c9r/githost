@@ -118,6 +118,8 @@ const TENANT_TABLES: OwnerTables = {
     review_queue: "derived, with reviews",
     repo_labels: "derived, with reviews",
     facts_out: "facts in flight to the directory",
+    refused_replay:
+      "which code this object last woke with, and a replay's place: the target's starts its own",
     owners_told:
       "whether the directory has this organization's owners: the target's starts untold and tells it",
     facts_state: "how far those are sent",

@@ -1469,24 +1469,56 @@ function replay(context: Tenant.Context, body: unknown) {
       type: "not-refused",
       message: "No such refused event is kept here",
     });
-  const event = parseEvent(JSON.parse(row.event));
-  const epoch = IngestSql.selectStream(context.sql, stream).epoch;
-  const now = Date.now();
-  const newer =
-    event !== null && STATES.has(event.type)
-      ? IngestSql.selectLatest(context.sql, stream, event.type)
-      : 0;
-  if (event !== null && newer > event.seq)
+  const out = replayKept(context, stream, seq, row.event, Date.now());
+  if (out.kind === "superseded")
     throw new HttpError({
       status: 409,
       type: "superseded",
       message:
         "seq " +
-        String(newer) +
+        String(out.newer) +
         " of this stream, a newer " +
-        event.type +
+        out.type +
         ", has applied since: replaying this one would set it back",
     });
+  return out.kind === "applied"
+    ? { applied: true, stream, seq }
+    : { applied: false, stream, seq, why: out.why };
+}
+
+/** What replaying a kept event did: applied (and forgotten), kept with why, or left as superseded. */
+type Replayed =
+  | { readonly kind: "applied" }
+  | { readonly kind: "kept"; readonly why: string }
+  | {
+      readonly kind: "superseded";
+      readonly type: string;
+      readonly newer: number;
+    };
+
+/**
+ * A kept event (`raw`, as it arrived) applied again as delivered now, in the caller's transaction:
+ * POST /ingest/replay's, and the replay a change of code runs (refused-replay-ops.ts). With `only`,
+ * an event of any other type is left kept, untouched, for an administrator to replay by hand.
+ */
+function replayKept(
+  context: Tenant.Context,
+  stream: StreamRef,
+  seq: number,
+  raw: string,
+  now: number,
+  only?: ReadonlySet<StreamEvent["type"]>,
+): Replayed {
+  const event = parseEvent(JSON.parse(raw));
+  if (event !== null && only !== undefined && !only.has(event.type))
+    return { kind: "kept", why: "authority: replay by hand" };
+  const epoch = IngestSql.selectStream(context.sql, stream).epoch;
+  const newer =
+    event !== null && STATES.has(event.type)
+      ? IngestSql.selectLatest(context.sql, stream, event.type)
+      : 0;
+  if (event !== null && newer > event.seq)
+    return { kind: "superseded", type: event.type, newer };
   const why =
     event === null
       ? "unreadable"
@@ -1501,9 +1533,8 @@ function replay(context: Tenant.Context, body: unknown) {
   if (why === undefined) IngestSql.deleteRejected(context.sql, stream, seq);
   const entity = TenantSql.select(context.sql);
   if (entity !== undefined) context.entity = entity;
-  return why === undefined
-    ? { applied: true, stream, seq }
-    : { applied: false, stream, seq, why };
+  return why === undefined ? { kind: "applied" } : { kind: "kept", why };
 }
 
-export { deliver, parseEvent, refused, replay };
+export { deliver, parseEvent, refused, replay, replayKept };
+export type { Replayed };

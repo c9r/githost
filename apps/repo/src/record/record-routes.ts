@@ -115,6 +115,20 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/board/grid",
+    accepts: read,
+    // can() 1, the engine's views.yaml read 1, the directory twice (who the cards name, by id and by
+    // login), and `@me`'s login ≤ 1.
+    subrequests: 5,
+    // The cards (≤ ITEMS_SCAN, 6,000), each its number's row and a numbered issue's labels and
+    // assignees; whether there were more (≤ 2,001); the schemas, the default branch's tip and meta.
+    rows: { read: 20_000, written: 0 },
+    summary:
+      "A project's board in the Projects shapes (contents:read), ?project=<path>, ?view=<a views.yaml slug> (else the first), and a view page's query as GET /views/:n/page takes it (a roadmap's window and fields with the grid's): the board's cards (its issue files, at most 2,000, and at the root the numbered issues) as items, its schema's state and summed keys as fields, its views.yaml as views. {page: Projects.ViewPage (its grid, or its roadmap), warnings, viewsFile, pending, truncated}. 404 for no such project or view.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/schema",
     accepts: read,
     subrequests: 1,
