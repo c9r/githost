@@ -369,6 +369,7 @@ function tokensOf(v: unknown): readonly TokensFound[] {
         ? {}
         : { commit: str(f.commit, at + ".commit") }),
       ...(f.path === undefined ? {} : { path: str(f.path, at + ".path") }),
+      ...(f.line === undefined ? {} : { line: size(f.line, at + ".line") }),
     };
   });
 }

@@ -709,6 +709,7 @@ describe("RepoService POST /git/receive", () => {
             object: B,
             commit: A,
             path: "config/env.txt",
+            line: 2,
           },
           { account: 9402, hash: H2, object: A, commit: A },
         ],
@@ -742,7 +743,7 @@ describe("RepoService POST /git/receive", () => {
       "",
     ]);
     expect(words).toContain(`         - commit: ${A.slice(0, 9)}`);
-    expect(words).toContain("           path: config/env.txt");
+    expect(words).toContain("           path: config/env.txt:2");
     const unblock = words.filter((w) =>
       w.includes(`/acme/${r.name}/security/secret-scanning/unblock-secret/`),
     );
