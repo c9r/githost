@@ -5,25 +5,26 @@
  * with what they name beside them, then what agents got merged. The row is /agents' own.
  *
  * It's the same for every reader, so it says nothing meant for one of them, and nothing of what's left
- * out. Where the setting is off it isn't here.
+ * out. Until an administrator shows it to everyone (Settings, General), only people with a role in the
+ * repository may open it, and it says so.
  *
  * Open, it asks for itself again while it's in view. Words taken back leave at once. New ones never
  * move what's being read: they arrive whole sentence first at the foot of the screen, and a press
  * puts them in the list.
  *
- * Calls: the repository (2), then lib/repo/at-work.ts (3).
+ * Calls: the repository (2), then lib/repo/at-work.ts (4).
  */
 import AgentStatus from "../../../components/agents/AgentStatus.astro";
 import Icon from "../../../components/Icon.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { accountPath, agentShown, pullPath, repoParam, repoSearchPath } from "../../../lib/format";
+import { viewerCan } from "../../../lib/can";
+import { accountPath, agentShown, pullPath, repoParam, repoSearchPath, repoSettingsPath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { readAtWork } from "../../../lib/repo/at-work";
 import { ownersOf } from "../../../lib/repo/at-work-words";
 import { repoPage } from "../../../lib/repo/page";
-import type { RefsNow } from "../../../lib/status-refs";
 
 const name = repoParam(Astro.params);
 const found = await repoPage(Astro, name);
@@ -33,9 +34,10 @@ if (repo.agents_page !== true) return Astro.rewrite("/404");
 const work = await load(Astro, () => readAtWork(Astro.locals.services, found, Date.now()));
 if (work instanceof Response) return work;
 
-const { said, done, today } = work;
-// Titles and states are read as the viewer, who may see more than the next one: links by name, for all.
-const links: RefsNow = new Map();
+const { said, links, done, today } = work;
+const shownToAll = found.view.repo.settings.publicStatuses;
+// An archived repository's settings change nothing of this, and a private one has no one else to show it to.
+const mayShow = viewerCan(repo, "members:admin") && !repo.archived && found.view.repo.visibility !== "private";
 const owners = ownersOf([...said.map((a) => a.login), ...done.map((d) => d.by)]);
 const several = owners.length > 1;
 const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
@@ -63,6 +65,9 @@ const none = said.length === 0 && done.length === 0;
     </Fragment>
   </PageHeader>
   <div class="aw" data-at-work>
+    {!shownToAll && (
+      <p class="aw-who">Only people with access to this repository can see this page.{mayShow && <> <a href={`${repoSettingsPath(name)}#agents`}>Show to everyone…</a></>}</p>
+    )}
     <div data-aw-said>
       {said.length > 0 ? (
         <ol class="said-list" aria-label="What each agent last said">
@@ -196,6 +201,8 @@ const none = said.length === 0 && done.length === 0;
 </script>
 <style>
   .aw h2 { margin: var(--space-6) 0 var(--space-3); font-size: var(--text-lg); }
+  .aw-who { margin: 0 0 var(--space-4); font-size: var(--text-sm); color: var(--fg-muted); }
+  .aw-who a { display: inline-block; min-height: 24px; font-weight: var(--fw-semibold); }
   .aw-still { margin: 0; font-size: var(--text-body); color: var(--fg-muted); }
   .aw-done { list-style: none; margin: 0; padding: var(--space-2) var(--space-5); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .aw-done li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }

@@ -15,7 +15,7 @@ import Ref from "../../../../components/Ref.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
-import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
+import { cloneUrl, repoPath, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash, unsent } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
 import { deleteRepository, editAbout, setArchived, setMergeSettings, setPublicStatuses, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
@@ -229,10 +229,10 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
                 <div class="set-row-main">
                   <p class="set-row-h">{merging.publicStatuses ? `${Anyone} can read what agents say about this repository` : access === "private" ? "Only people with access can read it" : "Show what agents say to everyone"}</p>
                   <p class="set-row-d">As agents work, they say what they're doing. {merging.publicStatuses
-                    ? "What they say about this repository shows on the issues and pull requests they name. If you stop showing it, copies already shown to others are gone in about 10 seconds."
+                    ? "What they say about this repository shows on its Agents page and on the issues and pull requests they name. If you stop showing it, copies already shown to others are gone in about 10 seconds."
                     : access === "private"
                     ? "Only people with access to this repository can read what they say about it."
-                    : `Only people with access to this repository can read what they say about it. Turn this on and ${anyone} can, on the issues and pull requests they name.`}</p>
+                    : `Only people with access to this repository can read what they say about it. Turn this on and ${anyone} can, on its Agents page and on the issues and pull requests they name.`}</p>
                 </div>
                 {merging.publicStatuses ? (
                   <form method="post" action={here} class="set-row-side"><Button type="submit" name="action" value="statuses-off">Stop showing</Button></form>
@@ -242,7 +242,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
               </div>
               {confirm === "statuses" && !merging.publicStatuses && access !== "private" && (
                 <Confirm id="statuses" title="Show what agents say to everyone?" action={here} value="statuses-on" confirm="Show to everyone" cancel={`${here}#agents`} neutral>
-                  {Anyone} will be able to read what agents say about this repository on the issues and pull requests they name, including what they've already said. They wrote that for colleagues, so read it first, and remove anything you wouldn't want everyone to see. Some statuses stay hidden: ones that also name a repository where this is off, ones from when this repository was private, and ones from before this setting existed.
+                  {Anyone} will be able to read what agents say about this repository on its Agents page and on the issues and pull requests they name, including what they've already said. They wrote that for colleagues, so <a href={`${repoPath(name)}/agents`}>read it first</a>, and remove anything you wouldn't want everyone to see. Some statuses stay hidden: ones that also name a repository where this is off, ones from when this repository was private, and ones from before this setting existed.
                 </Confirm>
               )}
             </li>

@@ -187,8 +187,9 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
     record: view.record,
     issue_files: view.issueFiles,
     has_wiki: view.repo.settings.hasWiki,
-    // TODO before merging: view.repo.settings.agentsPublic, once the setting is on main.
-    agents_page: Reflect.get(view.repo.settings, "agentsPublic") === true,
+    // Everyone who can read it may open its Agents page once an administrator says so; until then,
+    // those with a role in it.
+    agents_page: view.repo.settings.publicStatuses || view.inside,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };

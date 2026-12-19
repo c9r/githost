@@ -1,16 +1,18 @@
 // A repository's public Agents page (githost/githost#257): what each agent last said about the
-// repository in the last day, and the pull requests agents got merged. The same for every reader: a
-// public repository is read as someone who isn't signed in, whoever is looking, so nothing meant for
-// one person can reach the page, and a cached copy is right for everyone. One that isn't public is
-// read as its viewer, and the repository decides.
+// repository in the last day, and the pull requests agents got merged. The same for every reader who
+// may open it. Shown to everyone on a public repository, it's read as someone who isn't signed in,
+// whoever is looking, so nothing meant for one person can reach the page and a cached copy is right
+// for all. Otherwise it's read as its viewer, who has to have a role, and is kept for nobody else.
 //
-// Bounds, in subrequests: 3. Side by side the statuses (1) and the closed pull requests changed last
-// (1), then the names (1).
+// Bounds, in subrequests: 4. Side by side the statuses (1) and the closed pull requests changed last
+// (1), then the names (1), then what the words point to (1).
 import * as PullsClient from "@githost/repo/pulls-client";
 import type { CollabAccess } from "@githost/repo/issues-client";
 import * as SaidClient from "@githost/repo/said-client";
 import type { Spoke } from "../account/spoke-words";
 import type { Services } from "../services/request";
+import { readStatusLinks } from "../status-links";
+import type { RefsNow } from "../status-refs";
 import { doneOf, nowOf } from "./at-work-words";
 import { onRepo, people } from "./collab";
 import type { FoundRepo } from "./page";
@@ -27,6 +29,8 @@ export interface Done {
 }
 
 export interface AtWork {
+  /** What the words point to now. */
+  readonly links: RefsNow;
   /** Newest first. */
   readonly said: readonly Spoke[];
   readonly done: readonly Done[];
@@ -34,14 +38,18 @@ export interface AtWork {
   readonly today: boolean;
 }
 
-/** `call` as anyone when anyone may read the repository, and otherwise as the viewer. */
+/** Whether anyone at all may open the page, signed in or not. */
+const forAnyone = ({ view }: FoundRepo): boolean =>
+  view.repo.visibility === "public" && view.repo.settings.publicStatuses;
+
+/** `call` as anyone where anyone may open the page, and otherwise as the viewer. */
 async function asItsReaders<T>(
   s: Services,
   found: FoundRepo,
   what: string,
   call: (access: CollabAccess) => Promise<T>,
 ): Promise<T> {
-  if (found.view.repo.visibility !== "public") return onRepo(s, what, call);
+  if (!forAnyone(found)) return onRepo(s, what, call);
   const { RepoDomain } = await s.env();
   s.budget.spend(what);
   return call({ RepoDomain, token: undefined });
@@ -90,28 +98,34 @@ export async function readAtWork(
     ...merged.done.map((x) => x.authorId),
   ]);
   const repo = found.detail.name;
-  return {
-    said: spoke.flatMap((x): Spoke[] => {
-      const { login, type } = who(x.agentId);
-      if (type !== "Bot") return [];
-      return [
-        {
-          id: x.agentId,
-          login,
-          said: {
-            text: x.text,
-            at: x.at,
-            issue: x.issue === null ? null : { repo, ...x.issue },
-          },
-          withheld: false,
-          madeAt: x.at,
-          creator: null,
-          working: false,
-          retired: false,
-          trouble: null,
+  const rows = spoke.flatMap((x): Spoke[] => {
+    const { login, type } = who(x.agentId);
+    if (type !== "Bot") return [];
+    return [
+      {
+        id: x.agentId,
+        login,
+        said: {
+          text: x.text,
+          at: x.at,
+          issue: x.issue === null ? null : { repo, ...x.issue },
         },
-      ];
-    }),
+        withheld: false,
+        madeAt: x.at,
+        creator: null,
+        working: false,
+        retired: false,
+        trouble: null,
+      },
+    ];
+  });
+  return {
+    said: rows,
+    links: await readStatusLinks(
+      s,
+      rows.flatMap((r) => (r.said === null ? [] : [r.said])),
+      { as: forAnyone(found) ? "anyone" : "viewer" },
+    ),
     done: merged.done.flatMap(({ authorId, ...p }) => {
       const { login, type } = who(authorId);
       return type === "Bot" ? [{ ...p, by: login }] : [];
