@@ -192,9 +192,9 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/projects/index.astro": 7,
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
-  "orgs/[org]/projects/[n]/views/[v].astro": 5,
+  "orgs/[org]/projects/[n]/views/[v].astro": 6,
   "users/[user]/projects/[n]/index.astro": 4,
-  "users/[user]/projects/[n]/views/[v].astro": 5,
+  "users/[user]/projects/[n]/views/[v].astro": 6,
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 4,

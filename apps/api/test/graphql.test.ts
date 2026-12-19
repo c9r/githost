@@ -423,7 +423,6 @@ const ITEM: Projects.ItemVal = {
       number: 1,
       isPull: false,
       title: "An issue",
-      body: "",
       state: "open",
       stateReason: null,
       merged: false,
@@ -503,6 +502,8 @@ function graphqlProject(s: Sent): Answer | undefined {
     } satisfies Projects.FramedWorkflows);
   if (path.endsWith("/convert")) return ok({ ...FRAMED, item: ITEM }, 201);
   if (path.startsWith("/links/")) return { status: 204, body: null };
+  if (path === "/items/texts")
+    return ok({ texts: [{ itemId: ITEM.itemId, body: "What it says now" }] });
   if (path.startsWith("/items/") && s.method === "DELETE")
     return { status: 204, body: null };
   if (path.startsWith("/items/"))
