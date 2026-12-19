@@ -1912,10 +1912,13 @@ export async function backupAll(
   done: string[];
   failed: Failure[];
   gone: string[];
+  /** The packs this githost holds damaged, by repository: those fail git's own checksum as it serves them. */
+  storeDamaged: { repo: string; packs: string[] }[];
 }> {
   const done: string[] = [],
     failed: Failure[] = [],
-    gone: string[] = [];
+    gone: string[] = [],
+    storeDamaged: { repo: string; packs: string[] }[] = [];
   // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
   // instance too old to say has none.
   const version = await c
@@ -1955,6 +1958,8 @@ export async function backupAll(
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);
+        if (t.damaged !== undefined)
+          storeDamaged.push({ repo: name, packs: t.damaged });
         log(
           `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
         );
@@ -1995,12 +2000,13 @@ export async function backupAll(
         done,
         failed,
         gone,
+        storeDamaged,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed, gone };
+  return { accounts, done, failed, gone, storeDamaged };
 }
 
 /**
@@ -2204,7 +2210,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       mkdirSync(resolve(a), { recursive: true });
       const r = await backupAll(need(), resolve(a));
       log(
-        `backed up ${r.done.length} repositories${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}`,
+        `backed up ${r.done.length} repositories${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}${r.storeDamaged.length > 0 ? `; ${r.storeDamaged.length} hold packs damaged on the server (backup.json)` : ""}`,
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {

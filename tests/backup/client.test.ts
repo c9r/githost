@@ -25,6 +25,7 @@ import { mock, test } from "node:test";
 import { createHash } from "node:crypto";
 import {
   answerWithin,
+  backupAll,
   client,
   exportFresh,
   exportRepo,
@@ -719,6 +720,10 @@ async function exporter(packs: Record<string, Buffer>): Promise<{
           prefixes: [],
         });
       else if (req.method === "DELETE") res.writeHead(204).end();
+      else if (url.pathname === "/api/admin/export/accounts")
+        res.writeHead(403).end();
+      else if (url.pathname === "/api/repos")
+        json([{ name: "n", full_name: "o/n" }]);
       else if (url.pathname.endsWith("/object")) {
         const path = url.searchParams.get("path") ?? "";
         fetched.push(path);
@@ -871,4 +876,25 @@ void test("an earlier export that never finished, or a pack that can't be linked
       assert.deepEqual(fetched, [A]);
     },
   );
+});
+
+void test("a whole backup names the repository whose pack githost holds damaged, and still saves it", async () => {
+  const bad = pack("pack two");
+  bad[2] = 0;
+  const packs: Record<string, Buffer> = { ...two(), "{key}/2-b.pack": bad };
+  const s = await exporter(packs);
+  const dir = mkdtempSync(join(tmpdir(), "backup-store-"));
+  try {
+    const r = await backupAll(client(s.base, "t"), dir);
+    assert.deepEqual(r.done, ["o/n"]);
+    assert.deepEqual(r.failed, []);
+    assert.deepEqual(r.storeDamaged, [{ repo: "o/n", packs: [B] }]);
+    const written = JSON.parse(
+      readFileSync(join(dir, "backup.json"), "utf8"),
+    ) as { storeDamaged: unknown };
+    assert.deepEqual(written.storeDamaged, r.storeDamaged);
+  } finally {
+    await s.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

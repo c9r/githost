@@ -177,6 +177,7 @@ void describe("BackupDomain", () => {
       failed: [],
       gone: [],
       damaged: [],
+      storeDamaged: [],
       uploaded: "backups/x",
       readback: { verified: 1, repositories: 1, problems: [] },
       stopped: null,

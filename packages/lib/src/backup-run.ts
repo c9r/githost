@@ -73,6 +73,12 @@ interface BackupReportBody {
    * Container older than this, read as none.
    */
   readonly damaged: readonly string[];
+  /**
+   * Git packs this githost itself holds damaged: they fail git's own checksum as it serves them, so
+   * the repository is at risk, not only its copy. Each by its repository, with the packs. `damaged`
+   * above is about the bucket's copies. Absent from a Container older than this, read as none.
+   */
+  readonly storeDamaged: readonly BackupFailure[];
   /** Its folder in the bucket (`backups/<stamp>-<sha12>`), or null when nothing was uploaded. */
   readonly uploaded: string | null;
   /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
@@ -289,6 +295,7 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     failed,
     gone,
     damaged,
+    storeDamaged,
     uploaded,
     stopped,
     readback,
@@ -312,6 +319,8 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     (!Array.isArray(damaged) || !damaged.every(isName))
   )
     return undefined;
+  const inStore = storeDamaged === undefined ? [] : parseFailures(storeDamaged);
+  if (inStore === undefined) return undefined;
   if (uploaded !== null && !isName(uploaded)) return undefined;
   if (stopped !== null && typeof stopped !== "string") return undefined;
   // Absent from a Container on an image older than the Worker's (a Workers-only deploy): null, so its
@@ -332,6 +341,7 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     failed: failures,
     gone: gone === undefined ? [] : [...gone],
     damaged: damaged === undefined ? [] : [...damaged],
+    storeDamaged: inStore,
     uploaded,
     stopped: stopped === null ? null : cut(stopped),
     readback: back,
