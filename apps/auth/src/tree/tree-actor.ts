@@ -1,6 +1,6 @@
 // The tree aspect's queued work: a revocation's saga (tree/step), which tells the listing this
 // account's mark and revokes its children a page at a time, under TreeState's queued mark.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import * as TreeOps from "./tree-ops.ts";
 
@@ -38,6 +38,8 @@ async function receiveTreeMessage(
       return await TreeOps.step(access.context);
     case "tree/notice":
       return await TreeOps.tellNotice(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

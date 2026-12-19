@@ -98,6 +98,45 @@ export function contains(
   return r.code === 0 ? true : r.code === 1 ? false : undefined;
 }
 
+/**
+ * Why `sha` can't be deployed off origin's `branch`, or undefined when it can. A fix may go out from its
+ * own branch (--ref) while it lands, but not with a migration the branch doesn't have as it is: every
+ * object that runs one keeps it, under a number the branch may later give other SQL, and nothing brings
+ * it back. So a commit on the branch passes, and one off it passes only if each of its migration files is
+ * on the branch byte for byte, and each code migration (codeMigrationsIn) is there by file, number and
+ * name. A code migration's body isn't compared. Fetches the branch first, so a commit that landed since the clone counts.
+ */
+export function branchProblem(
+  git: Git,
+  sha: string,
+  branch: string,
+): string | undefined {
+  const f = git(["fetch", "--quiet", "origin", `refs/heads/${branch}`]);
+  if (f.code !== 0)
+    return `can't tell whether ${sha.slice(0, 12)} is on origin's ${branch}: fetching it failed (${f.err.split("\n").at(-1) ?? "no answer"}).`;
+  const tip = git(["rev-parse", "FETCH_HEAD"]).out;
+  if (contains(git, sha, tip) === true) return undefined;
+  const off = git([
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "--diff-filter=AM",
+    tip,
+    sha,
+    "--",
+    ":(glob)**/migrations/**",
+  ]);
+  if (off.code !== 0)
+    return `can't tell which of ${sha.slice(0, 12)}'s migrations origin's ${branch} has (${off.err.split("\n").at(-1) ?? "git diff failed"}).`;
+  const onTip = new Set(codeMigrationsIn(git, tip));
+  const paths = [
+    ...off.out.split("\n").filter((p) => p !== ""),
+    ...codeMigrationsIn(git, sha).filter((m) => !onTip.has(m)),
+  ];
+  if (paths.length === 0) return undefined;
+  return `${sha.slice(0, 12)} isn't on origin's ${branch}, and carries migrations ${branch} doesn't have as they are: ${paths.join(", ")}. Every object that runs one keeps it, so it goes out only from ${branch}: land it there and deploy that. (--branch names another branch, for an instance that runs one.)`;
+}
+
 /** The floor as config/rollback-floor.ts declares it. */
 export interface Floor {
   commit: string;

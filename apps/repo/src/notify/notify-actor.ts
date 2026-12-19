@@ -1,7 +1,7 @@
 // The notify aspect's actor messages: notify/team-page, the next page of the teams an event mentions
 // (notify-teams.ts), one Tenant call a page, so telling a team of any size never grows a request; and
 // notify/participant-page, the next page of an item's earlier commenters, read from DO SQL.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import * as EventsSql from "../events/events-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
@@ -107,6 +107,8 @@ async function receiveNotifyMessage(
     case "notify/participant-page":
       receiveParticipantPage(access.context, message);
       return;
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

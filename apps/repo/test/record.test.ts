@@ -1496,12 +1496,12 @@ describe("record: whom a diff tells", () => {
       push(access, ZERO, A, T0);
       pushedBy(access, { [B]: 7, [P]: 11 });
       for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
-      return access.context.sql
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE ? AND event LIKE '%inbox/delivery%' ORDER BY seq",
-          `inbox:${String(AGENT_IDS + 5)}%`,
+      return ReplicationOps.pending(access.context)
+        .filter(
+          (r) =>
+            r.dest === `inbox:${String(AGENT_IDS + 5)}` &&
+            r.event.includes("inbox/delivery"),
         )
-        .toArray()
         .map((r) => {
           const { delivery: d } = JSON.parse(r.event) as {
             delivery: Inbox.Delivery;

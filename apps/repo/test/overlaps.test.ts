@@ -23,6 +23,7 @@ import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import {
   AGENT,
   OWNER,
@@ -895,12 +896,8 @@ function notices(
   access: Repo.ContextAccess,
   accountId: number,
 ): Inbox.Delivery[] {
-  return access.context.sql
-    .exec<{ event: string }>(
-      "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-      "inbox:" + String(accountId) + "@%",
-    )
-    .toArray()
+  return ReplicationOps.pending(access.context)
+    .filter((r) => r.dest === "inbox:" + String(accountId))
     .flatMap((r) => {
       const v = JSON.parse(r.event) as {
         type: string;
@@ -1030,6 +1027,73 @@ describe("overlaps: the watch on the files every agent works by", () => {
           n.actor?.accountId,
         ]),
       ).toEqual([["AGENTS.md changed on main (eeeeeee)", PERSON]]);
+    });
+  });
+});
+
+// ---- the feed: a push that newly overlaps others' open work ----
+
+/** The overlap.found rows the feed holds, oldest first. */
+function found(access: Repo.ContextAccess): Record<string, unknown>[] {
+  return access.context.sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM repo_events WHERE type = 'overlap.found' ORDER BY seq",
+    )
+    .toArray()
+    .map((r) => JSON.parse(r.payload) as Record<string, unknown>);
+}
+
+describe("overlaps: the feed's row", () => {
+  it("records one row for a push that newly overlaps others' open work, naming the newest and how many more, and none for a push that goes on overlapping", async () => {
+    await withCollab(async (access) => {
+      seed(access, {});
+      push(access, "tiles", B, changed(["src/map.ts"]), false, agent3);
+      push(
+        access,
+        "nav",
+        C,
+        changed(["src/map.ts", "src/nav.ts"]),
+        false,
+        person,
+      );
+      // A person's push that begins to share src/map.ts with AGENT3's tiles: its row.
+      expect(found(access).map((f) => [f.ref, f.otherRef, f.more])).toEqual([
+        ["refs/heads/nav", "refs/heads/tiles", 0],
+      ]);
+      // AGENT's new branch shares src/map.ts with both: one row, naming the newer (nav), and 1 more.
+      push(
+        access,
+        "geo",
+        D,
+        changed(["src/map.ts", "src/geo.ts"]),
+        false,
+        agent,
+      );
+      expect(found(access).slice(1)).toEqual([
+        {
+          ref: "refs/heads/geo",
+          otherRef: "refs/heads/nav",
+          paths: ["src/map.ts"],
+          pathsTotal: 1,
+          pull: null,
+          otherPull: null,
+          other: { agentId: PERSON, ownerId: null },
+          more: 1,
+        },
+      ]);
+      // Again on the same files, and on a file no one else changes: nothing new.
+      push(
+        access,
+        "geo",
+        E,
+        changed(["src/map.ts", "src/only.ts"]),
+        false,
+        agent,
+      );
+      expect(found(access)).toHaveLength(2);
+      // AGENT's own branch is AGENT's own work: a push overlapping only it records nothing.
+      push(access, "geo-2", B, changed(["src/geo.ts"]), false, agent);
+      expect(found(access)).toHaveLength(2);
     });
   });
 });
