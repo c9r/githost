@@ -3897,6 +3897,7 @@ impl Runner {
             // a renewal that can't start leaves it running, and says why. The answer has no `ended`
             // then: null would say the old session wasn't on this machine.
             self.check_budget(job)?;
+            self.check_sandbox()?;
             self.at_capacity_besides(old)?;
             self.check_disk()?;
             ended = self.end(old, Cause::Renewed, &why)?;

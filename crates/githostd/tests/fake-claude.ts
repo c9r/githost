@@ -910,7 +910,12 @@ function main(argv: string[]): number {
     return 0;
   }
   if (cmd === "--version") {
-    process.stdout.write("2.1.348 (Claude Code)\n");
+    // Another version, when a test says which: githostd refuses to start an agent on one too old.
+    const version = join(home, "fake", "version");
+    const said = existsSync(version)
+      ? readFileSync(version, "utf8").trim()
+      : "2.1.348";
+    process.stdout.write(`${said} (Claude Code)\n`);
     return 0;
   }
   if (cmd === "agents") return agents(argv);

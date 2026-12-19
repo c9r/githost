@@ -1191,7 +1191,7 @@ describe("starting", () => {
     await move(moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED }));
     // Whoever made it hears the renewal didn't start, and that the old session goes on.
     expect(await makerHeard()).toEqual([
-      expect.stringContaining("couldn't start"),
+      expect.stringContaining("didn't start"),
       "mona/scout is back at work in its session: its renewal got no answer, so that one goes on",
     ]);
     expect((await startMoments()).slice(-2)).toEqual([
