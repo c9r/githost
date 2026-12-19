@@ -1736,15 +1736,11 @@ describe("its items follow their issues", () => {
     const most = (method: string, path: string) =>
       declared(PROJECTS_ROUTES, method, path);
     const added = await rowsOf(P, () => draft("One more"));
-    console.log("HUNDRED-DRAFT", JSON.stringify(added));
     expect(added.read).toBeLessThanOrEqual(most("POST", "/drafts").read);
     expect(added.written).toBeLessThanOrEqual(most("POST", "/drafts").written);
     const field = await rowsOf(P, () =>
-      ok(
-        call(P, owner, "POST", "/fields", { name: "Due", dataType: "DATE" }),
-      ),
+      ok(call(P, owner, "POST", "/fields", { name: "Due", dataType: "DATE" })),
     );
-    console.log("HUNDRED-FIELD", JSON.stringify(field));
     expect(field.read).toBeLessThanOrEqual(most("POST", "/fields").read);
     expect(field.written).toBeLessThanOrEqual(most("POST", "/fields").written);
   });
