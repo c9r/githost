@@ -4715,7 +4715,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:617",
+      system: "apps/repo/src/issues/issues-http.ts:621",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4836,7 +4836,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:526",
+      system: "apps/repo/src/issues/issues-http.ts:530",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
       status: "different",
       how: "As A-25: requested reviewers need a role here, read included; assignees as main.",
@@ -5026,7 +5026,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:586",
+      system: "apps/repo/src/issues/issues-http.ts:590",
       anchor: "slice(0, MAX_PICKER_Q)",
       status: "same",
       how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
@@ -6528,7 +6528,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:507",
+      system: "apps/repo/src/issues/issues-http.ts:511",
       anchor: 'if (title.trim() === "" || title.length > Issues.MAX_TITLE)',
       status: "different",
       how: "GET /issues/similar refuses a title past 1,024 characters (400) instead of cutting it: the longest an issue's title can be. The web's New issue hint still sends the first 256.",
