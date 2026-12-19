@@ -1,7 +1,7 @@
 ---
 title: "Invitations reach you, and the audit log reads in sentences"
 date: "2026-12-18"
-order: 14
+order: 15
 ---
 
 When someone invites you to an organization, the invitation shows up in your Inbox. Your
