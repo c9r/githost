@@ -1380,6 +1380,13 @@ async function ownerPath(
       if (f === page.mainFrame()) seen.push(f.url().replace(BASE, ""));
     });
     const at = () => page.url().replace(BASE, "");
+    // What the page itself says went wrong (a refused form, a script that threw): a press that
+    // sends nothing has no hop to name.
+    const said: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error") said.push(m.text());
+    });
+    page.on("pageerror", (e) => said.push(e.message));
     const settle = () => page.waitForLoadState("load").catch(() => {});
     // Every top-level request and answer since the last press, timed: a sign-in is a chain of
     // redirects (here, the IdP, the callback), and a stall names its hop rather than "Timeout".
@@ -1438,7 +1445,7 @@ async function ownerPath(
           const now = Date.now();
           if (now - moved > STALL || now - t0 > CAP)
             throw new Error(
-              `${what}: ${now - moved > STALL ? `nothing moved for ${STALL / 1000} s` : `not there after ${CAP / 1000} s`}, at ${at()}; hops: ${hops.length > 0 ? hops.join(", ") : "none"}`,
+              `${what}: ${now - moved > STALL ? `nothing moved for ${STALL / 1000} s` : `not there after ${CAP / 1000} s`}, at ${at()}; hops: ${hops.length > 0 ? hops.join(", ") : "none"}; the page says: ${said.length > 0 ? said.join(" | ") : "nothing"}`,
             );
         }
       }

@@ -1146,6 +1146,9 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
+  // The sign-in check above signed this browser in, unless WEB_ONLY left that check out.
+  if (only.length > 0)
+    await b.post("/signin", { name: "ada", token: ada.token });
   {
     const started = await b.post("/acceptance/atlas/wiki/_new", {
       action: "save",
@@ -1615,6 +1618,106 @@ jobs:
           refused.html.includes("Next: **streaming**."),
         `the overlap didn't reopen on the draft: ${refused.status}`,
       );
+    },
+  );
+
+  await check(
+    "wiki: a page's history opens each edit as what it changed; undo takes out one edit and keeps the later ones; a version reads, compares and comes back",
+    async () => {
+      const at = "/acceptance/atlas/wiki/Product-Status";
+      const oids = (html: string): string[] => [
+        ...new Set(
+          [...html.matchAll(/Product-Status\/_compare\/([0-9a-f]{40})"/g)].map(
+            (m) => m[1] ?? "",
+          ),
+        ),
+      ];
+      const history = await b.get(`${at}/_history`);
+      const [fast = "", next = "", first = ""] = oids(history.html);
+      expect(
+        history.status === 200 &&
+          first !== "" &&
+          history.html.includes("Say it&#39;s fast") &&
+          history.html.includes("Say what&#39;s next"),
+        `the history lists ${String(oids(history.html).length)} edits: ${history.status}`,
+      );
+      const edit = await b.get(`${at}/_compare/${next}`);
+      expect(
+        edit.status === 200 &&
+          edit.html.includes("Undo this edit") &&
+          /<ins>[^]*streaming/.test(edit.html),
+        `one edit doesn't show what it changed: ${edit.status}`,
+      );
+      const source = await b.get(`${at}/_compare/${next}?as=markdown`);
+      expect(
+        source.status === 200 &&
+          source.html.replace(/<[^>]+>/g, "").includes("**streaming**"),
+        `one edit as Markdown: ${source.status}`,
+      );
+      // The edit that started the page has nothing before it to go back to.
+      const start = await b.get(`${at}/_compare/${first}`);
+      expect(
+        start.status === 200 && !start.html.includes("Undo this edit"),
+        `the first edit: ${start.status}`,
+      );
+      // Take out the older of two edits: the later one, on another line, stays.
+      const undone = await b.post(`${at}/_edit`, {
+        action: "undo",
+        edit: next,
+      });
+      expect(
+        undone.status === 303 && undone.location === `${at}?undone=1`,
+        `undo: ${undone.status} ${undone.location ?? ""}`,
+      );
+      const after = await b.get(at);
+      expect(
+        after.html.includes("quote-aware and fast") &&
+          !after.html.includes("<strong>streaming</strong>"),
+        "undo didn't take out that edit alone",
+      );
+      // The page as it was, two versions compared, and going back to one.
+      const was = await b.get(`${at}/${fast}`);
+      expect(
+        was.status === 200 &&
+          was.html.includes("An earlier version.") &&
+          was.html.includes("<strong>streaming</strong>"),
+        `the page as it was: ${was.status}`,
+      );
+      const picked = await b.get(`${at}/_compare?v=${fast}&v=${first}`);
+      expect(
+        picked.status === 303 &&
+          picked.location === `${at}/_compare/${first}...${fast}`,
+        `choosing two: ${picked.status} ${picked.location ?? ""}`,
+      );
+      const two = await b.get(`${at}/_compare/${first}...${fast}`);
+      expect(
+        two.status === 200 && two.html.includes("streaming"),
+        `two versions: ${two.status}`,
+      );
+      const back = await b.get(`${at}/_edit?version=${fast}`);
+      const base = /name="base" value="([0-9a-f]{40,64})"/.exec(back.html)?.[1];
+      const text = /<textarea[^>]*>\n?([^]*?)<\/textarea>/.exec(back.html)?.[1];
+      expect(
+        base !== undefined && text?.includes("**streaming**") === true,
+        `going back opens the editor on that version: ${back.status}`,
+      );
+      const saved = await b.post(`${at}/_edit`, {
+        action: "save",
+        base,
+        content:
+          "# Product Status\n\nThe parser is quote-aware and fast.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nNext: **streaming**. Back to [[Home]].\n",
+        message: "Go back",
+      });
+      expect(saved.status === 303, `going back: ${saved.status}`);
+      for (const list of ["_history", "_pages"]) {
+        const r = await b.get(`/acceptance/atlas/wiki/${list}`);
+        expect(
+          r.status === 200 && r.html.includes("Product"),
+          `${list}: ${r.status}`,
+        );
+      }
+      const none = await b.get(`${at}/_compare/${"0".repeat(40)}`);
+      expect(none.status === 404, `no such version: ${none.status}`);
     },
   );
 

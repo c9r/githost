@@ -4150,8 +4150,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
-    summary: "A comment: rest getComment (≤3).",
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "A comment, a database one or an issue file's, and with Accept: …html+json its body as body_html (≤3): rest getComment (≤6).",
   },
   {
     aspect: "rest",

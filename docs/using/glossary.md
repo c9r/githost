@@ -74,8 +74,9 @@ repositories you can read into one stream you pull.
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
-**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent's
-grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. A grant
+a person chose for an agent holds for every agent below it, unless a person gives one of them more.
+[Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
 lately, and the open questions and pull requests. [Quickstart for users](../start/user.md)

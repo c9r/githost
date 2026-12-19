@@ -1,19 +1,16 @@
 # The gate as githost's required check, on a githost instance that lands githost through its own
 # merge queue (program repo: projects/selfhost/LANDING-ON-GITHOST.md).
 #
-#   pull_request: the suites the change can make fail (scripts/gate.ts --plan, from the pull
-#                 request's base): typecheck, lint and format always, and the unit tests of the
-#                 packages it touches and of those that depend on them. A page is two machines.
+#   pull_request: what the change bears on (scripts/check.ts): the format and lint of its files, the
+#                 types of the packages it touches and of those that import what it changed, and the
+#                 nearest tests. One machine, a couple of minutes. A landing runs the same.
 #   merge_group:  typecheck, lint and format on the merged result: what two changes that each passed
 #                 most often break together, in about three minutes. Tests aren't run again there.
-#   push to main: typecheck, lint and format, and a few unit test files: those the push changed, or
-#                 that import what it did (scripts/affected.ts), all on one machine. It's there to
-#                 use githost's own CI on every push, not to test the change again.
 #   nightly:      every suite, so what only the merged whole shows (two changes passing apart) shows
 #                 within a day; and the one run that saves the gate's build cache, since only main's
 #                 scope is read by pull requests and merge groups.
 #
-# A red on main, by a push or at night, says which suites failed and the commits since the last green
+# A red on main says which suites failed and the commits since the last green
 # run of its kind, as the job summary. Nobody waits for main's runs: whoever is closest fixes a red
 # there on main, and everyone else keeps landing. A pull request's check is what decides a landing.
 #
@@ -31,8 +28,6 @@ name: gate
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
   schedule:
     # 2 or 3 in the morning Pacific, when main is quietest.
     - cron: "17 10 * * *"
@@ -41,11 +36,10 @@ on:
 
 # A newer push to a pull request cancels its older run. Each job has a machine of its own, so runs
 # needn't wait on one another; a shared group would cancel a waiting run whenever a newer one
-# arrived, failing a queue entry or another pull request's check. main's pushes share one group that
-# never cancels: the newest push waits, and replaces any older one waiting. What the replaced ones
-# changed is tested at night.
+# arrived, failing a queue entry or another pull request's check. main's own
+# runs share one group a kind that never cancels.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.event_name, github.ref)) || github.sha }}
+  group: gate-${{ github.event.pull_request.number || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.event_name, github.ref)) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -75,7 +69,6 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             # No base: gate.ts reads a commit git doesn't have as everything having changed.
             schedule | workflow_dispatch) set -- --all; GATE_BASE=0000000000000000000000000000000000000000 ;;
-            push) set -- --only tsc,fmt,lint,paths,affected ;;
             merge_group) set -- --only tsc,fmt,lint,paths ;;
             *) set -- ;;
           esac
@@ -217,7 +210,7 @@ jobs:
           if [ "$PLAN" = success ] && [ "$RESULT" = success ]; then exit 0; fi
           echo "::error::the gate didn't pass (plan $PLAN, parts $RESULT): the failed job says which"
           # On main: the commits since the last green run of this kind, which is where to look, for the summary.
-          if [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
             green=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
               "$api/actions/workflows/gate.yml/runs?branch=main&event=$GITHUB_EVENT_NAME&status=success&per_page=1" |
