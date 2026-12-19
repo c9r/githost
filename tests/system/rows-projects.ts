@@ -100,9 +100,12 @@ export async function projectActions({
   await tool(me, "project_set_item", { ...at, item: shelved, archived: true });
   const items = `/api/v3/users/${me.name}/projectsV2/${String(number)}/items`;
   // Issues to add three at a time, fresh each time: a batch prices adding, not finding them there.
-  // Only as many as the warm-up and REPEAT runs take: a person's writes are capped per minute.
+  // As many as rows-actions.ts's runs take (a warm-up and REPEAT), or the rows suite's (a warm-up
+  // and three rounds, twice: 8), whichever is more. The person's write limit is lifted for the
+  // round (rows-world.ts).
   const pool: number[] = [];
-  for (let i = 0; i < 3 * (Number(process.env.REPEAT ?? "3") + 1); i++)
+  const uses = Math.max(Number(process.env.REPEAT ?? "3") + 1, 8);
+  for (let i = 0; i < 3 * uses; i++)
     pool.push(
       Number(
         field(
