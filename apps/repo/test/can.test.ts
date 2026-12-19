@@ -1255,7 +1255,7 @@ describe("can: an agent's grant", () => {
       );
       const answer = answers[0];
       if (answer === undefined) throw new Error("it was refused");
-      const actor: object = Acts.actorOf(answer.act);
+      const actor: object = Object(Acts.actorOf(answer.act));
       return [
         answer.subject.via,
         answer.subject.viaApp,
