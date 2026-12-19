@@ -1740,6 +1740,7 @@ const projectMutations = {
         title: given(i.title) ?? null,
         shortDescription: given(i.shortDescription) ?? null,
         readme: given(i.readme) ?? null,
+        readmeWas: null,
         public: given(i.public) ?? null,
         closed: given(i.closed) ?? null,
         template: null,

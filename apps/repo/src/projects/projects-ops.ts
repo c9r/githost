@@ -704,6 +704,18 @@ async function patch(
     p.public === null &&
     p.template === null;
   const { project } = await allowed(ctx, onlyState ? "write" : "admin");
+  const lines = (t: string | null): string => (t ?? "").replace(/\r\n?/g, "\n");
+  if (
+    p.readme !== null &&
+    p.readmeWas !== null &&
+    lines(p.readmeWas) !== lines(project.readme) &&
+    lines(p.readme) !== lines(project.readme)
+  )
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the README changed since it was read",
+    });
   const next: Projects.ProjectVal = {
     ...project,
     title: p.title === null ? project.title : checkTitle(p.title),

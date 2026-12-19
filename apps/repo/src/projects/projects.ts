@@ -585,6 +585,8 @@ interface ProjectPatch {
   readonly title: string | null;
   readonly shortDescription: string | null;
   readonly readme: string | null;
+  /** The README the new one was written over: another there now is a 409. Null doesn't ask. */
+  readonly readmeWas: string | null;
   readonly public: boolean | null;
   readonly closed: boolean | null;
   /** markProjectV2AsTemplate / unmarkProjectV2AsTemplate: an organization's Project only. */
