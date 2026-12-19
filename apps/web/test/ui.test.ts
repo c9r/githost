@@ -2046,6 +2046,9 @@ void describe("server rendering", () => {
       (h) => !h.includes("aria-level="),
     );
     assert.equal(titles.length, 1, titles.join(" "));
+    // A shared link to it says what it is: the page has its own head, not Layout's.
+    assert.match(page, /<meta property="og:title" content="[^"]+"/);
+    assert.match(page, /<meta property="og:description" content="[^"]+"/);
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {

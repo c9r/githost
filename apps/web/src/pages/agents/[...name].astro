@@ -19,10 +19,13 @@ import StateLabel from "../../components/StateLabel.astro";
 import { agentState, fundedRecently, stateWords, type AgentState } from "../../lib/account/agent-state";
 import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
+import StatusText from "../../components/StatusText.astro";
+import { namesIssue } from "../../lib/status-refs";
 import PullRows from "../../components/agents/PullRows.astro";
+import SaidToYou from "../../components/agents/SaidToYou.astro";
 import SaidToNote from "../../components/agents/SaidToNote.astro";
 import SinceLooked from "../../components/agents/SinceLooked.astro";
-import { pullsShown } from "../../lib/account/agent-pulls";
+import { MERGED_SHOWN, PULLS_READ, pullsShown } from "../../lib/account/agent-pulls";
 import { writeToAgent } from "../../lib/account/write-to";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
@@ -48,7 +51,7 @@ import { expiresSoon } from "../../lib/tokens";
 import { ON_GITHOST, START_ON_COOKIE, claudeKeyState, startPost, type StartOutcome } from "../../lib/account/start";
 import { readOrg } from "../../lib/account/orgs";
 import StartForm from "../../components/sessions/StartForm.astro";
-import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab, type StreamEntry, type StreamStatus } from "../../lib/account/profile";
+import { STARTED_SHOWN, accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab, type StreamEntry, type StreamStatus } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -291,7 +294,7 @@ const tabs = [
 const revoked = a?.revoked === true;
 // Revoked or retired, nothing it holds works: no credentials to manage, nothing to revoke.
 const gone = revoked || retired !== null;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [] : retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [] : retired === null && revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -347,14 +350,14 @@ const fundedAt = Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam :
 // <when>", and nothing else, until it's started again.
 const st: AgentState = retired === null && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
-// Its pull requests by what the viewer does with each (lib/account/agent-pulls.ts): put in front of
-// them, going wrong, landed. Its work below leaves out what these say.
+// Its pull requests, open then merged (lib/account/agent-pulls.ts). Its work below leaves out what
+// these say.
 const pulls = a?.pulls === null || a?.pulls === undefined ? null : pullsShown(a.pulls);
 const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)));
-// What it asked the viewer in its comments, from the same events: Ready for you, whole, not Its work.
+// What its comments said to the viewer, from the same events: whole in Said to you, not in Its work.
 const asks = a !== null && me.kind === "user" ? asksOf(events, me.name) : [];
 const askHrefs = new Set(asks.map((q) => q.href));
-const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
+const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Merged" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
 // Where words to it go (WriteBox): anyone signed in who can write there, which Repo decides; an
 // agent with nowhere to open an issue for it, and one retired or revoked, has no box.
 // Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
@@ -369,7 +372,6 @@ const writeTitle = writeTo?.kind !== "thread" ? null : (() => {
   return t ?? null;
 })();
 // A private word goes in a live conversation: its Claude app's, where the page has it.
-const readyCount = asks.length + (pulls?.ready.length ?? 0);
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -458,18 +460,6 @@ const haltRunner = live === undefined ? null : (() => {
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
         </Confirm>
       )}
-      {readyCount > 0 && (
-        <section aria-labelledby="ready-h" class="pf-sec">
-          <div class="pf-head"><h2 id="ready-h">Ready for you</h2></div>
-          <PullRows pulls={pulls?.ready ?? []} asks={asks} as="ready" labelledby="ready-h" />
-        </section>
-      )}
-      {pulls !== null && pulls.wrong.length > 0 && (
-        <section aria-labelledby="wrong-h" class="pf-sec">
-          <div class="pf-head"><h2 id="wrong-h">Going wrong</h2></div>
-          <PullRows pulls={pulls.wrong} as="wrong" labelledby="wrong-h" />
-        </section>
-      )}
       {on !== null && (
         <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
           {a.saidTo !== null && a.saidTo.length > 0 && (
@@ -485,18 +475,32 @@ const haltRunner = live === undefined ? null : (() => {
           them, it's a read that failed, never an agent with nothing to say. */}
       {on === null && sess !== null && <CouldntRead what={`what ${short} is on`} />}
       {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} />}
-      {pulls !== null && pulls.landed.length > 0 && (
-        <section aria-labelledby="landed-h" class="pf-sec">
-          <div class="pf-head"><h2 id="landed-h">Landed</h2><span class="pf-sub">its pull requests merged, newest first</span></div>
-          <PullRows pulls={pulls.landed} as="landed" labelledby="landed-h" />
+      {asks.length > 0 && (
+        <section aria-labelledby="asks-h" class="pf-sec">
+          <div class="pf-head"><h2 id="asks-h">Said to you</h2><span class="pf-sub">in comments, newest first</span></div>
+          <SaidToYou asks={asks} labelledby="asks-h" />
         </section>
       )}
+      {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {pulls !== null && pulls.open.length > 0 && (
         <section aria-labelledby="open-h" class="pf-sec">
-          <div class="pf-head"><h2 id="open-h">Open</h2><span class="pf-sub">its pull requests in review</span></div>
+          <div class="pf-head"><h2 id="open-h">Open pull requests</h2></div>
           <PullRows pulls={pulls.open} as="open" labelledby="open-h" />
         </section>
       )}
+      {pulls !== null && pulls.merged.length > 0 && (
+        <section aria-labelledby="merged-h" class="pf-sec">
+          <div class="pf-head"><h2 id="merged-h">Merged pull requests</h2><span class="pf-sub">newest first</span></div>
+          <PullRows pulls={pulls.merged.slice(0, MERGED_SHOWN)} as="merged" labelledby="merged-h" />
+          {pulls.merged.length > MERGED_SHOWN && (
+            <details class="pf-rest">
+              <summary>Show {pulls.merged.length - MERGED_SHOWN} more</summary>
+              <PullRows pulls={pulls.merged.slice(MERGED_SHOWN)} as="merged" labelledby="merged-h" />
+            </details>
+          )}
+        </section>
+      )}
+      {a.pullsMore && <p class="pf-quiet">This page reads its {PULLS_READ} most recently updated pull requests. Older ones, open ones included, aren't shown here.</p>}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Its work</h2></div>
         {work.length === 0 ? (
@@ -515,22 +519,22 @@ const haltRunner = live === undefined ? null : (() => {
         )}
         <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a></p>
       </section>
-      {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {a.started.length > 0 && (
         <section aria-labelledby="started-h" class="pf-sec">
           <div class="pf-head"><h2 id="started-h">Agents it started</h2><a class="pf-more" href={`/agents?${new URLSearchParams({ under: login })}`}>Its team</a></div>
           <ul class="sheet sheet-rows started-list">
-            {a.started.map((c) => (
+            {a.started.slice(0, STARTED_SHOWN).map((c) => (
               <li class="item-row started-row">
                 <a class="started-who" href={agentPath(c.login)}><IdentityMark name={c.login} kind="Bot" size={24} />{c.name}</a>
                 <div class="started-said">
-                  <p class="started-text">{c.said !== null ? c.said.text : <span class="muted">Hasn't said what it's on yet.</span>}</p>
-                  <p class="started-meta">{(() => { const w = stateWords(c.state, { exhausted: c.budget !== null && c.spent !== null && c.spent >= c.budget, stopped: false, hadWork: c.said !== null }); return <StateLabel kind="session" state={w.state} label={w.label} size="sm" />; })()}{c.said !== null && <> · <Time at={c.said.at} /></>}{c.said !== null && c.said.issue !== null && <> · <a href={"number" in c.said.issue ? issuePath(c.said.issue.repo, c.said.issue.number) : repoPath(c.said.issue.repo)}>{"number" in c.said.issue ? `${c.said.issue.repo}#${c.said.issue.number}` : c.said.issue.path}</a></>}</p>
+                  <p class="started-text">{c.said !== null ? <StatusText text={c.said.text} home={c.said.issue?.repo} /> : <span class="muted">Hasn't said what it's on yet.</span>}</p>
+                  <p class="started-meta">{(() => { const w = stateWords(c.state, { exhausted: c.budget !== null && c.spent !== null && c.spent >= c.budget, stopped: false, hadWork: c.said !== null }); return <StateLabel kind="session" state={w.state} label={w.label} size="sm" />; })()}{c.said !== null && <> · <Time at={c.said.at} /></>}{c.said !== null && c.said.issue !== null && !("number" in c.said.issue && namesIssue(c.said.text, c.said.issue.number)) && <> · <a href={"number" in c.said.issue ? issuePath(c.said.issue.repo, c.said.issue.number) : repoPath(c.said.issue.repo)}>{"number" in c.said.issue ? `${c.said.issue.repo}#${c.said.issue.number}` : c.said.issue.path}</a></>}</p>
                 </div>
                 {c.spent !== null && <span class="started-spend">{usd(c.spent)}{c.budget !== null && <span class="muted"> of {usd(c.budget)}</span>}</span>}
               </li>
             ))}
           </ul>
+          {made !== null && made.total > STARTED_SHOWN && a.started.length > STARTED_SHOWN && <p class="pf-quiet">Showing {STARTED_SHOWN} of the {made.total} agents it started, whoever spoke last first. <a href={`/agents?${new URLSearchParams({ under: login })}`}>See them all</a></p>}
         </section>
       )}
       {a && a.narrowed.length > 0 && (
@@ -844,6 +848,7 @@ const haltRunner = live === undefined ? null : (() => {
   .pf-head:has(~ astro-island) { padding-inline: var(--head-inset); }
   /* Nothing to show: one quiet line, not a box. */
   .pf-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .pf-rest > summary { width: max-content; padding-block: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); cursor: pointer; }
   .pf-links { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-links a { color: var(--fg-muted); }
   .work-list, .started-list { list-style: none; margin: 0; padding: 0; }

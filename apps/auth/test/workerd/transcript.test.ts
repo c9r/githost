@@ -24,6 +24,7 @@ import * as Session from "../../src/session/session.ts";
 import * as Transcript from "../../src/transcript/transcript.ts";
 import * as TranscriptActor from "../../src/transcript/transcript-actor.ts";
 import * as TranscriptDomain from "../../src/transcript/transcript-domain.ts";
+import * as MachineSql from "../../src/machine/machine-sql.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -188,13 +189,17 @@ describe("appending", () => {
     expect(
       await append(0, LINE1, false, await runnerSeal("r1", "stranger")),
     ).toEqual({ refused: "no-session" });
-    const person = await call(
-      await principalSeal("person", "session"),
-      "POST",
-      "/transcripts/s1?start=0",
-      LINE1,
-    );
-    expect(person.status).toBe(403);
+    // A person, or the agent itself: a runner's session is its runner's alone (the agent appends
+    // only to its own session on a machine, machine.test.ts).
+    for (const as of ["person", "agent"] as const) {
+      const other = await call(
+        await principalSeal(as, as === "agent" ? "full" : "session"),
+        "POST",
+        "/transcripts/s1?start=0",
+        LINE1,
+      );
+      expect(other.body).toEqual({ refused: "no-session" });
+    }
     const big = await call(
       await r1(),
       "POST",
@@ -652,7 +657,7 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("PUT none; POST one put; GET the chain's membership, the administrator check and one get", async () => {
+  it("PUT none for a runner, the person's answer for a machine's session; POST one put; GET the chain's membership, the administrator check and one get", async () => {
     await world();
     const runner = await r1();
     // The worst GET asks: a reader in the chain, no longer a member of the owner's (1), whether
@@ -703,10 +708,32 @@ describe("each route's calls, within its row", () => {
       expect(calls, key).toEqual(expected);
       // An append's ceiling counts the ends of credentials found in it (transcript-leaks.ts), which
       // this one holds none of.
-      if (key === "POST /transcripts/:session")
+      // A check's counts its person's answer, which only a machine's session asks for (below).
+      if (!key.startsWith("GET"))
         expect(calls.length, key).toBeLessThanOrEqual(ceiling(key));
       else expect(calls.length, key).toBe(ceiling(key));
     }
+    // The same session on a person's own machine, checked by its agent: its person's object is asked.
+    await inAgent((context) => {
+      context.sql.exec("UPDATE Session SET runner = 'machine:0b5e2a4c'");
+      MachineSql.upsertSessionMachine(context.sql, ACCOUNTS.agent, {
+        session: "s1",
+        machineId: "0b5e2a4c",
+        name: "Studio",
+        transcripts: "githost",
+      });
+    });
+    const check = "PUT /transcripts/:session";
+    const asked = await counted(await principalSeal("agent", "full"), (a) =>
+      TranscriptOps.checkTranscript(
+        a,
+        "s1",
+        { start: 0, length: LINE1.length },
+        Date.now(),
+      ),
+    );
+    expect(asked).toEqual(["a" + String(ACCOUNTS.person)]);
+    expect(asked.length).toBe(ceiling(check));
   });
 });
 

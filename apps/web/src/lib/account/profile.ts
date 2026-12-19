@@ -469,6 +469,8 @@ export interface AgentProfile {
   readonly made: {
     readonly names: readonly string[];
     readonly total: number;
+    /** There are more than the read held: `started` is the first of them by name, not all. */
+    readonly more: boolean;
   } | null;
   /**
    * The overview's stream, newest first: what it said, the notes steering it with whether it heard
@@ -483,6 +485,8 @@ export interface AgentProfile {
   readonly saidTo: readonly SaidTo[] | null;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
+  /** It has older pull requests than `pulls` read, so one left open for long may be among them. */
+  readonly pullsMore: boolean;
   /** Where the overview's box writes to it (WriteTo); null off the overview. */
   readonly writeTo: WriteTo | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
@@ -638,14 +642,21 @@ export interface AgentHalt {
   } | null;
   /** Where its runner pushed what its session hadn't, when that session ended at the stop. */
   readonly saved: readonly { readonly repo: string; readonly ref: string }[];
-  /** The agents it started whose sessions still run, by login (of the first HALT_MADE). */
+  /** The agents it started whose sessions still run, by login (HALT_NAMED at most). */
   readonly working: readonly string[];
   /** The session that ended at the stop, which Start it again resumes, with its goal. */
   readonly resumes: { readonly goal: Goal | null } | null;
 }
 
-/** How many of the agents it started a stopped agent's page asks about. */
-const HALT_MADE = 20;
+/**
+ * How many of the agents it started the page reads, by name: auth's most. Those that said something
+ * last are told from the stream's own read, so reading this many finds nearly all of them.
+ */
+const MADE_READ = 100;
+/** How many of those still at work a stopped agent's page names. */
+const HALT_NAMED = 20;
+/** How many of the agents it started the overview lists: those that said something last first. */
+export const STARTED_SHOWN = 10;
 
 /** How many made agents a Revoke confirm names: past this, it counts the rest. */
 export const MADE_NAMED = 3;
@@ -918,7 +929,7 @@ export async function agentProfile(
               a,
               { accountId: agent.ownerId },
               // As many as a stopped agent's page asks about, so it asks once.
-              { after: null, limit: HALT_MADE, creator: agent.id },
+              { after: null, limit: MADE_READ, creator: agent.id },
             ),
           ),
         )
@@ -951,8 +962,8 @@ export async function agentProfile(
       : Promise.resolve(null),
     // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
     readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
-    // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's Ready for you,
-    // Going wrong and Landed. 1, in the repositories the viewer reads.
+    // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's
+    // open and merged lists. 1, in the repositories the viewer reads.
     tab === "overview"
       ? readReviews(s, {
           filter: "all",
@@ -1048,7 +1059,7 @@ export async function agentProfile(
             AgentsClient.listAgents(
               a,
               { accountId: agent.ownerId },
-              { after: null, limit: HALT_MADE, creator: agent.id },
+              { after: null, limit: MADE_READ, creator: agent.id },
             ),
           ),
         )
@@ -1225,6 +1236,7 @@ export async function agentProfile(
                   m.session.state !== "none" &&
                   m.session.state !== "stopping",
               )
+              .slice(0, HALT_NAMED)
               .map((m) => m.key.login),
             resumes:
               ended === undefined || ended.nativeId === null
@@ -1297,6 +1309,7 @@ export async function agentProfile(
               .slice(0, MADE_NAMED)
               .map((m) => m.key.name),
             total: made.total,
+            more: made.next !== null,
           },
     started:
       made === null
@@ -1331,6 +1344,7 @@ export async function agentProfile(
               name === undefined ? null : pullOf(e, name, loginOf, s.viewerId);
             return p === null ? [] : [p];
           }),
+    pullsMore: (pullsRead?.cursor ?? null) !== null,
     stream:
       streamRead === null
         ? null

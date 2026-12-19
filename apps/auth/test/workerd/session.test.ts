@@ -4282,11 +4282,18 @@ describe("the owner's list", () => {
       AgentsRetellOps.resume(c);
       AgentsRetellOps.resume(c);
       const once = queued();
+      const { due } = c.sql
+        .exec<{ due: number }>(
+          "SELECT scheduled AS due FROM actor_queue WHERE type = 'agents/retell'",
+        )
+        .one();
       await AgentsRetellOps.retell(c, { type: "agents/retell" });
       const left = AgentsSql.selectRetell(c.sql);
-      return { once, left };
+      return { once, left, wait: due - Date.now() };
     });
-    expect(asks).toEqual({ once: 1, left: undefined });
+    expect(asks).toMatchObject({ once: 1, left: undefined });
+    // Not before its agents' home runs the code that reads what they say.
+    expect(asks.wait).toBeGreaterThan(AgentsRetellOps.FIRST_MS - 60_000);
     await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
     const after = await told();
     expect(after).toHaveLength(before + 1);
@@ -5401,5 +5408,165 @@ describe("an agent's machine (program#394)", () => {
     });
     // Asleep, its machine may be up for a visit: the door answers whether it is.
     expect((await open("person")).status).toBe(204);
+  });
+});
+
+describe("a session on a person's own machine, beside the runners' (its plugin began it)", () => {
+  const begin = async (): Promise<string> => {
+    const r = await call(
+      AGENT,
+      await seal("agent"),
+      "POST",
+      "/session/machine",
+      {
+        nativeId: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+        machine: { id: "0b5e2a4c-6f1d", name: "Studio" },
+      },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return text(r.body, "session");
+  };
+  const leave = async (session: string, how: "ended" | "away") => {
+    const r = await call(
+      AGENT,
+      await seal("agent"),
+      "POST",
+      "/session/machine/end",
+      { session, how },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+  };
+  const stop = async () => {
+    const r = await call(
+      AGENT,
+      await seal("person"),
+      "DELETE",
+      "/session",
+      null,
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+  };
+  const plain = { why: null, detail: null };
+
+  it("tells its home it started, came back and ended, and not its plain sleep", async () => {
+    await world();
+    const id = await begin();
+    // The same conversation again, still running: nothing happened.
+    expect(await begin()).toBe(id);
+    expect(await startMoments()).toEqual([{ moment: "started", ...plain }]);
+    await leave(id, "away");
+    expect(await begin()).toBe(id);
+    await leave(id, "ended");
+    expect(await startMoments()).toEqual([
+      { moment: "started", ...plain },
+      { moment: "resumed", ...plain },
+      { moment: "ended", ...plain },
+    ]);
+  });
+
+  it("isn't renewed from githost: it's refused in words, and goes on", async () => {
+    await world();
+    const id = await begin();
+    expect(await start({ fresh: true })).toMatchObject({
+      status: 422,
+      body: { type: "on-machine" },
+    });
+    expect(await newest()).toMatchObject({ id, state: "running" });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("running, refuses a start; left asleep, gives way to one", async () => {
+    await world();
+    const id = await begin();
+    expect((await start()).status).toBe(409);
+    await leave(id, "away");
+    const next = await started();
+    expect(await newest()).toMatchObject({ id: next, runner: "r1" });
+    const read = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + id,
+      null,
+    );
+    expect(read.body).toMatchObject({ state: "ended", endedWhy: "renewed" });
+    // The start delivered what waited, so its home has been told.
+    const told = (
+      await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+    ).flatMap((sent) => {
+      const events = field(sent.body, "events");
+      return Array.isArray(events) ? (events as readonly unknown[]) : [];
+    });
+    expect(told).toContainEqual(
+      having({
+        type: "account/session",
+        session: id,
+        moment: "ended",
+        why: "renewed",
+      }),
+    );
+  });
+
+  it("stopped, isn't what a start resumes; the goal and the folder stay those of the runner's session before it", async () => {
+    await world();
+    const goal = { repo: "mona/site", number: 9 };
+    const first = await started({ goal });
+    await move(moveOf(first, 1, "running"));
+    await stop();
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    await begin();
+    await stop();
+    expect((await startMoments()).at(-1)).toMatchObject({
+      moment: "ended",
+      why: "stopped",
+    });
+
+    const removed = await call(AGENT, await seal("person"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(202);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "remove", session: first },
+    });
+
+    const again = await start({ resume: true, goal: null });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(again.body).toMatchObject({ resumes: first, runner: "r1", goal });
+  });
+
+  it("keeps the goal across it for a plain start too", async () => {
+    await world();
+    const goal = { repo: "mona/site", number: 9 };
+    const first = await started({ goal });
+    await move(moveOf(first, 1, "running"));
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    await leave(await begin(), "ended");
+    await started({ goal: null });
+    expect(await newest()).toMatchObject({ goal });
+  });
+
+  it("ends revoked when its agent is, with no job sent to a runner", async () => {
+    await world();
+    const id = await begin();
+    const revoked = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      null,
+    );
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    await inAccount(AGENT, async (c) => {
+      await SessionOps.tellStop(c, { session: id, by: "mona" });
+      expect(SessionSql.select(c.sql, { accountId: AGENT, id })).toMatchObject({
+        state: "ended",
+        endedWhy: "revoked",
+      });
+    });
+    expect((await startMoments()).at(-1)).toMatchObject({
+      moment: "ended",
+      why: "revoked",
+    });
+    expect(await jobs()).toEqual([]);
   });
 });
