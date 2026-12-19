@@ -2826,7 +2826,11 @@ interface BlockedByInput {
   readonly blockingIssueId: string;
 }
 
-/** addBlockedBy and removeBlockedBy: one write on the blocked issue; both are one repository's. */
+/**
+ * addBlockedBy and removeBlockedBy: a write on the blocked issue, and for a blocker in another
+ * repository (another owner's only where it's public), on the blocker's too. One the caller can't
+ * read, or another owner's private one, fails alike.
+ */
 async function changeBlockedBy(
   ctx: GraphqlContext,
   i: Input<BlockedByInput>["input"],
@@ -2834,13 +2838,8 @@ async function changeBlockedBy(
 ) {
   const s = conversationOf(ctx, i.issueId, ["Issue"]);
   const by = conversationOf(ctx, i.blockingIssueId, ["Issue"]);
-  if (by.scope.dir.id !== s.scope.dir.id)
-    throw new GqlFail(
-      "UNPROCESSABLE",
-      "githost keeps dependencies between issues of one repository only, so far",
-    );
   const j = await ctx.data
-    .changeBlockedBy(s.scope, s.number, by.number, how)
+    .changeBlockedBy(s.scope, s.number, by, how)
     .catch(
       mutationFail(
         how === "add" ? "add the dependency" : "remove the dependency",

@@ -584,16 +584,40 @@ class GraphqlData {
     );
   }
 
-  /** `changeBlockedBy`: the Repo's POST or DELETE …/dependencies/blocked_by (1) and its names (1). */
+  /**
+   * `changeBlockedBy`: the Repo's POST or DELETE …/dependencies/blocked_by (1) and its names (1). A
+   * blocker in another repository is written at both ends (the Repo's issues-deps-away.ts): the
+   * blocker's end (1), then the blocked end (1), the first undone if the second refuses (1); removing
+   * it is the blocked end alone, which tells the other.
+   */
   async changeBlockedBy(
     r: GraphqlRepo,
     number: number,
-    by: number,
+    by: { readonly scope: GraphqlRepo; readonly number: number },
     how: "add" | "remove",
   ): Promise<Named<Issues.Val>> {
-    const change =
-      how === "add" ? IssuesClient.addBlockedBy : IssuesClient.removeBlockedBy;
-    const v = await failing(change(this.deps.collab, r.dir.id, number, by));
+    const { collab } = this.deps;
+    const blocker = { repoId: by.scope.dir.id, number: by.number };
+    const write = (): Promise<Issues.Val> =>
+      by.scope.dir.id === r.dir.id
+        ? (how === "add"
+            ? IssuesClient.addBlockedBy
+            : IssuesClient.removeBlockedBy)(collab, r.dir.id, number, by.number)
+        : how === "add"
+          ? IssuesClient.addBlockedByElsewhere(
+              collab,
+              { repoId: r.dir.id, number },
+              blocker,
+              by.scope.dir.ownerId !== r.dir.ownerId,
+            )
+          : IssuesClient.dropDependencyElsewhere(
+              collab,
+              r.dir.id,
+              number,
+              "blocked_by",
+              blocker,
+            );
+    const v = await failing(write());
     return await failing(this.named(v, [], issueIds(v)));
   }
 
