@@ -113,11 +113,15 @@ type Send =
   | { readonly to: "tenant"; readonly read: "facts" }
   | { readonly to: "tenant"; readonly read: "review"; readonly number: number };
 
-/** The fan-out's queued work wakes it; it reads the log for what to do. */
+/**
+ * The fan-out's queued work wakes it; it reads the log for what to do. Foreground: it's how everyone
+ * else sees a write, so it goes first in the alarm, before the rest of the write's work has spent the
+ * budget its cost needs.
+ */
 function ensureFanout(context: Recording, scheduled?: number): void {
   const message: FanoutMessage = { type: "replication/fanout" };
   QueueSql.ensure(context.sql, message, {
-    priority: Queue.PRIORITY_BACKGROUND,
+    priority: Queue.PRIORITY_FOREGROUND,
     ...(scheduled === undefined ? {} : { scheduled }),
   });
 }
