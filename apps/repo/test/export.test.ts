@@ -14,6 +14,7 @@ import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import { HOLD_MS, type Manifest } from "../src/export/export.ts";
+import { PROJECT_TABLES, TENANT_TABLES } from "../src/export/owner-tables.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
 import * as RestoreSql from "../src/export/restore-sql.ts";
@@ -220,6 +221,49 @@ describe("export: the tables", () => {
       ),
     ).toEqual([]);
   });
+});
+
+describe("export: the owner's tables", () => {
+  /** Every table in an object its Domain has just built. */
+  const tablesOf = (
+    objects: DurableObjectNamespace,
+    name: string,
+  ): Promise<string[]> =>
+    runInDurableObject(
+      objects.getByName(name),
+      (o, state: DurableObjectState) => {
+        (o as unknown as { schema: { build(): void } }).schema.build();
+        return state.storage.sql
+          .exec<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+          )
+          .toArray()
+          .map((t) => t.name)
+          .filter((t) => !t.startsWith("_cf_"));
+      },
+    );
+
+  it.each([
+    ["Tenant", "t990001", TENANT_TABLES],
+    ["Project", "p990001", PROJECT_TABLES],
+  ] as const)(
+    "sorts every table of the %s: in a backup, missing from it, or not for one",
+    async (kind, name, lists) => {
+      const made = await tablesOf(
+        kind === "Tenant" ? env.TenantDomain : env.ProjectDomain,
+        name,
+      );
+      const sorted = [lists.carried, lists.missing, lists.leftOut].flatMap(
+        (l) => Object.keys(l),
+      );
+      // A table here is new and unsorted: say in owner-tables.ts whether a backup holds it.
+      expect(made.filter((t) => !sorted.includes(t))).toEqual([]);
+      // One here is gone: take its line out.
+      expect(sorted.filter((t) => !made.includes(t))).toEqual([]);
+      // And none stands in two lists.
+      expect(sorted.filter((t, i) => sorted.indexOf(t) !== i)).toEqual([]);
+    },
+  );
 });
 
 describe("RepoService /export", () => {
