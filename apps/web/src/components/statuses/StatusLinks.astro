@@ -1,0 +1,95 @@
+---
+/**
+ * The issues and pull requests a status points to: each a row that opens it, with its title, its
+ * number and whether it's open, closed or merged. Nothing when it names none. It has no margin of its
+ * own, so whoever draws it places it.
+ *
+ * How it looks follows the width of the nearest box named `status` (`container: status / inline-size`
+ * on what holds both the words and these rows). From 44rem up, where they go beside the words: the
+ * title over `owner/name#12 · Merged`, four of them. Below that, and with no such box, where they go
+ * under the words: a line each, two of them. The rest are a press away, with no script.
+ * WithLinks.astro is that box, for a page without a column of its own.
+ *
+ * @example <StatusLinks said={status} links={links} />
+ */
+import Icon from "../Icon.astro";
+import { lookOf } from "../states";
+import { statusLinks, type RefsNow, type SaidStatus } from "../../lib/status-refs";
+
+interface Props {
+  said: SaidStatus;
+  /** What the page's references point to, read once for the page (lib/status-links.ts). */
+  links: RefsNow;
+  /** The repository the page belongs to, `owner/name`: its own rows leave its name out. */
+  within?: string | undefined;
+}
+const { said, links, within } = Astro.props;
+const all = statusLinks(said, links);
+/** How many show of `n` where there's room for `room`: one left over takes no more than the line that would hide it. */
+const shown = (n: number, room: number): number => (n <= room + 1 ? n : room);
+const under = shown(all.length, 2);
+const beside = shown(all.length, 4);
+const WORD = { open: "Open", closed: "Closed", merged: "Merged" } as const;
+---
+{all.length > 0 && (
+  <div class="status-links">
+    <ul aria-label="What it names">
+      {all.map(({ href, repo, short, now }, i) => {
+        const look = now === null ? null : lookOf(now.state, now.isPull ? "pull" : "issue");
+        return (
+          <li class:list={{ "past-under": i >= under, "past-beside": i >= beside }}>
+            <a href={href}>
+              {look === null ? <Icon name="link" class="look-default" /> : <Icon name={look.icon} class={`look-${look.v}`} />}
+              <span class="what">
+                {now !== null && <><span class="title">{now.title}</span>{" "}</>}
+                <span class="name">{repo.toLowerCase() !== within?.toLowerCase() && <span class="aside">{repo}</span>}{short}{now !== null && <span class="aside"> · {WORD[now.state]}</span>}</span>
+              </span>
+            </a>
+          </li>
+        );
+      })}
+    </ul>
+    {under < all.length && (
+      <details class:list={{ "none-beside": beside === all.length }}>
+        <summary>
+          <span class="closed"><span class="n-under">{all.length - under}</span><span class="n-beside">{all.length - beside}</span> more</span>
+          <span class="opened">Show fewer</span>
+        </summary>
+      </details>
+    )}
+  </div>
+)}
+<style>
+  .status-links { font-size: var(--text-sm); line-height: var(--lh-normal); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  /* The whole row opens it, with room for a finger. */
+  a { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-1) 0; color: var(--fg-default); text-decoration: none; }
+  /* On the first line of what it marks. */
+  a :global(.octicon) { flex: none; margin-top: calc((1lh - 16px) / 2); }
+  a :global(.look-default) { color: var(--fg-muted); }
+  a :global(.look-success) { color: var(--fg-success); }
+  a :global(.look-danger) { color: var(--fg-danger); }
+  a :global(.look-done) { color: var(--fg-done); }
+  .what { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+  .title { font-weight: var(--fw-medium); }
+  .name { color: var(--fg-muted); font-size: var(--text-meta); }
+  a:is(:hover, :focus-visible) .title { color: var(--fg-accent); text-decoration: underline; }
+  summary { display: inline-flex; align-items: center; min-height: 24px; padding-inline-start: calc(16px + var(--space-2)); color: var(--fg-accent); font-weight: var(--fw-medium); cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover { text-decoration: underline; }
+  details:not([open]) .opened, details[open] .closed, .n-beside { display: none; }
+  .status-links:not(:has(details[open])) .past-under { display: none; }
+  /* Where there's a line each, the repository and the state are the icon's and the page's to show, and are read out. */
+  .aside { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @container status (min-width: 44rem) {
+    .status-links:not(:has(details[open])) .past-under:not(.past-beside) { display: block; }
+    .title, .name { display: block; }
+    .aside { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+    .n-under, .none-beside { display: none; }
+    .n-beside { display: inline; }
+  }
+  @media (pointer: coarse) {
+    a { padding-block: 10px; }
+    summary { min-height: 44px; }
+  }
+</style>

@@ -11,6 +11,7 @@ import { testSeal } from "./seal.ts";
 
 const OWNER = 11;
 const STRANGER = 99;
+const WRITER = 77;
 /** An agent of OWNER's (agent ids are 2^40 and up), and one of STRANGER's. */
 const AGENT = 2 ** 40 + 11;
 const STRANGERS_AGENT = 2 ** 40 + 99;
@@ -192,6 +193,36 @@ async function tenantHolds(repoId: number): Promise<void> {
   await asOwner("/reach/invitations/" + String(inviteId) + "/accept", null);
 }
 
+/** `id`, a person, joins the repository at `role`: OWNER's invitation, and their own answer. */
+async function joins(repoId: number, id: number, role: string): Promise<void> {
+  await addAccount(env.directory, { id, login: "u" + String(id) });
+  const tenant = env.TenantDomain.getByName("t" + String(OWNER));
+  const post = async (by: number, path: string, body?: unknown) => {
+    const res = await tenant.fetch("https://tenant.local" + path, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + (await person(by)),
+        "Content-Type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    expect(res.status, path + ": " + text).toBeLessThan(300);
+    return text;
+  };
+  const invited: unknown = JSON.parse(
+    await post(OWNER, "/reach/invitations", {
+      kind: "repo",
+      repoId,
+      inviteeId: id,
+      role,
+    }),
+  );
+  const inviteId: unknown = Reflect.get(Object(invited), "inviteId");
+  expect(typeof inviteId).toBe("number");
+  await post(id, "/reach/invitations/" + String(inviteId) + "/accept");
+}
+
 /** A person signed in, as auth seals them. */
 const person = (id: number): Promise<string> =>
   testSeal({
@@ -290,6 +321,47 @@ describe("Repo's /codespaces", () => {
       (await call(r, stranger, "PUT", "/secrets/MINE", { value: "x" })).status,
     ).toBe(403);
     expect((await call(r, stranger, "GET", "/secrets")).status).toBe(403);
+  });
+
+  it("lets a writer see a repository's secrets, and only an administrator set or delete one", async () => {
+    const r = await repository();
+    const owner = await person(OWNER);
+    const writer = await person(WRITER);
+    await joins(r, WRITER, "write");
+    const place = (hosts: readonly string[]) => ({
+      hosts,
+      headers: [{ header: "authorization", how: "bearer" }],
+      calls: null,
+    });
+    const put = (token: string, body: unknown) =>
+      call(r, token, "PUT", "/secrets/DEPLOY", body);
+    const held = place(["api.example.com", "b.example.com"]);
+    const narrower = place(["api.example.com"]);
+    expect((await put(owner, { value: "made-up", where: held })).status).toBe(
+      201,
+    );
+    expect((await call(r, writer, "GET", "/secrets")).status).toBe(200);
+    expect((await call(r, writer, "GET", "/public-key")).status).toBe(200);
+    // Refused for who they are: the narrowing is the administrator's to make below.
+    for (const body of [
+      { where: narrower },
+      { where: place(["other.example.net"]) },
+      { where: null },
+      { value: "another" },
+    ])
+      expect((await put(writer, body)).status, JSON.stringify(body)).toBe(403);
+    expect((await call(r, writer, "DELETE", "/secrets/DEPLOY")).status).toBe(
+      403,
+    );
+    expect((await put(owner, { where: narrower })).status).toBe(200);
+    for (const where of [place(["other.example.net"]), held, null]) {
+      const refused = await put(owner, { where });
+      expect(refused.status, JSON.stringify(where)).toBe(422);
+      expect(refused.body).toMatchObject({ type: "value-needed" });
+    }
+    expect((await put(owner, { value: "made-up", where: null })).status).toBe(
+      200,
+    );
   });
 
   it("says whether an agent's start may have this repository's secrets: an agent of its owner's yes, a stranger's no", async () => {

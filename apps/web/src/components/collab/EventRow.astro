@@ -36,7 +36,7 @@ const { repo, e, milestones, pull = false, chunk = false, owners } = Astro.props
 const KINDS: Record<string, IconName | null> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
   renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
-  merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
+  merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_pushed: "git-commit", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
   // An issue file's board: moved between columns, reordered within one (a run of them is one row).
   moved: "table", reordered: "table",
   // Sub-issues, on each end: the other issue by number.
@@ -136,7 +136,8 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "review_requested" && e.requested_reviewer && (self(e.requested_reviewer) ? (from !== undefined ? <>took over the review</> : <>self-requested a review</>) : <>requested a review from <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
       {ev === "review_request_removed" && e.requested_reviewer && (self(e.requested_reviewer) ? <>removed their request for review</> : <>removed the review request for <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
       {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.bypass && <>, <strong>bypassing the rule{e.bypass.pattern !== null && <> on <code>{e.bypass.pattern}</code></>}</strong>: {bypassParts(e.bypass).map((p, i) => <>{i > 0 && ", "}{p.split("`").map((t, j) => (j % 2 === 1 ? <code>{t}</code> : t))}</>)}</>}</>}
-      {ev === "head_ref_force_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "head_ref_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "head_ref_force_pushed" && <>force-pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.before && <> over <Oid oid={e.before} /></>}</>}
       {ev === "head_ref_deleted" && <>deleted the repository this pull request came from</>}
       {ev === "locked" && <>locked the conversation</>}
       {ev === "unlocked" && <>unlocked the conversation</>}

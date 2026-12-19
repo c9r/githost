@@ -41,6 +41,8 @@ export function askOf(subject: {
   if (subject.type !== "AccountNotice" && subject.type !== "Incident")
     return undefined;
   const url = new URL(subject.html_url, "https://githost.invalid");
+  // Work a retired agent left, now the reader's (apps/auth tree-ops OPEN_WORK).
+  if (url.pathname === "/search") return "See your open work";
   if (/\/settings\/runners\/?$/.test(url.pathname) && url.hash === "#claude")
     return "Sign it in again";
   if (!url.pathname.startsWith("/agents/")) return undefined;

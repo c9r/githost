@@ -92,12 +92,8 @@ function armMark(
 ): void {
   const row = selectMark(sql, spec);
   if (row.dueAt !== null && row.dueAt <= due) return;
-  if ((row.pending & bit) !== 0 && QueueSql.advance(sql, message, due)) {
-    writeMark(sql, spec, due, row.pending);
-    return;
-  }
   writeMark(sql, spec, due, row.pending | bit);
-  QueueSql.enqueue(sql, message, {
+  QueueSql.ensure(sql, message, {
     priority: PRIORITY_FOREGROUND,
     scheduled: due,
   });

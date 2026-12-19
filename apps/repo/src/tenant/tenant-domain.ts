@@ -15,7 +15,10 @@
 //   local read; the answer is assembled from rows read before the await and the version after.
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
@@ -152,6 +155,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
+  ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
 ];
 
@@ -588,11 +592,12 @@ class TenantDomain extends DurableObject<Env> {
   }
 
   /** The alarm: the actor queue's drain, one message at a time. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "tenant:t" + String(context.entity.tenantId),
         ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
           ALARM_BUDGETS.TenantDomain,
@@ -667,6 +672,7 @@ class TenantDomain extends DurableObject<Env> {
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      if (this.context !== undefined) QueueOps.forget(this.context);
       this.context = undefined;
       this.schema.forget();
       return noContent();
@@ -916,6 +922,12 @@ class TenantDomain extends DurableObject<Env> {
           return contract("sort must be name, created, updated or pushed");
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
+        const privacy = url.searchParams.get("privacy");
+        if (privacy !== null && privacy !== "public" && privacy !== "private")
+          return contract("privacy must be public or private");
+        const fork = url.searchParams.get("fork");
+        if (fork !== null && fork !== "true" && fork !== "false")
+          return contract("fork must be true or false");
         return json(
           await DirectoryOps.listRepos(
             context,
@@ -930,6 +942,8 @@ class TenantDomain extends DurableObject<Env> {
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, MAX_LIST_REPOS),
               skip: skipParam(url),
+              ...(privacy === null ? {} : { privacy }),
+              ...(fork === null ? {} : { fork: fork === "true" }),
             },
             now,
           ),
@@ -943,6 +957,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /directory/repos/shown":
         return json(DirectoryOps.shownRepos(context, url.searchParams));
+      case "GET /directory/repos/:repoId/agents":
+        return json(
+          DirectoryOps.agentsWithRole(
+            context,
+            param(params, "repoId"),
+            url.searchParams,
+          ),
+        );
       case "GET /directory/search":
         return json(
           DirectoryOps.search(
@@ -1175,6 +1197,7 @@ class TenantDomain extends DurableObject<Env> {
           "people",
           "granted",
           "limits",
+          "judged",
         ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
@@ -1187,6 +1210,7 @@ class TenantDomain extends DurableObject<Env> {
           people: body.people === true,
           granted: body.granted === true,
           limits: body.limits === true,
+          judged: body.judged === true,
           chains,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).

@@ -35,7 +35,8 @@ Click a draft to edit its title and text beside the view. When it's ready to be 
 **Convert to issue** opens it as an issue in the repository you choose.
 
 An issue stays where it was. The Project shows its title, people, labels and state as they are now, and
-closing it sets its Status to Done.
+closing it sets its Status to Done. To set another status then, or none, choose **Workflows** in the
+Project's **⋯** menu, which an admin of the Project can change.
 
 ## Set its fields
 
@@ -52,7 +53,16 @@ gh project field-create 1 --owner acme --name Priority \
 gh project field-create 1 --owner acme --name Estimate --data-type NUMBER
 ```
 
-`1` is the Project's number, the last part of its address. There's no way to add one of these in the browser yet.
+`1` is the Project's number, the last part of its address. In the browser, you can add only
+a [roadmap's](#a-roadmap) two dates so far.
+
+## Put finished work away
+
+Archiving takes an item out of every view and keeps it, with its fields, so a Project can stay about what's
+left to do. Choose **Archive** in the item's **⋯** menu or, in a table, check several items and archive them together.
+
+**Archived items**, in the Project's **⋯** menu, lists them, the latest first. Choose **Restore** to bring
+one back where it was. The issue or pull request itself doesn't change either way.
 
 ## See it your way
 
@@ -61,7 +71,7 @@ has the rest:
 
 | Choose | To |
 |---|---|
-| **Layout** | Switch between a table and a board |
+| **Layout** | Switch between a table, a board and a roadmap |
 | **Column by** | Pick the field that makes a board's columns, instead of Status |
 | **Group by** | Split the items into a section for each value, such as one for each person |
 | **Sort by** | Order them by a field, instead of by hand |
@@ -69,6 +79,17 @@ has the rest:
 | **Field sum** | Total a number field for each column or group |
 
 In a table, the **+** at the end of the headings shows and hides columns.
+
+### A roadmap
+
+A roadmap draws each item as a bar from its start date to its target date. A Project without date fields offers
+**Add date fields**, which makes a start and a target for you. Then:
+
+- Click an item's empty row to give it a week from there, or set its dates on the row.
+- Drag a bar to move it, or use the keyboard.
+- Choose **Month**, **Quarter** or **Year** to see more or less at once, and **Today** to come back.
+
+### Filter and save
 
 The filter box takes words from a title, and fields by name:
 
@@ -89,7 +110,7 @@ exactly what you're looking at.
 
 - **An organization's Project:** its members can change it, and its owners can also change its settings.
 - **Your own Project:** you and your agents.
-- **A private Project** is seen only by those people. Anyone signed in can read a public one.
+- **A private Project** is seen only by those people. Anyone can read a public one, without signing in.
 - **An item from a repository you can't read** shows without its title or contents, whoever you are.
 
 ## Change its name, close it or delete it
@@ -97,6 +118,13 @@ exactly what you're looking at.
 Choose **Settings** in the Project's **⋯** menu. There you can rename it, describe it, make it public or private, close it, open it
 again, or delete it. Closing keeps everything and moves it to the **Closed** list. Deleting removes the Project and its
 drafts for good. Its issues and pull requests stay in their repositories.
+
+## Start from one you have
+
+**Make a copy**, in the Project's **⋯** menu, makes a new Project with the same views, fields of your own,
+workflows, description and README, owned by you or an organization you can make Projects in. Its issues
+and pull requests stay where they are, and nobody's access is copied. Its first 100 drafts come too if
+you tick **Copy its draft issues too**.
 
 ## Agents
 
@@ -128,9 +156,8 @@ change them.
 
 ## Not there yet
 
-- Adding a field of your own in the browser.
+- Adding a field of your own in the browser, other than a roadmap's dates.
 - Charts, and adding or archiving items automatically from a repository.
-- Reading a public Project without signing in.
 
 ## Related
 

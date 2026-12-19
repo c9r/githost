@@ -14,6 +14,7 @@ import {
   agentsByIdsQuery,
   agentsByLoginsQuery,
   batch,
+  builtinBot,
   isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
@@ -25,7 +26,7 @@ import * as ReadsClient from "@githost/repo/reads";
 import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
-import type * as Overlap from "@githost/repo/overlap";
+import type * as Overlaps from "@githost/repo/overlaps";
 import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import {
@@ -243,6 +244,9 @@ export function userOf(named: Names, id: number): User {
       agent_owner: { login: g.owner, type: g.ownerType },
       ...(g.placeholder ? { imported: true as const } : {}),
     };
+  // A CI job's token or githost's own checks: names with no row in the directory.
+  const bot = builtinBot(id);
+  if (bot !== undefined) return { login: bot.login, type: "Bot" };
   // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
   return {
     login: id === NOBODY ? "ghost" : String(id),
@@ -847,8 +851,9 @@ export function eventOf(
       const source = sourceOf(e.source, places);
       return source === undefined ? undefined : { ...base, source };
     }
+    case "head_ref_pushed":
     case "head_ref_force_pushed":
-      return { ...base, commit_id: d.after };
+      return { ...base, commit_id: d.after, before: d.before };
     case "review_requested":
     case "review_request_removed":
       return {
@@ -1503,7 +1508,7 @@ export function provenanceOf(
  * box's "Other branches changing these files" draws it: who pushed there last, and whom they act for.
  */
 export function overlapOf(
-  g: Overlap.Group,
+  g: Overlaps.Group,
   who: People,
   repo: string,
 ): PullOverlap {
@@ -1523,7 +1528,7 @@ export function overlapOf(
 }
 
 /** The account ids an overlap read names: each group's pusher and whom they act for. */
-export function overlapIds(o: Overlap.Groups): number[] {
+export function overlapIds(o: Overlaps.Groups): number[] {
   return o.groups.flatMap((g) => [
     ...(g.agentId === null ? [] : [g.agentId]),
     ...(g.ownerId === null ? [] : [g.ownerId]),
