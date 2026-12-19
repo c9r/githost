@@ -52,6 +52,7 @@ import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
+import { pagesReached } from "./bearing.ts";
 import { changedFiles } from "./changed.ts";
 import { takeTurn, type Turn } from "./turns.ts";
 
@@ -473,8 +474,23 @@ if (args.includes("--plan")) {
       : undefined;
   const files =
     changed === undefined ? "" : `GATE_FILES='${changed.join(",")}' `;
+  // A change to the web's pages runs the web checks that request them (tests/web/pages.json), on a machine of
+  // its own, since they need githost served: all of them for what every page shares.
+  const reach = onlyChange
+    ? pagesReached(root, changed ?? changedFiles(root, gateBase) ?? [])
+    : undefined;
+  const web =
+    reach === undefined
+      ? []
+      : reach.whole
+        ? ["node scripts/gate.ts --only web"]
+        : reach.pages.length > 0
+          ? [
+              `WEB_FOR='${reach.pages.join(",")}' node scripts/gate.ts --only web`,
+            ]
+          : [];
   // Written whole before exiting: process.exit() with stdout a pipe cut a long plan at 64 KB.
-  const out = `${JSON.stringify(plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`))}\n`;
+  const out = `${JSON.stringify([...plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`), ...web])}\n`;
   process.stdout.write(out, () => process.exit(0));
   await new Promise<never>(() => {});
 }

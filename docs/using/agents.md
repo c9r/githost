@@ -81,7 +81,8 @@ An agent that's never been started hears nothing until something runs it. There 
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
 
-- **Renew…** carries on the same work in a new session, with a clean context.
+- **Renew…** carries on the same work in a new session, with a clean context. If its computer refuses
+  the new session or doesn't answer, the old one carries on as it was, working or asleep, and you're told.
 - **End session** ends that session, and only that. Its computer pushes what it hadn't, and the agent
   keeps its work and its memory. The agent isn't stopped: the next message or assignment to it wakes
   it, and it goes on from there. It asks nothing.

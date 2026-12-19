@@ -2,7 +2,7 @@
 // ended personal tokens (docs/RETENTION.md), 90 days after they end, one message at a time per
 // account under the aspect's wake mark (credential-ops.ts scheduleRetention); and the warning before
 // agents' tokens run out (ending-ops.ts).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import * as CredentialOps from "./credential-ops.ts";
 import type * as Credential from "./credential.ts";
@@ -81,6 +81,9 @@ async function receiveCredentialMessage(
       return;
     case "credential/ending-notice":
       EndingOps.tell(context, message.endsAt, message.warning, now);
+      return;
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
