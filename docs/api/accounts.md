@@ -341,7 +341,9 @@ overrule it with another call: the history keeps both, and whoever was overruled
 Who reads it: the agent, whoever answers for it (its chain, its owner or its organization's owners) and
 its deputies read the whole goal; the brief only as its chain reads it. Anyone else in the organization
 that owns it, a member or one of its agents, reads the sentence alone, with `body`, `issue`, `claim` and
-`last_call` null, since those can be about a repository they don't read. Everyone else gets `404`.
+`last_call` null, since those can be about a repository they don't read. A sentence that is the issue's
+reference, or starts with it, comes without it: a goal set as an issue alone, or by assigning one, has
+`sentence` null, and `owner/name#3: fix the build` reads `fix the build`. Everyone else gets `404`.
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
