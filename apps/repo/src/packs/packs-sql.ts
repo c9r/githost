@@ -837,29 +837,46 @@ function selectReadable(sql: SqlStorage): {
 }
 
 /**
- * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged): one of
- * them already is, or one listed before the set's roots were copied held what the scan found
- * unreachable, or wasn't scanned. And whether another was listed since, whose objects a read by id
- * then waits on the next scan for.
+ * Which of `inputs` sit on each side of the set in force: those only it may vouch for (judged: one
+ * already is, or was listed before the set's roots were copied and held what the scan found
+ * unreachable, or wasn't scanned), and those listed since it (fresh), whose objects a read by id is
+ * given by their own listing. The rest, listed before and wholly reachable, are on neither. With no
+ * set, none is on either. Bounded by `inputs`, a merge's.
+ */
+function selectMergeSides(
+  sql: SqlStorage,
+  inputs: readonly string[],
+): { judged: string[]; fresh: string[] } {
+  const reach = selectReach(sql);
+  if (reach === undefined) return { judged: [], fresh: [] };
+  const rows = sql
+    .exec<{ key: string; judged: number; fresh: number }>(
+      `SELECT p.key,
+        (p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))) AS judged,
+        (p.judged = 0 AND p.seq > ?2) AS fresh
+      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
+      WHERE p.key IN (SELECT value FROM json_each(?1))
+      ORDER BY p.seq`,
+      JSON.stringify(inputs),
+      reach.seq,
+    )
+    .toArray();
+  return {
+    judged: rows.filter((r) => r.judged === 1).map((r) => r.key),
+    fresh: rows.filter((r) => r.fresh === 1).map((r) => r.key),
+  };
+}
+
+/**
+ * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged), and
+ * whether it takes a pack listed since (selectMergeSides): never both (JobsOps unmixed).
  */
 function selectMergeJudged(
   sql: SqlStorage,
   inputs: readonly string[],
 ): { judged: boolean; fresh: boolean } {
-  const reach = selectReach(sql);
-  if (reach === undefined) return { judged: false, fresh: false };
-  const [row] = sql
-    .exec<{ judged: number; fresh: number }>(
-      `SELECT
-        COALESCE(MAX(p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))), 0) AS judged,
-        COALESCE(MAX(p.judged = 0 AND p.seq > ?2), 0) AS fresh
-      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
-      WHERE p.key IN (SELECT value FROM json_each(?1))`,
-      JSON.stringify(inputs),
-      reach.seq,
-    )
-    .toArray();
-  return { judged: row?.judged === 1, fresh: row?.fresh === 1 };
+  const sides = selectMergeSides(sql, inputs);
+  return { judged: sides.judged.length > 0, fresh: sides.fresh.length > 0 };
 }
 
 /** Drop a live pack (a job's input, at its swap), and its scan row. */
@@ -1780,6 +1797,7 @@ export {
   setReach,
   selectReadable,
   selectMergeJudged,
+  selectMergeSides,
   insertJob,
   insertRemoval,
   selectRemoval,

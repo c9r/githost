@@ -431,7 +431,22 @@ export function budgetRecorder(pagesDir: string) {
   const byUrl = new Map<string, number>(); // "METHOD url" → most seen, before the worst case
   let phase = "before";
   const grew: string[] = [];
+  /** Page file → the checks that requested it (tests/web/pages.json): what a change to a page should run. */
+  const checks = new Map<string, Set<string>>();
+  let checking = "";
   return {
+    /** The check now running, whose requests are its own; "" between checks (the suite's setup). */
+    checking(name: string) {
+      checking = name;
+    },
+    /** Each page file requested within a check, and by which checks, sorted: tests/web/pages.json. */
+    pages(): Record<string, string[]> {
+      return Object.fromEntries(
+        [...checks.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([f, names]) => [f, [...names].sort()]),
+      );
+    },
     record(
       method: string,
       url: string,
@@ -446,6 +461,15 @@ export function budgetRecorder(pagesDir: string) {
         url === "/acceptance/repos"
       )
         return;
+      // Its page, for the map of which checks request which pages: the worst-case pass requests every
+      // page again from one check, so only what checks request before it counts.
+      if (checking !== "" && phase === "before") {
+        const page = docsMiss(url, res.status)
+          ? "-/docs-missing.astro"
+          : match(url);
+        if (page !== null)
+          checks.set(page, (checks.get(page) ?? new Set()).add(checking));
+      }
       let h = res.headers.get(HEADER);
       const asset = match(url);
       if (
