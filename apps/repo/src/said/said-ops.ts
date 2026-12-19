@@ -6,9 +6,9 @@
 //
 // Who may read one: whoever has a role here, which being public doesn't give. Anyone else who reads the
 // issues reads them only while an administrator has said so (the setting publicStatuses), and then
-// only what was said while the repository was already theirs to read. And for everyone, only while every
-// other repository its words name is public (said-names-ops.ts). One that isn't is answered as one that
-// isn't here. A removal still finds it.
+// only what was said while the repository was already theirs to read. What else its words name counts
+// for both (said-names-ops.ts). One that isn't the reader's is answered as one that isn't here. A
+// removal still finds it.
 //
 // Removing is judged where it's asked for and done in both places, the other one first. So a failure
 // leaves the status listed where the caller saw it, and asking again finishes.
@@ -26,7 +26,7 @@ import * as SaidNamesOps from "./said-names-ops.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
-/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then whether each is public (5). */
+/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then who may be told of each (5). */
 async function keep(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -71,8 +71,11 @@ async function keep(
   const { visibility, settings } = context.entity;
   return {
     visibility,
-    open: visibility !== "private" && settings.publicStatuses,
-    shown: shown(names),
+    open:
+      visibility !== "private" &&
+      settings.publicStatuses &&
+      shown("outside", names),
+    shown: shown("inside", names),
   };
 }
 
@@ -82,7 +85,7 @@ async function keep(
  */
 async function readerOf(
   access: Repo.ContextAccess,
-): Promise<"inside" | "outside" | undefined> {
+): Promise<SaidNamesOps.Reader | undefined> {
   if ((await can(access, "issues:read")).inside) return "inside";
   return access.context.entity.settings.publicStatuses ? "outside" : undefined;
 }
@@ -90,23 +93,26 @@ async function readerOf(
 /** Whether the repository was already the reader's to read when this was said: unknown is not. */
 const saidTo = (
   context: Repo.Context,
-  reader: "inside" | "outside",
+  reader: SaidNamesOps.Reader,
   kept: SaidSql.Kept,
 ): boolean =>
   reader === "inside" ||
   kept.visibility === "public" ||
   (kept.visibility === "internal" && context.entity.visibility === "internal");
 
-/** Which of these may be shown now, by what each names (5 calls at most, none when none names another). */
+/** Which of these may be shown now and to whom, by what each names (5 calls at most, none when none names another). */
 async function shownAmong(
   context: Repo.Context,
   all: readonly SaidNamesOps.Names[],
-): Promise<(names: SaidNamesOps.Names) => boolean> {
-  const open = await SaidNamesOps.publicAmong(
+): Promise<
+  (reader: SaidNamesOps.Reader, names: SaidNamesOps.Names) => boolean
+> {
+  const open = await SaidNamesOps.openAmong(
     context,
     all.flatMap((names) => (names === "hidden" ? [] : names)),
   );
-  return (names) => names !== "hidden" && names.every((id) => open.has(id));
+  return (reader, names) =>
+    names !== "hidden" && names.every((id) => open[reader].has(id));
 }
 
 /**
@@ -149,7 +155,7 @@ async function get(
   )
     throw notHere();
   const names = namesOf(context, kept);
-  if (!(await shownAmong(context, [names]))(names)) throw notHere();
+  if (!(await shownAmong(context, [names]))(reader, names)) throw notHere();
   return kept.said;
 }
 
@@ -189,7 +195,7 @@ async function list(
     context,
     rows.map((r) => r.names),
   );
-  const open = rows.filter((r) => shown(r.names));
+  const open = rows.filter((r) => shown(reader, r.names));
   const page = open.slice(0, q.limit);
   // More that can be shown, or more that wasn't looked at.
   const next =

@@ -365,6 +365,11 @@ interface RepoFactsEvent extends StreamEventBase {
    * row keeps what it had.
    */
   readonly archived?: boolean;
+  /**
+   * Whether what agents say about it is for everyone who can read it (Repo.Settings): another
+   * repository shows a status that names this one only then. Absent as `archived` is.
+   */
+  readonly publicStatuses?: boolean;
 }
 
 /**
