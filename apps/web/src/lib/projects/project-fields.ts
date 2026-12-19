@@ -154,7 +154,7 @@ const failedWith = (e: unknown): HttpError => {
   return e;
 };
 
-async function used(
+async function readUse(
   s: Services,
   projectId: number,
   fieldId: number,
@@ -176,7 +176,7 @@ export async function fieldPage(
   const base = projectBase(route, found.number);
   const here = fieldPath(base, Number(field));
   try {
-    const read = await used(s, found.id, Number(field));
+    const read = await readUse(s, found.id, Number(field));
     return isCustom(read.field) ? { read, base, here } : undefined;
   } catch (e) {
     const { status } = failedWith(e);
@@ -540,7 +540,7 @@ export async function fieldWrite(
   const op = text(form, "op");
   let read: FramedFieldUse | undefined;
   try {
-    const now = (read = await used(s, found.id, id));
+    const now = (read = await readUse(s, found.id, id));
     if (!isCustom(now.field)) return undefined;
     if (op === "delete") {
       await onProject(s, "project field delete", (a) =>
