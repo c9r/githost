@@ -580,6 +580,34 @@ async function restoreTenantMember(
   ).json<Reach.Member>();
 }
 
+/**
+ * `PUT /reach/owners/:accountId` (S(api, admin)): an owner named for an organization nobody can run.
+ * 409 `has-owner`, 422 `not-a-user`.
+ */
+async function nameTenantOwner(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.Member> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/owners/" + seg(accountId),
+      null,
+    )
+  ).json<Reach.Member>();
+}
+
+/** `POST /reach/owners/tell` (S(api, admin)): its owners written to the directory now. */
+async function tellTenantOwners(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/reach/owners/tell", null);
+}
+
 /** `DELETE /reach/members/:accountId` (an org owner, or the member leaving). 409 `last-owner`. */
 async function deleteTenantMember(
   access: Tenant.DomainAccess,
@@ -1845,6 +1873,8 @@ export {
   restoreTenantAccess as restoreAccess,
   restoreTenantBase as restoreBase,
   restoreTenantMember as restoreMember,
+  nameTenantOwner as nameOwner,
+  tellTenantOwners as tellOwners,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,
