@@ -4,7 +4,7 @@
 //
 // The pull requests and issues, the longest waiting first, each once: a review or merge by readyFor's
 // rule (below), and an open item someone else wrote that mentions them. A stuck agent
-// (lib/account/stuck.ts) isn't here: that's something gone wrong, which a page says in a part of its
+// (lib/home/answer.ts) isn't here: that's something gone wrong, which a page says in a part of its
 // own, and this is what there is to look at when they like. No reads: the pages read the review index
 // (open, review requested of the viewer, mentioning them) and pass it in.
 

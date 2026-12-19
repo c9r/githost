@@ -34,7 +34,6 @@ import {
   type RepoNames,
 } from "../reviews/read";
 import { readyList, type ReadyItem } from "../ready-list";
-import { stuckOf, type Stuck } from "../account/stuck";
 import { currentZone } from "../format";
 import * as HomeRest from "@githost/rest/home";
 import type { Services } from "../services/request";
@@ -66,8 +65,6 @@ export interface Home {
    * stranger, who answer for none. An owner that failed alone is in its `left_out`.
    */
   readonly totals: HomeRest.Home | Unread | null;
-  /** Each of those agents whose newest session moment is a stop nobody chose, by id. */
-  readonly stuck: ReadonlyMap<number, Stuck>;
   /** What's ready for the viewer, by lib/ready-list.ts's one rule, the longest waiting first. */
   readonly ready: readonly ReadyItem[];
   /** A read of the pull requests and issues failed: what's ready from them may be missing. */
@@ -196,21 +193,6 @@ export async function readHome(s: Services): Promise<Home> {
     const row = homeRow(r);
     if (row !== null) rowOf.set(r.entry, row);
   }
-  // Stopped, nobody having chosen it, by its newest moment: what its row says beside its name. The
-  // causes and their counts are `totals`, from where each agent's Account said what stopped it.
-  const stuck = new Map(
-    agents.flatMap((a): [number, Stuck][] => {
-      const st = stuckOf({
-        creatorLeft: false,
-        stopped: false,
-        compact: null,
-        exhaustedAt: null,
-        now: a.now,
-      });
-      return st === null ? [] : [[a.agentId, st]];
-    }),
-  );
-
   const ready = readyList({
     open: page(reviews),
     requested: page(requested),
@@ -221,7 +203,6 @@ export async function readHome(s: Services): Promise<Home> {
 
   return {
     totals,
-    stuck,
     ready,
     pullsUnread,
     truncated: pages.some((p) => p !== UNREAD && p.cursor !== null),
