@@ -196,6 +196,9 @@ const boardData =
   .pj-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-2); background: var(--bg-subtle); border-radius: var(--radius-container); min-height: 6rem; }
   .pj-col-h { display: flex; align-items: baseline; gap: var(--space-2); min-height: 32px; margin: 0; padding-inline-start: var(--head-inset); font-size: var(--text-md); font-weight: var(--fw-semibold); min-width: 0; overflow-wrap: break-word; }
   .pj-col-h { align-items: center; }
+  /* Sums go on a line below when the name needs the room: the name keeps all but the dot's and the count's. */
+  .pj-col-h:has(:global(.pj-sum)) { flex-wrap: wrap; row-gap: 0; }
+  .pj-col-h:has(:global(.pj-sum)) .pj-col-name { max-width: calc(100% - 5rem); }
   .pj-col-name { min-width: 0; }
   .pj-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pj-col-desc { margin: calc(-1 * var(--space-2)) 0 0; padding-inline: var(--head-inset); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
