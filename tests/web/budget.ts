@@ -169,6 +169,7 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/settings/runners/index.astro": 11, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 10, // the org, the runner, who may start agents on it, plus the shell's
   "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
+  "settings/runners/computers/[id].astro": 4, // the person's computers, plus the shell's (an answer redirects after its one write)
   "settings/runners/[id].astro": 7, // the runner, who may start agents on it, plus the shell's (a write redirects before it)
   "index.astro": 20, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions ready for you, whom you answer for (1) and each owner's agents' newest words (up to HOME_OWNERS, lib/home/agents.ts), the order of up to ORDER_REPOS repositories (one board each, lib/home/order.ts), the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), and the first run's two when nothing is ready for you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 20
   "new.astro": 6,

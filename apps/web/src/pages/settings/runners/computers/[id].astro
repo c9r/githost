@@ -1,0 +1,89 @@
+---
+// Whether transcripts from one of your computers come to githost (program's projects/design/start,
+// page 7): asked the first time one of your agents connects from it, and changed here later. The
+// facts come before the choice, and neither button leans: it asks whether something private may
+// leave the computer. On your own Account (lib/account/machines.ts); anyone else's computer is a 404.
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { answerMachine, readMachine } from "../../../../lib/account/machines";
+import { flash } from "../../../../lib/page";
+
+const { services, me } = Astro.locals;
+if (me === null || me.kind === "agent") return Astro.rewrite("/404");
+const id = Astro.params.id!;
+const here = `/settings/runners/computers/${encodeURIComponent(id)}`;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const answer = form.get("answer");
+  if (answer !== "githost" && answer !== "machine") return Astro.redirect(here, 303);
+  const m = await answerMachine(services, id, answer);
+  const done = answer === "githost" ? `Transcripts from ${m.name} are kept on githost from now on.` : `Transcripts from ${m.name} stay on it. None is sent.`;
+  return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
+}
+
+const m = await readMachine(services, id);
+if (m === null) return Astro.rewrite("/404");
+const note = flash(Astro.url);
+const title = `Keep transcripts from ${m.name} on githost?`;
+---
+<SettingsLayout title={title} current="runners">
+  <div class="stack-lg tr">
+    <header class="tr-head">
+      <h1 class="tr-h">{title}</h1>
+      <p class="tr-d">
+        A transcript is the whole conversation an agent had while it worked.
+        {m.answer === "unasked" ? " None has been sent. Until you choose, they stay on the computer." : m.answer === "githost" ? " You chose to keep them on githost." : " You chose to keep them on the computer. None is sent."}
+      </p>
+    </header>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Saved." : "Not saved."} focus>{note.text}</Flash>}
+
+    <dl class="sheet tr-facts">
+      <div>
+        <dt>What's sent</dt>
+        <dd>
+          <p>What a session's page shows: what the agent was told, what it said and thought, and what its tools read and printed, including the contents of files.</p>
+          <p>If you type a command yourself with <code>!</code>, what it prints isn't sent. Claude reads it, though, and Claude's answers are sent, so they can repeat it.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>What's hidden first</dt>
+        <dd><p>Before anything leaves the computer: known kinds of keys, every email address, and your home folder's name wherever it's in a path. <strong>Another kind of secret, or your name in a file, can still get through.</strong></p></dd>
+      </div>
+      <div>
+        <dt>Who can read them</dt>
+        <dd><p>You, and whoever the agent answers to. Nobody else, even when the repository is public.</p></dd>
+      </div>
+      <div>
+        <dt>For how long</dt>
+        <dd><p>For good, like the commits they explain, until you delete them.</p></dd>
+      </div>
+      <div>
+        <dt>What githost has either way</dt>
+        <dd><p>When each session began and ended, and on which computer. Whatever the agent did on githost links to its session either way.</p></dd>
+      </div>
+    </dl>
+
+    <form method="post" action={here} class="tr-choose" aria-describedby="tr-after">
+      <Button type="submit" name="answer" value="githost" aria-pressed={m.answer === "githost" ? "true" : undefined}>Keep them on githost</Button>
+      <Button type="submit" name="answer" value="machine" aria-pressed={m.answer === "machine" ? "true" : undefined}>Only on {m.name}</Button>
+    </form>
+    <p class="tr-after" id="tr-after">On githost, every commit and comment can show you the conversation it came from. You can change this later, for the computer or for one agent. Changing it doesn't delete what was already sent. You can delete any transcript for good, from its session's page.</p>
+  </div>
+</SettingsLayout>
+<style>
+  .tr { max-width: 45rem; }
+  .tr-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .tr-h { margin: 0; font-size: var(--text-title); overflow-wrap: anywhere; }
+  .tr-d { margin: 0; color: var(--fg-muted); }
+  .tr-facts { margin: 0; }
+  .tr-facts > div { padding: var(--space-4) var(--card-pad); }
+  .tr-facts > div + div { border-top: 1px solid var(--border-muted); }
+  .tr-facts dt { font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  .tr-facts dd { margin: var(--space-2) 0 0; }
+  .tr-facts p { margin: 0; }
+  .tr-facts p + p { margin-top: var(--space-2); }
+  .tr-choose { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
+  .tr-after { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+</style>

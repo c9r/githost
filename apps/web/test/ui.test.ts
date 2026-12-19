@@ -5899,6 +5899,47 @@ void describe("server rendering", () => {
     assert.match(ended.headers.get("location") ?? "", /done=Revoked\+the/);
   });
 
+  void test("a computer's transcripts: the facts, then a choice that doesn't lean", async () => {
+    const page = `${base}/settings/runners/computers/laptop-0001`;
+    const cookie = `githost_session=${SESSION}`;
+    const html = await (await fetch(page, { headers: { cookie } })).text();
+    assert.match(html, /Keep transcripts from Ada.s laptop on githost\?/);
+    assert.match(html, /None has been sent/);
+    assert.match(
+      html,
+      /<strong[^>]*>Another kind of secret, or your name in a file, can still get through\.<\/strong>/,
+    );
+    assert.match(html, /Changing it doesn.t delete what was already sent/);
+    // Neither is the primary button.
+    assert.doesNotMatch(html, /btn-primary[^>]*value="(githost|machine)"/);
+    const kept = await fetch(page, {
+      method: "POST",
+      body: new URLSearchParams({ answer: "githost" }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(kept.status, 303);
+    assert.match(
+      decodeURIComponent(kept.headers.get("location") ?? "").replaceAll(
+        "+",
+        " ",
+      ),
+      /done=Transcripts from Ada.s laptop are kept on githost/,
+    );
+    const nobody = await fetch(
+      `${base}/settings/runners/computers/someone-elses`,
+      {
+        headers: { cookie },
+        redirect: "manual",
+      },
+    );
+    assert.equal(nobody.status, 404);
+  });
+
   void test("sign-in never redirects off-site", async () => {
     const headers = {
       origin: base,

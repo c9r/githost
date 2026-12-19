@@ -244,6 +244,28 @@ async function runnerRoutes(
   request: Request,
 ): Promise<Response | undefined> {
   if (at.name !== "a101" && at.name !== "a1") return undefined;
+  // ada's laptop, which hasn't been asked about yet; her answer is echoed back.
+  const laptop = {
+    machineId: "laptop-0001",
+    name: "Ada's laptop",
+    answer: "unasked",
+    askedAt: 1,
+    answeredAt: null,
+  };
+  if (at.name === "a101" && method === "GET" && path === "/machines")
+    return json(JSON.stringify({ machines: [laptop] }));
+  if (
+    at.name === "a101" &&
+    method === "PUT" &&
+    path === "/machines/laptop-0001"
+  )
+    return json(
+      JSON.stringify({
+        ...laptop,
+        ...record(await request.json()),
+        answeredAt: Date.now(),
+      }),
+    );
   const mine = {
     ...record(JSON.parse(at.env.RUNNER)),
     ...(at.name === "a1" ? { id: "r2", name: "rack" } : {}),
