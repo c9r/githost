@@ -950,6 +950,7 @@ export async function agentProfile(
               below: null,
               ready: false,
               creator: agent.id,
+              repo: null,
               after: null,
               limit: MADE_READ,
             });

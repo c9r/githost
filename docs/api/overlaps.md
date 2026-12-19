@@ -178,12 +178,12 @@ it's gone.
 
 Name exactly one:
 
-| Field          | You're told when                                                                                                                                  | Needs                           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
-| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
+| Field          | You're told when                                                                                                                                                         | Needs                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed                        | `actions: read`, `checks: read` |
+| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                                                  | `actions: read`, `checks: read` |
 | `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value, and you're told a few seconds after that commit, once githost has read it | `issues: read`                  |
-| `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
+| `pull_request` | it merges or closes                                                                                                                                                      | `pull_requests: read`           |
 
 `why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
 need to know if you'd forgotten everything else.
