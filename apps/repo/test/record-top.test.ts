@@ -264,13 +264,26 @@ describe("GET /record/top", () => {
       const b = issue(sql, "open", "2", "doing");
       file(sql, "issues/c.md", "", { state: "todo", rank: 3 });
       file(sql, "issues/d.md", "", { state: "todo", rank: 4 });
+      // A second state's seek of the same text, between the others: the seeks are stepped in turn.
+      file(sql, "issues/e.md", "", { state: "doing", rank: 2.5 });
       const top = RecordTop.readTop(sql, "issues", 3);
       expect(top.cards.map((c) => c.path)).toEqual([
         "#" + String(a),
         "#" + String(b),
-        "issues/c.md",
+        "issues/e.md",
       ]);
       expect(top.more).toBe(true);
+      // Five: two issue seeks (open, doing) and two file seeks (todo, doing), each with rows,
+      // each read a row at a time and merged by rank.
+      expect(
+        RecordTop.readTop(sql, "issues", 5).cards.map((c) => c.path),
+      ).toEqual([
+        "#" + String(a),
+        "#" + String(b),
+        "issues/e.md",
+        "issues/c.md",
+        "issues/d.md",
+      ]);
     });
   });
 
