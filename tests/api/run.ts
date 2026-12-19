@@ -2261,6 +2261,40 @@ async function main() {
           200,
           "anonymous API read",
         );
+        // Its pull requests read signed out too, as on GitHub, listed and one by one.
+        await git(anon, "switch", "-q", "-c", "topic");
+        await git(anon, "commit", "-q", "--allow-empty", "-m", "topic");
+        await git(anon, "push", "-q", remote(pub, pat), "topic");
+        const opened = await ok<{ number: number }>(
+          "POST",
+          `/api/v3/repos/${pub}/pulls`,
+          {
+            auth: bearer(pat),
+            body: { title: "Topic", head: "topic", base: "main" },
+          },
+        );
+        interface Seen {
+          number: number;
+          head?: { repo: { private: boolean } | null };
+        }
+        const one = await call<Seen>(
+          "GET",
+          `/api/v3/repos/${pub}/pulls/${opened.number}`,
+          { auth: null },
+        );
+        const all = await call<Seen[]>("GET", `/api/v3/repos/${pub}/pulls`, {
+          auth: null,
+        });
+        eq(
+          [one.status, one.json.head?.repo?.private, all.status],
+          [200, false, 200],
+          `anonymous pull request reads: ${one.text.slice(0, 300)}`,
+        );
+        eq(
+          all.json.map((p) => p.number),
+          [opened.number],
+          "anonymous list",
+        );
         // A private repository refuses a stranger: 401 asks for credentials, 404 hides it; both read nothing.
         const priv = (
           await call("GET", `/api/v3/repos/acceptance/${R}`, { auth: null })

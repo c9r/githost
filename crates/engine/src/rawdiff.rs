@@ -52,10 +52,7 @@ fn mode_of(m: gix::objs::tree::EntryMode) -> String {
 
 /// One tree-to-tree diff in `git diff` form, appended to `cap`.
 fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mut Cap) -> Res<Result<(), TooLarge>> {
-    use gix::diff::blob::{
-        Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
-        unified_diff::{ConsumeBinaryHunk, ContextSize},
-    };
+    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
     use gix::object::tree::diff::ChangeDetached as C;
     let old_tree = match old {
         Some(id) => Some(g.find_tree(id)?),
@@ -141,8 +138,7 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
         } else {
             let input = InternedInput::new(od.as_slice(), nd.as_slice());
             let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
-            let hunks = UnifiedDiff::new(&d, &input, ConsumeBinaryHunk::new(String::new(), "\n"), ContextSize::symmetrical(3)).consume()?;
-            format!("{index}--- {a}\n+++ {b}\n{}", git_hunks(&hunks))
+            format!("{index}--- {a}\n+++ {b}\n{}", hunks(&d, &input)?)
         };
         if cap.push(body.as_bytes()).is_err() {
             return Ok(Err(TooLarge));
@@ -160,6 +156,16 @@ fn git_range(r: &str) -> String {
         (Ok(s), Ok(1)) => s.to_string(),
         _ => r.to_owned(),
     }
+}
+
+/// A diff's hunks as git writes them, three lines of context: every patch the engine answers with.
+pub(crate) fn hunks(d: &gix::diff::blob::Diff, input: &gix::diff::blob::InternedInput<&[u8]>) -> std::io::Result<String> {
+    use gix::diff::blob::{
+        UnifiedDiff,
+        unified_diff::{ConsumeBinaryHunk, ContextSize},
+    };
+    let made = UnifiedDiff::new(d, input, ConsumeBinaryHunk::new(String::new(), "\n"), ContextSize::symmetrical(3)).consume()?;
+    Ok(git_hunks(&made))
 }
 
 fn git_hunks(h: &str) -> String {
@@ -295,6 +301,8 @@ mod tests {
     fn hunk_headers_as_git_writes_them() {
         assert_eq!(git_hunks("@@ -1,0 +1,2 @@\n+a\n+b\n"), "@@ -0,0 +1,2 @@\n+a\n+b\n");
         assert_eq!(git_hunks("@@ -2,1 +2,1 @@ fn x\n-a\n+b\n"), "@@ -2 +2 @@ fn x\n-a\n+b\n");
+        assert_eq!(git_hunks("@@ -1,2 +1,0 @@ fn x\n"), "@@ -1,2 +0,0 @@ fn x\n");
+        assert_eq!(git_hunks(" @@ -1,0 +1,1 @@\n"), " @@ -1,0 +1,1 @@\n");
         assert_eq!(git_hunks("@@ -1,3 +1,4 @@\n"), "@@ -1,3 +1,4 @@\n");
     }
 
