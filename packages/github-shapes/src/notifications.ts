@@ -142,6 +142,8 @@ export interface ThreadFacts {
     readonly accountId: number;
     readonly kind: "User" | "Bot";
     readonly ownerId: number | null;
+    /** The program a person did it through, their token's name then (githost#112). */
+    readonly via?: string | undefined;
   } | null;
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatchFacts | null;
@@ -176,6 +178,8 @@ export interface ThreadActor {
   readonly owner?: string | undefined;
   /** Ours, present only as true: an agent since retired. A person's Notifications leaves it out. */
   readonly retired?: true | undefined;
+  /** Ours: the program a person did it through, their token's name (githost#112). */
+  readonly via?: string | undefined;
 }
 
 const threadUrl = (origin: string, threadId: number): string =>
@@ -253,10 +257,11 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (a === undefined) return null;
   // The Inbox may not know an agent's owner; the agent's own name comes with one.
   const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
+  const via = t.actor.via === undefined ? {} : { via: t.actor.via };
   const named: ThreadActor =
     owner === undefined || owner === null
-      ? { login: a.login, type: t.actor.kind }
-      : { login: a.login, type: t.actor.kind, owner: owner.login };
+      ? { login: a.login, type: t.actor.kind, ...via }
+      : { login: a.login, type: t.actor.kind, owner: owner.login, ...via };
   return s.retired?.(t.actor.accountId) === true
     ? { ...named, retired: true }
     : named;
@@ -489,6 +494,15 @@ export const REASONS = {
     settle: "ask",
     told: false,
   },
+  // The account's own news: an agent stopped or failed, a plan's notice, a database near its cap.
+  // Each is the person's to act on, and an agent that made agents wakes for its report's failure.
+  account: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
   watch_done: {
     github: false,
     tier: "ready_for_you",
@@ -567,7 +581,9 @@ export const REASONS = {
     settle: "comment",
     told: false,
   },
-  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  // GitHub's subscription (a cross-reference, a thread one is subscribed to). For agents only, also an
+  // overlap or a guidance change (overlap-ops.ts tells agents with open work, never a person): it
+  // doesn't wake, and reaches a running agent's session at its next delivery (requirements §6).
   subscribed: {
     github: true,
     tier: "in_it",
@@ -599,13 +615,6 @@ export const REASONS = {
   author: {
     github: true,
     tier: "in_it",
-    addressed: false,
-    settle: "file",
-    told: false,
-  },
-  account: {
-    github: false,
-    tier: "machinery",
     addressed: false,
     settle: "file",
     told: false,
@@ -774,6 +783,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   login: actor.login,
                   kind: actor.type === "Bot" ? "agent" : "user",
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                  /** The program a person sent it through, their token's name: "<login> via <via>" (githost#112). */
+                  ...(actor.via === undefined ? {} : { via: actor.via }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
                   /** An agent of another owner. */

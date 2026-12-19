@@ -1005,6 +1005,18 @@ function applyIssueEdit(
         body,
         now,
       );
+      IssuesXref.rewritten(
+        context,
+        acting,
+        {
+          number: row.number,
+          title: title ?? row.title,
+          isPull: row.isPull !== 0,
+        },
+        row.body,
+        body,
+        now,
+      );
       // The version it kept, never the words: anyone who reads here reads the event.
       changes.body = { version };
     }
@@ -1315,19 +1327,16 @@ function editComment(
       );
       IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       const issue = IssuesSql.selectRow(context.sql, row.number);
-      if (issue !== undefined)
-        IssuesXref.outgoing(
-          context,
-          acting,
-          {
-            number: issue.number,
-            title: issue.title,
-            isPull: issue.isPull !== 0,
-            commentId: row.commentId,
-          },
-          body,
-          now,
-        );
+      if (issue !== undefined) {
+        const source = {
+          number: issue.number,
+          title: issue.title,
+          isPull: issue.isPull !== 0,
+          commentId: row.commentId,
+        };
+        IssuesXref.outgoing(context, acting, source, body, now);
+        IssuesXref.rewritten(context, acting, source, row.body, body, now);
+      }
       IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
       emit(
         access,
@@ -1378,6 +1387,21 @@ function deleteComment(
       now,
       acting.actor.accountId,
     );
+    const issue = IssuesSql.selectRow(context.sql, row.number);
+    if (issue !== undefined)
+      IssuesXref.rewritten(
+        context,
+        acting,
+        {
+          number: issue.number,
+          title: issue.title,
+          isPull: issue.isPull !== 0,
+          commentId,
+        },
+        row.body,
+        "",
+        now,
+      );
     IssuesSql.update(context.sql, {
       number: row.number,
       commentsDelta: -1,
@@ -1565,7 +1589,22 @@ function saveLabel(
       acting,
       "issues.label_edited",
       labelSubject(current.labelId),
-      { name, from: { name: current.name, color: current.color } },
+      {
+        name,
+        from: { name: current.name, color: current.color },
+        // GitHub's: each field the edit changed, with what it was.
+        changes: {
+          ...(next.name === current.name
+            ? {}
+            : { name: { from: current.name } }),
+          ...(next.color === current.color
+            ? {}
+            : { color: { from: current.color } }),
+          ...(next.description === current.description
+            ? {}
+            : { description: { from: current.description } }),
+        },
+      },
       now,
     );
     return saved;
@@ -1701,7 +1740,29 @@ function saveMilestone(
           : "issues.milestone_opened"
         : "issues.milestone_edited",
       milestoneSubject(current.number),
-      { title },
+      {
+        title,
+        // GitHub's: each field the edit changed, with what it was.
+        changes: {
+          ...(title === current.title
+            ? {}
+            : { title: { from: current.title } }),
+          ...(save.description === undefined ||
+          save.description === current.description
+            ? {}
+            : { description: { from: current.description } }),
+          ...(save.dueOn === undefined || save.dueOn === current.dueOn
+            ? {}
+            : {
+                due_on: {
+                  from:
+                    current.dueOn === null
+                      ? null
+                      : new Date(current.dueOn).toISOString(),
+                },
+              }),
+        },
+      },
       now,
     );
     return (

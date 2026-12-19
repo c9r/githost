@@ -438,7 +438,7 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {a !== null && !imported && (
-    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} stateKnown={sess !== null || gone || halt !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && may.revoke} restore={restoreAt}>
+    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} startsOn={a.startsOn} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} stateKnown={sess !== null || gone || halt !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && may.revoke} restore={restoreAt}>
       {codespace && <Button slot="acts" size="sm" href={codespacePath(login)} icon="terminal">Open its codespace</Button>}
     </AgentHeader>
   )}

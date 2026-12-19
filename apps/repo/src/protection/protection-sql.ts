@@ -1,8 +1,9 @@
 // The protection table: the protected patterns and their rules, in the order they were protected
-// (rowid), which breaks ties between equally specific patterns as the gateway's list order did.
+// (their numbers, migration 3), which breaks ties between equally specific patterns as the gateway's list order did.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/protection/0001-protection.sql";
 import migration0002 from "../../migrations/protection/0002-audit.sql";
+import migration0003 from "../../migrations/protection/0003-numbers.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { normalizePattern } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -12,10 +13,12 @@ import { MIGRATED } from "./protection.ts";
 const protectionMigrations: readonly Migration[] = [
   { aspect: "protection", version: 1, name: "protection", sql: migration0001 },
   { aspect: "protection", version: 2, name: "audit", sql: migration0002 },
+  { aspect: "protection", version: 3, name: "numbers", sql: migration0003 },
 ];
 
 type ProtectionRow = {
   readonly pattern: string;
+  readonly number: number;
   readonly rule: string | null;
   readonly updatedBy: number | null;
   readonly updatedAt: number | null;
@@ -25,6 +28,7 @@ function fromProtectionRow(r: ProtectionRow): Protection.Val {
   return r.rule === null
     ? {
         pattern: r.pattern,
+        number: r.number,
         rule: MIGRATED,
         migrated: true,
         updatedBy: r.updatedBy,
@@ -32,6 +36,7 @@ function fromProtectionRow(r: ProtectionRow): Protection.Val {
       }
     : {
         pattern: r.pattern,
+        number: r.number,
         // Written only by putRule from a typed Rule; the migrated rule fills what an older one lacks.
         rule: { ...MIGRATED, ...(JSON.parse(r.rule) as Protection.Rule) },
         migrated: false,
@@ -44,7 +49,7 @@ function fromProtectionRow(r: ProtectionRow): Protection.Val {
 function listRules(sql: SqlStorage): Protection.Val[] {
   return sql
     .exec<ProtectionRow>(
-      "SELECT pattern, rule, updated_by AS updatedBy, updated_at AS updatedAt FROM protection ORDER BY rowid",
+      "SELECT pattern, number, rule, updated_by AS updatedBy, updated_at AS updatedAt FROM protection ORDER BY number",
     )
     .toArray()
     .map(fromProtectionRow);
@@ -57,11 +62,21 @@ function selectRule(
 ): Protection.Val | undefined {
   return sql
     .exec<ProtectionRow>(
-      "SELECT pattern, rule, updated_by AS updatedBy, updated_at AS updatedAt FROM protection WHERE pattern = ?",
+      "SELECT pattern, number, rule, updated_by AS updatedBy, updated_at AS updatedAt FROM protection WHERE pattern = ?",
       normalizePattern(pattern),
     )
     .toArray()
     .map(fromProtectionRow)[0];
+}
+
+/** The id GitHub's webhook gives a rule: its row's, kept across edits. */
+function selectRuleId(sql: SqlStorage, pattern: string): number | undefined {
+  return sql
+    .exec<{ id: number }>(
+      "SELECT rowid AS id FROM protection WHERE pattern = ?",
+      normalizePattern(pattern),
+    )
+    .toArray()[0]?.id;
 }
 
 /** How many patterns are protected. */
@@ -77,14 +92,23 @@ function putRule(
   rule: Protection.Rule | null,
   by: Repo.AccountId | null,
   now: number,
+  number?: number,
 ): void {
+  // A new pattern takes the next number, or `number` when it's a rule moved from another pattern;
+  // one already protected keeps its own, and its id.
   sql.exec(
-    "INSERT INTO protection (pattern, rule, updated_by, updated_at) VALUES (?, ?, ?, ?) " +
+    "INSERT INTO protection (pattern, rule, updated_by, updated_at, number) " +
+      "VALUES (?, ?, ?, ?, COALESCE(?, (SELECT next FROM protection_numbers))) " +
       "ON CONFLICT (pattern) DO UPDATE SET rule = excluded.rule, updated_by = excluded.updated_by, updated_at = excluded.updated_at",
     normalizePattern(pattern),
     rule === null ? null : JSON.stringify(rule),
     by,
     now,
+    number ?? null,
+  );
+  sql.exec(
+    "UPDATE protection_numbers SET next = (SELECT MAX(number) FROM protection) + 1 " +
+      "WHERE next <= (SELECT MAX(number) FROM protection)",
   );
 }
 
@@ -101,6 +125,7 @@ export {
   protectionMigrations as migrations,
   listRules as list,
   selectRule as select,
+  selectRuleId as idOf,
   countRules as count,
   putRule as put,
   deleteRule as remove,

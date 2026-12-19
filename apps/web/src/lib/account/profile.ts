@@ -13,6 +13,7 @@
 
 import * as AccountClient from "@githost/auth/account-client";
 import type * as AgentGoal from "@githost/auth/goal";
+import { parseGoal } from "../goal";
 import type * as Page from "@githost/auth/page";
 import * as PageClient from "@githost/auth/page-client";
 import type * as Agents from "@githost/auth/agents";
@@ -67,6 +68,7 @@ import { goalOfKey } from "../sessions";
 import type { WriteTo } from "./write-to";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 import { readAgentKeys, type AgentKeys } from "./agent-keys";
+import type { StartsOn } from "../runs-on";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -473,6 +475,11 @@ export interface AgentProfile {
     readonly setAt: number;
   } | null;
   readonly stopped: { readonly org: string } | null;
+  /**
+   * What its grant lets it start agents on (#236), where the viewer may read its grant; null where
+   * they may not, or its grant has none.
+   */
+  readonly startsOn: StartsOn | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
@@ -548,6 +555,8 @@ export type StreamEntry =
       readonly id: string;
       readonly at: number;
       readonly from: string;
+      /** The program the person sent it through, their token's name (githost#112); null for their own. */
+      readonly via: string | null;
       readonly text: string;
       readonly heard: {
         readonly at: number;
@@ -1008,7 +1017,13 @@ export async function agentProfile(
   const list = partOrNull(page.sessions);
   const budget = partOrNull(page.budget);
   const tokens = partOrNull(page.tokens);
-  const goal = partOrNull(page.goal)?.goal ?? null;
+  // A null sentence is one whose issue the viewer isn't told and which said only that issue: GoalLine
+  // reads an empty sentence with no issue as an issue they can't read.
+  const shown = partOrNull(page.goal)?.goal ?? null;
+  const goal = sentenceNamed(
+    shown === null ? null : { ...shown, sentence: shown.sentence ?? "" },
+  );
+  const held = partOrNull(page.grant)?.grant ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
@@ -1237,6 +1252,11 @@ export async function agentProfile(
             setAt: goal.setAt,
           },
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    startsOn:
+      held === null ||
+      ((held.models ?? null) === null && (held.effort ?? null) === null)
+        ? null
+        : { models: held.models ?? null, effortMax: held.effort ?? null },
     imported: account.placeholder,
     retired:
       tree.retired === null
@@ -1403,6 +1423,7 @@ export async function agentProfile(
                         id: e.id,
                         at: e.at,
                         from: loginOf(e.fromId),
+                        via: e.via,
                         text: e.text,
                         heard: e.heard,
                       }
@@ -1616,4 +1637,22 @@ export async function agentAct(
       );
       return none;
   }
+}
+
+/**
+ * A goal whose sentence is an issue's reference ("harbor/host#6", or with words after it) and that
+ * has no issue of its own is read as that issue, with what's said after it for its sentence: the goal
+ * line names an issue only to a reader who reads its repository.
+ */
+function sentenceNamed<
+  G extends { sentence: string; issue: AgentGoal.Issue | null },
+>(goal: G | null): G | null {
+  if (goal === null || goal.issue !== null) return goal;
+  const named = parseGoal(goal.sentence);
+  if (named == null || !("repo" in named)) return goal;
+  const issue: AgentGoal.Issue =
+    "number" in named
+      ? { repository: named.repo, number: named.number }
+      : { repository: named.repo, path: named.path };
+  return { ...goal, issue, sentence: named.text ?? "" };
 }

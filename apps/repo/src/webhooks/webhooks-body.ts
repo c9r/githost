@@ -50,6 +50,8 @@ import {
   deliveryBody,
   issueCommentPayload,
   issuesPayload,
+  labelPayload,
+  milestonePayload,
   pullRequestPayload,
   pullRequestReviewPayload,
   repositoryObject,
@@ -58,6 +60,10 @@ import {
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
 import { HttpError } from "@githost/lib/http-error";
+import {
+  protectionPayload,
+  type ProtectionEventRule,
+} from "@githost/github-shapes/protection";
 import { CONCLUSIONS } from "../ci/ci-jobs-ops.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as CiSql from "../ci/ci-sql.ts";
@@ -491,6 +497,30 @@ async function subIssues(
   const other = num(ev.payload, "issue");
   if (other === undefined) return () => null;
   const onParent = action.startsWith("sub_issue_");
+  if (num(ev.payload, "repoId") !== undefined) {
+    // The other issue is in another repository: its end of the link, with the other one null. A
+    // hook's receiver is this repository's, and may not read that one (access-set).
+    const mine = await issueNumbered(context, here);
+    if (mine === undefined) return () => null;
+    return (s) => {
+      const repo = repositoryObject(s, context.entity);
+      const it = {
+        id: issueId(s.repo.id, mine.number),
+        issue: issueShape(s, mine),
+        repo,
+      };
+      const none = { id: null, issue: null, repo: null };
+      const [p, c] = onParent ? [it, none] : [none, it];
+      return {
+        parent_issue_id: p.id,
+        parent_issue: p.issue,
+        parent_issue_repo: p.repo,
+        sub_issue_id: c.id,
+        sub_issue: c.issue,
+        sub_issue_repo: c.repo,
+      };
+    };
+  }
   const parent = await issueNumbered(context, onParent ? here : other);
   const sub = await issueNumbered(context, onParent ? other : here);
   if (parent === undefined || sub === undefined) return () => null;
@@ -522,6 +552,26 @@ async function issueDependencies(
   const other = num(ev.payload, "issue");
   if (other === undefined) return () => null;
   const onBlocked = action.startsWith("blocked_by_");
+  if (num(ev.payload, "repoId") !== undefined) {
+    // The other issue is in another repository: this end, with the other one null (access-set).
+    const mine = await issueNumbered(context, here);
+    if (mine === undefined) return () => null;
+    return (s) => {
+      const it = {
+        id: issueId(s.repo.id, mine.number),
+        issue: issueShape(s, mine),
+      };
+      const none = { id: null, issue: null };
+      const [d, g] = onBlocked ? [it, none] : [none, it];
+      return {
+        blocked_issue_id: d.id,
+        blocked_issue: d.issue,
+        blocking_issue_id: g.id,
+        blocking_issue: g.issue,
+        [onBlocked ? "blocking_issue_repo" : "blocked_issue_repo"]: null,
+      };
+    };
+  }
   const blocked = await issueNumbered(context, onBlocked ? here : other);
   const blocking = await issueNumbered(context, onBlocked ? other : here);
   if (blocked === undefined || blocking === undefined) return () => null;
@@ -977,6 +1027,142 @@ function fork(access: Repo.ContextAccess, ev: Events.Val): Shaped {
   };
 }
 
+/** A label, named as its event left it: a deleted one's row stays until it's purged. */
+function label(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Shaped {
+  const { sql, entity } = access.context;
+  const row = IssuesSql.selectLabelRow(sql, Number(ev.subject.id));
+  if (row === undefined) return () => null;
+  const l = IssuesSql.fromLabelRow(entity.repoId, row);
+  const name = text(ev.payload, "name") ?? l.name;
+  return (s) =>
+    labelPayload(
+      action,
+      labelShape(s, { ...l, name }),
+      action === "edited" ? (changesOf(ev) ?? {}) : undefined,
+    );
+}
+
+/** A milestone, titled, and open or closed, as its event left it. */
+function milestone(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Shaped {
+  const { sql, entity } = access.context;
+  const row = IssuesSql.selectMilestoneRow(sql, Number(ev.subject.id));
+  if (row === undefined) return () => null;
+  const m = IssuesSql.fromMilestoneRow(entity.repoId, row);
+  const title = text(ev.payload, "title") ?? m.title;
+  const stood =
+    action === "closed"
+      ? { state: "closed" as const, closedAt: m.closedAt ?? ev.at }
+      : action === "opened"
+        ? { state: "open" as const, closedAt: null }
+        : {};
+  return (s) =>
+    milestonePayload(
+      action,
+      milestoneShape(s, { ...m, title, ...stood }),
+      action === "edited" ? (changesOf(ev) ?? {}) : undefined,
+    );
+}
+
+/** A rule as protection-ops.ts records it in its event (settingsOf); undefined for any other shape. */
+function eventRule(
+  v: Events.Json | undefined,
+): ProtectionEventRule | undefined {
+  if (typeof v !== "object" || v === null || v instanceof Array)
+    return undefined;
+  const p = object(v);
+  const flag = (key: string): boolean | undefined =>
+    typeof p[key] === "boolean" ? p[key] : undefined;
+  const strings = (w: Events.Json | undefined): string[] | undefined =>
+    w instanceof Array && w.every((x) => typeof x === "string")
+      ? w.filter((x) => typeof x === "string")
+      : undefined;
+  const r = p["reviews"] === null ? null : object(p["reviews"]);
+  const c = p["checks"] === null ? null : object(p["checks"]);
+  const reviews =
+    r === null
+      ? null
+      : typeof r["count"] === "number" &&
+          typeof r["dismissStale"] === "boolean" &&
+          typeof r["lastPush"] === "boolean" &&
+          typeof r["codeOwners"] === "boolean"
+        ? {
+            count: r["count"],
+            dismissStale: r["dismissStale"],
+            lastPush: r["lastPush"],
+            codeOwners: r["codeOwners"],
+          }
+        : undefined;
+  const contexts = c === null ? undefined : strings(c["contexts"]);
+  const runner = c === null ? undefined : strings(c["runner"]);
+  const checks =
+    c === null
+      ? null
+      : typeof c["strict"] === "boolean" &&
+          contexts !== undefined &&
+          runner !== undefined
+        ? { strict: c["strict"], contexts, runner }
+        : undefined;
+  const enforceAdmins = flag("enforceAdmins");
+  const linearHistory = flag("linearHistory");
+  const forcePushes = flag("forcePushes");
+  const deletions = flag("deletions");
+  const lock = flag("lock");
+  const conversationResolution = flag("conversationResolution");
+  const mergeQueue = flag("mergeQueue");
+  if (
+    reviews === undefined ||
+    checks === undefined ||
+    enforceAdmins === undefined ||
+    linearHistory === undefined ||
+    forcePushes === undefined ||
+    deletions === undefined ||
+    lock === undefined ||
+    conversationResolution === undefined ||
+    mergeQueue === undefined
+  )
+    return undefined;
+  return {
+    reviews,
+    checks,
+    enforceAdmins,
+    linearHistory,
+    forcePushes,
+    deletions,
+    lock,
+    conversationResolution,
+    mergeQueue,
+  };
+}
+
+/** A branch protection rule, whole from its event (protection-ops.ts record): a deleted one has no row. */
+function protection(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Shaped {
+  const id = num(ev.payload, "id");
+  const rule = eventRule(ev.payload["rule"]);
+  // Recorded before events kept the rule.
+  if (id === undefined || rule === undefined) return () => null;
+  const facts = {
+    id,
+    repoId: access.context.entity.repoId,
+    pattern: ev.subject.id,
+    rule,
+    was: eventRule(ev.payload["was"]) ?? null,
+    at: ev.at,
+  };
+  return () => protectionPayload(action, facts);
+}
+
 async function shapedOf(
   access: Repo.ContextAccess,
   ev: Events.Val,
@@ -1024,6 +1210,12 @@ async function shapedOf(
       return fork(access, ev);
     case "repository":
       return repository(access, ev, action);
+    case "label":
+      return label(access, ev, action);
+    case "milestone":
+      return milestone(access, ev, action);
+    case "branch_protection_rule":
+      return protection(access, ev, action);
     case "provenance":
       return () => provenanceAttached(ev);
     case "budget":

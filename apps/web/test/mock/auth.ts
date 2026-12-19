@@ -65,6 +65,9 @@ export class AccountDomain {
           headers: { "content-type": "application/json", "retry-after": "5" },
         },
       );
+    // ada decides on her own secrets and the acceptance org's.
+    if (request.method === "POST" && path === "/codespaces/claim")
+      return json(JSON.stringify({ token: "codespaces-claim", by: 101 }));
     if (request.method === "POST" && path === "/verify")
       return json(
         this.name === `a${2 ** 40 + 1}`
@@ -78,6 +81,84 @@ export class AccountDomain {
                 `Bearer ${this.env.TOKEN_SESSION}`
               ? this.env.VERIFIED_BY_TOKEN
               : this.env.VERIFIED,
+      );
+    // ledger-bot's goal, with its brief: a change must keep that brief, and a next goal has none.
+    // Anything else, the sentence the test has refused, or any other agent's, is refused.
+    if (path === "/goal" && this.name === `a${String(2 ** 40 + 5)}`) {
+      if (request.method === "GET")
+        return json(
+          JSON.stringify({
+            goal: {
+              sentence: "The March ledger balances",
+              body: "Both refunds count.",
+              issue: null,
+              state: "working",
+              stateAt: 1,
+              setBy: 2 ** 40 + 1,
+              setAt: Date.UTC(2026, 11, 1),
+              version: 2,
+              claim: null,
+            },
+            lastCall: null,
+            mayCall: true,
+          }),
+        );
+      const sent = (await request.json()) as {
+        goal: { sentence: string; body: string; issue: unknown };
+      };
+      if (
+        request.method === "PUT" &&
+        sent.goal.sentence !== "Refused, as the test asks" &&
+        (sent.goal.body === "Both refunds count." || sent.goal.body === "")
+      )
+        return json(
+          JSON.stringify({ goal: null, lastCall: null, mayCall: false }),
+        );
+    }
+    if (request.method === "PUT" && path === "/goal")
+      return new Response(JSON.stringify({ message: "Not yours to set" }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    // An answer to builder-1's goal goes through, with a reason as auth requires of every call (Done's
+    // too); any other agent's is refused.
+    if (request.method === "POST" && path === "/goal/calls") {
+      const { reason } = (await request.json()) as { reason?: unknown };
+      if (typeof reason !== "string" || reason.trim() === "")
+        return new Response(JSON.stringify({ message: "reason: why" }), {
+          status: 422,
+          headers: { "content-type": "application/json" },
+        });
+      return this.name === `a${2 ** 40 + 1}`
+        ? json(JSON.stringify({ goal: null, lastCall: null, mayCall: false }))
+        : new Response(JSON.stringify({ message: "Not yours to call" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          });
+    }
+    // builder-1's grant, as ada reads it: it may start agents on Sonnet 5.5 and Haiku 5.5, up to high
+    // effort (#236). Every other Account's isn't the mock's to answer.
+    if (
+      request.method === "GET" &&
+      path === "/grant" &&
+      this.name === `a${2 ** 40 + 1}`
+    )
+      return json(
+        JSON.stringify({
+          grant: {
+            scopes: { contents: "write", agents: "write" },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+            models: ["claude-sonnet-5-5", "claude-haiku-5-5"],
+            effort: "high",
+          },
+          version: 3,
+          covers: null,
+          chosen: null,
+        }),
       );
     // builder-1's goal, set by ada, with its brief, and x-sync's without; every other Account has none here.
     if (request.method === "GET" && path === "/goal")
@@ -346,8 +427,25 @@ async function runnerRoutes(
     );
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
+  // ada's old laptop took itself off two hours ago (githostd leave).
   if (method === "GET" && path === "/runners")
-    return json(JSON.stringify({ runners: [mine] }));
+    return json(
+      JSON.stringify({
+        runners: [mine],
+        removed:
+          at.name === "a101"
+            ? [
+                {
+                  ...mine,
+                  id: "r9",
+                  name: "old laptop",
+                  revokedAt: Date.now() - 2 * 3_600_000,
+                  revokedBy: "self",
+                },
+              ]
+            : [],
+      }),
+    );
   if (method === "POST" && path === "/runners") {
     const b = record(await request.json());
     return json(

@@ -2486,6 +2486,15 @@ export class RepoDomain {
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
+    if (url.pathname === "/ci/secrets/public-key")
+      return secretsAnswer("GET", "/public-key");
+    if (url.pathname.startsWith("/ci/secrets"))
+      return secretsAnswer(request.method, url.pathname.slice("/ci".length));
+    if (url.pathname.startsWith("/codespaces/"))
+      return secretsAnswer(
+        request.method,
+        url.pathname.slice("/codespaces".length),
+      );
     if (url.pathname.startsWith("/ci/")) {
       const ci = ciAnswer(url);
       if (ci !== undefined) return ci;
@@ -4380,7 +4389,18 @@ const BELOW_LEDGER: readonly Listing.Listed[] = [
 const SPOKEN: readonly Listing.Listed[] = [
   teamRow(BUILDER, "builder-1", 0, {
     saidAt: now - H,
-
+    // It says its goal, ada's, is met: she answers on its row.
+    mayCall: true,
+    held: {
+      state: "says_done",
+      sentence:
+        "Atlas's index loads in under a second, and stays that fast as the index grows",
+      setBy: 101,
+      setAt: now - 30 * H,
+      claim: { at: now - H, evidence: [] },
+      lastCall: null,
+      version: 3,
+    },
     run: { state: "running", since: now - 3 * H, session: "s1" },
     status: {
       id: 41,
@@ -4391,6 +4411,22 @@ const SPOKEN: readonly Listing.Listed[] = [
   }),
   teamRow(LEDGER, "ledger-bot", 0, {
     saidAt: now - 3 * H,
+    // builder-1 set its goal, and ada said "Not yet" to its first claim.
+    held: {
+      state: "working",
+      sentence: "The March ledger balances",
+      setBy: BUILDER,
+      setAt: now - 20 * H,
+      claim: null,
+      lastCall: {
+        verdict: "not_yet",
+        by: 101,
+        at: now - 10 * H,
+        reason: "Two refunds are still missing.",
+        evidence: [],
+      },
+      version: 2,
+    },
 
     creatorId: BUILDER,
     incident: {
@@ -5226,6 +5262,8 @@ const TENANTS: Record<
         toKind: received ? "agent" : "user",
         text,
         session: "s2",
+        // The person's older note came through a program of theirs (githost#112).
+        via: id === "m1" ? "agent-programs" : null,
         steering: received,
         heard:
           received && heard
@@ -5937,6 +5975,54 @@ export class InboxDomain {
   }
 }
 /** A Project (repo's ProjectDomain, 842e0f706): none here, so every read answers 404. */
+/** The secrets every level has: DEPLOY_TOKEN, held back to one host, and NPM_TOKEN in the environment. */
+const secretsKept = [
+  { name: "DEPLOY_TOKEN", place: { hosts: ["api.cloudflare.com"] } },
+  { name: "NPM_TOKEN", place: null },
+].map((x, i) => ({
+  createdAt: now - 9 * H,
+  updatedAt: now - (i + 1) * H,
+  updatedBy: 101,
+  version: 1,
+  visibility: "selected",
+  selectedCount: 1,
+  agents: i === 0 ? "selected" : "all",
+  selectedAgentsCount: i === 0 ? 1 : 0,
+  ...x,
+}));
+/** A level's secrets, at `path` past its own prefix: `/public-key`, `/secrets[/NAME[/repositories|/agents]]`. */
+function secretsAnswer(method: string, path: string): Response {
+  const [, at, name, rest] = path.split("/");
+  if (at === "public-key")
+    return json({
+      keyId: "1",
+      key: "L6x5Zh8bH3kq0mF7uQWJx2nV4yT9cRgPdEoKsA1iBlU=",
+    });
+  if (name === undefined)
+    return json({ totalCount: secretsKept.length, secrets: secretsKept });
+  if (method === "PUT") return json({ created: true, secret: secretsKept[1] });
+  if (method === "DELETE") return new Response(null, { status: 204 });
+  const secret = secretsKept.find((x) => x.name === name);
+  if (secret === undefined)
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  if (rest === "repositories") return json({ totalCount: 1, repoIds: [7] });
+  if (rest === "agents")
+    return json({ totalCount: 1, agentIds: [2 ** 40 + 1] });
+  return json(secret);
+}
+
+/** The keys object of a person or an organization, for a caller auth gave a claim. */
+export class KeysDomain {
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("authorization") !== "Bearer codespaces-claim")
+      return json({ type: "claims-invalid", message: "no claim" }, 403);
+    return secretsAnswer(
+      request.method,
+      new URL(request.url).pathname.slice("/codespaces".length),
+    );
+  }
+}
+
 export class ProjectDomain {
   async fetch(): Promise<Response> {
     return json({ type: "not-found", message: "Not Found" }, 404);

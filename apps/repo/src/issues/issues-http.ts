@@ -34,6 +34,7 @@ import * as IssuesSql from "./issues-sql.ts";
 import * as IssuesSubs from "./issues-subs.ts";
 import * as IssuesTypes from "./issues-types.ts";
 import * as IssuesDeps from "./issues-deps.ts";
+import * as IssuesDepsAway from "./issues-deps-away.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
@@ -363,12 +364,22 @@ async function routeFile(
     // An issue file's parent and children are in its front matter, not sub-issues here.
     case "GET /issues/:number(\\d+)/sub_issues":
       await RecordNumbers.read(access, f);
-      return json({ items: [], next: null });
+      return json({
+        items: [],
+        order: [],
+        next: null,
+      } satisfies Issues.SubIssuePage);
     // Nor dependencies: those are numbered issues'.
     case "GET /issues/:number(\\d+)/dependencies/blocked_by":
     case "GET /issues/:number(\\d+)/dependencies/blocking":
       await RecordNumbers.read(access, f);
-      return json({ items: [], next: null });
+      return json({
+        items: [],
+        next: null,
+        elsewhere: [],
+      } satisfies Issues.DependencyPage);
+    case "PUT /issues/:number(\\d+)/dependencies-elsewhere":
+    case "DELETE /issues/:number(\\d+)/dependencies-elsewhere":
     case "POST /issues/:number(\\d+)/dependencies/blocked_by":
     case "PUT /issues/:number(\\d+)/dependencies/blocked_by":
     case "DELETE /issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)":
@@ -835,10 +846,57 @@ async function routeIssues(
         limit + 1,
         skip,
       );
+      const side = route.path.endsWith("blocking") ? "blocking" : "blocked_by";
       return json({
         items: items.slice(0, limit),
         next: items.length > limit ? String(skip + limit) : null,
-      });
+        elsewhere:
+          skip > 0
+            ? []
+            : IssuesSql.selectDependenciesAway(sql, number(), side).map(
+                (d) => ({ repoId: d.repoId, number: d.other }),
+              ),
+      } satisfies Issues.DependencyPage);
+    }
+    case "PUT /issues/:number(\\d+)/dependencies-elsewhere": {
+      const add = Parse.parseDependencyElsewhereAdd(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(IssuesDepsAway.addAway(access, acting, number(), add, now));
+    }
+    case "DELETE /issues/:number(\\d+)/dependencies-elsewhere": {
+      const { side, other } = Parse.parseDependencyElsewhere(
+        await readBody(request),
+      );
+      const acting = await writerOrJob(access, "issues:triage");
+      IssuesDepsAway.dropAway(access, acting, number(), side, other, now);
+      return json(IssuesOps.mustIssue(access, number()));
+    }
+    case "POST /issues/:number(\\d+)/dependency-link": {
+      const tell = Parse.parseDependencyTell(await readBody(request));
+      const kept =
+        tell.open === null
+          ? IssuesDepsAway.dropAway(
+              access,
+              "told",
+              number(),
+              tell.side,
+              tell.other,
+              now,
+            )
+          : IssuesDepsAway.toldState(
+              access,
+              number(),
+              tell.side,
+              tell.other,
+              tell.open,
+            );
+      if (!kept)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "#" + String(number()) + " keeps no such dependency",
+        });
+      return noContent();
     }
     case "POST /issues/:number(\\d+)/dependencies/blocked_by": {
       const by = Parse.parseBlockedBy(await readBody(request));

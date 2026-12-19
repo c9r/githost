@@ -59,18 +59,17 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     <header class="pj-head">
       <div class="pj-head-line">
       <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
-      {/* The Project's own pages, GitHub's "⋯", for someone signed in; a view's options are in its tab's ▾. */}
-      {Astro.locals.me !== null && (
+      {/* The Project's own pages, GitHub's "⋯"; a view's options are in its tab's ▾. A visitor reads its
+          Insights and archived items (middleware.ts projectRead); making a copy needs an account. */}
       <Menu label="Project options" icon="kebab-horizontal" align="end">
         <ul class="menu-list">
           <li><a href={`${base}/insights`}><Icon name="pulse" />Insights</a></li>
           {p.can.write && <li><a href={`${base}/workflows`}><Icon name="sync" />Workflows</a></li>}
           {p.can.write && <li><a href={`${base}/settings`}><Icon name="gear" />Settings</a></li>}
           <li><a href={`${base}/archive`}><Icon name="archive" />Archived items</a></li>
-          <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>
+          {Astro.locals.me !== null && <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>}
         </ul>
       </Menu>
-      )}
       </div>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
       {readme !== undefined && (

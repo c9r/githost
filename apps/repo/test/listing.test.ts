@@ -1991,6 +1991,7 @@ describe("the owner's listing row", () => {
       setAt: 11,
       claim: null,
       lastCall: null,
+      version: 2,
     } as const;
     const evidence = [{ kind: "check_run", ref: "mona/site#7" }] as const;
     const lastCall = {
@@ -2031,6 +2032,15 @@ describe("the owner's listing row", () => {
       held: { ...held, lastCall },
       changedAt: 13,
     });
+    // A row kept before it held the goal's version reads none, so a call names none and isn't checked.
+    await within((sql) =>
+      sql.exec(
+        "UPDATE agent_listing SET goal_said = ? WHERE account_id = ?",
+        JSON.stringify({ claimed: null, call: lastCall }),
+        AGENT,
+      ),
+    );
+    expect((await row())?.held?.version).toBeNull();
   });
 
   it("says whether its reader may call an agent's goal, as auth judges it from the chain", async () => {
@@ -2114,6 +2124,7 @@ describe("the owner's listing row", () => {
           setAt: 10,
           claim: null,
           lastCall: null,
+          version: 1,
           ...goal,
         },
       ]);

@@ -683,7 +683,7 @@ await check(
     writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
     chmodSync(fake, 0o755);
     // The rest is there, as scripts/prebuild.ts lays it out, so only the engine is wrong.
-    symlinkSync(fake, join(pre, "githost-runner"));
+    symlinkSync(fake, join(pre, "githost-job-runner"));
     symlinkSync(join(root, "apps"), join(pre, "apps"));
     const c = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
       cwd: root,

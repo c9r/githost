@@ -1,0 +1,42 @@
+---
+/**
+ * A pull request's reviewers in a Project: each with their mark, their login and their word (asked,
+ * approved, asked for changes, or only commented), said in an icon whose name says it without color.
+ *
+ * @example <ReviewerList reviewers={row.reviewers} />
+ */
+import type { GridRow } from "@githost/repo/projects";
+import Icon from "../Icon.astro";
+import type { IconName } from "../icons";
+import IdentityMark from "../IdentityMark.astro";
+
+interface Props {
+  reviewers: GridRow["reviewers"];
+}
+const WORDS: Record<GridRow["reviewers"][number]["word"], { icon: IconName; label: string }> = {
+  requested: { icon: "dot-fill", label: "Review requested" },
+  approved: { icon: "check", label: "Approved" },
+  changes_requested: { icon: "file-diff", label: "Requested changes" },
+  commented: { icon: "comment", label: "Commented" },
+};
+const { reviewers } = Astro.props;
+---
+{reviewers.length > 0 && (
+  <span class="pj-reviewers">
+    {reviewers.map((r) => (
+      <span class="pj-reviewer">
+        <IdentityMark name={r.person.login} kind={r.person.type} size={20} />{r.person.login}
+        <span class={`pj-word-${r.word}`} title={WORDS[r.word].label}><Icon name={WORDS[r.word].icon} label={WORDS[r.word].label} /></span>
+      </span>
+    ))}
+  </span>
+)}
+<style>
+  .pj-reviewers { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+  .pj-reviewer { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+  .pj-reviewer > :last-child { display: inline-flex; }
+  .pj-word-requested { color: var(--fg-attention); }
+  .pj-word-approved { color: var(--fg-success); }
+  .pj-word-changes_requested { color: var(--fg-danger); }
+  .pj-word-commented { color: var(--fg-muted); }
+</style>
