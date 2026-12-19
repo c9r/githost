@@ -299,7 +299,9 @@ function parseIssuePatch(body: unknown): {
   return {
     patch: {
       title: optStr(b["title"], "title"),
+      titleWas: optStr(b["titleWas"], "titleWas"),
       body: optStr(b["body"], "body"),
+      bodyWas: optStr(b["bodyWas"], "bodyWas"),
       state: optOneOf(STATES, b["state"], "state"),
       stateReason:
         reason === null ? null : optOneOf(STATE_REASONS, reason, "stateReason"),
@@ -407,12 +409,15 @@ function parseLock(body: unknown): Issues.Lock {
 /** A body and its resolved mentions: comments, and edits of a body. */
 function parseText(body: unknown): {
   readonly body: string;
+  /** On an edit, the text it began from (IssuesOps.mustBeAsRead). */
+  readonly bodyWas: string | undefined;
   readonly mentions: readonly Repo.AccountId[];
   readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
+    bodyWas: optStr(b["bodyWas"], "bodyWas"),
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
   };

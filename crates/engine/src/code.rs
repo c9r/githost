@@ -16,6 +16,7 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
+use super::linediff::Whitespace;
 use super::readable::{self, Judge, Readable};
 use super::{Cfg, Res, View, by_range, highlight, markdown};
 
@@ -991,7 +992,7 @@ fn patch_hl(patch: &str, old: Option<&[Value]>, new: Option<&[Value]>) -> Value 
 /// `{files, truncated, totalFiles, totalCapped, additions, deletions, statsPartial}`: `totalFiles`
 /// counts the list (at least it, when `totalCapped`); the sums cover the files built, and
 /// `statsPartial` says they don't cover the whole change.
-pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, path: Option<&str>, mut hl: Option<&mut DiffHl>) -> Res<Value> {
+pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, path: Option<&str>, ws: Whitespace, mut hl: Option<&mut DiffHl>) -> Res<Value> {
     let (changes, more) = api::tree_changes(g, old, new, api::MAX_CHANGES, "copied")?;
     let total = changes.len();
     let (picked, mut budget): (Vec<&api::Changed>, _) = match path {
@@ -1001,7 +1002,7 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
     if let Some(h) = hl.as_deref_mut() {
         h.prewarm(g, &picked);
     }
-    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect::<Res<_>>()?;
+    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, ws, hl.as_deref_mut())).collect::<Res<_>>()?;
     let (add, del) = sums(&Value::Array(files.clone()));
     let unread = files.iter().any(|f| f["additions"].is_null());
     let partial = more || unread || (path.is_none() && total > MAX_FILES);
@@ -1011,7 +1012,8 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
 
 /// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty
 /// tree), capped like compare, and `stats`. `hl` (default false): each file's per-line
-/// highlighting tokens, as compare's files[] carry them.
+/// highlighting tokens, as compare's files[] carry them. `ignoreWhitespace` (default false): lines
+/// that differ only in whitespace aren't changes (linediff.rs).
 pub(crate) fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let Ok(c) = g.find_commit(id) else { return Ok(api::not_found("commit")) };
@@ -1021,7 +1023,7 @@ pub(crate) fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     let mut v = api::commit_json(&c)?;
     let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
-    let f = changed_files(g, parent, c.tree_id()?.detach(), None, hl.as_mut())?;
+    let f = changed_files(g, parent, c.tree_id()?.detach(), None, Whitespace::of(o), hl.as_mut())?;
     // Over the files built (the budget's), `partial` when that isn't all of them.
     let (add, del) = (f["additions"].as_u64().unwrap_or(0), f["deletions"].as_u64().unwrap_or(0));
     v["stats"] = json!({"additions": add, "deletions": del, "total": add + del, "partial": f["statsPartial"]});
@@ -1177,10 +1179,11 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
             Some(m) => Some(g.find_commit(m)?.tree_id()?.detach()),
             None => None,
         };
-        // `hl` (default false): per-line highlighting tokens for the UI's diffs.
+        // `hl` (default false): per-line highlighting tokens for the UI's diffs; `ignoreWhitespace`
+        // (default false): lines that differ only in whitespace aren't changes (linediff.rs).
         let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
         let path = o.get("path").and_then(Value::as_str);
-        let f = changed_files(g, from, hc.tree_id()?.detach(), path, hl.as_mut())?;
+        let f = changed_files(g, from, hc.tree_id()?.detach(), path, Whitespace::of(o), hl.as_mut())?;
         v["files"] = f["files"].clone();
         v["filesTruncated"] = f["truncated"].clone();
         v["totalFiles"] = f["totalFiles"].clone();
@@ -2285,7 +2288,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cache);
         let view = |wait: std::time::Duration| {
             let mut hl = DiffHl::at(cache.clone(), HL_BUDGET, wait);
-            let mut v = changed_files(&g, Some(tree(a)), tree(b), None, Some(&mut hl)).unwrap();
+            let mut v = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, Some(&mut hl)).unwrap();
             DiffHl::say_late(Some(&hl), &mut v);
             v
         };
@@ -2473,14 +2476,14 @@ mod tests {
         let g = r.open();
         let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
         // Page 2 of 2 per page: the third and fourth paths, of 6; the sums cover every file.
-        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, None).unwrap();
+        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, Whitespace::Shown, None).unwrap();
         assert_eq!(d.total, 6);
         assert_eq!(d.files.iter().map(|f| f["path"].as_str().unwrap()).collect::<Vec<_>>(), ["f2.txt", "f3.txt"]);
         assert_eq!(d.stats, Some((11, 1, false)));
         // No page (perPage 0): no files built, the count and sums still there; past the end: none.
-        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, None).unwrap();
+        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, Whitespace::Shown, None).unwrap();
         assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1, false)));
-        assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, None).unwrap().files.is_empty());
+        assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, Whitespace::Shown, None).unwrap().files.is_empty());
     }
 
     /// One diff budget for compare, commit and pull files: patches (and `hl`) for the first files
@@ -2501,7 +2504,7 @@ mod tests {
         let cache = std::env::temp_dir().join(format!("githost-diff-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
         let mut hl = DiffHl::at(cache.clone(), HL_BUDGET, HL_WAIT);
-        let f = changed_files(&g, Some(tree(a)), tree(b), None, Some(&mut hl)).unwrap();
+        let f = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, Some(&mut hl)).unwrap();
         let files = f["files"].as_array().unwrap();
         assert_eq!((files.len(), &f["totalFiles"], &f["truncated"]), (64, &json!(64), &json!(false)));
         let why = |p: &str| files.iter().find(|x| x["path"] == p).unwrap()["omitted"].clone();
@@ -2516,10 +2519,10 @@ mod tests {
         assert!(highlighted > 0 && highlighted <= inline, "{highlighted} highlighted of {inline} inline");
         assert_eq!((f["additions"].as_u64(), f["statsPartial"].as_bool()), (Some(60 * 3 + 600 + 2 + 1), Some(false)), "a binary file counts no lines");
         // One file on its own: the large one comes inline.
-        let one = changed_files(&g, Some(tree(a)), tree(b), Some("big.txt"), None).unwrap();
+        let one = changed_files(&g, Some(tree(a)), tree(b), Some("big.txt"), Whitespace::Shown, None).unwrap();
         assert_eq!((one["files"].as_array().unwrap().len(), &one["files"][0]["omitted"]), (1, &Value::Null));
         assert!(one["files"][0]["patch"].as_str().is_some_and(|p| p.lines().count() > 600));
-        let lock = changed_files(&g, Some(tree(a)), tree(b), Some("Cargo.lock"), None).unwrap();
+        let lock = changed_files(&g, Some(tree(a)), tree(b), Some("Cargo.lock"), Whitespace::Shown, None).unwrap();
         assert!(lock["files"][0]["omitted"].is_null() && lock["files"][0]["patch"].is_string(), "asked for, a lockfile comes");
         // The list stops at its cap and says so.
         let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 10, "copied").unwrap();
@@ -2527,6 +2530,30 @@ mod tests {
         let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 64, "copied").unwrap();
         assert_eq!((list.len(), more), (64, false));
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn hidden_whitespace_lists_a_spacing_only_file_without_a_patch_and_counts_real_changes() {
+        let r = crate::merge::tests::Repo::new("diff-whitespace");
+        r.write("notes.md", "Low water at noon.\n");
+        let a = r.commit("tides.rs", "fn table() {\nlet a = 1;\nlet b = 2;\n}\n", "seed");
+        r.write("notes.md", "Low  water at noon.   \n");
+        let b = r.commit("tides.rs", "fn table() {\n    let a = 1;\n    let b = 3;\n}\n", "indent, and one change");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let file = |f: &Value, p: &str| f["files"].as_array().unwrap().iter().find(|x| x["path"] == p).unwrap().clone();
+        let hidden = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Hidden, None).unwrap();
+        let notes = file(&hidden, "notes.md");
+        assert_eq!((&notes["omitted"], &notes["patch"], &notes["additions"], &notes["deletions"]), (&json!("whitespace"), &Value::Null, &json!(0), &json!(0)));
+        let tides = file(&hidden, "tides.rs");
+        assert_eq!((&tides["omitted"], &tides["additions"], &tides["deletions"]), (&Value::Null, &json!(1), &json!(1)));
+        assert!(tides["patch"].as_str().is_some_and(|p| p.contains("+    let b = 3;") && p.contains("     let a = 1;")), "{}", tides["patch"]);
+        // The same change with whitespace shown: every line, and the spacing-only file's patch.
+        let shown = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, None).unwrap();
+        let notes = file(&shown, "notes.md");
+        assert_eq!((&notes["omitted"], &notes["additions"], &notes["deletions"]), (&Value::Null, &json!(1), &json!(1)));
+        let tides = file(&shown, "tides.rs");
+        assert_eq!((&tides["additions"], &tides["deletions"]), (&json!(2), &json!(2)));
     }
 
     /// Blame under its caps: a line that never changed walks the whole history; with room the

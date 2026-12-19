@@ -422,7 +422,8 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "may-be-dropped",
     why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and put off (1 h, 6 h, then 24 h in a row), never thrown.",
     cost: 1,
-    rows: { read: 60, written: 32 },
+    // The rows suite wrote 34 in a run where a code search's query marked the walk.
+    rows: { read: 60, written: 40 },
   },
   "packs/collect": {
     kind: "must-not-be-lost",

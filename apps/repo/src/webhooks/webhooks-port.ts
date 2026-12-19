@@ -7,6 +7,7 @@ import type { ForkNaming } from "@githost/github-shapes/pulls";
 import {
   GITHOST_USER,
   JOB_USER,
+  MODS_USER,
   type Account,
 } from "@githost/github-shapes/users";
 import type * as Webhooks from "./webhooks.ts";
@@ -68,7 +69,9 @@ function webhooksPortFromEnv(env: {
             ? JOB_USER
             : id === DirectoryRead.GITHOST_ID
               ? GITHOST_USER
-              : { id, login: a.login, type: a.type },
+              : id === DirectoryRead.MODS_ID
+                ? MODS_USER
+                : { id, login: a.login, type: a.type },
         );
       for (const [id, g] of named.agents)
         out.set(id, {

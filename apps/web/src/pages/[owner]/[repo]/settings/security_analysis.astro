@@ -1,0 +1,66 @@
+---
+// Repository settings, Code security: GitHub's `security_and_analysis`, as its settings page has it. Secret scanning
+// (githost's own credentials, found in any write and revoked) is always on. Push protection, which refuses a push
+// holding one, is the repository's to turn off. Its
+// administrators change it (members:admin), on the Repo object with their seal (lib/repo/settings.ts).
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import Label from "../../../../components/Label.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { viewerCan } from "../../../../lib/can";
+import { repoParam, repoSettingsPath } from "../../../../lib/format";
+import { flash } from "../../../../lib/page";
+import { repoPage } from "../../../../lib/repo/page";
+import { setPushProtection } from "../../../../lib/repo/settings";
+
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const { services } = Astro.locals;
+const repo = found.detail;
+const name = repo.name;
+if (!viewerCan(repo, "members:admin")) return Astro.rewrite("/404");
+const here = repoSettingsPath(name, "security_analysis");
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const on = form.get("push_protection") === "on";
+  try {
+    await setPushProtection(services, found.repoId, on);
+    return Astro.redirect(`${here}?${new URLSearchParams({ done: on ? "Push protection is on." : "Push protection is off." })}`, 303);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+  }
+}
+const pushProtection = found.view.repo.settings.secretScanningPushProtection;
+const note = flash(Astro.url);
+---
+<SettingsLayout title="Code security" repo={{ name, detail: repo, openPulls: found.openPulls }} current="security_analysis">
+  <PageHeader title="Code security" description="Secret scanning and push protection, as GitHub has them." />
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="settings-flash">{note.text}</Flash>}
+  <div class="stack-lg">
+    <section class="set-sec" aria-labelledby="scanning-h">
+      <h2 id="scanning-h">Secret scanning</h2>
+      <div class="set-sheet">
+        <dl class="facts set-body">
+          <dt>Status</dt><dd><Label>Enabled</Label> <span class="muted">always: a githost token found in anything written here is revoked</span></dd>
+        </dl>
+      </div>
+    </section>
+    <section class="set-sec" aria-labelledby="push-h">
+      <h2 id="push-h">Push protection</h2>
+      <form method="post" action={here} class="set-sheet">
+        <div class="set-body">
+          <label class="choice"><input type="checkbox" name="push_protection" checked={pushProtection} aria-describedby="push-about" /> Block pushes that hold a githost token</label>
+          <p id="push-about" class="muted">
+            A blocked push lists each token's commit and file, with a link where whoever pushed can allow that one token for three hours.
+            When this is off, the push goes through and the token is still revoked.
+            </p>
+        </div>
+        <div class="set-foot"><Button type="submit" variant="primary">Save</Button></div>
+      </form>
+    </section>
+  </div>
+</SettingsLayout>

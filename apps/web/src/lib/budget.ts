@@ -3,12 +3,9 @@
 // construction and a page that would pass the limit fails in tests, not in production.
 
 /**
- * 21, a fixed count far inside the Workers Paid limit. Home sets it: identity, unread and its 6
- * calls (8), its feed's 4 older pages back to the marker as main's read (lib/home/feed.ts), and
- * then the names it shows (2), which of its decisions' repositories the viewer still reads (1)
- * and up to 5 merge boxes: 20 at most, so Home always reads the feed's full depth. An agent's page
- * sets the rest: 19 of its own and the shell's 2 (lib/account/profile.ts). Each page's own
- * count is held by its ceiling, not by this.
+ * 21, a fixed count far inside the Workers Paid limit. Home sets it, 19 of its own and the shell's 2
+ * (lib/home/read.ts), and so does an agent's page (lib/account/profile.ts). Each page's own count is
+ * held by its ceiling, not by this.
  */
 export const BUDGET = 21;
 

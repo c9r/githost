@@ -13,6 +13,7 @@ import {
   type AccountType,
 } from "@githost/github-shapes/users";
 import {
+  issueId,
   issueTypeNodeId,
   nodeId,
   parseIssueTypeNodeId,
@@ -1333,8 +1334,14 @@ abstract class Conversation {
   id(): string {
     return nodeId(this.kind, naming(this.scope), this.number);
   }
-  async databaseId(): Promise<number> {
-    return (await this.shared()).value.number;
+  /** REST's `id`, where GraphQL's 32-bit `Int` holds it, else null; `fullDatabaseId` is never null. */
+  async databaseId(): Promise<number | null> {
+    const id = Number(await this.fullDatabaseId());
+    return id <= 2 ** 31 - 1 ? id : null;
+  }
+  async fullDatabaseId(): Promise<string> {
+    const { number } = (await this.shared()).value;
+    return String(issueId(this.scope.dir.id, number));
   }
   async title(): Promise<string> {
     return (await this.shared()).value.title;
@@ -2682,6 +2689,43 @@ async function changeBlockedBy(
   };
 }
 
+/** An issue of `parent`'s repository by its id: what a sub-issue, or the sibling beside it, must be. */
+function besideOf(
+  ctx: GraphqlContext,
+  parent: IssueNode | PullRequestNode,
+  id: string,
+): IssueNode | PullRequestNode {
+  const sub = conversationOf(ctx, id, ["Issue"]);
+  if (sub.scope.dir.id !== parent.scope.dir.id) throw elsewhere();
+  return sub;
+}
+
+const elsewhere = (): GqlFail =>
+  new GqlFail(
+    "UNPROCESSABLE",
+    "githost keeps sub-issues in their parent's repository only, so far",
+  );
+
+/** The issue a `subIssueUrl` names, in `parent`'s repository. */
+function subIssueAt(
+  ctx: GraphqlContext,
+  parent: IssueNode | PullRequestNode,
+  url: string,
+): IssueNode {
+  const path = URL.canParse(url) ? new URL(url).pathname : "";
+  const [, owner, name, n] =
+    /^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d{0,14})\/?$/.exec(path) ?? [];
+  if (owner === undefined || name === undefined || n === undefined)
+    throw new GqlFail("UNPROCESSABLE", "subIssueUrl isn't an issue's URL");
+  const { dir } = parent.scope;
+  if (
+    owner.toLowerCase() !== dir.owner.toLowerCase() ||
+    name.toLowerCase() !== dir.name.toLowerCase()
+  )
+    throw elsewhere();
+  return new IssueNode(ctx, parent.scope, Number(n), undefined);
+}
+
 /** The pull request an id names. */
 function pullOf(ctx: GraphqlContext, id: string): PullRequestNode {
   const { scope, key } = scopeOfNode(ctx, id, ["PullRequest"]);
@@ -3296,6 +3340,98 @@ const rootValue = {
   /** GitHub's removeBlockedBy: it no longer does. */
   removeBlockedBy({ input }: Input<BlockedByInput>, ctx: GraphqlContext) {
     return changeBlockedBy(ctx, input, "remove");
+  },
+  /** GitHub's addSubIssue: the sub-issue, by its id or its URL, made the issue's last. */
+  async addSubIssue(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly subIssueId: string | null | undefined;
+      readonly subIssueUrl: string | null | undefined;
+      readonly replaceParent: boolean | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const id = given(i.subIssueId);
+    const url = given(i.subIssueUrl);
+    if ((id === undefined) === (url === undefined))
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "give one of subIssueId and subIssueUrl",
+      );
+    const sub =
+      id !== undefined ? besideOf(ctx, s, id) : subIssueAt(ctx, s, url ?? "");
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "add",
+        add: {
+          subIssue: sub.number,
+          replaceParent: given(i.replaceParent) ?? false,
+        },
+      })
+      .catch(mutationFail("add the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+      subIssue: new IssueNode(ctx, sub.scope, sub.number, undefined),
+    };
+  },
+  /** GitHub's removeSubIssue: the sub-issue keeps its place in the repository, with no parent. */
+  async removeSubIssue(
+    {
+      input: i,
+    }: Input<{ readonly issueId: string; readonly subIssueId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const sub = besideOf(ctx, s, i.subIssueId);
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "remove",
+        subIssue: sub.number,
+      })
+      .catch(mutationFail("remove the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+      subIssue: new IssueNode(ctx, sub.scope, sub.number, undefined),
+    };
+  },
+  /** GitHub's reprioritizeSubIssue: the sub-issue moved just after or just before a sibling. */
+  async reprioritizeSubIssue(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly subIssueId: string;
+      readonly afterId: string | null | undefined;
+      readonly beforeId: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const after = given(i.afterId);
+    const before = given(i.beforeId);
+    if ((after === undefined) === (before === undefined))
+      throw new GqlFail("UNPROCESSABLE", "give one of afterId and beforeId");
+    const at = (id: string | undefined): number | undefined =>
+      id === undefined ? undefined : besideOf(ctx, s, id).number;
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "move",
+        move: {
+          subIssue: besideOf(ctx, s, i.subIssueId).number,
+          after: at(after),
+          before: at(before),
+        },
+      })
+      .catch(mutationFail("move the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+    };
   },
   /** GitHub's updateIssueIssueType: the type set, or taken off with a null id; one PATCH. */
   async updateIssueIssueType(

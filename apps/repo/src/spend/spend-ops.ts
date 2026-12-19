@@ -321,11 +321,12 @@ function parseRule(body: unknown): Spend.RuleBody | null {
  * against: the claim says which agent, and auth's record says which rule.
  */
 function tellRule(access: Repo.ContextAccess, body: Spend.RuleBody): void {
-  SpendSql.put(
+  SpendSql.putRule(
     access.context.sql,
     body.kind + "/" + body.rule,
     agentOf(access),
     body,
+    Date.now(),
   );
 }
 
@@ -340,15 +341,19 @@ function parseRulesLimit(params: URLSearchParams): number | null {
 
 /** GET /spend/rules: unfiltered, as GET /spend; the reader filters before showing any. */
 function listRules(access: Repo.ContextAccess, limit: number): Spend.RuleRows {
-  const rows = SpendSql.selectTop(access.context.sql, "rules", limit + 1);
+  const { sql } = access.context;
+  const rows = SpendSql.selectTop(sql, "rules", limit + 1);
+  const now = Date.now();
   return {
-    rows: rows.slice(0, limit).map(({ subject, ...row }) => {
+    rows: rows.slice(0, limit).map((kept) => {
+      const { subject, ...row } = kept;
       // A kind has no "/" (KIND).
       const at = subject.indexOf("/");
       return {
         ...row,
         kind: subject.slice(0, at),
         rule: subject.slice(at + 1),
+        weekMicroUsd: SpendSql.selectWeek(sql, kept, now),
       };
     }),
     more: rows.length > limit,

@@ -854,8 +854,8 @@ async function assignablePage(
 /**
  * The repositories each group's Tenant lists for the reader (null, a stranger), by name, on the reader's seal: each
  * Tenant's by-name read (≤ MAX_CHILD_SOURCES calls), or past that the groups split among at most
- * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing: its names read
- * as unreadable, never as readable.
+ * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing, and `failed` says
+ * so: its names read as unknown, never as readable.
  */
 async function readableParts(
   env: Env,
@@ -879,7 +879,10 @@ async function readableParts(
         ),
       ),
     );
-    return { repos: answers.flatMap((a) => a.repos) };
+    return {
+      repos: answers.flatMap((a) => a.repos),
+      failed: answers.some((a) => a.failed),
+    };
   }
   const token = await sealFor(env, reader, "resolve");
   const answers = await Promise.all(
@@ -894,11 +897,14 @@ async function readableParts(
         ).repos;
       } catch (error) {
         console.error("reads: t" + String(g.tenantId) + " failed", error);
-        return [];
+        return null;
       }
     }),
   );
-  return { repos: answers.flat() };
+  return {
+    repos: answers.flatMap((a) => a ?? []),
+    failed: answers.includes(null),
+  };
 }
 
 /**
@@ -917,7 +923,9 @@ async function readable(
   const ids = [...new Set(body.ids ?? [])];
   if (body.names.length + ids.length > MAX_READABLE)
     contract("At most " + String(MAX_READABLE) + " names and ids");
-  if (body.names.length === 0 && ids.length === 0) return { found: [] };
+  const asOf = Date.now();
+  if (body.names.length === 0 && ids.length === 0)
+    return { asOf, found: [], unread: { names: [], ids: [] } };
   const directory = reads(env.directory);
   const { byName, byId } = await DirectoryRead.reposByNamesAndIds(
     directory,
@@ -953,25 +961,30 @@ async function readable(
     names.add(r.name);
     groups.set(tenantId, names);
   }
-  const { repos } = await readableParts(env, ports, reader, {
+  const { repos, failed } = await readableParts(env, ports, reader, {
     groups: [...groups].map(([tenantId, names]) => ({
       tenantId,
       names: [...names],
     })),
   });
   const readableById = new Map(repos.map((r) => [r.repoId, r]));
-  const found: { asked: string; repo: Directory.RepoEntry }[] = [];
+  const found: { asked: string; repo: Directory.NamedEntry }[] = [];
+  // Everything not found once an owner failed, a missing name too: which of them exist isn't told.
+  const unread: { names: string[]; ids: number[] } = { names: [], ids: [] };
   body.names.forEach((n, i) => {
     const row = byName[i];
     const repo = row === undefined ? undefined : readableById.get(row.id);
-    if (repo !== undefined) found.push({ asked: n.owner + "/" + n.name, repo });
+    const asked = n.owner + "/" + n.name;
+    if (repo !== undefined) found.push({ asked, repo });
+    else if (failed) unread.names.push(asked);
   });
   for (const id of ids) {
     const repo = byId.has(id) ? readableById.get(id) : undefined;
     if (repo !== undefined)
       found.push({ asked: repo.ownerLogin + "/" + repo.name, repo });
+    else if (failed) unread.ids.push(id);
   }
-  return { found };
+  return { asOf, found, unread };
 }
 
 /**
