@@ -1121,14 +1121,15 @@ function adoptReach(
  * are listed after the rest (holding only what the old pack alone held, so none overlaps), and the
  * old pack is garbage, forgotten by every engine from the next grant on. `wrong`: the roots the list
  * it walked from has wrong (wrongRoots); with any, the old pack stays, the list is seeded again, and
- * the rewrite is collected again from that. → whether it swapped, for the caller's repack check.
+ * the rewrite is collected again from that. Undefined, they weren't checked: collected again too.
+ * → whether it swapped, for the caller's repack check.
  */
 function swapRewrite(
   sql: SqlStorage,
   repoId: number,
   job: PacksSql.JobVal,
   value: RewriteResult,
-  wrong: readonly string[],
+  wrong: readonly string[] | undefined,
   now: number,
 ): boolean {
   const [pick] = job.inputs;
@@ -1166,7 +1167,7 @@ function swapRewrite(
     return false;
   }
   const moved = rootsChanged(sql, repoId);
-  if (moved || wrong.length > 0) {
+  if (moved || wrong === undefined || wrong.length > 0) {
     PacksSql.setCollect(sql, {
       pick,
       key: value.key,
@@ -1180,16 +1181,19 @@ function swapRewrite(
       "refused",
       moved
         ? "a root moved during the rewrite: collected again"
-        : "its list of roots was wrong: built again, and collected again",
+        : wrong === undefined
+          ? "its roots weren't checked: collected again"
+          : "its list of roots was wrong: built again, and collected again",
     );
-    if (wrong.length > 0) {
+    const listWrong = wrong !== undefined && wrong.length > 0;
+    if (listWrong) {
       console.error(
         `packs: r${String(repoId)}'s list of roots was wrong before a rewrite of ${pick} (${String(wrong.length)} or more, ${wrong.slice(0, 3).join(", ")}): nothing was dropped, and the list is built again`,
       );
       PacksSql.dropRootsBase(sql, now);
     }
     // A list wrong again at once would be a fault of the queries' own: not a job a minute for it.
-    markReclaim(sql, now + (moved ? RECLAIM_COLLECT_MS : RECLAIM_RETRY_MS));
+    markReclaim(sql, now + (listWrong ? RECLAIM_RETRY_MS : RECLAIM_COLLECT_MS));
     return false;
   }
   // Asked to keep apart what only kept roots reach, by an engine that didn't (one from before

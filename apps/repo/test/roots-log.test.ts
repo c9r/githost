@@ -476,7 +476,10 @@ describe("reclaim's roots log", () => {
       });
     }
     console.log(`ROOTS-COMPARE rows read a root: ${JSON.stringify(reads)}`);
-    for (const n of reads) expect(n).toBeLessThan(6);
+    const [few = 0, many = Infinity] = reads;
+    expect(few).toBeLessThan(6);
+    // No query reads its whole table for each page: that would grow with the pages.
+    expect(many).toBeLessThan(few * 1.1);
   });
 
   it("folds a long log though nothing is due a reclaim", async () => {

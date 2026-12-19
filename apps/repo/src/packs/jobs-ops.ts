@@ -335,18 +335,19 @@ function recordReport(
 }
 
 /**
- * What a rewrite about to be swapped in was given wrong (ReclaimOps.wrongRoots): nothing for another
- * job, or for one that will be refused whatever the list says.
+ * What a rewrite about to be swapped in was given wrong (ReclaimOps.wrongRoots), undefined when it
+ * wasn't checked: another job, or one that will be refused whatever the list says. A rewrite that
+ * wasn't checked is never swapped in (ReclaimOps.swapRewrite).
  */
 async function wrongFor(
   context: Repo.Context,
   jobId: string,
-): Promise<readonly string[]> {
+): Promise<readonly string[] | undefined> {
   const { sql } = context;
   const job = PacksSql.selectJob(sql, jobId);
-  if (job?.kind !== "rewrite" || job.state !== "reported") return [];
-  if (context.entity.state !== "live") return [];
-  if (ReclaimOps.rootsChanged(sql, context.entity.repoId)) return [];
+  if (job?.kind !== "rewrite" || job.state !== "reported") return undefined;
+  if (context.entity.state !== "live") return undefined;
+  if (ReclaimOps.rootsChanged(sql, context.entity.repoId)) return undefined;
   return ReclaimOps.wrongRoots(context);
 }
 
