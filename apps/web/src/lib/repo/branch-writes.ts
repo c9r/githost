@@ -29,8 +29,7 @@ export function badBranchName(name: string): string | undefined {
     name === "@" ||
     name.split("/").some((p) => p.startsWith(".")) ||
     // Control characters, space, and ~ ^ : ? * [ \ are git's forbidden ones.
-    // eslint-disable-next-line no-control-regex -- the control characters are what it looks for
-    /[\u0000- \u007f~^:?*[\\]/.test(name)
+    /[\p{Cc} ~^:?*[\\]/u.test(name)
   )
     return `“${name}” can't be a branch name: use letters, digits, “-”, “_”, “.” and “/”, without spaces.`;
   return undefined;
