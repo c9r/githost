@@ -8,10 +8,13 @@
 //!   (`sandbox`): githostd's folder whole, and the session's own folders given back. A folder is
 //!   denied, never a list of what's in it, so an agent that arrives later is behind it too.
 //! - **Claude Code's own tools** (Read, Edit, Grep and the rest) run outside the sandbox. A
-//!   permission rule can't give back a folder inside a denied one, so rules alone would have to
-//!   list what's there when the session starts. githostd is asked before each call instead
+//!   permission rule can't give back a folder inside a denied one, and follows no link. githostd is asked before each call instead
 //!   (`githostd guard`, a PreToolUse hook in the session's settings), and decides from where the
 //!   path really leads, links followed. A guard that can't answer refuses.
+//! - **Claude Code itself** reads a file a message names with `@`, and any CLAUDE.md it comes to,
+//!   which may be a link. No call is made, so the guard isn't asked, but its `Read` rules hold
+//!   there. They say every name but the session's own (`rules`), since a list of what's there would
+//!   miss an agent that arrives later.
 //!
 //! The tools write only where the shell may. Anywhere else would undo the rest: a hook in the
 //! folder's own settings, a line in the person's shell profile or a repository's git hook runs
@@ -87,6 +90,60 @@ impl Walls {
         (hidden, read)
     }
 
+    /// Claude Code's `Read` rules for what's hidden, its paths as it takes absolute ones (`//`).
+    /// `own_names` is what githostd keeps in its folder by name, there yet or not.
+    pub fn rules(&self, own_names: &[&str]) -> Vec<String> {
+        let mut paths = Vec::new();
+        for h in &self.hidden {
+            let base = literal(&h.display().to_string());
+            let inside: Vec<Vec<String>> = self
+                .read
+                .iter()
+                .filter(|r| {
+                    !self
+                        .hidden
+                        .iter()
+                        .any(|x| x != h && x.starts_with(h) && r.starts_with(x))
+                })
+                .filter_map(|r| r.strip_prefix(h).ok())
+                .map(|r| {
+                    r.components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .collect();
+            // githostd's own folder: its entries by name, since several of them lead to the
+            // session's. In those, and the others, all but the one way down to each.
+            let home = h == &self.hidden[0];
+            if home {
+                let mut names: Vec<String> = own_names.iter().map(|n| n.to_string()).collect();
+                names.extend(
+                    std::fs::read_dir(h)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.file_name().to_string_lossy().into_owned()),
+                );
+                names.sort();
+                names.dedup();
+                names.retain(|n| {
+                    !inside.iter().any(|p| p[0] == *n) && !self.hidden.contains(&h.join(n))
+                });
+                paths.extend(names.iter().map(|n| format!("{base}/{}", literal(n))));
+            }
+            for p in &inside {
+                let mut at = base.clone();
+                for (i, name) in p.iter().enumerate() {
+                    if !(home && i == 0) {
+                        paths.extend(all_but(name).iter().map(|n| format!("{at}/{n}")));
+                    }
+                    at = format!("{at}/{}", literal(name));
+                }
+            }
+        }
+        paths.iter().map(|p| format!("Read(/{p})")).collect()
+    }
+
     /// Why this tool call is refused, if it is.
     pub fn refuse(&self, tool: &str, input: &Value, cwd: &Path) -> Option<String> {
         // Its commands are the sandbox's to hold, and another server's tools take no paths here.
@@ -153,6 +210,40 @@ impl Walls {
         }
         None
     }
+}
+
+/// A name as a pattern that means only itself.
+fn literal(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| {
+            let special = matches!(c, '*' | '?' | '[' | ']' | '\\' | '!' | '#');
+            special.then_some('\\').into_iter().chain([c])
+        })
+        .collect()
+}
+
+/// The letters in an agent's name, a session's id and Claude Code's folder names.
+const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+
+/// Patterns that between them match every name but `name`: those that end before it does, differ at
+/// some letter, or go on after it. Each set says the letters that differ, in either case, as Claude
+/// Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them, not without it.
+fn all_but(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut so_far = String::new();
+    for c in name.chars() {
+        if !so_far.is_empty() {
+            out.push(so_far.clone());
+        }
+        let others: String = LETTERS
+            .chars()
+            .filter(|l| !l.eq_ignore_ascii_case(&c))
+            .collect();
+        out.push(format!("{so_far}[{others}]*"));
+        so_far.push_str(&literal(&c.to_string()));
+    }
+    out.push(format!("{so_far}?*"));
+    out
 }
 
 /// The settings' hook: asks `githostd guard` before every tool call. Claude Code goes on with the
@@ -417,6 +508,74 @@ mod tests {
             assert!(read.contains(&c.at(p)), "{p} in {read:?}");
         }
         assert!(!read.contains(&c.at("g/sessions")) && !read.contains(&c.at("g")));
+    }
+
+    /// A pattern of `all_but`'s against a name.
+    fn matches(pattern: &str, name: &str) -> bool {
+        let (mut p, mut n) = (pattern.chars().peekable(), name.chars());
+        while let Some(c) = p.next() {
+            match c {
+                '*' => return true,
+                '?' if n.next().is_none() => return false,
+                '?' => {}
+                '[' => {
+                    let set: String = p.by_ref().take_while(|c| *c != ']').collect();
+                    match n.next() {
+                        Some(c) if set.contains(c) => {}
+                        _ => return false,
+                    }
+                }
+                c if n.next() != Some(c) => return false,
+                _ => {}
+            }
+        }
+        n.next().is_none()
+    }
+
+    #[test]
+    fn every_name_but_its_own_is_matched() {
+        let all = all_but("run-1");
+        assert!(!all.iter().any(|p| matches(p, "run-1")), "{all:?}");
+        for other in ["r", "run", "run-", "run-2", "run-10", "x", "un-1", "runner"] {
+            assert!(all.iter().any(|p| matches(p, other)), "{other} in {all:?}");
+        }
+    }
+
+    #[test]
+    fn the_rules_cover_who_comes_later_and_never_its_own() {
+        let c = computer("rules");
+        let rules = c
+            .walls
+            .rules(&["runner-token", "config.json", "sessions", "tmp"]);
+        let covered = |p: &str| {
+            let p = c.at(p);
+            rules.iter().any(|r| {
+                let r = r.strip_prefix("Read(/").unwrap().strip_suffix(')').unwrap();
+                // A rule covers what it names and all beneath it.
+                let (r, p): (Vec<_>, Vec<_>) = (r.split('/').collect(), p.split('/').collect());
+                r.len() <= p.len() && r.iter().zip(&p).all(|(r, p)| matches(r, p))
+            })
+        };
+        for p in [
+            "g/runner-token",
+            "g/config.json",
+            "g/agents/o/sib/notes",
+            "g/agents/o/later/notes",
+            "g/agents/p/me/notes",
+            "g/tmp/s2/x",
+            "g/sessions/s2/settings.json",
+            "claude/projects/other/c.jsonl",
+        ] {
+            assert!(covered(p), "{p} in {rules:#?}");
+        }
+        for p in [
+            "g/agents/o/me/a",
+            "g/tmp/s1/x",
+            "g/sessions/s1/gitconfig",
+            "elsewhere/tool",
+        ] {
+            assert!(!covered(p), "{p} in {rules:#?}");
+        }
     }
 
     #[test]

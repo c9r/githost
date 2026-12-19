@@ -816,27 +816,6 @@ fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
         .unwrap_or_default()
 }
 
-/// For a session outside a container, rules that keep its tools from githostd's own entries and
-/// every other agent's and session's, as they are now: all but the folders that are its `own` and
-/// the socket its git asks through. Paths as Claude Code takes absolute ones (`//`).
-fn kept_denies(githostd: &Path, root: &Path, own: &[&Path], helper: &str) -> Vec<String> {
-    let mut kept = githostd_own(githostd, own);
-    if !root.starts_with(githostd) {
-        for n in entries(root) {
-            beside(&root.join(n), own, &mut kept);
-        }
-    }
-    kept.retain(|p| p != Path::new(helper));
-    kept.iter()
-        .flat_map(|p| {
-            let p = format!("/{}", p.display());
-            ["Read", "Edit"]
-                .map(|tool| [format!("{tool}({p})"), format!("{tool}({p}/**)")])
-                .concat()
-        })
-        .collect()
-}
-
 /// What githostd keeps that a session may not even read: its own credential to githost, the
 /// address of the helper that answers for it, and the login's lease.
 const GITHOSTD_SECRET: &[&str] = &[
@@ -1992,7 +1971,7 @@ impl Runner {
             for (k, d) in [("CARGO_HOME", "cargo"), ("npm_config_cache", "npm")] {
                 env.insert(k.into(), caches.join(d).display().to_string().into());
             }
-            walls = Some(f);
+            walls = Some((f, w.rules(GITHOSTD_OWN)));
         }
         let mut settings = json!({
             "autoMemoryEnabled": false,
@@ -2000,11 +1979,8 @@ impl Runner {
             "env": env,
             "sandbox": sandbox
         });
-        if let Some(f) = &walls {
+        if let Some((f, mut deny)) = walls {
             settings["hooks"] = crate::walls::hooks(&exe, &quote(&f.display().to_string()));
-            // The same again as rules, for what a hook isn't asked about (a file a message names
-            // with `@`). They can only list what's there now, which the guard doesn't rest on.
-            let mut deny = kept_denies(&self.home, &self.root(), &[&s.workdir, &tmp, &dir], &addr);
             // It would make a folder the session can write the one whose settings, and hooks,
             // Claude Code takes. git's own worktrees work from its shell.
             deny.push("EnterWorktree".into());

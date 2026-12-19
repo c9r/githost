@@ -217,7 +217,29 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyWrite"],
-        json!([folder.join(".claude").display().to_string()])
+        json!([folder.join(".claude"), folder.join(".mcp.json")])
+    );
+    // It reads its own part of githostd's folder and no more (walls.rs), and leaves the sandbox never.
+    let reads = &settings["sandbox"]["filesystem"];
+    assert!(
+        reads["denyRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(r.home))
+    );
+    assert!(
+        reads["allowRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(folder))
+    );
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        guard.contains(" guard --rules ") && guard.ends_with("|| exit 2"),
+        "{guard}"
     );
     assert_eq!(
         settings["env"]["TMPPREFIX"],
@@ -225,9 +247,11 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     // githost is reachable from the session's sandbox (the first real run's git failed at connect).
     let hostport = fake.url.trim_start_matches("http://").to_string();
+    // And githostd's helper, through the sandbox's proxy, where it's on loopback as here.
+    let helper = std::fs::read_to_string(r.home.join("helper-addr")).unwrap();
     assert_eq!(
         settings["sandbox"]["network"]["allowedDomains"],
-        json!([hostport])
+        json!([hostport, helper.trim_start_matches("tcp:")])
     );
     assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
     let env = settings["env"].as_object().unwrap();

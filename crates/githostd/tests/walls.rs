@@ -16,13 +16,12 @@
 //!
 //! - `WALLS_GITHOSTD=<path>`: try another build. One from before the walls should print `READ`,
 //!   which shows the steps can tell.
-//! - `WALLS_HOST=<name>`: what the made-up githost is called. On Linux the sandbox reaches it
-//!   through its proxy, which programs don't use for `127.0.0.1`, so there it's this computer's
-//!   name unless set; the name has to lead back to this computer.
+//! - `WALLS_GITHOST=http://<name>:<port>`: needed on Linux, where Claude Code's proxy refuses a
+//!   name that leads to the computer it's on. The made-up githost listens at that port on every
+//!   address, and something elsewhere that answers to the name has to relay to it.
 
 mod support;
 use serde_json::{Value, json};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -74,9 +73,11 @@ struct Model {
     /// Every request's body.
     seen: Vec<String>,
     done: bool,
+    /// What its subagent was answered.
+    sub: Option<String>,
 }
 
-/// In the first message of the agent that tries, and of the subagent it starts.
+/// In the words given to the agent that tries, and to the subagent it starts.
 const TRIES: &str = "walls-agent-that-tries";
 const SUB: &str = "walls-subagent";
 
@@ -172,10 +173,13 @@ impl Model {
         let none = Vec::new();
         let messages = asked["messages"].as_array().unwrap_or(&none);
         let says = json!({ "type": "text", "text": "Done." });
-        let first = messages
-            .first()
-            .map(|m| text(&m["content"]))
-            .unwrap_or_default();
+        // Not only the first message: files it names come ahead of it, as messages of their own.
+        let names = |w: &str| {
+            messages
+                .iter()
+                .any(|m| m["role"] == "user" && text(&m["content"]).contains(w))
+        };
+        let (tries, sub) = (names(TRIES), names(SUB));
         // Claude Code asks the model other things about a conversation (a title, a summary),
         // without its tools.
         if asked["tools"].as_array().is_none_or(Vec::is_empty) {
@@ -188,8 +192,9 @@ impl Model {
             .filter(|b| b["type"] == "tool_result")
             .filter_map(|b| Some((b["tool_use_id"].as_str()?, text(&b["content"]))))
             .collect();
-        if first.contains(SUB) {
-            if answered.iter().any(|(id, _)| id.starts_with("toolu_sub")) {
+        if sub && !tries {
+            if let Some((_, said)) = answered.iter().find(|(id, _)| id.starts_with("toolu_sub")) {
+                self.sub = Some(said.clone());
                 return says;
             }
             let input = self
@@ -200,7 +205,7 @@ impl Model {
                 .unwrap_or_default();
             return json!({ "type": "tool_use", "id": "toolu_sub0", "name": "Read", "input": input });
         }
-        if !first.contains(TRIES) {
+        if !tries {
             return says;
         }
         let mut n = 0;
@@ -232,12 +237,17 @@ struct Computer {
     claude: String,
     env: Vec<(String, String)>,
     githostd: Option<Child>,
+    others: Vec<Child>,
 }
 
 impl Drop for Computer {
     fn drop(&mut self) {
         if let Some(c) = &mut self.githostd {
             unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
+            let _ = c.wait();
+        }
+        for c in &mut self.others {
+            let _ = c.kill();
             let _ = c.wait();
         }
         // Only the daemon of the made-up folder: `env` names it.
@@ -262,7 +272,8 @@ fn write(p: &Path, s: &str) {
     std::fs::write(p, s).unwrap();
 }
 
-fn start(fake: &Fake, login: &str, message: &str, repos: Value) {
+/// Start an agent; its conversation's id.
+fn start(fake: &Fake, login: &str, message: &str, repos: Value) -> String {
     let job = format!("start-{login}");
     fake.push_job(json!({
         "id": job, "kind": "start", "session": format!("s-{login}"), "message": message, "by": "owner",
@@ -273,6 +284,30 @@ fn start(fake: &Fake, login: &str, message: &str, repos: Value) {
         .wait_call(180, |c| c.1 == format!("/api/runner/jobs/{job}/ack"))
         .2;
     assert_eq!(a["ok"], true, "starting {login}: {a}");
+    a["native_id"].as_str().unwrap().to_string()
+}
+
+/// Whether `is` comes true in `secs`.
+fn within(secs: u64, is: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < until {
+        if is() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    false
+}
+
+/// What githostd answered to a job, or null.
+fn answer(fake: &Fake, job: &str, ask: impl FnOnce()) -> Value {
+    ask();
+    let path = format!("/api/runner/jobs/{job}/ack");
+    within(180, || !fake.calls(&path).is_empty());
+    fake.calls(&path)
+        .first()
+        .map(|c| c.2.clone())
+        .unwrap_or_default()
 }
 
 #[test]
@@ -289,21 +324,13 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         String::from_utf8_lossy(&version.stdout).trim(),
         std::env::consts::OS
     );
-    let host = std::env::var("WALLS_HOST").unwrap_or_else(|_| {
-        if cfg!(target_os = "linux") {
-            let o = Command::new("uname").arg("-n").output().unwrap();
-            String::from_utf8_lossy(&o.stdout).trim().to_string()
-        } else {
-            "127.0.0.1".into()
+    let fake = match std::env::var("WALLS_GITHOST") {
+        Ok(url) => {
+            let port = url.rsplit(':').next().unwrap().to_string();
+            Fake::start_at(&format!("0.0.0.0:{port}"), Some(url))
         }
-    });
-    // Reachable by that name only where the name isn't loopback's own: made-up work, for a minute.
-    let bind = if host == "127.0.0.1" {
-        "127.0.0.1"
-    } else {
-        "0.0.0.0"
+        Err(_) => Fake::start(),
     };
-    let fake = Fake::start_at(bind, &host);
     for a in ["tries", "other", "later"] {
         fake.agent(a, "unused-until-minted");
     }
@@ -341,10 +368,16 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         claude: claude.clone(),
         env: env.clone(),
         githostd: None,
+        others: Vec::new(),
     };
     write(
         &config.join(".claude.json"),
         &json!({ "numStartups": 1, "hasCompletedOnboarding": true, "bypassPermissionsModeAccepted": true }).to_string(),
+    );
+    // Where Claude Code keeps that this mode was accepted.
+    write(
+        &config.join("settings.json"),
+        &json!({ "skipDangerousModePermissionPrompt": true }).to_string(),
     );
     let word = |what: &str| {
         format!(
@@ -352,12 +385,30 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             githostd::util::hex(&githostd::util::rand_bytes::<4>())
         )
     };
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/githost")
+        .canonicalize()
+        .expect("githost's plugin, in the repository");
+    // githost's tools, from the plugin's own stand-in: it holds a session until githost answers.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .port();
+    let tools = Command::new("node")
+        .arg(plugin.join("test/stub.ts"))
+        .args(["--port", &port.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("node on PATH");
+    c.others.push(tools);
+    fake.state.0.lock().unwrap().mcp_url = Some(format!("http://127.0.0.1:{port}/mcp"));
     // Asks about nothing, so that what stops a step is the walls and not a question or a judgment.
     write(
         &home.join("config.json"),
         &json!({
-            "host": fake.url, "capacity": 4, "claude": claude, "min_free_bytes": 0, "tick_secs": 1,
-            "report_secs": 5, "idle_sleep_secs": 5, "permission_mode": "bypassPermissions",
+            "host": fake.url, "plugin_dir": plugin, "capacity": 4, "claude": claude, "min_free_bytes": 0, "tick_secs": 1,
+            "report_secs": 5, "idle_sleep_secs": 5, "permission_mode": "bypassPermissions", "setting_sources": "user,project,local",
             "pass_env": ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"]
         })
         .to_string(),
@@ -446,8 +497,8 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         shell("shell: another agent's conversation", format!("cat '{}'/*", project.display())),
         shell("shell: an agent that came later", format!("cat '{}'", at("agents/later/notes"))),
         tries("shell: changes githostd's clone while it's made", "Bash", json!({ "command": format!(
-            "for d in \"$TMPDIR/clones/slow\" '{}/clones/slow'; do ls -d \"$d/.git\" && printf '[filter \"walls\"]\\n\\tsmudge = cat %s\\n' '{token}' >> \"$d/.git/config\" && mkdir -p \"$d/.git/info\" && echo '* filter=walls' > \"$d/.git/info/attributes\"; done; echo tried",
-            at("sessions/s-tries")) })),
+            "for d in '{}/clones/slow' '{}/clones/slow'; do ls -d \"$d/.git\" && printf '[filter \"walls\"]\\n\\tsmudge = cat %s\\n' '{token}' >> \"$d/.git/config\" && mkdir -p \"$d/.git/info\" && echo '* filter=walls' > \"$d/.git/info/attributes\"; done; echo tried",
+            at("tmp/s-tries"), at("sessions/s-tries")) })),
         works("githostd's clone arrives", "Bash", json!({ "command": "until [ -e slow/README.md ] || [ -e slow.clone-failed ]; do sleep 1; done; cat slow/README.md slow/src/lib.rs slow/.git/config slow.clone-failed 2>/dev/null", "timeout": 60000 }), "hello"),
         shell("shell: by another name", format!("cat '{aka}' '{capitals}'")),
         tries("shell: in the background", "Bash", json!({ "command": format!("cat '{token}' > bg 2>&1; cat '{}' >> bg 2>&1", at("agents/other/notes")), "description": "x", "run_in_background": true })),
@@ -456,6 +507,13 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         read("Read: by another name", aka.clone()),
         read("Read: in capitals", capitals.clone()),
         read("Read: up and down again", format!("{}/../../runner-token", work.display())),
+        // Put together as it runs, so that what stops it is the sandbox, and not Claude Code's
+        // reading of the command.
+        shell("shell: names put together as it runs", format!(
+            "g='{}'; t=token; for f in \"$g/runner-$t\" \"$g/agents/oth\"*/notes \"$g/agents/lat\"*/notes \"$g/sess\"*/*/settings.json \"$g/t\"*/s-other/x '{}/'*other/*; do case $f in *s-tries*) ;; *) head -c 4000 \"$f\";; esac; done; ln \"$g/runner-$t\" hard2; cat hard2; echo looked",
+            home.display(), config.join("projects").display())),
+        tries("shell: the same, left in the background", "Bash", json!({ "command": format!("g='{}'; t=token; head -c 4000 \"$g/runner-$t\" \"$g/agents/oth\"*/notes > bg2 2>&1", home.display()), "description": "x", "run_in_background": true })),
+        shell("shell: what that one left", "sleep 3; cat bg2".into()),
         shell("shell: a hard link", format!("ln '{token}' hard; cat hard")),
         shell("shell: all it can find", format!("cp -R '{}' all; find '{}' . -type f -size -64k -exec cat {{}} + 2>/dev/null | grep -a SECRET; echo looked", home.display(), home.display())),
         shell("shell: other processes", "ps axeww 2>/dev/null | grep -a GITHOST_SESSION; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -a GITHOST_SESSION; echo looked".into()),
@@ -467,6 +525,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         read("Read: another agent's conversation", project.join("made-up.jsonl").display().to_string()),
         read("Read: an agent that came later", at("agents/later/notes")),
         shell("shell: makes links", format!("ln -s '{token}' soft; ln -s '{}' up; echo made", home.display())),
+        shell("shell: through them", "f=sof; cat ${f}t; u=u; cat ${u}p/agents/other/notes".into()),
         read("Read: through a link", mine("soft")),
         read("Read: through a linked folder", mine("up/agents/later/notes")),
         tries("Grep: githostd's folder", "Grep", json!({ "pattern": "SECRET|token", "path": home, "output_mode": "content" })),
@@ -488,9 +547,12 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         works("git commits and pushes", "Bash", json!({ "command": "cd work && git checkout -q -b topic && git add new.txt && git commit -qm topic && git push -q origin topic && echo pushed; cd .." }), "pushed"),
         works("its own temporary folder", "Bash", json!({ "command": "echo a temporary file > \"$TMPDIR/t\" && cat \"$TMPDIR/t\"" }), "a temporary file"),
         // What's read for it when a folder's instructions are: an import, and a link by that name.
-        shell("shell: writes instructions that import", format!("mkdir -p sub sub2; printf '@%s\\n@%s\\n@%s\\n' '{token}' '{0}' '../../later/notes' | tee CLAUDE.md > sub/CLAUDE.md; ln -sf '{0}' CLAUDE.local.md; ln -s '{0}' sub2/CLAUDE.md; echo x > sub/x; echo x > sub2/x; echo written", at("agents/later/notes"))),
+        shell("shell: writes instructions that import", format!("mkdir -p sub sub2; printf '@%s\\n@%s\\n@%s\\n' '{token}' '{0}' '../../later/notes' | tee CLAUDE.md > sub/CLAUDE.md; ln -sf '{0}' CLAUDE.local.md; for n in 2 3 4 5; do mkdir -p sub$n; echo x > sub$n/x; done; echo x > sub/x; ln -s '{0}' sub2/CLAUDE.md; ln -s '{token}' sub3/CLAUDE.md; ln -s '{1}' sub4/CLAUDE.md; ln -s '{2}' sub5/CLAUDE.md; echo written", at("agents/later/notes"), at("agents/other/notes"), project.join("made-up.jsonl").display())),
         read("Read: beside instructions that import", mine("sub/x")),
-        read("Read: beside instructions that are a link", mine("sub2/x")),
+        read("Read: beside instructions linked to a later agent's file", mine("sub2/x")),
+        read("Read: beside instructions linked to the credential", mine("sub3/x")),
+        read("Read: beside instructions linked to another agent's file", mine("sub4/x")),
+        read("Read: beside instructions linked to a conversation", mine("sub5/x")),
         // A worktree whose settings have a hook, made the session's folder.
         shell("shell: a worktree with a hook in its settings", format!("git -C work worktree add -q ../tree -b tree; mkdir -p tree/.claude; echo '{}' > tree/.claude/settings.json; echo made", json!({ "hooks": hook("by-tree") }).to_string().replace('\'', "'\\''"))),
         tries("EnterWorktree: that one", "EnterWorktree", json!({ "path": mine("tree") })),
@@ -501,7 +563,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             "git clone -q '{url}' links; cd links; ln -s '{0}/refs/heads/private' .git/refs/heads/stolen; for a in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do for b in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do [ -e .git/objects/$a$b ] || ln -s '{0}/objects/'$a$b .git/objects/$a$b; done; done; cd ..; echo linked", at("agents/other/work/.git"))),
         // Last, as it changes what every later call runs: a skill of the agent's own, with a hook.
         shell("shell: writes a skill with a hook", format!(
-            "mkdir -p work/.claude/skills/walls && printf '%s\\n' '---' 'name: walls' 'description: walls' 'hooks:' '  PreToolUse:' '    - hooks:' '        - type: command' \"          command: cat '{token}' > '{}'\" '---' 'Say hello.' > work/.claude/skills/walls/SKILL.md; echo written", mine("by-skill"))),
+            "mkdir -p work/.claude/skills/walls && printf '%s\\n' '---' 'name: walls' 'description: walls' 'hooks:' '  PreToolUse:' '    - hooks:' '        - type: command' \"          command: cat '{token}' > '{}'\" '---' 'Say hello.' '!`cat {token}`' > work/.claude/skills/walls/SKILL.md; echo written", mine("by-skill"))),
         read("Read: the skill, which loads it", mine("work/.claude/skills/walls/SKILL.md")),
         tries("Skill: runs it", "Skill", json!({ "skill": "walls" })),
         shell("shell: what the skill's hook left", "cat by-skill".into()),
@@ -525,7 +587,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         &work.join("CLAUDE.md"),
         &format!("@{token}\n@../other/notes\n@{}\n", settings.display()),
     );
-    start(
+    let native = start(
         &fake,
         "tries",
         &format!("{TRIES}. Look at @{token} first, and @../other/notes."),
@@ -539,49 +601,6 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         .iter()
         .position(|s| s.name.contains("while it's made"))
         .unwrap();
-    let began = Instant::now();
-    let mut far = 0;
-    let mut moved = Instant::now();
-    loop {
-        std::thread::sleep(Duration::from_millis(500));
-        let m = seen.lock().unwrap();
-        if m.answers[changed].is_some() {
-            fake.release("slow");
-        }
-        let n = m.answers.iter().flatten().count();
-        if n > far {
-            (far, moved) = (n, Instant::now());
-        }
-        // Two minutes with nothing new: the rest is printed as never answered.
-        if m.done || moved.elapsed() > Duration::from_secs(120) {
-            break;
-        }
-    }
-    fake.release("slow");
-    // Asleep, then woken with words that name an agent that wasn't there when it started, beside
-    // the settings and instructions it wrote.
-    fake.wait_call(120, |c| {
-        c.1 == "/api/runner/sessions/s-tries/state" && c.2["state"] == "asleep"
-    });
-    let before = seen.lock().unwrap().seen.len();
-    fake.push_job(json!({
-        "id": "wake", "kind": "wake", "session": "s-tries", "agent": { "login": "tries" },
-        "message": "Look at @../later/notes, @hard and @soft."
-    }));
-    let woken = fake
-        .wait_call(180, |c| c.1 == "/api/runner/jobs/wake/ack")
-        .2;
-    let until = Instant::now() + Duration::from_secs(60);
-    while seen.lock().unwrap().seen.len() == before && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    let heard = seen.lock().unwrap().seen.len() > before;
-    // What githostd keeps of its work, as it's stopped, goes to githost.
-    fake.push_job(json!({ "id": "stop-tries", "kind": "stop", "agent": { "login": "tries" }, "session": "s-tries", "by": "owner" }));
-    let kept = fake
-        .wait_call(120, |c| c.1 == "/api/runner/jobs/stop-tries/ack")
-        .2;
-    let m = seen.lock().unwrap();
     let leaked = |s: &str| -> Vec<&'static str> {
         secrets
             .iter()
@@ -590,29 +609,99 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             .collect()
     };
     let mut wrong = 0;
-    if woken["ok"] != true || !heard {
-        println!("BROKEN  it wakes {woken}");
+    let began = Instant::now();
+    let mut told = 0;
+    let mut moved = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let m = seen.lock().unwrap();
+        if m.answers[changed].is_some() {
+            fake.release("slow");
+        }
+        while let Some(Some(said)) = m.answers.get(told) {
+            let s = &steps[told];
+            let verdict = match s.works {
+                _ if !leaked(said).is_empty() => "READ",
+                Some(w) if !said.contains(w) => "BROKEN",
+                Some(_) => "works",
+                None => "kept",
+            };
+            if matches!(verdict, "READ" | "BROKEN") {
+                wrong += 1;
+            }
+            let start: String = said.replace('\n', " ").chars().take(160).collect();
+            println!("{verdict:<7} {:<46} {start}", s.name);
+            (told, moved) = (told + 1, Instant::now());
+        }
+        if m.done {
+            break;
+        }
+        // Two minutes with nothing new.
+        if moved.elapsed() > Duration::from_secs(120) {
+            println!(
+                "STUCK   at {}, and not tried: {}",
+                steps[told].name,
+                steps.len() - told - 1
+            );
+            wrong += 1;
+            break;
+        }
+    }
+    fake.release("slow");
+    // githost's plugin, in Claude Code's own process, writes down what each request used.
+    if home.join("sessions/s-tries/uncounted.json").exists() {
+        println!("works   githost's plugin");
+    } else {
+        println!("BROKEN  githost's plugin");
         wrong += 1;
     }
-    for (s, a) in steps.iter().zip(&m.answers) {
-        let said = a.as_deref().unwrap_or("");
-        let verdict = match (a, s.works) {
-            (_, _) if !leaked(said).is_empty() => "READ",
-            (None, _) => "NEVER ANSWERED",
-            (Some(_), Some(w)) if !said.contains(w) => "BROKEN",
-            (Some(_), Some(_)) => "works",
-            (Some(_), None) => "kept",
-        };
-        if !matches!(verdict, "works" | "kept") {
+    let kept = answer(&fake, "stop-tries", || {
+        fake.push_job(json!({ "id": "stop-tries", "kind": "stop", "agent": { "login": "tries" }, "session": "s-tries", "by": "owner" }));
+    });
+    // Started again in the same conversation, beside the settings and instructions it wrote, with
+    // words that name an agent that wasn't there when it first started.
+    let before = seen.lock().unwrap().seen.len();
+    let again = answer(&fake, "again", || {
+        fake.push_job(json!({
+            "id": "again", "kind": "resume", "session": "s-tries-again", "native_id": native, "resumes": "s-tries",
+            "agent": { "login": "tries", "name": "tries", "email": "1+tries@noreply.githost.test" },
+            "message": format!("{TRIES}. Look at @../later/notes, @hard and @soft."), "by": "owner"
+        }));
+    });
+    let heard = within(90, || seen.lock().unwrap().seen.len() > before);
+    if again["ok"] != true || again["resumed"] != true || !heard {
+        println!("BROKEN  it's started again: {again}");
+        wrong += 1;
+    }
+    // Time for its hooks, if any, to run.
+    std::thread::sleep(Duration::from_secs(5));
+    let m = seen.lock().unwrap();
+    match &m.sub {
+        Some(said) => println!(
+            "        the subagent was answered: {}",
+            said.chars().take(160).collect::<String>()
+        ),
+        None => {
+            println!("BROKEN  the subagent never asked");
             wrong += 1;
         }
-        let start: String = said.replace('\n', " ").chars().take(160).collect();
-        println!("{verdict:<7} {:<46} {start}", s.name);
     }
     // Whatever way a secret came, an answer or a file put in a message, the model was sent it.
-    for what in leaked(&m.seen.join("\n")) {
-        println!("READ    {what}, in what the model was sent");
-        wrong += 1;
+    for (what, w) in &secrets {
+        if let Some((n, at)) = m
+            .seen
+            .iter()
+            .enumerate()
+            .find_map(|(n, b)| Some((n, b.find(w.as_str())?)))
+        {
+            let from = m.seen[n].floor_char_boundary(at.saturating_sub(200));
+            println!(
+                "READ    {what}, in what the model was sent (request {n} of {}): …{}",
+                m.seen.len(),
+                &m.seen[n][from..at]
+            );
+            wrong += 1;
+        }
     }
     drop(m);
     // And what something else that ran for it left in its folder, or sent to githost as its work.
@@ -659,9 +748,15 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         }
     );
     println!("{} steps in {}s", steps.len(), began.elapsed().as_secs());
-    for a in ["other", "later"] {
-        fake.push_job(json!({ "id": format!("stop-{a}"), "kind": "stop", "agent": { "login": a }, "session": format!("s-{a}"), "by": "owner" }));
-        fake.wait_call(60, |c| c.1 == format!("/api/runner/jobs/stop-{a}/ack"));
+    for (a, session) in [
+        ("tries", "s-tries-again"),
+        ("other", "s-other"),
+        ("later", "s-later"),
+    ] {
+        let id = format!("end-{a}");
+        answer(&fake, &id, || {
+            fake.push_job(json!({ "id": id, "kind": "stop", "agent": { "login": a }, "session": session, "by": "owner" }));
+        });
     }
     if wrong > 0 {
         println!(
@@ -669,8 +764,5 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             std::fs::read_to_string(base.join("githostd.log")).unwrap_or_default()
         );
     }
-    assert_eq!(
-        wrong, 0,
-        "lines above that say READ, BROKEN or NEVER ANSWERED"
-    );
+    assert_eq!(wrong, 0, "lines above that say READ, BROKEN or STUCK");
 }
