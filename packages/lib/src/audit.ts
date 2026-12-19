@@ -54,7 +54,11 @@ type AuditWhy =
   /** An agent handed by its creator to another of that one's agents; `act` is the reassign's. */
   | "reassigned"
   /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
-  | "start-undone";
+  | "start-undone"
+  /** A Project's creator, its admin as the Project was made (GitHub's rule, githost#133). */
+  | "project-made"
+  /** A Project made before its creator was its admin: the creator made its admin since (githost#133). */
+  | "project-creator";
 
 /**
  * What an act followed from, when nobody did it directly: the act, where it's known, and a short
@@ -189,13 +193,27 @@ type AuditWhat =
    */
   | "export"
   /**
+   * Someone in an agent's machine (program#394), `on` the agent, by them: `{op}` is `open` (arriving at its
+   * files), `shell` (a shell opened), `closed` (a shell ended), `take` (a file or folder taken out) or `put`
+   * (a file put in). Never a
+   * path, which could hold a secret: what was done, and when, so the agent's next reader knows someone was
+   * in there and can tell their acts, done with the agent's own token, from the agent's.
+   */
+  | "machine"
+  /**
    * An issue made from an issue file, or walked one more commit of it (issues-import.ts), `on` the
    * repository: the issue's number, the commit taken, the identity mapping relied on (its commit, and
    * the account that committed it), and how many parts were credited each way. A write of history, not
    * of access, written so whoever reads an imported issue can tell who brought it in and on whose word
    * its authors are named.
    */
-  | "import";
+  | "import"
+  /**
+   * A web sign-in link a person's full personal token made for them, `on` their account (`link:
+   * "made"`, when it expires), and its use (`link: "used"`, the web session it opened). Names the
+   * token by its id, never the link or its code.
+   */
+  | "sign-in";
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
@@ -216,7 +234,9 @@ interface AuditOn {
     | "key"
     | "computer"
     | "account"
-    | "agent";
+    | "agent"
+    /** A Project, by its id: who holds a role on it (its collaborators). */
+    | "project";
   readonly id: number | string;
 }
 
@@ -269,6 +289,8 @@ interface AuditListed {
   readonly origin: string | null;
   readonly entry: AuditEntry;
   readonly names: readonly AuditNamedAccount[];
+  /** The teams it names (as `who` or `on`), by slug: as they were then where that's known, else as now. */
+  readonly teams: readonly AuditNamedAccount[];
   readonly repository: string | null;
 }
 

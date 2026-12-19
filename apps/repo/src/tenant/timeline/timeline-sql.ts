@@ -7,6 +7,7 @@ import migration0001 from "../../../migrations/timeline/0001-messages.sql";
 import migration0002 from "../../../migrations/timeline/0002-sessions.sql";
 import migration0003 from "../../../migrations/timeline/0003-steering.sql";
 import migration0004 from "../../../migrations/timeline/0004-session-by.sql";
+import migration0005 from "../../../migrations/timeline/0005-session-remote-control.sql";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as Status from "../status/status.ts";
 import type * as Timeline from "./timeline.ts";
@@ -16,6 +17,12 @@ const timelineMigrations: readonly Migration[] = [
   { aspect: "timeline", version: 2, name: "sessions", sql: migration0002 },
   { aspect: "timeline", version: 3, name: "steering", sql: migration0003 },
   { aspect: "timeline", version: 4, name: "session-by", sql: migration0004 },
+  {
+    aspect: "timeline",
+    version: 5,
+    name: "session-remote-control",
+    sql: migration0005,
+  },
 ];
 
 type MessageRow = {
@@ -135,6 +142,8 @@ type ActRow = {
 function selectActsOf(
   sql: SqlStorage,
   agentIds: readonly number[],
+  /** Only acts of these `what`s; empty for every act. */
+  what: readonly string[],
   before: readonly [number, number],
   limit: number,
 ): ActRow[] {
@@ -143,8 +152,11 @@ function selectActsOf(
       "SELECT seq, json_extract(entry, '$.at') AS at, json_extract(entry, '$.on.id') AS agentId, " +
         "entry FROM audit_log WHERE json_extract(entry, '$.on.kind') = 'agent' " +
         "AND json_extract(entry, '$.on.id') IN (SELECT value FROM json_each(?)) " +
+        "AND (? = '[]' OR json_extract(entry, '$.what') IN (SELECT value FROM json_each(?))) " +
         "AND (json_extract(entry, '$.at'), seq) < (?, ?) ORDER BY at DESC, seq DESC LIMIT ?",
       JSON.stringify(agentIds),
+      JSON.stringify(what),
+      JSON.stringify(what),
       ...before,
       limit,
     )

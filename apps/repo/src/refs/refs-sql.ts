@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -23,6 +22,8 @@ import migration0014 from "../../migrations/refs/0014-squashed.sql";
 import migration0015 from "../../migrations/refs/0015-ref-log-new.sql";
 import migration0016 from "../../migrations/refs/0016-ref-oids.sql";
 import migration0017 from "../../migrations/refs/0017-kept-oids.sql";
+import migration0018 from "../../migrations/refs/0018-last-push-work.sql";
+import { pastCounting } from "@githost/lib/page-skip";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -69,6 +70,7 @@ const refsMigrations: readonly Migration[] = [
   { aspect: "refs", version: 15, name: "ref-log-new", sql: migration0015 },
   { aspect: "refs", version: 16, name: "ref-oids", sql: migration0016 },
   { aspect: "refs", version: 17, name: "kept-oids", sql: migration0017 },
+  { aspect: "refs", version: 18, name: "last-push-work", sql: migration0018 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -147,6 +149,28 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
       q.prefix + TOP,
       q.limit,
       q.skip ?? 0,
+    )
+    .toArray();
+}
+
+/**
+ * The refs under `prefix` whose name past it contains `needle`, ignoring ASCII case, by name: one
+ * scan of the prefix's range, at most `limit`.
+ */
+function selectContaining(
+  sql: SqlStorage,
+  prefix: string,
+  needle: string,
+  limit: number,
+): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name >= ?1 AND name < ?2 AND instr(lower(substr(name, ?3)), lower(?4)) > 0 ORDER BY name LIMIT ?5",
+      prefix,
+      prefix + TOP,
+      prefix.length + 1,
+      needle,
+      limit,
     )
     .toArray();
 }
@@ -382,6 +406,9 @@ const LOG_COLUMNS =
 
 /** The log joined to what it kept: one primary-key probe of kept_tips per row. */
 const LOG_FROM = "ref_log l LEFT JOIN kept_tips k ON k.seq = l.seq";
+/** Branches and tags, as ranges on ref_log_ref's leading column (`0` follows `/`). */
+const WORK_REFS =
+  "((l.ref >= 'refs/heads/' AND l.ref < 'refs/heads0') OR (l.ref >= 'refs/tags/' AND l.ref < 'refs/tags0'))";
 
 function fromRefLogRow(
   r: RefLogRow,
@@ -418,20 +445,27 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
           q.limit,
           q.skip ?? 0,
         )
-      : q.ref === undefined
+      : q.ref === undefined && q.work === true
         ? sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE ${WORK_REFS} AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             before,
             q.limit,
             q.skip ?? 0,
           )
-        : sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
-            q.ref,
-            before,
-            q.limit,
-            q.skip ?? 0,
-          );
+        : q.ref === undefined
+          ? sql.exec<RefLogRow>(
+              `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
+              before,
+              q.limit,
+              q.skip ?? 0,
+            )
+          : sql.exec<RefLogRow>(
+              `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
+              q.ref,
+              before,
+              q.limit,
+              q.skip ?? 0,
+            );
   const page = rows.toArray();
   const acts = ActsSql.selectMany(
     sql,
@@ -1136,6 +1170,7 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectContaining,
   selectNamed,
   branchesAt,
   selectTargets,

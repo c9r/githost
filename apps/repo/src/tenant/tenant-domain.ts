@@ -55,7 +55,7 @@ import { MAX_LIST_REPOS } from "./directory/directory.ts";
 import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
-import type * as Feed from "./feed/feed.ts";
+import * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
@@ -131,6 +131,7 @@ import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
 import type * as Usage from "./usage/usage.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -453,11 +454,12 @@ function standingReposOf(body: Json): readonly number[] {
 
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
-  const { title, ownerLogin } = body;
+  const { title, ownerLogin, template } = body;
   if (typeof title !== "string") return contract("title must be a string");
   if (typeof ownerLogin !== "string")
     return contract("ownerLogin must be a string");
-  return { title, ownerLogin };
+  // A copy's template, passed on as it came: the new Project reads and checks it.
+  return { title, ownerLogin, template: template ?? null };
 }
 
 /** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
@@ -554,6 +556,20 @@ function param(params: Readonly<Record<string, string>>, name: string): number {
   return idSegment(params[name] ?? "");
 }
 
+/**
+ * Whether the caller reads `agentId`'s statuses (StatusOps.requireAgent: the agent, its chain, the
+ * Tenant's owners), as a list asks it per row: a refusal is false, never the list's failure.
+ */
+function readsStatusOf(access: Tenant.ContextAccess, agentId: number): boolean {
+  try {
+    StatusOps.requireAgent(access, agentId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return false;
+    throw error;
+  }
+}
+
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
 
@@ -620,6 +636,7 @@ class TenantDomain extends DurableObject<Env> {
       sql: this.ctx.storage.sql,
       entity,
       activeStream: undefined,
+      askers: new Map(),
     };
     // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
     FactsOps.resume(this.context, Date.now());
@@ -684,7 +701,8 @@ class TenantDomain extends DurableObject<Env> {
           ? json(IngestOps.replay(context, await readObject(request)))
           : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
-        if (request.method === "GET") return json(AuditRead.list(access, url));
+        if (request.method === "GET")
+          return json(await AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
@@ -1616,6 +1634,11 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const what = (url.searchParams.get("what") ?? "")
+      .split(",")
+      .filter((w) => w !== "");
+    if (what.length > 8 || what.some((w) => !/^[a-z][a-z-]{0,31}$/.test(w)))
+      return contract("what is up to 8 comma-separated act kinds");
     const told = url.searchParams.get("told");
     if (told !== null && told !== "steering")
       return contract("told is steering, or not given");
@@ -1633,6 +1656,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          what,
           steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),
@@ -1751,7 +1775,9 @@ class TenantDomain extends DurableObject<Env> {
                 url,
                 kind === "repos" || kind === "recent" || kind === "pushed"
                   ? PAGE_LIMIT + MAX_MERGED_SKIP
-                  : PAGE_LIMIT,
+                  : kind === "events"
+                    ? Feed.EVENTS_PAGE_DEEP
+                    : PAGE_LIMIT,
               ),
               filter: reviews ? filter : null,
               state: reviews ? state : null,
@@ -1824,6 +1850,7 @@ class TenantDomain extends DurableObject<Env> {
             TenantAuth.readerOf(access),
             agentIdsOf(url),
             Date.now(),
+            (agentId) => readsStatusOf(access, agentId),
           ),
         );
       default:
@@ -2011,5 +2038,8 @@ class TenantDomain extends DurableObject<Env> {
     }
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(TenantDomain);
 
 export { MIGRATIONS, TenantDomain };

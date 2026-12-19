@@ -337,8 +337,8 @@ export async function listComments(
 
 /**
  * `POST /repos/:owner/:repo/issues/:number/reactions` and
- * `POST /repos/:owner/:repo/issues/comments/:id/reactions {content}`: the caller's reaction.
- * 3 calls.
+ * `POST /repos/:owner/:repo/issues/comments/:id/reactions {content}`: the caller's reaction, and
+ * whether it's new (201) or one they'd already made (200, as GitHub answers). 3 calls.
  */
 export async function createReaction(
   deps: Deps,
@@ -360,9 +360,7 @@ export async function createReaction(
     content,
   );
   const s = await shaping(deps, repo, [r.account]);
-  return {
-    ...reactionShape(s, r),
-  };
+  return { reaction: reactionShape(s, r), created: r.created };
 }
 
 /** `POST /repos/:owner/:repo/labels {name, color?, description?}`. 2 calls. */
@@ -956,11 +954,20 @@ export async function lockIssue(
   await IssuesClient.lock(collab(deps), repo.id, number, { locked, reason });
 }
 
-/** The ids an event names: its actor, and whom it assigned or asked to review. */
+/** The retired agent whose work an event handed on, if it was one. */
+function handedFromOf(
+  d: Issues.EventVal["data"],
+): Issues.HandedFrom | undefined {
+  return "handedFrom" in d ? d.handedFrom : undefined;
+}
+
+/** The ids an event names: its actor, whom it assigned or asked to review, and whose work it handed on. */
 function eventIds(e: Issues.EventVal): number[] {
   const d = e.data;
+  const handed = handedFromOf(d);
   return [
     ...actorIds(e.actor),
+    ...(handed === undefined ? [] : [handed.accountId]),
     ...(d.event === "assigned" || d.event === "unassigned" ? [d.assignee] : []),
     ...((d.event === "review_requested" ||
       d.event === "review_request_removed") &&
@@ -1003,6 +1010,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
 function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   const api = repoApiUrl(s.origin, s.repo);
   const d = e.data;
+  const handed = handedFromOf(d);
   const commit =
     d.event === "closed"
       ? d.commitOid
@@ -1037,6 +1045,8 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
           }),
         }
       : {}),
+    // Ours: a hand-back's events name the retired agent whose work it was (docs/api/accounts.md).
+    ...(handed === undefined ? {} : { handed_from: actor(s, handed) }),
     ...(d.event === "milestoned" || d.event === "demilestoned"
       ? { milestone: { title: d.milestone.title } }
       : {}),

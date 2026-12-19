@@ -5,8 +5,14 @@
 // Every answer notes the repository and the epoch it was given at (asked). Every change moves the
 // epoch and queues a telling (changed); the route that made the change tells the first few before
 // it answers, the repository it names first, and the queue tells the rest, TOLD_AT_ONCE a message.
-// A repository leaves the table only once it has been told, or once its answers have lapsed, so a
-// failed call is made again and an ended object loses nothing.
+// A repository leaves the list only once it has been told, or once its answers have lapsed, so a
+// failed call is made again.
+//
+// The list is the Tenant's memory (context.askers), not a row: an answer costs no write. An eviction
+// forgets who asked before it, so a role changed soon after a Tenant wakes may go untold to a
+// repository that asked the previous wake; that repository holds the old answer to its end, at most
+// ROLE_HELD_MS, which is the design's own bound for a read ("a read may keep the answer a minute",
+// MECHANISMS.md §2). A write always asks the Tenant afresh, so it never rests on a held answer.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { HttpError } from "@githost/lib/http-error";
@@ -15,19 +21,13 @@ import { mintRepoSeal } from "../../repo/mint.ts";
 import type * as Tenant from "../tenant.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import { ROLE_HELD_MS, TOLD_AT_ONCE } from "./reach-askers.ts";
-import * as ReachSql from "./reach-sql.ts";
 
-/** `repoId` is being answered a role it may hold. At most about one write a minute for each. */
+/** `repoId` is being answered a role it may hold: noted in memory, no row. */
 function asked(context: Tenant.Context, repoId: number, now: number): void {
-  const { epoch } = context.entity;
-  const row = ReachSql.selectAsker(context.sql, repoId);
-  if (
-    row !== undefined &&
-    row.epoch === epoch &&
-    row.until >= now + ROLE_HELD_MS
-  )
-    return;
-  ReachSql.putAsker(context.sql, repoId, epoch, now + 2 * ROLE_HELD_MS);
+  context.askers.set(repoId, {
+    epoch: context.entity.epoch,
+    until: now + 2 * ROLE_HELD_MS,
+  });
 }
 
 /** Who may do what here changed, in the caller's transaction: the epoch moves, and its askers are told. */
@@ -45,13 +45,25 @@ function untold(
   first: number | null,
   now: number,
 ): readonly number[] {
-  return ReachSql.selectUntold(
-    context.sql,
-    context.entity.epoch,
-    now,
-    first,
-    TOLD_AT_ONCE,
-  );
+  const { epoch } = context.entity;
+  const ids: number[] = [];
+  for (const [repoId, asker] of context.askers)
+    if (asker.epoch < epoch && asker.until > now) ids.push(repoId);
+  ids.sort((a, b) => (a === first ? -1 : b === first ? 1 : a - b));
+  return ids.slice(0, TOLD_AT_ONCE);
+}
+
+/** `repoIds` were told of `epoch` (one that asked again since stays), and the lapsed go too. */
+function drop(
+  context: Tenant.Context,
+  repoIds: readonly number[],
+  epoch: number,
+  now: number,
+): void {
+  const told = new Set(repoIds);
+  for (const [repoId, asker] of context.askers)
+    if (asker.until <= now || (asker.epoch < epoch && told.has(repoId)))
+      context.askers.delete(repoId);
 }
 
 function queue(context: Tenant.Context, now: number): void {
@@ -92,7 +104,7 @@ async function tell(
     }),
   );
   const done = told.filter((id): id is number => id !== null);
-  ReachSql.dropAskers(context.sql, done, epoch, now);
+  drop(context, done, epoch, now);
   return done.length === repoIds.length;
 }
 

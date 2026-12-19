@@ -358,8 +358,12 @@ const SLIDE_MS = 24 * 3600 * 1000;
  * session sooner; a cookie that outlives it is refused and dropped on its next use.
  */
 const SESSION_COOKIE_S = SESSION_MAX_MS / 1000;
-/** last_used_at is written at most this often per token. */
-const TOUCH_MS = 60 * 1000;
+/**
+ * A token's lastUsedAt is written at most this often (MECHANISMS.md §2): a credential's use writes
+ * nothing, and its last use to the hour is what anyone reads (a token's page, a warning that an
+ * agent's tokens are ending).
+ */
+const TOUCH_MS = 3_600_000;
 
 /** A token as its account, owner or an administrator sees it: never its hash. */
 type TokenView = Omit<TokenVal, "hash" | "openedBy">;
@@ -626,6 +630,7 @@ type CredentialSessionTokenVal = {
 type CredentialBrowserVal = {
   readonly accountId: number;
   readonly hash: string;
+  /** The agent's session it signs in for; a person's code: the full personal token that made it. */
   readonly session: string;
   readonly next: string | null;
   readonly createdAt: number;
@@ -634,7 +639,8 @@ type CredentialBrowserVal = {
 
 /** POST /browser/code's body: the caller's own session, and where its browser goes once signed in. */
 interface CredentialBrowserCodeBody {
-  readonly session: string;
+  /** The agent's own session; undefined for a person's link, made with their full personal token. */
+  readonly session: string | undefined;
   readonly next: string;
 }
 

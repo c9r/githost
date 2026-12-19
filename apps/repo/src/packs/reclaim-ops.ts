@@ -61,6 +61,15 @@ const RECLAIM_STRAY_MS = 10 * 60_000;
 /** A reclaim job that failed or wasn't started is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
+ * A rewrite a moved root kept from swapping is collected again this long after, not at once: on a
+ * repository whose refs move all day, at once meant a job back to back with the last for as long as
+ * pushes kept landing (githost/githost, 2026-12-17). Each collect walks only what the roots that
+ * moved reach beyond the rewrite's set and copies only the roots that changed, so the wait coalesces
+ * the pushes of a minute into one step, and bounds the steps an hour whatever the push rate. Under
+ * an engine's idle timeout, so the collect finds the rewrite it continues still on the engine's disk.
+ */
+const RECLAIM_COLLECT_MS = 60_000;
+/**
  * The most roots a job takes: its roots object is one EngineService put (MAX_PUT, 100 MiB, at 41
  * bytes a root). Past it reclaim doesn't run, rather than walk from part of them (which would drop
  * what the rest reach), and says so with the count.
@@ -102,9 +111,16 @@ const ROOT_QUERIES: readonly string[] = [
 const COPY_PAGE = 4_096;
 
 /**
- * Copy every root into pack_job_roots for the job about to start, a page at a time, letting the
+ * Bring pack_job_roots to every root now, for the job about to start, a page at a time, letting the
  * requests that arrived meanwhile run between pages: copied in one statement, 200,000 roots held
  * the object for 0.4 s. Called only while no rewrite runs, whose swap reads the table.
+ *
+ * The table is kept between jobs, not cleared: the roots that are gone leave it, the new ones join
+ * it, and the rest are only read. Cleared and copied whole, every job wrote each root twice over,
+ * with its index entry (about 18,000 rows a job on githost/githost, and a job every 20 s); brought up
+ * to date, a job writes as many rows as roots changed since the last (projects/platform/notebooks/
+ * pack-upkeep.md, in the program repository). Reading every root once a job stays: the roots object
+ * the engine walks from names them all.
  *
  * One copy at a time for an object: a caller that finds one of the same `queries` under way joins
  * it, and one of others waits for it to end and then copies its own. Two at once would clear and
@@ -156,13 +172,20 @@ async function copyPages(
   const asked = askedOf(sql);
   // Before the first root: a deletion or a move during the copy marks packs this scan can't vouch for.
   const marked = PacksSql.selectWorkCursor(sql, MARKED);
-  PacksSql.clearJobRoots(sql);
   // The roots a clone may reach first, so the roots object lists them first (rootsBody). Only for
   // a copy of every root that stays: a job that asks about some roots (a removal's steps, holders.ts)
   // gets those and no others, or refs would answer for what a removal lets go of.
   const whole = queries === ROOT_QUERIES || queries === STAYING_QUERIES;
+  const shown = whole ? visibleQueries(repoId) : [];
+  // Out first: what no query has now, and the visible flag of what no visible query has.
+  let last: string | undefined = "";
+  while (last !== undefined) {
+    last = PacksSql.pruneRootsPage(sql, queries, shown, last, COPY_PAGE);
+    if (last !== undefined) await scheduler.wait(0);
+  }
+  // Then in: what isn't there yet, and the visible flag of what's visible now.
   const passes = [
-    ...(whole ? visibleQueries(repoId) : []).map((query) => ({
+    ...shown.map((query) => ({
       query,
       visible: true,
     })),
@@ -411,11 +434,18 @@ function verdictOf(
  */
 function next(sql: SqlStorage, repoId: number, now: number): void {
   const v = verdictOf(sql, repoId);
-  // A pack was marked after the last scan's roots were copied (a deletion during it): no scan can
-  // have cleared that mark, so one is due now rather than on the stray cadence.
-  const unscanned = marksUnscanned(sql);
-  if (v.key !== undefined || unanswered(sql) || unscanned) {
+  if (v.key !== undefined || unanswered(sql)) {
     markReclaim(sql, now);
+    return;
+  }
+  // A pack was marked after the last scan's roots were copied (a deletion during it): no scan can
+  // have cleared that mark, so one is due, a minute on: the markings of that minute go to one scan.
+  // At once, a repository force-pushed every few minutes scanned after every swap, back to back. On
+  // the stray cadence (RECLAIM_STRAY_MS after the scan that just ended), the marks stood ten minutes,
+  // and while a pack is marked the engine builds every clone whole, which costs more than the scan
+  // (kept-removed's system test: a deletion during the first scan left its marks past 180 s).
+  if (marksUnscanned(sql)) {
+    markReclaim(sql, now + RECLAIM_COLLECT_MS);
     return;
   }
   PacksSql.clearWork(sql, ASKED);
@@ -510,8 +540,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
     if (context.entity.state !== "live") return undefined;
-    const count = PacksSql.countJobRoots(sql);
-    const visible = PacksSql.countJobRoots(sql, true);
+    const { count, visible } = PacksSql.countJobRoots(sql);
     if (count > MAX_ROOTS) {
       console.warn(
         `packs: r${String(context.entity.repoId)} has ${String(count)} roots, more than a job takes (${String(MAX_ROOTS)}): not reclaimed`,
@@ -785,7 +814,7 @@ function swapRewrite(
       "refused",
       "a root moved during the rewrite: collected again",
     );
-    markReclaim(sql, now);
+    markReclaim(sql, now + RECLAIM_COLLECT_MS);
     return false;
   }
   // Asked to keep apart what only kept roots reach, by an engine that didn't (one from before
@@ -908,6 +937,7 @@ export {
   RECLAIM_EVERY_MS,
   RECLAIM_STRAY_MS,
   RECLAIM_RETRY_MS,
+  RECLAIM_COLLECT_MS,
   afterJob,
   askReclaim,
   settled,

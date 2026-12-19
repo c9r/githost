@@ -1094,9 +1094,9 @@ describe("a clone's cover", () => {
         bytes: 300,
         deduplicated: 0,
       });
-      CoverOps.replaced(c.sql, [old], [out, extra], Date.now());
+      CoverOps.replaced(c.sql, [old], [out, extra], Date.now(), "rewrite");
       PacksSql.deletePack(c.sql, gone);
-      CoverOps.replaced(c.sql, [gone], [], Date.now());
+      CoverOps.replaced(c.sql, [gone], [], Date.now(), "rewrite");
       const cover = CoverSql.selectCoverByJob(c.sql, jobId);
       expect(cover?.state).toBe("ready");
       expect(cover?.packs).toEqual([out, extra]);
@@ -1174,7 +1174,13 @@ describe("a clone's cover", () => {
         pack(983, 14, null).key,
       ];
       c.storage.transactionSync(() =>
-        CoverOps.replaced(c.sql, spanning, ["r983/spanned.pack"], Date.now()),
+        CoverOps.replaced(
+          c.sql,
+          spanning,
+          ["r983/spanned.pack"],
+          Date.now(),
+          "merge",
+        ),
       );
       for (const jobId of [ready.jobId, building.jobId]) {
         const cover = CoverSql.selectCoverByJob(c.sql, jobId);
@@ -2005,20 +2011,57 @@ describe("a whole cover re-headed from the stored packs", () => {
     expect(reaches.get(995)?.asked).toEqual([BASE]);
   });
 
-  it("is dropped when a pack it copied is replaced, by a merge or a rewrite", async () => {
+  it("is kept through a merge of a pack it copied, its packs the merge's output, and dropped by a rewrite or a hidden output", async () => {
     await messy(996, []);
     const w = await asked(996);
     await built(996, w.jobId, 30, 3000);
+    const out = pack(996, 9, null).key;
     await inRepo(996, (c) => {
-      c.storage.transactionSync(() =>
+      // A merge (a duplicate pack's, seconds after a push): it holds nothing the packs don't.
+      c.storage.transactionSync(() => {
+        listPack(c.sql, pack(996, 9, null), 9);
         CoverOps.replaced(
           c.sql,
           [pack(996, 1, null).key],
-          ["r996/1700000000009-p9.pack"],
+          [out],
           Date.now(),
+          "merge",
+        );
+      });
+      const kept = CoverSql.selectCoverByJob(c.sql, w.jobId);
+      expect(kept?.state).toBe("ready");
+      expect(kept?.packs).toContain(out);
+      expect(kept?.packs).not.toContain(pack(996, 1, null).key);
+      // A rewrite may leave out what nothing reaches: dropped.
+      c.storage.transactionSync(() =>
+        CoverOps.replaced(
+          c.sql,
+          [out],
+          ["r996/1700000000010-p10.pack"],
+          Date.now(),
+          "rewrite",
         ),
       );
       expect(CoverSql.selectCoverByJob(c.sql, w.jobId)?.state).toBe("dropped");
+    });
+    // A merge whose output is hidden: dropped too.
+    await messy(940, []);
+    const h = await asked(940);
+    await built(940, h.jobId, 30, 3000);
+    await inRepo(940, (c) => {
+      const hid = pack(940, 9, null).key;
+      c.storage.transactionSync(() => {
+        listPack(c.sql, pack(940, 9, null), 9);
+        c.sql.exec("UPDATE packs SET hidden = 1 WHERE key = ?", hid);
+        CoverOps.replaced(
+          c.sql,
+          [pack(940, 1, null).key],
+          [hid],
+          Date.now(),
+          "merge",
+        );
+      });
+      expect(CoverSql.selectCoverByJob(c.sql, h.jobId)?.state).toBe("dropped");
     });
   });
 });

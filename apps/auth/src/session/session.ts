@@ -209,6 +209,21 @@ function refusalOf(why: string): Omit<SessionFailed, "at"> {
     : { why: "wake-refused", detail: wordsOf(text) };
 }
 
+/**
+ * Whether a live session is asleep only for want of budget: its last turn, or a wake, was refused
+ * because the budget was spent (claude-ops' SPENT, as a container's turn fails on it). Funding it, or
+ * starting it again once funded, wakes it where it stopped (githost#126).
+ */
+function waitsOnBudget(
+  session: Pick<SessionView, "state" | "wakeRefused">,
+): boolean {
+  return (
+    session.state === "asleep" &&
+    session.wakeRefused !== null &&
+    /budget is spent/i.test(session.wakeRefused)
+  );
+}
+
 /** What a session can't get past by itself, while that lasts (SessionView.failed). */
 function failedOf(
   session: Pick<
@@ -398,6 +413,21 @@ type SessionToken =
   | { readonly token: string; readonly expiresAt: number }
   | { readonly refused: "no-session" | "ended" };
 
+/**
+ * GET /session/start-of, at the agent, for its owner's POST /runner/start-secrets: what decides which
+ * codespace secrets its container's start gets (program projects/keys/notebooks/codespace-secrets.md).
+ */
+interface SessionStartOf {
+  /** The person it answers to: the top of its chain, else its owner (ending-ops' personOf). */
+  readonly personId: number;
+  /** Who caps its role, nearest first, as its seals carry them (AgentsSql's tree). */
+  readonly chain: readonly number[];
+  /** The repository its open session's goal names, `owner/name`; null for words alone. */
+  readonly repo: string | null;
+  readonly remoteControl: boolean;
+  readonly remoteControlBy: number | null;
+}
+
 /** GET /session/ends's answer, to its owner's runner: since when the agent shouldn't be running, each null if it may. */
 interface SessionEnds {
   readonly revokedAt: number | null;
@@ -413,30 +443,21 @@ interface SessionEnds {
   readonly remoteControlBy: number | null;
   /** Whether its Remote Control is on: `remoteControlBy !== null`. */
   readonly remoteControl: boolean;
+  /**
+   * The person it answers to: the top of its chain, else its owner. Its Remote Control login is that person's
+   * user secret (REMOTE_CONTROL_CREDENTIALS_JSON), given only when `remoteControlBy` is this person too.
+   */
+  readonly personId: number;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */
 type SessionMovedBody = Inbound.SessionMovedMessage;
 
-/** An author the wake consumer asked about, as its own Account answered (GET /tree). */
-interface SessionWakeAsked {
-  readonly id: number;
-  /** Its chain, creator first, up to the root; empty for a person (no tree). */
-  readonly chain: readonly number[];
-  /** Its owner (a person or an organization); null for a person, or an account with no tree. */
-  readonly ownerId: number | null;
-}
-
 /** POST /session/wake-check. */
 interface SessionWakeCheckBody {
+  /** Who caused what waits, oldest first; empty when no one did. */
   readonly authors: readonly number[];
   readonly at: number;
-  /** The wake's reasons: with "message", anyone may wake it (#105). */
-  readonly reasons: readonly string[];
-  /** A teammate the producer judged (the wake's writers): it wakes the agent as its tree does. */
-  readonly writer: number | null;
-  /** The author the last answer asked about, with its chain; null on the first check. */
-  readonly asked: SessionWakeAsked | null;
 }
 
 /** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, whether it has a budget, and whether it runs under Remote Control. */
@@ -455,11 +476,6 @@ type SessionWakeCheck =
       readonly wake: true;
       readonly runner: string;
       readonly session: string;
-      /**
-       * The author whose standing the consumer still has to ask (its chain, GET /tree at its own
-       * object), and then check again with it as `asked`; null: wake it now.
-       */
-      readonly ask: number | null;
       /** The agent's owner, whom its runner's queue checks the job against. */
       readonly ownerId: number;
       /** The agent as its runner's job names it: its login and git identity. */
@@ -471,12 +487,7 @@ type SessionWakeCheck =
        * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
        * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
        */
-      readonly why:
-        | "no-session"
-        | "not-trusted"
-        | "budget"
-        | "running"
-        | "waiting";
+      readonly why: "no-session" | "budget" | "running" | "waiting";
     };
 
 /** POST /session/heard. */
@@ -500,14 +511,36 @@ interface SessionListedBody {
   readonly budget: Budget.State | null;
   /** What its live session is on (goalKey); null with no goal or no live session. */
   readonly goal: string | null;
+  /** The stop that stands on it, with who made it as what and why; null when none. */
+  readonly stop: SessionListedStop | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
+/** A stop as the owner's list keeps it: when, whose login, as what, and why in their words. */
+interface SessionListedStop {
+  readonly at: number;
+  readonly by: string;
+  readonly rank: Stop.Rank;
+  readonly why: string;
+}
+
+/**
+ * An agent as its owner's listing row keeps it (OwnedAgent, agents 0010-listing.sql): its compact
+ * state, usage, budget, goal and stop as it last told them, when that state last changed, and
+ * whether it waits on its owner.
+ */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
   readonly goal: string | null;
+  readonly stop: SessionListedStop | null;
+  /** When its run, stop or budget's state last changed here (a spend alone doesn't move it). */
+  readonly changedAt: number;
+  /**
+   * Suspended for a cause its owner can undo: a stop stands, or its budget is spent. The same
+   * causes ask the owner in Notifications, so the two can't disagree.
+   */
+  readonly readyForYou: boolean;
 }
 
 type UsageActivity = "working" | "idle";
@@ -1146,14 +1179,15 @@ export type {
   SessionDoing as Doing,
   SessionToken as Token,
   SessionEnds as Ends,
+  SessionStartOf as StartOf,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionOwnerListed as OwnerListed,
+  SessionListedStop as ListedStop,
   SessionJobAgent as JobAgent,
-  SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
@@ -1176,7 +1210,7 @@ export type {
 };
 
 export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
-export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, waitsOnBudget, wordsOf };
 export {
   NO_SESSION,
   compactOfRow,

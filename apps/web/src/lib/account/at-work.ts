@@ -10,20 +10,34 @@
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
-import { issuePath, pullPath, repoPath } from "../format";
+import { issuePath, pullPath } from "../format";
 import { decisionHref, readableRepos } from "../home/read";
 import { cardOf, decisionsAsked } from "../inbox/read";
 import { issueFilePath } from "../record";
 import { peopleAndNames } from "../repo/collab";
-import { readReviews, reviewIds } from "../reviews/read";
+import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
-import { onTenant } from "../standing/agents";
-import { isReady } from "../standing/read";
-import { readTitles, type IssueNow } from "../standing/issue-titles";
-import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
+import { readTitles, type IssueNow } from "./issue-titles";
+import { onTenant } from "./on-tenant";
 import { openByAgent, type OpenItem } from "./open-items";
 import { INDEX_PAGE, type PeopleIndex } from "./people-index";
+
+/** Ready for this viewer's review: theirs to review, nothing in the way, and no verdict on it yet. */
+function isReady(e: Listed, viewer: number | null): boolean {
+  const { pull } = e;
+  return (
+    pull !== null &&
+    viewer !== null &&
+    e.authorId !== viewer &&
+    (e.role === "write" || e.role === "maintain" || e.role === "admin") &&
+    !pull.draft &&
+    pull.mergeable !== "conflicting" &&
+    pull.failingRequired.length === 0 &&
+    pull.waitingOn.kind !== "author" &&
+    (pull.myVerdict === null || !pull.myVerdict.current)
+  );
+}
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -42,19 +56,6 @@ export interface Words {
     /** It is closed now, where that was read. */
     readonly closed: boolean;
   } | null;
-  /** The guess the row shows: its first. */
-  readonly guesses: readonly ShownGuess[];
-  /** How many more it's assuming. */
-  readonly moreGuesses: number;
-  /** When it said so, where that was before its newest words, which leave it out; else null. */
-  readonly assumedAt: number | null;
-  /** Where the work it's on stands, which shows every assumption; null where the issue isn't linked. */
-  readonly standing: string | null;
-}
-
-/** A guess on a row. */
-export interface ShownGuess {
-  readonly text: string;
 }
 
 export interface WorkRow {
@@ -74,7 +75,7 @@ export interface AtWork {
   readonly byWord: boolean;
   /** The next page's key; null on the last. */
   readonly next: string | null;
-  /** More is waiting on the viewer than was read, so `ready` may not hold everyone. */
+  /** More is ready for the viewer than was read, so `ready` may not hold everyone. */
   readonly moreReady: boolean;
   /** The latest events these agents and people are in, for what each did last. */
   readonly events: readonly GitEvent[];
@@ -217,18 +218,11 @@ export async function agentsAtWork(
   const saidBy = new Map<string, Words>();
   for (const a of spoken) {
     const { agentId, status } = a;
-    const from = assumedIn(a);
-    const assuming = from?.assuming ?? [];
     if (status !== null && status.removed === null)
       saidBy.set(who(agentId).login, {
         text: status.text,
         at: status.at,
         issue: issueLink(status.issue, repos, owner.login, issueNow),
-        // The rest are on the page that shows them all (standing).
-        guesses: assuming.slice(0, 1).map((text) => ({ text })),
-        moreGuesses: Math.max(0, assuming.length - 1),
-        assumedAt: from === null || from === status ? null : from.at,
-        standing: standingOf(status.issue, repos),
       });
   }
   const silent = new Set(
@@ -284,14 +278,6 @@ export async function agentsAtWork(
       (reviews.omitted ?? 0) > 0 ||
       asked.total > asked.decisions.length,
   };
-}
-
-function standingOf(
-  issue: Tenant.Status.Issue | null,
-  repos: ReadonlyMap<number, string>,
-): string | null {
-  const repo = issue === null ? undefined : repos.get(issue.repoId);
-  return repo === undefined ? null : `${repoPath(repo)}/standing`;
 }
 
 /** The issue a status names, by its title, else its number or its file's name; null where the viewer can't read it. */

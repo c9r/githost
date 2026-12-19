@@ -3,6 +3,7 @@
 // then what changed. No emoji, no exclamation marks, no "githost:" prefix. The Inbox holds ids, not
 // names, so a title has no repository name and a body names no one; a front that wants them
 // resolves the ids.
+import { referencedWords } from "@githost/github-shapes/notifications";
 import type { Push } from "../inbox-context.ts";
 import type * as Inbox from "../inbox.ts";
 import type { Settled } from "../slots/slots-ops.ts";
@@ -94,9 +95,7 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
     case "referenced":
-      return c.from === "private"
-        ? "mentioned in a private repository"
-        : "mentioned in #" + String(c.number) + ": " + c.words;
+      return referencedWords(c);
     case "edited":
       return EDITED[c.field];
     case "state":

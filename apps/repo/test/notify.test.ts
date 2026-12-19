@@ -124,6 +124,38 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("gives whom a retired agent's work is handed to no look: it would read what they're being told", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        acting(PERSON, "write"),
+        { create: { title: "Handed on", assignees: [AGENT] }, mentions: [] },
+        T0,
+      ).number;
+      const row = IssuesSql.selectRow(sql, n);
+      if (row === undefined) throw new Error("no issue");
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.setAssignees(access, owner, row, [OWNER], T0 + 1, {
+        accountId: AGENT,
+        ownerId: OWNER,
+      });
+      return recordAll(access, after);
+    });
+    // The agent's own line may have been passed to its heir already, and waits there unsettled: a
+    // look from the removal would read it, and the assignment after it would then change nothing.
+    expect(out.map((e) => [e.type, told(e.puts)])).toEqual([
+      ["issues.unassigned", { ["inbox:" + String(AGENT)]: "assign" }],
+      [
+        "issues.assigned",
+        {
+          ["inbox:" + String(PERSON)]: "author",
+          ["inbox:" + String(OWNER)]: "assign",
+        },
+      ],
+    ]);
+  });
+
   it("tells who commented before of a later comment, as on GitHub", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(
@@ -219,7 +251,7 @@ describe("notify at ingest: the recorder", () => {
     );
   });
 
-  it("asks each account a writer's comment mentions to look now, and none a reader's names", async () => {
+  it("asks each account a comment mentions to look now, a writer's and a reader's alike", async () => {
     const reaches = async (by: ReturnType<typeof acting>): Promise<unknown> => {
       const out = await withCollab((access) => {
         const n = IssuesOps.openIssue(
@@ -247,16 +279,14 @@ describe("notify at ingest: the recorder", () => {
           .map((p) => [p.dest, p.item.delivery.reach]),
       );
     };
-    const author = { ["inbox:" + String(PERSON)]: null };
-    const other = { ["inbox:" + String(OTHER)]: null };
     expect(await reaches(owner)).toEqual({
-      ...author,
+      ["inbox:" + String(PERSON)]: null,
       ["inbox:" + String(OTHER)]: "now",
       ["inbox:" + String(AGENT)]: "now",
     });
     expect(await reaches(person)).toEqual({
-      ...other,
-      ["inbox:" + String(AGENT)]: null,
+      ["inbox:" + String(OTHER)]: "now",
+      ["inbox:" + String(AGENT)]: "now",
     });
   });
 
@@ -479,6 +509,27 @@ describe("notify at ingest: the rule", () => {
     ).toBe("comment");
     expect(
       NotifyRecipients.recipients({ ...thread, type: "issues.edited" }).has(77),
+    ).toBe(false);
+  });
+
+  it("tells whom a retired agent's work was handed to, though the hand-back acted as them", () => {
+    const handed = {
+      ...base,
+      type: "issues.assigned" as const,
+      actorId: OTHER,
+      named: OTHER,
+    };
+    expect(NotifyRecipients.recipients(handed).has(OTHER)).toBe(false);
+    expect(
+      NotifyRecipients.recipients({ ...handed, handedBack: true }).get(OTHER),
+    ).toBe("assign");
+    // Only the one it names: an actor it doesn't name still isn't told of its own act.
+    expect(
+      NotifyRecipients.recipients({
+        ...handed,
+        handedBack: true,
+        named: AGENT,
+      }).has(OTHER),
     ).toBe(false);
   });
 

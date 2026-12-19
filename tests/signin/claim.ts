@@ -183,6 +183,30 @@ export async function signInByLink(
   return { token, session };
 }
 
+/**
+ * A person whose identity the mock IdP already links (claimIdp's users, after their first sign-in)
+ * signs in again: the IdP as `login`, then their session (githost_session). No secret: the mock IdP
+ * takes whoever it's told, which is what a local demo wants (scripts/demo-signin.ts).
+ */
+export async function signInAgain(
+  base: string,
+  login: string,
+): Promise<string> {
+  const b = new Browser(base);
+  const atIdp = await b.go("POST", "/signin/oidc", { intent: "signin" });
+  const callback = await b.go(
+    "GET",
+    `${atIdp}&mock_user=${encodeURIComponent(login)}`,
+  );
+  const landed = await b.go("GET", callback);
+  const session = b.cookies.get("githost_session");
+  if (session === undefined)
+    throw new Error(
+      `sign-in: no session cookie for ${login} (went to ${landed})`,
+    );
+  return session;
+}
+
 /** A full token for `login`, minted with their own session's raw token as the bearer. */
 async function ownToken(
   base: string,

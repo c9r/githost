@@ -7,6 +7,7 @@ import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
+import { objectName as accountObjectName } from "../account/account.ts";
 import type * as Session from "./session.ts";
 
 /** `POST /session`: start the agent's session. */
@@ -193,6 +194,21 @@ async function getEnds(
   return response.json<Session.Ends>();
 }
 
+/** `GET /session/start-of`: what an agent's container start's codespace secrets are chosen by (auth `start-secrets`). */
+async function getStartOf(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.StartOf> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/start-of",
+    null,
+  );
+  return response.json<Session.StartOf>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -256,7 +272,7 @@ async function startByMod(
   return response.json<Session.ModStart>();
 }
 
-/** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
+/** `POST /session/wake-check`: whether what waits for the agent wakes it (auth `inbox/wake`). */
 async function wakeCheck(
   access: Client.AccountAccess,
   ref: Account.Ref,
@@ -465,7 +481,60 @@ async function appendTranscript(
   return response.json<Session.TranscriptAppended>();
 }
 
+/** What a machine call reaches: the Account namespace, with a fetch that takes and gives a WebSocket. */
+interface MachineAccess {
+  readonly AccountDomain: {
+    getByName(name: string): {
+      fetch(input: string, init?: RequestInit): Promise<Response>;
+    };
+  };
+  readonly token: string;
+}
+
+/**
+ * `GET /machine/:op` or `PUT /machine/file` (program#394): a person's call into the agent's machine, its
+ * query carried, and the answer returned as it is, a refusal included: a shell's WebSocket (101) and a file's
+ * body pass through untouched, and the caller reads a refusal's status. One subrequest.
+ */
+async function machine(
+  access: MachineAccess,
+  ref: Account.Ref,
+  op: string,
+  request: Request,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const headers = new Headers({ authorization: "Bearer " + access.token });
+  for (const name of [
+    "upgrade",
+    "content-type",
+    "content-length",
+    "if-none-match",
+  ]) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  const put = request.method === "PUT";
+  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch(
+    "https://account.local/machine/" + segment(op) + url.search,
+    {
+      method: put ? "PUT" : "GET",
+      headers,
+      ...(put ? { body: request.body } : {}),
+    },
+  );
+}
+
+/** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
+async function wakeMachine(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/machine/wake", null);
+}
+
 export {
+  machine,
+  wakeMachine,
   getWholeTranscript,
   linkWholeTranscript,
   getSessionById,
@@ -482,6 +551,7 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  getStartOf,
   removeFolder,
   runnerDisk,
   runnerRemoved,

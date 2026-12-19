@@ -701,7 +701,11 @@ await api(
 for (const [name, color, description] of [
   ["bug", "d73a4a", "Something isn't working"],
   ["geocoding", "0e8a16", "Forward and reverse lookups"],
-  ["needs-human", "fbca04", "An agent is blocked on a person"],
+  [
+    "for-a-person",
+    "fbca04",
+    "Ready for a person to decide; the agent carries on meanwhile",
+  ],
   ["docs", "0075ca", null],
 ] as [string, string, string | null][])
   await api(
@@ -790,7 +794,7 @@ const i2 = await api(
 await api(
   "PATCH",
   `${AT}/issues/${i2.number}`,
-  { labels: ["needs-human"], assignees: ["ines"] },
+  { labels: ["for-a-person"], assignees: ["ines"] },
   human.token,
 );
 const i3 = await api(
@@ -1468,20 +1472,26 @@ function orbit(
   commit(O, who, msg, files, ago(m + 3));
   git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
 }
-/** An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's one. */
+/**
+ * An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's
+ * one: its words, then what it hasn't checked, in the same prose.
+ */
 async function says(
   who: Who,
   text: string,
   path: string | undefined,
-  assuming: readonly string[] = [],
+  unchecked: readonly string[] = [],
 ): Promise<void> {
   await api(
     "POST",
     "/api/v3/user/statuses",
     {
-      text,
-      ...(path === undefined ? {} : { issue: `${ORG}/orbit:${path}` }),
-      assuming,
+      // A status is just text: the issue file it names is what it's indexed by.
+      text: [
+        text,
+        ...(path === undefined ? [] : [`(${ORG}/orbit:${path})`]),
+        ...unchecked,
+      ].join(" "),
     },
     who.token,
   );
@@ -2087,7 +2097,7 @@ await says(
     "07:00 is before the morning rush everywhere we serve. I took that from the London logs alone.",
   ],
 );
-// Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.
+// Its next status says nothing of the fonts, as agents often do when a piece is done. Nobody checked them.
 await says(
   builder,
   "Finding which fonts drop the accents from street labels at zoom 16.",

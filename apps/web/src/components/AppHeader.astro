@@ -72,9 +72,11 @@ const canJoin =
     : false;
 const create = me ? createMenu(me) : [];
 const mine = me ? avatarMenu(me) : [];
-/** Narrow screens show the current section beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
+/** Narrow screens show the current section (or the page, `label`) beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
 const current = section === HOME.key ? HOME : (SECTIONS.find((s) => s.key === section) ?? null);
-const title = current?.label ?? label;
+// A page outside the sections (Notifications, Settings, an organization) or under Home but not it
+// (Pull requests, Reviews) names itself, so every page says where you are.
+const title = label ?? current?.label;
 const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
 ---
 <header class="app-header">
@@ -144,7 +146,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
               <Icon name="x" size={12} />
             </label>
           )}
-          <input id="global-search" name="q" type="search" value={q} placeholder={repo ? `Search ${scopeName}` : "Search or jump to…"} data-global="Search or jump to…" data-scoped={repo ? `Search ${scopeName}` : undefined} autocomplete="off" aria-keyshortcuts="/" />
+          <input id="global-search" name="q" type="search" value={q} placeholder={repo ? "Search" : "Search or jump to…"} data-global="Search or jump to…" data-scoped={repo ? "Search" : undefined} autocomplete="off" aria-keyshortcuts="/" />
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </form>
         <a class="icon-btn search-link" href={repo ? repoSearchPath(repo.name) : searchPath()} aria-label={repo ? `Search ${repo.full}` : "Search"}><Icon name="search" /></a>
@@ -163,7 +165,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
             </div>
           )}
         </Menu>
-        <a class="icon-btn notif" href={notificationsPath()} aria-current={path === notificationsPath() ? "page" : undefined} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
+        <a class="icon-btn notif" href={notificationsPath()} aria-current={path === notificationsPath() ? "page" : undefined} aria-label={unread > 0 ? `Notifications, ${unread > 99 ? "99+" : String(unread)} unread` : "Notifications"}>
           <Icon name="bell" />{unread > 0 && <span class="notif-dot" aria-hidden="true"></span>}
         </a>
         <Menu label={`Account: ${me.name}`} align="end" class="avatar-menu" summaryClass="avatar-btn">

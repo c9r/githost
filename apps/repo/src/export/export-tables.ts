@@ -1,7 +1,7 @@
 // Every RepoDomain table, classified for export (design/export-restore.md, point 3): exported, with
-// the columns that hold ids another instance doesn't share, or left out with why. The export refuses
-// to start while a table is in neither (export-sql.ts), and export-tables.test.ts holds the same for
-// every table the migrations make, so none is exported or left out by accident. The `?` comments are
+// the columns that hold ids another instance doesn't share, or left out with why. export.test.ts holds
+// that every table the migrations make is in one, so none is left out by accident; an export
+// that finds another says so in its manifest, and marks or leaves out its rows (export-sql.ts snapshot). The `?` comments are
 // the doubts the restore settles (plat-d1, 2026-12-15).
 import type { IdKind } from "./export.ts";
 
@@ -287,7 +287,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   imports: "imports in flight",
   receives: "pushes in flight",
   pack_jobs: "pack jobs in flight",
-  pack_job_roots: "the running rewrite's roots: pack jobs in flight",
+  pack_job_roots:
+    "the roots the last pack job was given, kept for the next: derived, and a restored repository's first job copies its own",
   pack_work: "the pack aspect's marks and cursors: restore arms its own",
   pack_garbage: "packs awaiting deletion",
   pack_covers:

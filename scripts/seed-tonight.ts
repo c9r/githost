@@ -269,15 +269,19 @@ const says = (
   token: string,
   text: string,
   card: Card | null,
-  assuming: readonly string[] = [],
+  // What it hasn't checked, said in the same prose after its words.
+  unchecked: readonly string[] = [],
 ) =>
   api(
     "POST",
     "/api/v3/user/statuses",
     {
-      text,
-      ...(card === null ? {} : { issue: `${ORG}/${REPO}:${card.path}` }),
-      assuming,
+      // A status is just text: the issue file it names is what it's indexed by.
+      text: [
+        text,
+        ...(card === null ? [] : [`(${ORG}/${REPO}:${card.path})`]),
+        ...unchecked,
+      ].join(" "),
     },
     token,
   );
@@ -443,6 +447,6 @@ await api(
 
 writeFileSync(
   join(work, "tonight.json"),
-  `${JSON.stringify({ repo: `${ORG}/${REPO}`, standing: `${BASE}/${ORG}/${REPO}/standing`, agents: agents.map(login) }, null, 2)}\n`,
+  `${JSON.stringify({ repo: `${ORG}/${REPO}`, order: `${BASE}/${ORG}/${REPO}/projects/board`, agents: agents.map(login) }, null, 2)}\n`,
 );
-console.log(`seed-tonight: ${BASE}/${ORG}/${REPO}/standing`);
+console.log(`seed-tonight: ${BASE}/${ORG}/${REPO}/projects/board`);

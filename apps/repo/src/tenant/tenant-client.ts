@@ -783,8 +783,10 @@ async function tenantRecordMessages(
 }
 
 /** An agent's timeline read, or one account's agents' together (`creatorId`). */
-type TenantTimelineAsk = Omit<Timeline.Query, "of"> &
-  (
+type TenantTimelineAsk = Omit<Timeline.Query, "of" | "what"> & {
+  /** Acts only of these `what`s; absent or empty for every act. */
+  readonly what?: readonly string[];
+} & (
     | {
         readonly accountId: number;
         readonly creatorId?: undefined;
@@ -832,6 +834,10 @@ async function tenantAgentTimeline(
           agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
           with: q.with,
           kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          what:
+            q.what === undefined || q.what.length === 0
+              ? null
+              : q.what.join(","),
           told: q.steering ? "steering" : null,
           before: q.before,
           limit: q.limit,
@@ -884,11 +890,11 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Say,
-): Promise<Status.Said> {
+  body: Status.Def,
+): Promise<Status.Val> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
-  ).json<Status.Said>();
+  ).json<Status.Val>();
 }
 
 /** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */
@@ -1386,7 +1392,12 @@ async function postStanding(
 async function createProject(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: { readonly title: string; readonly ownerLogin: string },
+  body: {
+    readonly title: string;
+    readonly ownerLogin: string;
+    /** A copy's template (copyProjectV2). */
+    readonly template?: Projects.ProjectTemplate | undefined;
+  },
 ): Promise<Projects.ProjectVal> {
   return (
     await callTenant(access, ref, "POST", "/projects", body)

@@ -6,7 +6,7 @@
 // Subrequests per request, by construction: one rate-limit call; at most two to auth (a charge on a
 // cached seal; verify, when none is cached or its agent's grant changed since); and one to
 // RepoService (the refs, the fetch or the push); then at most two more calls (grant-pending's
-// waits) and one more verify (grant-stale): 7 (routes.ts).
+// waits) and one more verify (grant-stale, or repo refusing a cached seal): 7 (routes.ts).
 import type { ExportedHandler } from "@cloudflare/workers-types";
 import { packsClient } from "@githost/repo/packs-client";
 import { gitDeps } from "./deps.ts";

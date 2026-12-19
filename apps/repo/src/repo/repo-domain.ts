@@ -20,9 +20,11 @@ import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
+import { routeCodespaces } from "../codespaces/codespaces-repo-http.ts";
 import { routeKeys } from "../keys/keys-http.ts";
 import { routeMirror } from "../mirror/mirror-http.ts";
 import * as MirrorSql from "../mirror/mirror-sql.ts";
+import { REPO_RETIRED } from "../retired-migrations.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
 import { routeSpend } from "../spend/spend-http.ts";
@@ -113,6 +115,7 @@ import { routeObjects } from "../objects/objects-http.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -130,6 +133,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
+  // Aspects that are gone, their lists kept and ending in a drop (retired-migrations.ts).
+  ...REPO_RETIRED,
   ...SaidSql.migrations,
   ...RecordSql.migrations,
   ...CiSql.migrations,
@@ -195,6 +200,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   code: routeCode,
   ci: routeCi,
   keys: routeKeys,
+  codespaces: routeCodespaces,
   mirror: routeMirror,
   packs: routePacks,
   protection: routeProtection,
@@ -629,6 +635,9 @@ class RepoDomain extends DurableObject<Env> {
 }
 
 export type { AspectRouter };
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(RepoDomain);
+
 export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };
 
 const RECEIVE_START = "/git/receive/start";

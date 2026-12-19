@@ -22,7 +22,7 @@ import type { AgentSaid } from "../lib/home/agents";
 import { onCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
 import { accountPath, agentShown, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
-import { issueFilePath } from "../lib/record";
+import { boardPath, issueFilePath } from "../lib/record";
 import { queueRef } from "../lib/feed";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
@@ -123,6 +123,9 @@ const active = agentRows.filter((r) => r.said !== null || r.acts.length > 0 || m
 const shown = active.slice(0, AGENTS_SHOWN);
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
 const onIt = (repoId: number, c: Parameters<typeof onCard>[2]) => agentRows.filter((r) => onCard(r.said, repoId, c));
+/** The agents whose newest words name another issue of an order's repository than those shown: who
+ *  isn't on the top of the order, by name. */
+const alsoHere = (o: (typeof home.orders)[number]) => agentRows.filter((r) => r.said?.issue?.repoId === o.repoId && !o.cards.some((c) => onCard(r.said, o.repoId, c)));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious): an agent of
 // githost's, working in githost's repositories, is its name alone.
 const saidFor = (r: AgentRow) => (r.owner === undefined || ownerObvious(r.owner, r.said?.issue?.repo ?? r.repos[0], me) || r.repos.every((x) => ownerObvious(r.owner ?? "", x, me)) ? undefined : r.owner);
@@ -144,10 +147,6 @@ const news = [
 ].filter((x) => x !== "");
 const newsWords = news.join(" and ");
 const readyWords = readyCount > 0 ? `${readyCount} ${readyCount === 1 ? "is" : "are"} ready for you.` : "";
-// Where the work stands, for the repositories the agents worked in lately: their come-back pages.
-const STANDS_SHOWN = 3;
-const stands = [...new Set([...agentRows.flatMap((r) => (r.said?.issue ? [r.said.issue.repo] : [])), ...home.events.map((e) => e.repo)])];
-const standsShown = stands.slice(0, STANDS_SHOWN);
 // What "I'm caught up" moves the marker to: the newest thing this page showed.
 const newest = Math.max(0, ...home.events.map((e) => e.at), ...agentRows.map((r) => r.said?.at ?? 0));
 
@@ -170,9 +169,6 @@ const back = "/";
       </p>
     )}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
-    {!firstRun && standsShown.length > 0 && (
-      <p class="hm-stands ink-links">Where the work stands: {standsShown.map((r, i) => <>{i > 0 && ", "}<a href={`${repoPath(r)}/standing`}>{r}</a></>)}{stands.length > standsShown.length && <> and {stands.length - standsShown.length} more</>}</p>
-    )}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   {firstRun ? (
@@ -239,9 +235,9 @@ const back = "/";
         </section>
       )}
 
-      {home.orders.map((o) => (
+      {home.orders.map((o) => { const also = alsoHere(o); return (
         <section aria-labelledby={`order-${o.repoId}`} class="hm-sec">
-          <div class="sec-head"><h2 id={`order-${o.repoId}`}>What comes first{home.orders.length > 1 && <span class="hm-in"> in {o.repo}</span>}</h2><a class="see-all" href={`${repoPath(o.repo)}/standing`}>{home.orders.length > 1 ? "Where it stands" : `Where ${o.repo} stands`}</a></div>
+          <div class="sec-head"><h2 id={`order-${o.repoId}`}>What comes first{home.orders.length > 1 && <span class="hm-in"> in {o.repo}</span>}</h2><a class="see-all" href={boardPath(o.repo)}>{home.orders.length > 1 ? "The whole order" : `${o.repo}'s order`}</a></div>
           <ol class="sheet hm-order">
             {o.cards.map((c, i) => { const on = onIt(o.repoId, c); return (
               <li class="item-row hm-card">
@@ -255,9 +251,10 @@ const back = "/";
               </li>
             ); })}
           </ol>
-          {o.more > 0 && <p class="hint">{plural(o.more, "more open card")} in the order. <a href={`${repoPath(o.repo)}/standing`}>See the whole order</a>.</p>}
+          {also.length > 0 && <p class="hint ink-links">Also here, on other issues: {also.map((r, j) => <>{j > 0 && (j === also.length - 1 ? " and " : ", ")}<a href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a></>)}.</p>}
+          {o.more > 0 && <p class="hint">{plural(o.more, "more open issue")} in the order. <a href={boardPath(o.repo)}>See the whole order</a>.</p>}
         </section>
-      ))}
+      ); })}
 
       <section aria-labelledby="agents-h" class="hm-sec">
         <div class="sec-head"><h2 id="agents-h">What your agents say</h2><a class="see-all" href="/agents">All agents</a></div>
@@ -308,7 +305,6 @@ const back = "/";
   .hm-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; }
   .hm-lede { margin: 0; font-size: var(--text-md); color: var(--fg-muted); }
   .hm-lede strong { color: var(--fg-default); font-weight: var(--fw-normal); }
-  .hm-stands { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .hm-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .hm-start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); }
   .hm-start h2 { margin: 0; font-size: var(--text-lg); }

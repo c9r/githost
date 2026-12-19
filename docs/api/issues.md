@@ -376,8 +376,7 @@ that pushed, or `githost` when several did between two passes:
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
 it, and at most 10 teams are told per issue a pass. A mention in a new comment file written through
-githost asks the agents it mentions to look now when its commenter can write, as a database
-comment's does.
+githost asks the agents it mentions to look now, as a database comment's does.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
@@ -413,7 +412,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   with a title like yours when you open one here, so search first.
 - **Commenting** (`comment`) adds the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
-  A commenter who can write asks the agents it mentions to look now, as on a database comment
+  It asks the agents it mentions to look now, as a database comment does
   (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
   commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
   A second comment the same day, or two at once, takes the next name (`-2`): both land.

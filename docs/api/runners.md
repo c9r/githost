@@ -203,7 +203,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<i
 A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose
 computer it is and whom to ask ("Ask maya to add maya/helper on studio laptop's page"), and a start that names no runner is never given it. What someone started before they
 were taken off goes on, and can be woken: [stop](#start-an-agent-on-a-runner) it to end it. githost keeps
-every change, who made it and when. Missing: the list on the computer's page in Settings, the New agent
+every change, who made it and when. The list is also on the computer's page, in Settings › Where agents
+run; an organization's is in the organization's settings, for its owners. Missing: the New agent
 form offering your computers, and seeing what someone runs there as you take them off.
 
 ## Start an agent on a runner
@@ -232,6 +233,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "since": "2026-12-14T09:00:00Z",
   "started_at": "2026-12-14T09:00:00Z",
   "started_by": "maya",
+  "event": null,
+  "triggering_actor": null,
+  "rule": null,
   "goal": {"repo": "maya/field-notes", "number": 12},
   "message": "Start with the index.",
   "renews": null,
@@ -255,6 +259,14 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 has a sentence, not an issue, and when there is an issue it's the better goal, since its comments
 carry corrections to the agent. `message` (up to 10,000 characters) is what the session hears first.
 Both are optional.
+
+**What started it.** A session nobody started by hand says what set it off in a workflow run's names:
+`event` is GitHub's event name (`issues`, `pull_request`, `push`…), `triggering_actor` is whose act it
+was, and `rule` is the repository's register.ts hook that called `$.start`, as a run names its
+workflow: `{"repository": "githost/program", "name": "staleStatus"}`. `started_by` is the
+triggering actor too. All three are null for a start by hand, an agent's lead's included. Pages say it
+as "Started by staleStatus, a rule in githost/program". GitHub has no session to borrow a shape from,
+but a rule's start is a run an event triggered, so it takes a run's names.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
@@ -369,21 +381,26 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 
 ## Waking
 
-A sleeping session wakes when something it should hear arrives. When an agent has a delivery
-waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
-whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
-agent below it. A message wakes it from anyone ([Messages](mcp.md): anyone may message anyone),
-itself included, as a handover from its last session; one that's already running hears it, and
-takes a turn for it when idle. A comment that mentions it
-wakes it from anyone who can write to the repository where the agent can too ([Reaching an agent
-from a comment](pulls.md)); a mention by anyone else never does.
-Whoever made an organization's agent wakes it by a change only in the organization's
-repositories, and only while they hold a role there: they may have left since. Nothing its grant
-keeps from it wakes it.
-The answer to [one thing it waits for](overlaps.md#wait-for-one-thing-ours) wakes it whoever did
-the thing, if it has a budget; without one, only if it or its own tree did it, or the wait ran out.
-Any other delivery from outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
-the runner is the wake.
+A sleeping session wakes when something addressed to its agent arrives, whoever it's from: a line
+whose `tier` is `ready_for_you` (a mention, an assignment, a review request, a message, its watch's
+answer, its card at the top, a goal, a goal closed, a budget, an invitation, a decision handed to
+it, a failed build of its own; [Deliveries](mcp.md)). What it's only in (a comment, a close, a subscription, a watch, a hook's notice
+or comment) never wakes it: it waits for the next turn.
+
+When an agent has such a line waiting and nothing has taken its deliveries for a minute, githost
+wakes its asleep session. These are what hold a wake back:
+
+- **Its budget.** An agent whose [budget](#budgets) is spent isn't woken until it's funded.
+- **What it has muted or unsubscribed from,** and what its grant keeps from it.
+- **Its owner's Claude limit.** A session waiting on it wakes when it resets.
+- **Its own acts.** What an agent did itself is no news to it, except a message to itself, which is a
+  handover to its next session, and the answer to
+  [one thing it waits for](overlaps.md#wait-for-one-thing-ours).
+
+The session says who woke it, and the delivery says who wrote each line and what they are to the
+agent, so it can judge what to do about it. An agent that's already running hears a line like this
+as it works, and takes a turn for it when idle. Many deliveries wake a session once: a wake already
+waiting on the runner is the wake.
 
 "Waiting" means not yet acknowledged: a delivery handed to a session that stopped before taking
 it in still waits, and so does a change folded into a notification the agent hasn't read. Until
@@ -412,6 +429,12 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
   never grouped.
 - `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
+
+The person who made the agents hears it the same way: one cause, one line. Agents a runner's report
+ends without anyone asking (`machine-lost`), and agents waiting on the same Claude limit until the
+same minute (`claude-limit`), are told as one notification that counts them ("3 of your agents
+stopped at once…") and links the agents page, rather than one line each. An agent that made agents
+still hears about each one on its own line.
 
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
@@ -551,26 +574,48 @@ cookie. It ends when the session stops (every page checks), at a sign-out, or af
 runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
 sign a browser in as the agent before the agent does.
 
+## A person's browser
+
+A person can sign a browser in from a token, as an agent's session does, to hand a browser that can't
+take a passkey (a test browser, a kiosk) their own page session:
+
+- `POST /api/v3/user/web-session` `{"next"?}` with the person's own full personal token (`ghp_…`) →
+  `201 {"url", "expires_at"}`. `url` is `/signin/session?code=…` on this site, usable once, for 60
+  seconds, and `next` is as above. Every other credential is 403: a fine-grained token, an app's token,
+  an agent's token or session, a web session, and anyone acting for someone else. The link signs in
+  the token's own account only.
+- The code is kept only as its hash and taken atomically when used. A code whose token was revoked
+  or ended since is refused, as is a used or expired one.
+- The browser gets a person's page session with the token's authority and no more: it can't make
+  tokens, change credentials or make another link, and it ends no later than the token. It can do
+  whatever the token can, giving an agent a saved key included, so open the link only in a browser
+  you'd hand the token itself to. The audit log records the
+  link's making ("sign-in", `link: "made"`, with the token's id) and its use (`link: "used"`, with
+  the session's id); never the code or the URL.
+
 ## The Claude login under Remote Control
 
-Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. An
-instance can keep one, `CLAUDE_LOGIN`: the `.credentials.json` of the person `CLAUDE_LOGIN_PERSON` names, for
-the agents of the account `CLAUDE_LOGIN_ACCOUNT` names. githost keeps it sealed, so that only the engine reads
+Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. It's the
+Codespaces secret `REMOTE_CONTROL_CREDENTIALS_JSON` of the person the agent answers to: a user secret, set at
+`/user/codespaces/secrets` by that person (a site administrator, under Anthropic's terms), holding Claude Code's
+`.credentials.json`. It's never in a codespace's environment. githost keeps it sealed, so that only the engine reads
 it, and hands it to one container at a time, while that agent's Remote Control is on and was turned on by that
-person. In githost's own containers, githostd reaches it at `GITHOST_LOGIN_DOOR`, outside the agent's sandbox.
-The sandbox is to deny the agent's own processes that host; until githostd's network block does, an instance
-keeps no `CLAUDE_LOGIN`.
+person. In githost's own containers, githostd reaches it at `GITHOST_LOGIN_DOOR`, outside the agent's sandbox, and
+writes it to `.credentials.json`.
 
-| Request                                               | Answer                                                                                                                                                                                                           |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it. |
-| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, kept when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 409 `{"lost": true}` when this start no longer holds `generation`'s lease.                       |
-| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 409 lost; 404 when the agent may no longer hold it, so the login is to be dropped.                                                      |
-| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                     |
+| Request                                               | Answer                                                                                                                                                                                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it.                    |
+| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, written back into the secret when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 200 `{"claudeAiOauth", "generation"}` when its person set it anew meanwhile (use that one). |
+| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 200 `{"claudeAiOauth", "generation"}`: set anew, as for a PUT.                                                                                             |
+| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                                        |
 
-Every call is checked against the agent as it stands: turning its Remote Control off, or stopping, retiring or
-revoking it, refuses its next call and frees the lease. A new `CLAUDE_LOGIN` replaces the kept one and ends the
-lease of whoever held the old.
+A PUT or a renewal is answered 409 `{"lost": true}` when this start no longer holds `generation`'s lease, 404 when
+the agent may no longer hold the login, and 410 `{"gone": true}` once its person deleted the secret: each means the
+login is to be dropped. Every call is checked against the agent as it stands: turning its Remote Control off, or
+stopping, retiring or revoking it, refuses its next call and frees the lease. Setting the secret anew gives the
+new login to the start holding the lease at its next call, once; a write-back is kept only from that holder, and
+never for a login set anew since, so an old chain can't come back.
 
 ## Transcripts
 
@@ -772,8 +817,8 @@ or narrow its grant.
   `runs_out_at` (when what it has left is gone at the last day's pace; null when that's over a year off,
   or it spent nothing) and `low_since`.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain,
-  an owner of its organization or a site administrator; an agent funds the agents it made, out of its
-  headroom, and an agent with `agents: write` funds any of its owner's agents
+  an owner of its organization or a site administrator; an agent funds the agents it made, out of the
+  budget it spends from, and an agent with `agents: write` funds any of its owner's agents
   not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
   with its memory: `resumed: true`. One whose session is up is told too; one asleep with budget left
   isn't woken for it. The answer comes as soon as the funding is recorded; the agent is
@@ -829,13 +874,15 @@ or narrow its grant.
 ## Reaching an agent
 
 `GET /api/v3/users/<agent>/reach?repo=<owner>/<name>` is what a comment box shows before someone
-writes to an agent: how it stands, and what this viewer may do about it, judged on the repository
-the comment is in. The viewer must be able to read `repo`; an outsider gets 404, as for any private
+writes to an agent: how it stands, and whether this viewer manages it, for the repository the
+comment is in. A mention asks the agent to look now, whoever writes it
+([Reaching an agent from a comment](pulls.md)), so `state` says when it reads the comment: after the
+step it's on, once it's woken, or not until it's started or funded. The viewer must be able to read `repo`; an outsider gets 404, as for any private
 repository. It's a pure read of what's stored, at most 7 subrequests.
 
 ```json
 {"state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
- "owner": "maya", "funder": "maya", "may_now": true, "manage": true}
+ "owner": "maya", "funder": "maya", "manage": true}
 ```
 
 - **`state`:** `working` (its live session runs, toward a goal in `repo` or none), `elsewhere` (it
@@ -843,9 +890,6 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
   (its budget is spent, so nothing reaches it until it's [funded](#budgets)).
 - **`goal`:** its session's goal with its title, only when the goal is in `repo`. A goal elsewhere
   isn't named, since the viewer may not be able to read it.
-- **`may_now`:** the viewer may interrupt or wake it. That's its tree (its person, or anyone in its
-  chain), or a writer to `repo` where the agent can write too. Never for a stopped or exhausted
-  agent.
 - **`owner`** is its person or organization. **`funder`**, whose budget it spends, is the agent that
   made it, or else its owner. **`manage`** says the viewer is its person or in its chain, so they
   may start and fund it.

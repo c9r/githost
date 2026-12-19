@@ -2,7 +2,7 @@
 // judged for the viewer on the comment's repository, within its route's bound. The Account's and
 // the Tenant's halves are tested in auth and repo; here, how api joins them.
 import { describe, expect, it } from "vitest";
-import { judge } from "../src/rest/reach-ops.ts";
+import { stateOf } from "../src/rest/reach-ops.ts";
 import { API_ROUTES } from "../src/routes.ts";
 import { SCOUT_ID, fakeWorld, type FakeReach } from "./fakes.ts";
 import { call } from "./http.ts";
@@ -29,7 +29,7 @@ const world = (reach: Partial<FakeReach> = {}) =>
   });
 
 describe("judging reach", () => {
-  const base = { exhausted: false, here: "o/r", tree: false, writers: false };
+  const base = { exhausted: false, here: "o/r" };
   const live = (state: "running" | "asleep", repo: string | null) => ({
     state,
     goal: repo === null ? null : { repo, number: 1 },
@@ -37,24 +37,21 @@ describe("judging reach", () => {
 
   it("names the state: exhausted, stopped, asleep, elsewhere, working", () => {
     expect(
-      judge({ ...base, session: live("running", "o/r"), exhausted: true })
-        .state,
+      stateOf({ ...base, session: live("running", "o/r"), exhausted: true }),
     ).toBe("exhausted");
-    expect(judge({ ...base, session: null }).state).toBe("stopped");
-    expect(judge({ ...base, session: live("asleep", "x/y") }).state).toBe(
-      "asleep",
-    );
-    expect(judge({ ...base, session: live("running", "x/y") }).state).toBe(
+    expect(stateOf({ ...base, session: null })).toBe("stopped");
+    expect(stateOf({ ...base, session: live("asleep", "x/y") })).toBe("asleep");
+    expect(stateOf({ ...base, session: live("running", "x/y") })).toBe(
       "elsewhere",
     );
-    expect(judge({ ...base, session: live("running", "O/R") }).state).toBe(
+    expect(stateOf({ ...base, session: live("running", "O/R") })).toBe(
       "working",
     );
   });
 });
 
 describe("GET /api/v3/users/:agent/reach", () => {
-  it("its person: working here, the goal named with its title, now, manage; within the bound", async () => {
+  it("its person: working here, the goal named with its title, manage; within the bound", async () => {
     const w = world();
     const r = await call(w, "GET", PATH, {
       auth: "Bearer " + w.accounts.admin.token,
@@ -65,7 +62,6 @@ describe("GET /api/v3/users/:agent/reach", () => {
       goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
       owner: "mona",
       funder: "mona",
-      may_now: true,
       manage: true,
     });
     // The worst case: every call, the title's included.
@@ -80,44 +76,22 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ]);
   });
 
-  it("a writer here is its teammate only where the agent writes too", async () => {
-    const mate = world({
-      roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "write" },
-    });
-    expect(
-      (
-        await call(mate, "GET", PATH, {
-          auth: "Bearer " + mate.accounts.person.token,
-        })
-      ).body,
-    ).toMatchObject({ may_now: true, manage: false });
-    // The agent reads only, or its chain caps it: not a teammate.
-    for (const roles of [
-      { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: "write" },
-      { [MONA]: "read", [SCOUT_ID]: "write", [HUBOT]: "write" },
-    ] as const) {
-      const w = world({ roles });
-      expect(
-        (
-          await call(w, "GET", PATH, {
-            auth: "Bearer " + w.accounts.person.token,
-          })
-        ).body,
-      ).toMatchObject({ may_now: false });
+  it("answers anyone who reads the repository the same; one who can't learns nothing", async () => {
+    for (const role of ["write", "read"] as const) {
+      const w = world({
+        roles: { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: role },
+      });
+      const r = await call(w, "GET", PATH, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.body, role).toEqual({
+        state: "working",
+        goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
+        owner: "mona",
+        funder: "mona",
+        manage: false,
+      });
     }
-  });
-
-  it("a reader may only send; one who can't read the repository learns nothing", async () => {
-    const reader = world({
-      roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "read" },
-    });
-    expect(
-      (
-        await call(reader, "GET", PATH, {
-          auth: "Bearer " + reader.accounts.person.token,
-        })
-      ).body,
-    ).toMatchObject({ state: "working", may_now: false });
     const outsider = world();
     expect(
       (
@@ -128,7 +102,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ).toBe(404);
   });
 
-  it("elsewhere names no goal and fetches no title; exhausted and stopped reach nobody now", async () => {
+  it("elsewhere names no goal and fetches no title; exhausted and stopped say so", async () => {
     const elsewhere = world({
       session: { state: "running", goal: { repo: "other/repo", number: 3 } },
     });
@@ -148,7 +122,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
             auth: "Bearer " + w.accounts.admin.token,
           })
         ).body,
-      ).toMatchObject({ state, may_now: false });
+      ).toMatchObject({ state });
     }
   });
 

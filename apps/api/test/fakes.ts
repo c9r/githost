@@ -1082,7 +1082,19 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
-        chosen: null,
+        // mona (101) chose it narrower than it holds, on one repository and a time limit.
+        chosen: {
+          by: 101,
+          at: Date.UTC(2026, 11, 16, 9),
+          grant: {
+            scopes: { contents: "read" },
+            repos: [501],
+            refs: null,
+            paths: null,
+            expiresAt: Date.UTC(2027, 0, 1),
+            makesRepos: false,
+          },
+        },
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
@@ -1212,6 +1224,13 @@ function fakeAccount(s: Sent): Answer {
             session: { state: "none", since: null, session: null },
             usage: null,
             budget: null,
+            goal: null,
+            stop: null,
+            changedAt: 0,
+            readyForYou: false,
+            path: "",
+            depth: 0,
+            created: 0,
           },
         ],
         next: null,
@@ -2172,6 +2191,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
               after: { role: "admin" },
             },
             names: [{ id: 101, name: "mona" }],
+            teams: [],
             repository: "pin",
           },
         ],
@@ -2307,6 +2327,8 @@ async function fakeTenant(
               by: null,
               at: Date.UTC(2026, 11, 3),
             },
+            status: null,
+            statusWithheld: true,
           })),
       } satisfies Feed.AgentsAnswer,
     };
@@ -2388,6 +2410,7 @@ async function fakeTenant(
         unheard:
           s.path.includes("accountId=") && !s.path.includes("with=") ? 1 : null,
         latest: null,
+        made: [],
       } satisfies Timeline.Page,
     };
   }
@@ -2400,7 +2423,6 @@ async function fakeTenant(
       session: null,
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-      assuming: ["One server runs it; I haven't checked."],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2411,15 +2433,7 @@ async function fakeTenant(
       agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
-    if (s.method === "POST")
-      return {
-        status: 201,
-        body: {
-          ...said,
-          dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-          notDropped: [{ status: 2, n: 1 }],
-        },
-      };
+    if (s.method === "POST") return { status: 201, body: said };
     return {
       status: 200,
       body: s.path.startsWith("/statuses/latest")
@@ -2428,7 +2442,6 @@ async function fakeTenant(
               {
                 agentId: said.agentId,
                 status: said,
-                earlier: null,
                 actedAt: null,
               },
             ],
@@ -2939,7 +2952,6 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "",
             issue: { number: 7 },
-            assuming: [],
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -3432,6 +3444,7 @@ function fakeCi(s: Sent): Answer | undefined {
     suiteId: 2,
     cancelRequested: false,
     noSecrets: null,
+    canceled: null,
     approved: null,
     dispatch: null,
     pulls: [],
@@ -3682,6 +3695,7 @@ function fakeCi(s: Sent): Answer | undefined {
           total: 1,
           failing: 0,
           pending: 0,
+          canceled: 0,
         },
       ] satisfies Ci.CommitState[],
     };

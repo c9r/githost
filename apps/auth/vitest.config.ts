@@ -37,6 +37,9 @@ const signinMigrations = await readD1Migrations("migrations/d1-signin");
 export default defineConfig({
   test: {
     include: ["test/workerd/**/*.test.ts"],
+    // As api's, repo's, git's and mcp's: under land.ts's pnpm -r load a Durable Object test that
+    // takes 300 ms idle took 7 s, and vitest's 5 s default failed whichever ran slowest.
+    testTimeout: 60_000,
     provide: {
       rings,
       claudeKeys: keys.shared["CLAUDE_KEYS"] ?? "",
@@ -95,7 +98,6 @@ export default defineConfig({
           SERVICE_PUBLIC_KEYS: keys.servicePublic,
           CLAUDE_PUBLIC_KEYS: keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "",
           CLAUDE_TOKEN_ACCOUNT: "",
-          CLAUDE_LOGIN_ACCOUNT: "101",
           AGENT_CONTAINERS: "on",
           CLAUDE_API: "https://claude.test",
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",

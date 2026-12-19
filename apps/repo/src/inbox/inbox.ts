@@ -69,10 +69,20 @@ interface Subject {
   readonly number?: number | undefined;
   /** A File subject's path in the repository. */
   readonly path?: string | undefined;
-  /** A Message subject's id: its thread is keyed by it. */
+  /**
+   * A Message subject's id: its thread is keyed by it. An account notice's: one cause (an incident)
+   * that many of its notices share, which fold into one thread (FoldedNotice).
+   */
   readonly id?: string | undefined;
   readonly title: string;
   readonly url: string;
+  /**
+   * An account notice that folds (it has an `id`): its title once it counts more than one actor,
+   * with `{n}` for how many ("{n} of your agents stopped at once"), and the page for them all.
+   */
+  readonly many?: { readonly title: string; readonly url: string } | undefined;
+  /** A folded notice's actors so far, as the thread keeps them (never on a delivery). */
+  readonly folded?: readonly number[] | undefined;
 }
 
 type Reason =
@@ -143,6 +153,8 @@ type Referenced =
       readonly number: number;
       readonly title: string;
       readonly words: string;
+      /** The other repository's id, for a public one: its name is said with the number. */
+      readonly repoId?: number | undefined;
     }
   | { readonly from: "private" };
 
@@ -344,6 +356,7 @@ interface ThreadsAnswer extends Withheld {
 }
 
 interface CountAnswer extends Withheld {
+  /** The unread open threads, at most 100: past 99 a reader shows "99+". */
   readonly unread: number;
 }
 
@@ -606,8 +619,6 @@ type WakeMessage =
       readonly agentId: number;
       /** ≤ 100 ids. */
       readonly authors: readonly number[];
-      /** Who asked it to look now, and can write there as it can (≤ 20 ids): each may wake it. */
-      readonly writers: readonly number[];
       readonly reasons: readonly string[];
       readonly at: number;
     }

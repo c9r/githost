@@ -118,6 +118,9 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       f.booted = v;
     },
     ports: {
+      async machine(runner, op) {
+        return Response.json({ runner, op });
+      },
       async forget(runner) {
         f.forgets.push(runner);
         return f.forgot;
@@ -983,6 +986,7 @@ describe("the outbox", () => {
             nativeId: null,
             workdir: null,
             remoteControlUrl: null,
+            incident: null,
             kept: kept(n),
             until: null,
           });

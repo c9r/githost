@@ -27,7 +27,13 @@ import {
   type IssuerName,
   longestLifetime,
 } from "../../packages/lib/src/claims.ts";
-import type { KeySet, PrivateJwk, PublicJwk } from "../../config/keys.ts";
+import {
+  readSealKid,
+  sealKid,
+  type KeySet,
+  type PrivateJwk,
+  type PublicJwk,
+} from "../../config/keys.ts";
 
 /** How long a step waits for every Worker and Durable Object to run the last one: 15 min, 3× what was measured. */
 export const PUBLISH_WAIT_MS = 15 * 60_000;
@@ -173,14 +179,22 @@ function withRing(
   };
 }
 
-/** The kid after every one the ring has used: k1 → k2. */
-function nextKid(kids: readonly string[]): string {
+/**
+ * The kid after every one the ring has used: k1 → k2, or k1_<instance>_<hex> → k2_<instance>_<new hex>,
+ * a new generation's own (config/keys.ts sealKid).
+ */
+export function nextKid(kids: readonly string[]): string {
   let n = 0;
+  let instance: string | undefined;
   for (const kid of kids) {
-    const m = /^k(\d+)$/.exec(kid);
-    if (m !== null) n = Math.max(n, Number(m[1]));
+    const read = readSealKid(kid);
+    if (read === undefined) continue;
+    if (read.n >= n) {
+      n = read.n;
+      instance = read.instance ?? instance;
+    }
   }
-  return "k" + String(n + 1);
+  return sealKid(n + 1, instance);
 }
 
 function newEntry(kid: string): { entry: PrivateEntry; pub: PublicJwk } {

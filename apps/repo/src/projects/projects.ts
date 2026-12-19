@@ -22,6 +22,17 @@ const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
   admin: 3,
 };
 
+/** A caller's permission on a repository, as its Repo's GET / answers it (Repo.View's). */
+type RepoPermission = "read" | "triage" | "write" | "maintain" | "admin";
+
+const REPO_RANK: Readonly<Record<RepoPermission, number>> = {
+  read: 1,
+  triage: 2,
+  write: 3,
+  maintain: 4,
+  admin: 5,
+};
+
 /**
  * Who the caller is to a Project's owner. "reader": an org's agent, or a person's fine-grained token,
  * that reads its Projects only, where the base role lets members read. "owner-reader": an owner on a
@@ -381,6 +392,87 @@ interface FactsAnswer {
   readonly status: ItemStatus;
 }
 
+/**
+ * POST /items/:id/convert (GitHub's convertProjectV2DraftIssueItemToIssue): the repository a draft
+ * becomes an issue in, as the front resolved it. The item keeps its id, place and values.
+ */
+interface ItemConvert {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+}
+
+/** GitHub's built-in workflows that set an item's Status (ProjectV2Workflow), by what sets them off. */
+type WorkflowKind =
+  | "item_added"
+  | "item_reopened"
+  | "item_closed"
+  | "pull_request_merged";
+
+/**
+ * Each workflow as GitHub has it: its number and name, on or off by default, and the Status option
+ * it sets by default, by name (a Project without that option sets nothing).
+ */
+const WORKFLOWS: readonly {
+  readonly kind: WorkflowKind;
+  readonly number: number;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly status: string;
+}[] = [
+  {
+    kind: "item_added",
+    number: 1,
+    name: "Item added to project",
+    enabled: false,
+    status: "Todo",
+  },
+  {
+    kind: "item_reopened",
+    number: 2,
+    name: "Item reopened",
+    enabled: false,
+    status: "In Progress",
+  },
+  {
+    kind: "item_closed",
+    number: 3,
+    name: "Item closed",
+    enabled: true,
+    status: "Done",
+  },
+  {
+    kind: "pull_request_merged",
+    number: 4,
+    name: "Pull request merged",
+    enabled: true,
+    status: "Done",
+  },
+];
+
+/** A workflow as a Project runs it now: on or off, and the Status option it sets (null: none here). */
+interface WorkflowVal {
+  readonly number: number;
+  readonly kind: WorkflowKind;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly optionId: string | null;
+  /** When someone last changed it; null for GitHub's default, unchanged. */
+  readonly updatedAt: number | null;
+}
+
+/** PATCH /workflows/:number: turned on or off, and the Status option it sets; null leaves either as it is. */
+interface WorkflowPatch {
+  readonly enabled: boolean | null;
+  readonly optionId: string | null;
+}
+
+/** GET /workflows: every workflow in order, with the Project, its fields and the caller's role. */
+type FramedWorkflows = Framed & {
+  readonly role: ProjectRole;
+  readonly workflows: readonly WorkflowVal[];
+};
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -403,6 +495,8 @@ interface ProjectVal {
   readonly baseRole: ProjectRole | "none";
   /** The repository folder it's the board of, `<repoId>:<path>`; null for none. */
   readonly folder: string | null;
+  /** An organization's template, offered to start new Projects from (markProjectV2AsTemplate). */
+  readonly template: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -416,6 +510,74 @@ interface ProjectCreate {
   readonly number: number;
   readonly title: string;
   readonly creator: ProjectPerson;
+  /** What a copy takes from the Project it copies (copyProjectV2); null for a new one. */
+  readonly template: ProjectTemplate | null;
+}
+
+/** A custom field as a copy takes it: the source's id, so its views and values can name it. */
+interface TemplateField {
+  readonly fieldId: number;
+  readonly name: string;
+  readonly dataType: CustomFieldType;
+  readonly options: readonly OptionSave[];
+  readonly iteration: IterationSave | null;
+}
+
+/** A view as a copy takes it, naming the source's field ids. */
+interface TemplateView {
+  readonly name: string;
+  readonly layout: ViewLayout;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[];
+  readonly sortBy: readonly ViewSort[];
+  readonly groupBy: readonly number[];
+  readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums;
+  readonly roadmap: RoadmapSettings;
+  readonly columns: ColumnSettings;
+}
+
+/** A draft as a copy takes it, with its custom fields' values (the source's field ids). */
+interface TemplateDraft {
+  readonly title: string;
+  readonly body: string;
+  readonly values: readonly ValueSet[];
+}
+
+/**
+ * What copyProjectV2 copies, GitHub's: the description and README, Status's options, the custom
+ * fields, the views, the workflows, and the drafts when asked (at most MAX_COPIED_DRAFTS). Issues
+ * and pull requests stay in the Project they're in; nobody's role is copied.
+ */
+interface ProjectTemplate {
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly status: readonly OptionSave[] | null;
+  /** The source's built-in fields by id, so its views can name them: they're matched here by name. */
+  readonly builtIn: readonly {
+    readonly fieldId: number;
+    readonly name: string;
+  }[];
+  readonly fields: readonly TemplateField[];
+  readonly views: readonly TemplateView[];
+  readonly workflows: readonly {
+    readonly kind: WorkflowKind;
+    readonly enabled: boolean;
+    readonly optionId: string | null;
+  }[];
+  readonly drafts: readonly TemplateDraft[];
+}
+
+/** The most drafts a copy takes, in their order. */
+const MAX_COPIED_DRAFTS = 100;
+
+/** POST /copy (copyProjectV2): the new Project's owner, as the front resolved it, and its title. */
+interface ProjectCopy {
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly title: string;
+  readonly includeDrafts: boolean;
 }
 
 /** PATCH /: what changes, GitHub's updateProjectV2; null leaves it. */
@@ -425,6 +587,8 @@ interface ProjectPatch {
   readonly readme: string | null;
   readonly public: boolean | null;
   readonly closed: boolean | null;
+  /** markProjectV2AsTemplate / unmarkProjectV2AsTemplate: an organization's Project only. */
+  readonly template: boolean | null;
 }
 
 /** GET /: the Project and what the caller may do there. */
@@ -879,6 +1043,7 @@ interface ProjectAccess {
 
 export type {
   CellKey,
+  RepoPermission,
   FilterError,
   Grid,
   GridCell,
@@ -921,6 +1086,16 @@ export type {
   ItemStatus,
   CustomFieldType,
   DraftAdd,
+  ProjectCopy,
+  ProjectTemplate,
+  TemplateDraft,
+  TemplateField,
+  TemplateView,
+  FramedWorkflows,
+  WorkflowKind,
+  WorkflowPatch,
+  WorkflowVal,
+  ItemConvert,
   DraftFacts,
   FieldCreate,
   FieldIteration,
@@ -960,6 +1135,8 @@ export type {
   ValueSet,
 };
 export {
+  WORKFLOWS,
+  MAX_COPIED_DRAFTS,
   MAX_GROUPS,
   MAX_PER_CELL,
   COLUMNS_DEFAULT,
@@ -980,6 +1157,7 @@ export {
   MAX_PAGE,
   MAX_TITLE,
   ROLE_RANK,
+  REPO_RANK,
   MAX_COLLABORATORS,
   MAX_STANDING_REPOS,
   contentFacts,

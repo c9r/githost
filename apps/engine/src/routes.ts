@@ -16,7 +16,19 @@ import {
   type Method,
   type Route,
 } from "@githost/lib/route-table";
-import { MAX_CONCAT, MAX_CONCAT_GETS } from "./engine.ts";
+
+/** Most packs a clone streams beside a cover (its packs since): RepoDomain's stream plans. */
+const MAX_CONCAT = 8;
+
+/**
+ * Most R2 gets one POST /packs/concat makes, its route's declared subrequests (below): a key's
+ * one, a parted pack's one a part. A clone streams a base and a rest, each a cover that may be
+ * parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a cover's parts so, cover-flight.md), and
+ * the packs since: 2 × 20 + MAX_CONCAT. A clone streamed from the stored packs alone, with no cover,
+ * makes one get a pack: as many as this (repo's MAX_CLONE_PACKS). RepoDomain plans no stream past
+ * it; that clone's pack is built by the engine, or a cover.
+ */
+const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
 
 /**
  * What a Container's start waits after each /health that didn't answer, doubling from 100 ms to
@@ -287,6 +299,24 @@ const CONTAINER_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A retired agent's Container ended for good and its saved folder deleted, by the alarm: each makes 2 at most, one R2 list and one delete of up to 1,000 objects, or the Container's end.",
+  },
+  {
+    aspect: "container",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A person in an agent's machine (machine-door.ts), repo having decided they may: one call to githostd's door in the Container. A shell is one WebSocket relayed for as long as it's open, whatever is typed.",
+  },
+  {
+    aspect: "container",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A file put into an agent's machine: its body streamed to githostd's door in one call.",
   },
 ];
 

@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Manifest } from "./seed.ts";
+import { fetchSaying } from "../../scripts/backup.ts";
 
 /** A JSON object whose fields aren't named: the snapshot's structure is the API's, read as unknown. */
 type Rec = Record<string, unknown>;
@@ -93,7 +94,7 @@ export async function snapshot({
     sha256?: string | null;
     bytes?: number;
   }> {
-    const r = await fetch(path.startsWith("http") ? path : base + path, {
+    const r = await fetchSaying(path.startsWith("http") ? path : base + path, {
       headers: {
         authorization: `Bearer ${token}`,
         ...(accept !== undefined ? { accept } : {}),

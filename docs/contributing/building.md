@@ -42,8 +42,11 @@ A request that succeeds logs nothing, in the gateway or the engine, except an MC
 `node scripts/gate.ts` (`pnpm gate:quick`) runs the suites your change can make fail, and no others. It reads the files the change touches against its base (`GATE_BASE`, otherwise `origin/main`: the commits since then, plus staged, unstaged and untracked files) and maps each file to the suites it can reach (`scripts/gate-reach.ts`). The suites it skips pass as "skipped (the change doesn't reach it)", and its first line says which suites it chose. tsc, fmt, lint and the preflight scans run for every change.
 
 - A stylesheet or page reaches the web UI's suites: unit, web, ui and signin. It doesn't reach the git battery, the API suites or the engine's cargo tests.
+- `unit` is each package's own tests. On other machines (`--plan`) it runs only for the packages your change can reach: the one it's in and those that depend on it. A page runs the web UI's alone, and a test file only its own package's.
 - The gateway reaches everything served. The engine and wire crates reach that, plus cargo. A suite's own tests reach that suite.
 - Prose (`README.md`, `CHANGELOG.md`) and CI files reach no suite.
 - The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve-system.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
+
+On githost, `.github/workflows/gate.yml` runs the gate as `--plan` cuts it into machines: on a pull request, what its change reaches; in the merge queue, typecheck, lint and format on the merged result; on main, every suite, with nobody waiting on it. A red on main lists the commits since its last green run, in the run's summary.
 
 `--all` runs every suite whatever changed, as the nightly run on main does. `--only a,b` runs the suites it names. When you add a suite or a directory, add its rule to `scripts/gate-reach.ts`. Its test, `tests/build/gate-reach.test.ts`, shows the shape.

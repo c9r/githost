@@ -340,6 +340,33 @@ pre.cmd {
   overflow-x: auto;
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
 }
+/* Code that runs past the edge says so: its right edge fades while there's more to scroll to, and
+   stops fading at the end. The fade follows the scroll position (a scroll-driven animation of the
+   mask), so code that fits has none, and it needs no script. A mask, not a shadow in the background,
+   because the rows paint their own backgrounds over the box's. Search's code excerpts too. */
+@property --more-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes more-r {
+  from { --more-r: 2.5rem; }
+  to { --more-r: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .file .body,
+  .sr-code {
+    mask-image: linear-gradient(to left, transparent 0, #000 var(--more-r));
+    animation: more-r linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@supports not (animation-timeline: scroll()) {
+  .file .body[data-more],
+  .sr-code[data-more] {
+    mask-image: linear-gradient(to left, transparent 0, #000 2.5rem);
+  }
+}
 .adds {
   color: var(--fg-success);
   font-weight: var(--fw-semibold);
@@ -388,17 +415,22 @@ table.code tr.hunk td {
   /* The "@@" line starts where its file head's path does (.file > header), not 8px left of it. */
   padding-inline-start: var(--space-4);
 }
-/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. The line
-   numbers and the +/- marker stay in their cells; a continuation line hangs 2ch further in than
-   the line's start. Desktop keeps one line per line and scrolls. */
+/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. A
+   continuation line hangs 2ch past the line's own indentation (--ind, lib/diff.ts indentStyle), so
+   wrapped code keeps its structure rather than restarting at the gutter. One line-number column
+   (the new line's; a removed line's old one), narrower, so the code has the width. Desktop keeps one
+   line per line, both numbers, and scrolls. */
 @media (max-width: 39.99rem) {
   /* Diff rows only (they have a +/- marker cell) and their hunk headers: file and blame views keep scrolling. */
   .file .body table.code :is(tr:has(> td.mk), tr.hunk) > td:last-child {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    padding-left: calc(var(--space-2) + 2ch);
-    text-indent: -2ch;
+    padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
+    text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
   }
+  .file .body table.code tr:has(> td.mk) > td.ln { min-width: 2rem; padding-inline: var(--space-1); }
+  .file .body table.code tr:has(> td.mk):not(.del) > td.ln:first-child,
+  .file .body table.code tr.del > td.ln:nth-child(2) { display: none; }
   .file .body table.code tr.hunk > td:last-child {
     padding-left: calc(var(--space-4) + 2ch);
   }
@@ -740,7 +772,9 @@ table.code tr.note td {
    pushing the page sideways on a phone (#68: a 459px span panned a 390px page by 130px). WebKit
    lays inline math out as display: inline, where max-width and overflow don't apply, so the
    renderer wraps it in span.math-inline and the wrapper scrolls (design-head measured both
-   engines: contained, the formula about 1px off the text's baseline). */
+   engines: contained, the formula about 1px off the text's baseline).
+   baseline: never shows, as vertical-align: middle places the box by its middle in both engines,
+   so WebKit's bottom-edge baseline for a scrolling box doesn't move it. */
 .markdown .math-inline {
   display: inline-block;
   max-width: 100%;

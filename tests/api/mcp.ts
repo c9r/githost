@@ -99,6 +99,7 @@ const TOOLS = [
   "renew_agent",
   "retire_agent",
   "reassign",
+  "adopt",
   "transcript",
   "budget",
   "fund",
@@ -137,6 +138,7 @@ const WRITES = [
   "renew_agent",
   "retire_agent",
   "reassign",
+  "adopt",
   "fund",
   "set_budget",
 ];
@@ -1619,6 +1621,60 @@ export async function run(t: Helpers): Promise<void> {
         ),
         `ready_for_review, by the agent: ${JSON.stringify(events.map((e) => e.event))}`,
       );
+
+      // Asked to review, an agent hands the review on: the next is asked, then its own request goes.
+      type Asked = { requested_reviewers: string[] };
+      const { out: ask } = await tool<Asked>(w, "update_pull_request", {
+        repo: pr,
+        number: n,
+        reviewers: [w2.name],
+      });
+      expect(ask.isError !== true, `ask ${ask.content[0]?.text}`);
+      eq(ask.structuredContent.requested_reviewers, [w2.name], "asked");
+      const { out: onward } = await tool<Asked>(w2, "update_pull_request", {
+        repo: pr,
+        number: n,
+        reviewers: [prAdmin.name],
+        remove_reviewers: [w2.name],
+      });
+      expect(onward.isError !== true, `hand on ${onward.content[0]?.text}`);
+      const asked = async () =>
+        (
+          await ok<{ requested_reviewers: { login: string }[] }>(
+            "GET",
+            `${PR}/pulls/${n}`,
+            { auth: bearer(rd) },
+          )
+        ).requested_reviewers.map((u) => u.login);
+      eq(
+        [onward.structuredContent.requested_reviewers, await asked()],
+        [[prAdmin.name], [prAdmin.name]],
+        "handed on, in the answer and on the route",
+      );
+      const moves = await ok<{ event: string; actor: { login: string } }[]>(
+        "GET",
+        `/api/v3/repos/${pr}/issues/${n}/events`,
+        { auth: bearer(rd) },
+      );
+      expect(
+        ["review_requested", "review_request_removed"].every((event) =>
+          moves.some((e) => e.event === event && e.actor.login === w2.name),
+        ),
+        `both moves on the timeline, by the one who handed it on: ${JSON.stringify(moves.map((e) => [e.event, e.actor.login]))}`,
+      );
+      await refused(
+        rd,
+        "update_pull_request",
+        { number: n, reviewers: [w2.name] },
+        403,
+        "a reader can't ask for a review",
+      );
+      const { out: none } = await tool<Asked>(w, "update_pull_request", {
+        repo: pr,
+        number: n,
+        remove_reviewers: [prAdmin.name],
+      });
+      eq(none.structuredContent.requested_reviewers, [], "withdrawn");
 
       // One review with a line comment; the author can't approve their own.
       type Review = { id: number; state: string };

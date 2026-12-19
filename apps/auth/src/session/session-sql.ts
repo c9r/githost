@@ -1,6 +1,6 @@
 // The session aspect's DO SQL (migrations/session/0001-initial.sql). At an agent's own object: its
-// sessions, their guides and its SessionState row; at an owner's: SessionListed, each agent's compact
-// state, usage and budget as told. Ported from the gateway's src/runners/sessions-sql.ts, keyed by account ids. Every
+// sessions, their guides and its SessionState row; at an owner's, nothing: an agent's compact
+// state, usage and budget as told are its listing row (agents-sql.ts, putListing). Ported from the gateway's src/runners/sessions-sql.ts, keyed by account ids. Every
 // statement reads by a key or an index; the list is a page, and retention lets go PRUNE_SESSIONS
 // sessions a start.
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -17,7 +17,8 @@ import migration0008 from "../../migrations/session/0008-prepare.sql";
 import migration0009 from "../../migrations/session/0009-remote-control.sql";
 import migration0010 from "../../migrations/session/0010-remote-control-url.sql";
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
-import type * as Budget from "../budget/budget.ts";
+import migration0012 from "../../migrations/session/0012-listed-folds.sql";
+import migration0013 from "../../migrations/session/0013-activity.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -48,6 +49,8 @@ const sessionMigrations: readonly Migration[] = [
     name: "prepare-grant",
     sql: migration0011,
   },
+  { aspect: "session", version: 12, name: "listed-folds", sql: migration0012 },
+  { aspect: "session", version: 13, name: "activity", sql: migration0013 },
 ];
 
 const COLUMNS =
@@ -472,11 +475,11 @@ function markUnheard(sql: SqlStorage, ref: Session.Ref, now: number): boolean {
   );
 }
 
-/** Something woke it: `by` at `now` ("Woken by …"). True when the live session took it. */
+/** Something woke it: `by` at `now` ("Woken by …"), or null, no one's act. True when the live session took it. */
 function markWoken(
   sql: SqlStorage,
   ref: Session.Ref,
-  by: number,
+  by: number | null,
   now: number,
 ): boolean {
   return (
@@ -977,137 +980,6 @@ function clearListed(
   );
 }
 
-/** SessionListed's columns past its key and generation, as selectListed reads them. */
-const LISTED_COLUMNS =
-  "state, since, session, usageRequests, usageInput, usageOutput, usageCacheCreation, " +
-  "usageCacheRead, activity, activitySince, budget, budgetSpent, budgetAllotted, budgetUnpriced, " +
-  "budgetExhaustedAt, goal";
-
-type ListedRow = Session.CompactRow & {
-  readonly usageRequests: number | null;
-  readonly usageInput: number | null;
-  readonly usageOutput: number | null;
-  readonly usageCacheCreation: number | null;
-  readonly usageCacheRead: number | null;
-  readonly activity: string | null;
-  readonly activitySince: number | null;
-  readonly budget: number | null;
-  readonly budgetSpent: number | null;
-  readonly budgetAllotted: number | null;
-  readonly budgetUnpriced: string | null;
-  readonly budgetExhaustedAt: number | null;
-  readonly goal: string | null;
-};
-
-const isActivity = (value: unknown): value is Session.Activity =>
-  value === "working" || value === "idle";
-
-function usageOfRow(row: ListedRow): Session.Listed | null {
-  if (row.usageRequests === null) return null;
-  return {
-    tokens: {
-      requests: row.usageRequests,
-      input: row.usageInput ?? 0,
-      output: row.usageOutput ?? 0,
-      cacheCreation: row.usageCacheCreation ?? 0,
-      cacheRead: row.usageCacheRead ?? 0,
-    },
-    activity: isActivity(row.activity) ? row.activity : null,
-    activitySince: row.activitySince,
-  };
-}
-
-function budgetOfRow(row: ListedRow): Budget.State | null {
-  if (row.budgetSpent === null) return null;
-  const parsed: unknown = JSON.parse(row.budgetUnpriced ?? "[]");
-  return {
-    budget: row.budget,
-    spent: row.budgetSpent,
-    allotted: row.budgetAllotted ?? 0,
-    unpriced: Array.isArray(parsed)
-      ? parsed.filter((u): u is string => typeof u === "string")
-      : [],
-    exhaustedAt: row.budgetExhaustedAt,
-  };
-}
-
-/**
- * At an owner: an agent's compact state, usage and budget as its object told them, unless a newer
- * generation is already here. True when it was written.
- */
-function upsertListed(
-  sql: SqlStorage,
-  accountId: number,
-  body: Session.ListedBody,
-): boolean {
-  const { usage, budget } = body;
-  return (
-    sql
-      .exec(
-        "INSERT INTO SessionListed (accountId, agentId, generation, " +
-          LISTED_COLUMNS +
-          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT (accountId, agentId) DO UPDATE SET " +
-          "generation = excluded.generation, state = excluded.state, since = excluded.since, " +
-          "session = excluded.session, usageRequests = excluded.usageRequests, " +
-          "usageInput = excluded.usageInput, usageOutput = excluded.usageOutput, " +
-          "usageCacheCreation = excluded.usageCacheCreation, " +
-          "usageCacheRead = excluded.usageCacheRead, activity = excluded.activity, " +
-          "activitySince = excluded.activitySince, budget = excluded.budget, " +
-          "budgetSpent = excluded.budgetSpent, budgetAllotted = excluded.budgetAllotted, " +
-          "budgetUnpriced = excluded.budgetUnpriced, " +
-          "budgetExhaustedAt = excluded.budgetExhaustedAt, goal = excluded.goal " +
-          "WHERE excluded.generation > SessionListed.generation " +
-          "RETURNING agentId",
-        accountId,
-        body.agentId,
-        body.generation,
-        body.compact.state,
-        body.compact.since,
-        body.compact.session,
-        usage?.tokens.requests ?? null,
-        usage?.tokens.input ?? null,
-        usage?.tokens.output ?? null,
-        usage?.tokens.cacheCreation ?? null,
-        usage?.tokens.cacheRead ?? null,
-        usage?.activity ?? null,
-        usage?.activitySince ?? null,
-        budget?.budget ?? null,
-        budget?.spent ?? null,
-        budget?.allotted ?? null,
-        budget === null ? null : JSON.stringify(budget.unpriced),
-        budget?.exhaustedAt ?? null,
-        body.goal,
-      )
-      .toArray().length > 0
-  );
-}
-
-/** At an owner: an agent as told (its compact state, usage and budget), if it was. */
-function selectListed(
-  sql: SqlStorage,
-  accountId: number,
-  agentId: number,
-): Session.OwnerListed | undefined {
-  const row = sql
-    .exec<ListedRow>(
-      "SELECT " +
-        LISTED_COLUMNS +
-        " FROM SessionListed WHERE accountId = ? AND agentId = ?",
-      accountId,
-      agentId,
-    )
-    .toArray()[0];
-  return row === undefined
-    ? undefined
-    : {
-        session: Session.compactOfRow(row),
-        usage: usageOfRow(row),
-        budget: budgetOfRow(row),
-        goal: row.goal,
-      };
-}
-
 export type {
   SessionGoalSet as GoalSet,
   SessionGuideSet as GuideSet,
@@ -1149,7 +1021,6 @@ export {
   selectLastEnded,
   selectNewest,
   selectLastRan,
-  selectListed,
   selectLive,
   selectOpen,
   selectSession as select,
@@ -1160,6 +1031,5 @@ export {
   markMomentTold,
   setWaitsUntil,
   upsertGuide,
-  upsertListed,
   writeCompact,
 };

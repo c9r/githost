@@ -513,24 +513,41 @@ describe("the tree below an agent", () => {
     expect(
       [field(below.body, "agents")].flat().map((g) => field(g, "mayStart")),
     ).toEqual([true]);
-    // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
+    // Its maker retired and the worker not yet moved up: the worker keeps its place in the tree, never
+    // in neither place; its move takes it to the top, and those below it follow a page at a time.
     await within(ACCOUNTS.person, (context) =>
       context.sql.exec(
         "UPDATE OwnedAgent SET retiredAt = 1 WHERE accountId = ?",
         maker.id,
       ),
     );
-    const after = await send(
-      ACCOUNTS.person,
-      await principalSeal("person", "session"),
-      "GET",
-      "/agents?tree=1",
-    );
-    expect(
-      shape(after).agents.filter(([n]) =>
+    const top = async () =>
+      shape(
+        await send(
+          ACCOUNTS.person,
+          await principalSeal("person", "session"),
+          "GET",
+          "/agents?tree=1",
+        ),
+      ).agents.filter(([n]) =>
         ["lead", "worker", "helper"].includes(String(n)),
-      ),
-    ).toEqual([
+      );
+    expect(await top()).toEqual([
+      ["worker", 2, 1],
+      ["helper", 3, 0],
+    ]);
+    await within(ACCOUNTS.person, (context) => {
+      const marked = AgentsSql.markListed(context.sql, worker.id, {
+        revoked: false,
+        retired: false,
+        creatorId: ACCOUNTS.person,
+        at: Date.now(),
+      });
+      if (marked === undefined || marked === false || marked.repath === null)
+        throw new Error("expected a move");
+      expect(AgentsSql.repathPage(context.sql, marked.repath)).toBe(false);
+    });
+    expect(await top()).toEqual([
       ["worker", 1, 1],
       ["helper", 2, 0],
     ]);
@@ -1360,7 +1377,48 @@ describe("handing an agent on", () => {
     });
   });
 
-  it("refuses what isn't its to hand, the same agent, a budget with nowhere to go, and a chain too deep", async () => {
+  it("hands one with a budget to one with none: each goes on from its own (#105)", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
+    // One with no budget, which the lead didn't make: its person's, adopted by the lead.
+    const second = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("second", READ),
+      ),
+    );
+    const adopted = await send(
+      second.id,
+      await verified(lead.id, lead.token),
+      "PUT",
+      "/creator",
+      { creatorId: lead.id },
+    );
+    expect(adopted.status).toBe(200);
+    await settle([{ ...lead, id: ACCOUNTS.person }, lead, worker, second]);
+    // With none of its own, the second spends from its new maker's.
+    expect(await within(second.id, (c) => LedgerSql.from(c))).toBe(lead.id);
+    const moved = await reassign(lead, worker, second.id);
+    expect(moved.status).toBe(202);
+    await settle([lead, worker, second]);
+    expect(await budgetOf(worker.id)).toMatchObject({ budget: 1_000_000 });
+    expect(await within(worker.id, (c) => LedgerSql.from(c))).toBe(worker.id);
+    expect(await within(second.id, (c) => LedgerSql.from(c))).toBe(lead.id);
+  });
+
+  it("refuses what isn't its to hand, the same agent, and a chain too deep", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1402,23 +1460,6 @@ describe("handing an agent on", () => {
         )
       ).status,
     ).toBe(403);
-    // The second with no allotment of the lead's to hold the worker's dollar.
-    await within(lead.id, (c) =>
-      c.sql.exec(
-        lead.id,
-        second.id,
-      ),
-    );
-    expect(await status(reassign(lead, worker, second.id))).toEqual([
-      409,
-      "no-budget",
-    ]);
-    await within(lead.id, (c) =>
-      c.sql.exec(
-        lead.id,
-        second.id,
-      ),
-    );
     await within(lead.id, (c) =>
       AgentsSql.rechain(c.sql, lead.id, ACCOUNTS.person, {
         creatorId: ACCOUNTS.person,

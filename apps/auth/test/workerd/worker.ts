@@ -14,6 +14,8 @@ interface Sent {
   readonly path: string;
   readonly authorization: string | null;
   readonly body: unknown;
+  /** Who a machine call says it's by (x-githost-by), when it says. */
+  readonly by?: string;
 }
 
 class FakeRepoDomainBase extends DurableObject<Env> {
@@ -25,6 +27,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       path: url.pathname + url.search,
       authorization: request.headers.get("Authorization"),
       body: text === "" ? null : JSON.parse(text),
+      ...(request.headers.has("x-githost-by")
+        ? { by: request.headers.get("x-githost-by") ?? "" }
+        : {}),
     };
     const before = (await this.ctx.storage.get<Sent[]>("sent")) ?? [];
     await this.ctx.storage.put("sent", [...before, sent]);
@@ -294,7 +299,12 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       await this.ctx.storage.put("work", Math.max(left - 1, 0));
       return Response.json({
         handed: left > 0 ? 1 : 0,
-        unreached: 0,
+        // What its creator may not have there, when a test says so (`unreached`).
+        unreached:
+          left > 0 &&
+          (await this.ctx.storage.get<boolean>("unreached")) === true
+            ? 1
+            : 0,
         more: left > 1,
       });
     }
@@ -303,6 +313,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       return Response.json({
         accepted: (await this.ctx.storage.get<boolean>("refuseSpend")) !== true,
       });
+    // An agent's spend in a rule's sessions there (POST /spend/rule): kept.
+    if (request.method === "POST" && url.pathname === "/spend/rule")
+      return new Response(null, { status: 204 });
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);

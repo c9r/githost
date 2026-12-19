@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // `pnpm gate:quick`: the quick gate, its independent suites in parallel, sharing one build.
 //
-//   node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--list | --preflight]
+//   node scripts/gate.ts [--all | --only a,b] [--short] [--cargo-jobs N] [--list | --preflight]
 //
 // By default it runs only the suites the change can make fail, judged from the files it touches
 // against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
 // and the preflight scans run for every change. --all runs every suite whatever changed (the
-// nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
-// what land.ts runs on every landing, so the two can't drift apart.
+// nightly run); --only runs the suites it names. --short leaves out the suites that serve githost
+// and cargo's, however far the change reaches: what a push to main runs. --preflight runs the preflight scans alone and stops:
+// what land.ts runs on every landing, so the two can't drift apart. --plan prints what it would run
+// as one command per machine, for running elsewhere (the program's away.ts --gate).
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
@@ -51,7 +53,8 @@ import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
-import { EVERY, reached } from "./gate-reach.ts";
+import { EVERY, reached, unitReach, workspace } from "./gate-reach.ts";
+import { takeTurn, type Turn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -81,6 +84,8 @@ interface Suite {
   when?: (() => boolean) | undefined;
   /** The suite it starts after. */
   after?: string | undefined;
+  /** true: so light it runs without a turn on the machine (scripts/turns.ts). */
+  light?: boolean | undefined;
 }
 
 /** A suite's outcome, as the summary prints it. */
@@ -107,6 +112,50 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
       cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
       prebuilt: true,
     }));
+/**
+ * unit, split for CI jobs that each run one part beside the others (`--only unit/1`, … `--only unit/6`), each on a
+ * machine of its own, after one shared build. Run on one machine, the parts would only contend: `unit` stays the
+ * default here, and the parts run only when named. The split is by measured time (plat-d1, 2026-12-17, 4 CPUs, each
+ * package alone):
+ * - apps/repo, 843 s: three parts, by vitest's own --shard;
+ * - apps/auth, 602 s: two parts the same way, with its node --test part (2 s) in each;
+ * - apps/web, 253 s, and apps/api, 170 s: a part each (a shard of one runs it whole);
+ * - every other package together, ~230 s: apps/engine 157, apps/mcp 38, the rest under 20 each.
+ * A package that grows past its part's share moves into UNIT_SPLIT, or takes more parts there.
+ */
+const UNIT_SPLIT: readonly { pkg: string; parts: number }[] = [
+  { pkg: "./apps/repo", parts: 3 },
+  { pkg: "./apps/auth", parts: 2 },
+  { pkg: "./apps/web", parts: 1 },
+  { pkg: "./apps/api", parts: 1 },
+];
+const unitEnv = (): Record<string, string> =>
+  touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" };
+const unitParts: Suite[] = [
+  ...UNIT_SPLIT.flatMap(({ pkg, parts }) =>
+    Array.from({ length: parts }, (_, i) => ({
+      pkg,
+      // One part: the package's own test script, as it is (apps/web's is node --test, which has no --shard).
+      cmd: [
+        "pnpm",
+        "--filter",
+        pkg,
+        "test",
+        ...(parts === 1 ? [] : [`--shard=${String(i + 1)}/${String(parts)}`]),
+      ] as [string, ...string[]],
+    })),
+  ),
+  {
+    pkg: "the rest",
+    cmd: [
+      "pnpm",
+      "-r",
+      ...UNIT_SPLIT.flatMap(({ pkg }) => ["--filter", `!${pkg}`]),
+      "--no-bail",
+      "test",
+    ] as [string, ...string[]],
+  },
+].map(({ cmd }, i) => ({ name: `unit/${String(i + 1)}`, cmd, env: unitEnv }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
   {
@@ -119,6 +168,7 @@ const SUITES: Suite[] = [
       "tests/build/*.test.ts",
     ],
     build: false,
+    light: true,
   },
   // githost's Claude Code plugin (plugins/githost): its message and its delivery against a stand-in for githost's wire.
   {
@@ -130,6 +180,7 @@ const SUITES: Suite[] = [
       "plugins/githost/test/*.test.ts",
     ],
     build: false,
+    light: true,
   },
   // The brand kit (brand/test): each upload file against its platform's rules, the served icons' sizes, and the
   // vector files against the masters that draw them.
@@ -137,10 +188,11 @@ const SUITES: Suite[] = [
     name: "brand",
     cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
     build: false,
+    light: true,
   },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
-  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
+  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false, light: true },
   // oxlint, type-aware: the whole of .oxlintrc.json. After the build, which writes Astro's
   // generated types (apps/web/.astro): run beside it, a fresh checkout linted the content
   // collections as `any` (scripts/astro-types.ts).
@@ -150,8 +202,7 @@ const SUITES: Suite[] = [
   {
     name: "unit",
     cmd: ["pnpm", "-r", "test"],
-    env: () =>
-      touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" },
+    env: unitEnv,
   },
   // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
   // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
@@ -178,6 +229,13 @@ const SUITES: Suite[] = [
       BATTERY_SKIP_LARGE: "1",
       ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
     }),
+  },
+  // Rows read and written per use in Durable Object storage (tests/system/rows.test.ts): held to
+  // rows.json, and not to grow with a repository's history. Its own counting serve.
+  {
+    name: "rows",
+    cmd: [node, "--test", "tests/system/rows.test.ts"],
+    prebuilt: true,
   },
   // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
   // seeded instance and onto a second, empty one. Same version only: there is no data migration.
@@ -302,13 +360,22 @@ const opt = (k: string): string | undefined => {
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
-    "usage: node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
+    "usage: node scripts/gate.ts [--all | --only a,b] [--except a,b] [--short] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
   );
   console.log(
     "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
   );
   console.log("  --only api runs every api shard; --only api/2 runs one");
+  console.log(
+    `  --only unit/1 … unit/${String(unitParts.length)}: one part of unit each, for CI jobs side by side (unit runs it whole); --unit-parts lists them as JSON`,
+  );
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
+  process.exit(0);
+}
+// --unit-parts: the names of unit's parts as a JSON array, for a CI matrix to run one per job (gate.yml), so the
+// matrix can't drift from the split here.
+if (args.includes("--unit-parts")) {
+  console.log(JSON.stringify(unitParts.map((s) => s.name)));
   process.exit(0);
 }
 /** --preflight: the preflight scans alone (land.ts's), then stop. */
@@ -327,20 +394,45 @@ if (only !== undefined) {
     .map((s) => s.trim())
     .filter(Boolean);
   const is = (s: Suite, n: string): boolean => s.name === n || s.group === n;
-  const unknown = names.filter((n) => !SUITES.some((s) => is(s, n)));
+  const named = [...SUITES, ...unitParts];
+  const unknown = names.filter((n) => !named.some((s) => is(s, n)));
   if (unknown.length > 0) {
     console.error(
-      `error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`,
+      `error: unknown suite ${unknown.join(", ")} (suites: ${named.map((s) => s.name).join(", ")})`,
     );
     process.exit(2);
   }
-  const absent = names.filter((n) => !available.some((s) => is(s, n)));
+  const reachable = [...available, ...unitParts];
+  const absent = names.filter((n) => !reachable.some((s) => is(s, n)));
   if (absent.length > 0) {
     console.error(`error: ${absent.join(", ")} is not in this checkout`);
     process.exit(2);
   }
-  chosen = available.filter((s) => names.some((n) => is(s, n)));
+  chosen = reachable.filter((s) => names.some((n) => is(s, n)));
 }
+// --except a,b: what's chosen, less these (by name or group): CI's `rest` job runs the gate as it
+// would, reach included, less unit, whose parts run in jobs of their own (gate.yml).
+const except = opt("--except");
+if (except !== undefined) {
+  const names = except
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unknown = names.filter(
+    (n) => !SUITES.some((s) => s.name === n || s.group === n),
+  );
+  if (unknown.length > 0) {
+    console.error(`error: --except names no suite ${unknown.join(", ")}`);
+    process.exit(2);
+  }
+  chosen = chosen.filter(
+    (s) => !names.some((n) => s.name === n || s.group === n),
+  );
+}
+// --short: of what's chosen, the suites that start no githost and run no cargo tests.
+const SHORT = ["tsc", "fmt", "lint", "paths", "plugin", "brand", "unit"];
+if (args.includes("--short"))
+  chosen = chosen.filter((s) => SHORT.includes(s.group ?? s.name));
 const cargoJobs = opt("--cargo-jobs");
 // GATE_JOBS: at most this many suites at a time. A finished suite hands its slot to the next waiting one.
 const gateJobs =
@@ -388,6 +480,60 @@ chosen = chosen.filter((s) => {
     });
   return why === undefined;
 });
+
+/**
+ * --plan: what this gate would run, as a JSON list of shell commands, each one machine's work, for
+ * running elsewhere: the program's away.ts runs each on a GitHub machine of its own, so a full gate
+ * costs this machine nothing. The suites are those chosen above (reach, --all, --only, --except),
+ * named explicitly (`--only`), so a machine without this checkout's base runs exactly them. Short
+ * suites share a machine; unit goes in its parts, each on its own, as CI runs it (gate.yml), and only
+ * those whose packages the change reaches (unitReach).
+ */
+if (args.includes("--plan")) {
+  const names = new Set(chosen.map((s) => s.name));
+  const MACHINES: readonly (readonly string[])[] = [
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost"],
+    ["cargo"],
+    ["api/1", "api/2", "api"],
+    ["web", "battery", "gh"],
+    ["billing", "backup", "backup-scheduled", "rows"],
+    ["serve"],
+    ["ui", "signin"],
+  ];
+  const plan: string[][] = [];
+  if (names.delete("unit")) {
+    // Only the parts whose package the change reaches, unless every suite was asked for by name.
+    const dirs =
+      all || only !== undefined || changed === undefined
+        ? undefined
+        : unitReach(changed, workspace(root));
+    const own = UNIT_SPLIT.flatMap(({ pkg, parts }) =>
+      Array.from({ length: parts }, () => pkg.slice(2)),
+    );
+    const rest = [...(dirs ?? [])].some((d) => !own.includes(d));
+    plan.push(
+      ...unitParts
+        .filter((_, i) => {
+          const dir = own[i];
+          if (dirs === undefined) return true;
+          return dir === undefined ? rest : dirs.has(dir);
+        })
+        .map((u) => [u.name]),
+    );
+  }
+  for (const m of MACHINES) {
+    const here = m.filter((n) => names.delete(n));
+    if (here.length > 0) plan.push(here);
+  }
+  // Anything named nowhere above (a suite added later) gets a machine of its own.
+  for (const n of names) plan.push([n]);
+  console.log(
+    JSON.stringify(
+      plan.map((m) => `node scripts/gate.ts --only ${m.join(",")}`),
+    ),
+  );
+  process.exit(0);
+}
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
@@ -498,8 +644,32 @@ const results: Result[] = [...skipped];
 for (const r of skipped) say(`${r.name}: ${r.log}`);
 if (chosen.length === 0) finish();
 
+/** A turn on the shared machine (scripts/turns.ts), its wait said in the gate's own lines. */
+const turn = (what: string): Promise<Turn> =>
+  takeTurn({
+    what: `gate-${what}`,
+    say: (l) => say(`${what}: ${l}`),
+  });
+
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
 const early = chosen.filter((s) => s.build === false).map(runSuite);
+// The build and the prebuild after it share one turn: cargo, wasm and Astro, then the split
+// system's Workers. Their processes inherit the turn's share of the cores, through the environment.
+const buildTurn = chosen.some((s) => s.build !== false)
+  ? await turn("build")
+  : undefined;
+const outside: Record<string, string | undefined> = {};
+for (const [k, v] of Object.entries(buildTurn?.env ?? {})) {
+  outside[k] = process.env[k];
+  process.env[k] = v;
+}
+/** The build's turn given back, and the environment as it was before it. */
+function endBuildTurn(): void {
+  for (const [k, v] of Object.entries(outside))
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  buildTurn?.release();
+}
 if (chosen.some((s) => s.build !== false)) {
   const tb = performance.now();
   const log = join(run, "build.log");
@@ -520,6 +690,7 @@ if (chosen.some((s) => s.build !== false)) {
   results.push({ name: "build", ok, secs: secs(tb), log });
   say(`build ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
+    endBuildTurn();
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -559,30 +730,42 @@ if (chosen.some((s) => s.prebuilt === true)) {
   results.push({ name: "prebuild", ok, secs: secs(tb), log });
   say(`prebuild ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
+    endBuildTurn();
     results.push(...(await Promise.all(early)));
     finish();
   }
 }
+endBuildTurn();
 
 // 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).
 function runSuite(s: Suite): Promise<Result> {
-  return slot().then((release) =>
+  return slot().then(async (release) => {
+    // Its turn on the machine first, unless it's light; its time is counted from when it starts.
+    const held =
+      s.light === true ? { env: {}, release: () => {} } : await turn(s.name);
     // A gate being stopped starts nothing more: a suite it started now would miss the SIGTERM
     // stopAll already sent, and its serve (pnpm runs it in a process group of its own) would
     // outlive the SIGKILL that follows.
-    (stopping
-      ? Promise.resolve({
-          name: s.name,
-          ok: false,
-          secs: "0",
-          log: "",
-          why: "the gate was stopped",
-        })
-      : runSuiteNow(s)
-    ).finally(release),
-  );
+    return (
+      stopping
+        ? Promise.resolve({
+            name: s.name,
+            ok: false,
+            secs: "0",
+            log: "",
+            why: "the gate was stopped",
+          })
+        : runSuiteNow(s, held.env)
+    ).finally(() => {
+      held.release();
+      release();
+    });
+  });
 }
-function runSuiteNow(s: Suite): Promise<Result> {
+function runSuiteNow(
+  s: Suite,
+  turnEnv: Record<string, string>,
+): Promise<Result> {
   return new Promise((resolve) => {
     const ts = performance.now();
     const file = s.name.replace("/", "-");
@@ -599,6 +782,7 @@ function runSuiteNow(s: Suite): Promise<Result> {
       ...process.env,
       TMPDIR: tmp,
       npm_config_manage_package_manager_versions: "false",
+      ...turnEnv,
       ...(s.env?.() ?? {}),
     };
     delete env.PORT;

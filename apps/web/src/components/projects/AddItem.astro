@@ -6,9 +6,9 @@
  * shrunk to its + turned ✕ beside it. It works with no JavaScript; ProjectDrag posts it in place,
  * opens it again for the next one, and closes it on Escape.
  *
- * Drafts only for now. The seam for the rest: an issue or pull request picked by `#`, or a pasted
- * URL, is another `what` in lib/projects/moves.ts AddForm, made by ProjectsClient.addItem; this
- * field is where its picker attaches.
+ * Its one field takes a draft's title, or names an existing issue or pull request, as GitHub's does
+ * by a pasted address: `owner/repo#12` or the address (lib/projects/moves.ts itemRefOf). GitHub's `#`
+ * picker (a repository, then its issues as you type) is still to come; it attaches to this field.
  *
  * @example <AddItem action={moves.action} where="Todo" presets={[{ fieldId: 3, key: "f75ad846" }]} />
  */
@@ -38,8 +38,8 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
     <input type="hidden" name="op" value="add" />
     {field !== undefined && <input type="hidden" name="field" value={field} />}
     {presets.map((p) => <input type="hidden" name="v" value={keySetText(p)} />)}
-    <label for={id} class="sr-only">Title of the new draft{where !== undefined ? ` in ${where}` : ""}</label>
-    <input id={id} class="input pj-add-i" type="text" name="title" required maxlength="256" autocomplete="off" placeholder="Start typing to create a draft" />
+    <label for={id} class="sr-only">Add item{where !== undefined ? ` to ${where}` : ""}: a draft's title, or an issue or pull request</label>
+    <input id={id} class="input pj-add-i" type="text" name="title" required maxlength="256" autocomplete="off" placeholder="A draft’s title, or owner/repo#12, or an issue’s or pull request’s address" />
     <button type="submit" class="btn btn-sm pj-add-go">Add</button>
   </form>
 </details>

@@ -27,6 +27,8 @@ import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
 import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import migration0019 from "../../../migrations/reach/0019-maker-only.sql";
+import migration0020 from "../../../migrations/reach/0020-chain-roles.sql";
+import migration0021 from "../../../migrations/reach/0021-askers-in-memory.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -62,6 +64,13 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
   { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
   { aspect: "reach", version: 19, name: "maker-only", sql: migration0019 },
+  { aspect: "reach", version: 20, name: "chain-roles", sql: migration0020 },
+  {
+    aspect: "reach",
+    version: 21,
+    name: "askers-in-memory",
+    sql: migration0021,
+  },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -1412,6 +1421,7 @@ function peopleByLogin(
     " > 0)";
   const terms: string[] = [direct, made];
   const args: (string | number)[] = [repoId, repoId];
+
   if (scope === "outside")
     terms[0] =
       direct +
@@ -1436,6 +1446,17 @@ function peopleByLogin(
     args.push(repoId, repoId);
   }
   const where = ["(" + terms.join(" OR ") + ")"];
+  // An organization's own agent here holds its grant's role, whatever else names it (peopleOf ranks it
+  // so, a direct grant or a maker's role notwithstanding). Off the "all" scope it isn't direct, and as
+  // a candidate it ranked to nothing: a page of them read "1+" over an empty list on Settings › Access.
+  if (scope !== "all") {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE.replace("?", "l.account_id") +
+        ")",
+    );
+    args.push(repoId);
+  }
   if (after !== null) {
     where.push(LOGIN_KEY + " > (?, ?)");
     args.push(after.login, after.accountId);
@@ -1752,74 +1773,6 @@ function noteInvitationMade(sql: SqlStorage, scope: number, now: number): void {
     "INSERT INTO invitations_made (scope, at) VALUES (?, ?)",
     scope,
     now,
-  );
-}
-
-/** The epoch a repository last asked a role at, and when nothing it holds is left. */
-interface AskerRow {
-  readonly [column: string]: number;
-  readonly epoch: number;
-  readonly until: number;
-}
-
-function selectAsker(sql: SqlStorage, repoId: number): AskerRow | undefined {
-  return sql
-    .exec<AskerRow>(
-      "SELECT epoch, until FROM role_askers WHERE repo_id = ?",
-      repoId,
-    )
-    .toArray()[0];
-}
-
-function putAsker(
-  sql: SqlStorage,
-  repoId: number,
-  epoch: number,
-  until: number,
-): void {
-  sql.exec(
-    "INSERT INTO role_askers (repo_id, epoch, until) VALUES (?, ?, ?) " +
-      "ON CONFLICT (repo_id) DO UPDATE SET epoch = excluded.epoch, until = excluded.until",
-    repoId,
-    epoch,
-    until,
-  );
-}
-
-/** The repositories that last asked before `epoch` and may still hold the answer, `first` first. */
-function selectUntold(
-  sql: SqlStorage,
-  epoch: number,
-  now: number,
-  first: number | null,
-  limit: number,
-): readonly number[] {
-  return sql
-    .exec<{ readonly repoId: number }>(
-      "SELECT repo_id AS repoId FROM role_askers WHERE epoch < ? AND until > ? " +
-        "ORDER BY repo_id IS NOT ?, repo_id LIMIT ?",
-      epoch,
-      now,
-      first,
-      limit,
-    )
-    .toArray()
-    .map((r) => r.repoId);
-}
-
-/** `repoIds` were told of `epoch` (one that asked again since stays), and the lapsed go too. */
-function dropAskers(
-  sql: SqlStorage,
-  repoIds: readonly number[],
-  epoch: number,
-  now: number,
-): void {
-  sql.exec(
-    "DELETE FROM role_askers WHERE until <= ? OR " +
-      "(epoch < ? AND repo_id IN (SELECT value FROM json_each(?)))",
-    now,
-    epoch,
-    JSON.stringify(repoIds),
   );
 }
 
@@ -2222,10 +2175,6 @@ export {
   limitsInForce,
   listAccess,
   reachMigrations as migrations,
-  selectAsker,
-  putAsker,
-  selectUntold,
-  dropAskers,
   selectAgentHome,
   repoWindowEnd,
   rankedRepos,

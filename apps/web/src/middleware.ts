@@ -5,6 +5,7 @@ import { count as countUnread } from "@githost/repo/inbox";
 import { BUDGET, Budget, serverTiming, timingLine } from "./lib/budget";
 import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
+import { ApiError } from "./lib/api-error";
 import {
   addressKey,
   chargeAddress,
@@ -19,6 +20,7 @@ import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
+import { isChangeover } from "./lib/changeover";
 import { imageProxy } from "./lib/image-proxy/serve";
 import { ZONE_COOKIE, onlyZoneCookie, runInZone, zoneOf } from "./lib/zone";
 import {
@@ -92,9 +94,10 @@ export function repositoryRead(method: string, path: string): boolean {
 /**
  * Whether a signed-out request may go on to a profile: a GET or HEAD of `/<login>` (a person's or an
  * organization's page) or `/agents/<login>` (where a person's and an agent's profiles render), as on
- * GitHub. The page shows what's public, and is the not-found page for a login that doesn't exist or
- * in which the visitor can see nothing, so a private organization's existence doesn't leak. An
- * agent's sessions stay behind sign-in. A stranger's profile renders at /-/profile/<login>, which
+ * GitHub. The page shows what's public about a person or an organization, whatever they own, as
+ * the API's /users/<login> answers anyone; it's the not-found page for a login that names neither
+ * (none at all, or an agent's, which a stranger reads nothing of). An agent's sessions stay behind
+ * sign-in. A stranger's profile renders at /-/profile/<login>, which
  * the agents page rewrites them to.
  */
 export function profileRead(method: string, path: string): boolean {
@@ -272,6 +275,10 @@ const handle = async (
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
   let viewerId: number | null = null;
+  // Whether this browser sent a session auth no longer takes: someone who was signed in and now
+  // isn't, through nothing they did. Every page they ask for then goes to sign in, saying so, and
+  // back here after (not the front page, or a private repository's "not found").
+  let ended = false;
   // The request's services (locals.services), for whoever it turned out to be: set before any
   // page renders, the 429 page included.
   const setServices = (): void => {
@@ -349,6 +356,15 @@ const handle = async (
         `threw ${e instanceof HttpError ? String(e.status) : "error"}`,
         false,
       );
+      // The error page renders the header, which reads services: they exist, with no viewer.
+      setServices();
+      // Mid-deploy, still: githost is updating, said calmly (pages/500.astro), never as an error.
+      if (isChangeover(e)) {
+        ctx.locals.changeover = true;
+        // A route named /500 answers 500 whatever it sets; this one is a 503 with its wait.
+        const page = await status("/500");
+        return new Response(page.body, { status: 503, headers: page.headers });
+      }
       throw e;
     }
     logSession(
@@ -372,7 +388,10 @@ const handle = async (
         },
       });
     if (id.kind === "anonymous") {
-      if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
+      if (id.dropCookie && !download) {
+        deleteSessionCookie(ctx.cookies, https);
+        ended = true;
+      }
     } else {
       seal = id.seal;
       viewerId = id.viewer.accountId;
@@ -411,6 +430,12 @@ const handle = async (
     res.headers.set("x-githost-pending", ctx.routePattern);
     return res;
   }
+  // A page asked for with a session that just ended: sign in again, whatever the page.
+  const endedPage =
+    ended &&
+    !isPublic &&
+    !readerHeader &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
   // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
   // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
@@ -418,6 +443,7 @@ const handle = async (
   const read =
     ctx.locals.me === null &&
     !isPublic &&
+    !endedPage &&
     (repositoryRead(ctx.request.method, path) ||
       profileRead(ctx.request.method, path));
   const charged =
@@ -525,10 +551,7 @@ const handle = async (
   if (
     ctx.locals.me === null &&
     !isPublic &&
-    !front &&
-    !read &&
-    !readerHeader &&
-    !scopedSearch
+    (endedPage || (!front && !read && !readerHeader && !scopedSearch))
   ) {
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).
@@ -544,10 +567,10 @@ const handle = async (
       return res;
     }
     const back = path + ctx.url.search;
-    const res = ctx.redirect(
-      `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
-      303,
-    );
+    const to = new URLSearchParams();
+    if (back !== "/") to.set("next", back);
+    if (ended) to.set("again", "1");
+    const res = ctx.redirect(`/signin${to.size > 0 ? `?${to}` : ""}`, 303);
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
@@ -569,7 +592,10 @@ const handle = async (
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
-  const rendered = await (front ? next("/-/front") : next());
+  const rendered = await refusedPage(
+    () => (front ? next("/-/front") : next()),
+    next,
+  );
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   // Nor a cached render: the default entry signs it as it passes it on.
@@ -625,6 +651,24 @@ const handle = async (
   }
   return timedToTheEnd(res, ctx, budget);
 };
+
+/**
+ * The page, or the refusal page when building it met a 403 no page caught: a refusal said as one,
+ * never a 500 that says "Something went wrong" and prints "Forbidden". Only what's thrown before the
+ * page's headers can be caught here (the page's own reads); a component that throws mid-stream can't.
+ */
+async function refusedPage(
+  page: () => Promise<Response>,
+  next: (to: string) => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await page();
+  } catch (e) {
+    if ((e instanceof HttpError || e instanceof ApiError) && e.status === 403)
+      return next("/-/refused");
+    throw e;
+  }
+}
 
 /**
  * A signed-in page's response, its timing line logged once its body has streamed (timingLine):

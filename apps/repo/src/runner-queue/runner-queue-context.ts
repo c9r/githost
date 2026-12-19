@@ -44,6 +44,16 @@ interface RunnerQueuePorts {
   boot(runner: RunnerQueueBoot): Promise<RunnerQueueBooted>;
   /** End its container for good and delete its saved folder; whether the engine took it. Never throws. */
   forget(runner: RunnerQueueBoot): Promise<boolean>;
+  /**
+   * A person in this `container` runner's agent's machine (program#394): `request` carried to its
+   * ContainerDomain's `/machine/<op>` under repo's seal for the agent, its answer as it comes (a shell's
+   * is a WebSocket). auth decided who may before it asked. One call.
+   */
+  machine(
+    runner: { readonly runnerId: string; readonly agentId: number },
+    op: string,
+    request: Request,
+  ): Promise<Response>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
   sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** One send of a disk message to githost-session-moved. */

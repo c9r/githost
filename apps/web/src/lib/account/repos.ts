@@ -1,5 +1,6 @@
 // The viewer's repositories (/repos): every repository they read, a page at a time, most recently
-// updated first, from repo's merged reads (GET /reads/repos?sort=updated) with web's "reads" claim
+// pushed first (the time each row shows; never pushed, last), from repo's merged reads
+// (GET /reads/repos?sort=pushed) with web's "reads" claim
 // on the viewer's seal. A row has what the directory's entry holds, from repo's facts: the name,
 // the viewer's role, its default branch, the last push (who, to which ref, when), how many refs it
 // has and how many pull requests are open. Past the reads' 16 sources (accounts), the rest are
@@ -25,6 +26,8 @@ export interface MyRepo {
   /** `owner/name`. */
   readonly name: string;
   readonly role: Tenant.Reach.Role | null;
+  /** What it says it is (Settings › About); null when it says nothing. */
+  readonly description: string | null;
   readonly defaultBranch: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -37,7 +40,7 @@ export interface MyRepo {
   readonly openPulls: number;
 }
 
-/** A page of the viewer's repositories after the reads cursor `after`, newest update first. */
+/** A page of the viewer's repositories after the reads cursor `after`, newest push first. */
 export async function myRepos(
   s: Services,
   after: string | null,
@@ -46,7 +49,7 @@ export async function myRepos(
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads repos");
     return ReadsClient.repos(reads, {
-      sort: "updated",
+      sort: "pushed",
       cursor: after,
       limit: REPOS_PAGE,
     });
@@ -61,6 +64,10 @@ export async function myRepos(
     items: page.repos.map((r) => ({
       name: `${r.ownerLogin}/${r.name}`,
       role: r.role,
+      description:
+        r.description !== null && r.description.trim() !== ""
+          ? r.description.trim()
+          : null,
       defaultBranch: r.defaultBranch,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,

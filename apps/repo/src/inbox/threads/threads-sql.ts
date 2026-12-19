@@ -4,6 +4,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/threads/0001-threads.sql";
 import migration0002 from "../../../migrations/threads/0002-who.sql";
+import migration0003 from "../../../migrations/threads/0003-unread.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import {
@@ -22,7 +23,11 @@ import type * as Inbox from "../inbox.ts";
 const threadsMigrations: readonly Migration[] = [
   { aspect: "threads", version: 1, name: "threads", sql: migration0001 },
   { aspect: "threads", version: 2, name: "who", sql: migration0002 },
+  { aspect: "threads", version: 3, name: "unread", sql: migration0003 },
 ];
+
+/** The most the unread count counts (countUnread): past it, the header says "99+". */
+const UNREAD_MOST = 100;
 
 /** How long an event is remembered as seen: far past any queue's retries. */
 const SEEN_MS = 7 * 86_400_000;
@@ -257,6 +262,70 @@ function insertNotice(sql: SqlStorage, w: ThreadWrite): number | undefined {
     .toArray()[0]?.threadId;
 }
 
+/** The most actors a folded notice keeps by id: past it, it counts on, naming no more. */
+const FOLDED_KEPT = 200;
+
+/**
+ * An account notice that shares its cause with others (its subject's `id`, an incident): one thread
+ * for them all, unread again with each new one. Its title counts the distinct actors it has folded:
+ * the notice's own title for one, `many`'s with `{n}` for more ("23 of your agents stopped at once"),
+ * linking `many`'s page. One cause, one line (program#393 journey 6). Its thread, or undefined.
+ */
+function foldNotice(sql: SqlStorage, w: ThreadWrite): number | undefined {
+  const held = sql
+    .exec<{ subject: string }>(
+      "SELECT subject FROM threads WHERE key = ?",
+      w.key,
+    )
+    .toArray()[0];
+  const before = held === undefined ? [] : (foldedOf(held.subject) ?? []);
+  const actor = w.actor?.accountId;
+  const folded =
+    actor === undefined || before.includes(actor)
+      ? before
+      : [...before, actor].slice(-FOLDED_KEPT);
+  const many = w.subject.many;
+  const n = folded.length;
+  const subject: Inbox.Subject =
+    n > 1 && many !== undefined
+      ? {
+          ...w.subject,
+          title: many.title.replaceAll("{n}", String(n)),
+          url: many.url,
+          folded,
+        }
+      : { ...w.subject, folded };
+  return sql
+    .exec<{ threadId: number }>(
+      "INSERT INTO threads (key, repo_id, repo, subject, reason, unread, done, updated_at, actor, retired_mention_id, watch) " +
+        "VALUES (?, NULL, NULL, ?, ?, 1, 0, ?, ?, ?, NULL) ON CONFLICT (key) DO UPDATE SET " +
+        "subject = excluded.subject, unread = 1, done = 0, updated_at = MAX(threads.updated_at, excluded.updated_at), actor = excluded.actor " +
+        "RETURNING thread_id AS threadId",
+      w.key,
+      JSON.stringify(subject),
+      w.reason,
+      w.at,
+      json(w.actor),
+      w.retiredMentionId,
+    )
+    .toArray()[0]?.threadId;
+}
+
+/** The actors a stored subject has folded; undefined when it has none or doesn't read. */
+function foldedOf(subject: string): readonly number[] | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(subject);
+  } catch {
+    return undefined;
+  }
+  const folded: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "folded") : undefined;
+  return Array.isArray(folded) && folded.every((x) => Number.isSafeInteger(x))
+    ? folded.filter((x): x is number => typeof x === "number")
+    : undefined;
+}
+
 /** Net nothing settled: an unread thread from an earlier ring says what's no longer so. */
 function withdrawThread(sql: SqlStorage, key: string): void {
   sql
@@ -375,13 +444,21 @@ function getThreadByKey(
   return r === undefined ? undefined : threadOf(r);
 }
 
+/**
+ * The unread open threads, counted to at most UNREAD_MOST: the header's dot and its label ("99+")
+ * need no more, and then every signed-in page's chrome costs the same however many there are.
+ */
 function countUnread(sql: SqlStorage, scope: Inbox.Scope | null): number {
   const scoped = scopeTerm(scope);
   return sql
     .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0 AND " +
-        scoped.sql,
+      // threads_unread, named: without statistics the planner takes threads_list (done=?) and
+      // reads every open thread kept, read or not, on every signed-in page.
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM threads INDEXED BY threads_unread WHERE unread = 1 AND done = 0 AND " +
+        scoped.sql +
+        " LIMIT ?)",
       ...scoped.args,
+      UNREAD_MOST,
     )
     .one().n;
 }
@@ -488,6 +565,7 @@ function oldestThread(sql: SqlStorage): number | null {
 
 export type { ThreadState, ThreadWrite };
 export {
+  UNREAD_MOST,
   oldestThread as oldest,
   pruneThreads as prune,
   countUnread,
@@ -495,6 +573,7 @@ export {
   foldThread as fold,
   getThread as get,
   getThreadByKey as getByKey,
+  foldNotice,
   insertNotice,
   listThreads as list,
   moveMark,

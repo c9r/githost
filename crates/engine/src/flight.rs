@@ -15,9 +15,11 @@
 //! container's anonymous memory (cgroup `memory.stat` anon; the page cache, mapped packs among it,
 //! is reclaimable and doesn't count) is past [`PRESSURE`] of its limit, nothing more is admitted
 //! unless nothing is held. A permit is never taken while another in the same lane is held, so the
-//! queue can't deadlock: a cover or repack takes its own after its fill has given its back. The one
-//! permit taken while another is held is a fetch's top-up ([`top_up`]), in the builds' lane while it
-//! holds its fetch permit; nothing in the builds' lane waits for a fetch permit, so no cycle forms.
+//! queue can't deadlock: a cover or repack takes its own after its fill has given its back. The
+//! permits taken while another is held are a fetch's top-up ([`top_up`]), in the builds' lane while
+//! it holds its fetch permit (nothing in the builds' lane waits for a fetch permit, so no cycle
+//! forms), and a permit of no weight, which never waits (a fetch read by range, admitted to its
+//! flight after building its pack under its fetch permit).
 //!
 //! Three lanes, each its own gate: builds (clones, fills, covers, repacks, large reads) with
 //! [`BUILD_SHARE`] of the memory, fetches with haves with [`FETCH_SHARE`], and pushes with
@@ -72,6 +74,15 @@ pub(crate) const WAIT_CAP: Duration = Duration::from_secs(5);
 
 /// The longest a job (a cover, a repack) waits for a permit: it has no client waiting on a stream.
 pub(crate) const JOB_WAIT_CAP: Duration = Duration::from_secs(1800);
+/// A repack merging at most this many pack bytes is admitted as a request, not a job
+/// ([`Gate::admit_merge`]). A push from a repository that doesn't share the remote's refs (a fresh
+/// clone, a fork, rewritten history) lands a pack holding duplicates, which keeps every clone from
+/// streaming the stored packs until a repack merges it away: a few objects, often a few hundred
+/// bytes. As a job it went only when no job was held and no request queued, so it waited behind a
+/// whole repository's cover or flight (githost.ai r117, 2026-12-17: 45 s for 1 object of 171
+/// bytes), and each clone meanwhile was built whole (first byte 11-29 s). A duplicate pack from such
+/// a push is this size or smaller (eng-flight).
+pub(crate) const SMALL_MERGE_BYTES: u64 = 16 * MIB;
 
 /// How long a finished flight's file stays after its last reader.
 const LINGER: Duration = Duration::from_secs(600);
@@ -354,9 +365,34 @@ impl Gate {
         self.enter(weight, JOB_WAIT_CAP, true)
     }
 
+    /// A repack's permit for a merge of `merged` pack bytes and `objects` objects, at its
+    /// [`build_weight`]: a job's, or first a request's when the merge is at most
+    /// [`SMALL_MERGE_BYTES`]. As a request it queues in turn with clones, and goes in beside a job
+    /// while the memory holds both ([`Self::beside_jobs`]), so it's no way around the memory gate.
+    /// It's a request for [`WAIT_CAP`] at most, as a clone is, then a job: at the head of the line
+    /// for a job's wait, it would hold every request behind it (eng-flight).
+    pub(crate) fn admit_merge(&'static self, merged: u64, objects: u64) -> Result<Permit, Busy> {
+        let weight = build_weight(objects);
+        if merged <= SMALL_MERGE_BYTES {
+            self.enter(weight, WAIT_CAP, false).or_else(|_| self.admit_job(weight))
+        } else {
+            self.admit_job(weight)
+        }
+    }
+
     fn enter(&'static self, weight: u64, cap: Duration, job: bool) -> Result<Permit, Busy> {
         let started = Instant::now();
         let mut s = lock(&self.state);
+        // Weighing nothing, it takes no one's room: in at once, never queued. The one such request is
+        // one that holds a permit in this lane already (a fetch read by range, its pack built under
+        // its own: main.rs `prebuilt`). Queued in turn, it waited behind a request waiting for the
+        // room it holds, and both waited out the cap (product-head's load, 2026-12-17: fetches of
+        // 108-120 s, one fetch at a time in a small container's lane).
+        if weight == 0 {
+            s.holders += 1;
+            s.admitted += 1;
+            return Ok(Permit { gate: self, weight, job, waited: started.elapsed() });
+        }
         let ticket = s.next;
         s.next += 1;
         s.queue.push_back((ticket, job));
@@ -1810,6 +1846,35 @@ mod tests {
     }
 
     #[test]
+    fn a_small_merge_goes_in_beside_a_job_and_a_large_one_waits() {
+        // A merge of a duplicate pack's few objects isn't held behind a whole repository's cover:
+        // admitted as a request, it goes in beside the job while the memory holds both.
+        let g = leak(Gate::new("t", build_weight(1), 1 << 50));
+        let cover = g.admit_job(2 * build_weight(1)).expect("alone, past the budget");
+        let small = g.admit_merge(171, 1).expect("beside the cover");
+        assert!(!small.job);
+        drop(small);
+        // A merge past the bound is a job still: it doesn't go in beside another.
+        let big = std::thread::spawn(move || g.admit_merge(SMALL_MERGE_BYTES + 1, 1).map(|p| p.job));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(g.status().queued, 1, "the large merge waits");
+        drop(cover);
+        assert_eq!(big.join().unwrap().ok(), Some(true));
+        // A small merge that doesn't fit beside the job (here, no memory figure) steps out of the
+        // requests' line after WAIT_CAP and waits as a job, so a request behind it gets in.
+        let g = leak(Gate::new("t", build_weight(1), 0));
+        let cover = g.admit_job(2 * build_weight(1)).expect("alone");
+        let merge = std::thread::spawn(move || g.admit_merge(171, 1).map(|p| p.job));
+        std::thread::sleep(Duration::from_millis(100));
+        let behind = std::thread::spawn(move || g.admit(1, WAIT_CAP * 2).map(|p| p.job));
+        std::thread::sleep(WAIT_CAP + Duration::from_millis(500));
+        assert_eq!(g.status().queued, 2, "the merge as a job, and the request");
+        drop(cover);
+        assert_eq!(behind.join().unwrap().ok(), Some(false), "the request went first");
+        assert_eq!(merge.join().unwrap().ok(), Some(true), "then the merge, as a job");
+    }
+
+    #[test]
     fn a_wait_past_its_cap_is_busy_and_leaves_the_line() {
         let g = leak(Gate::new("t", 100, 0));
         let held = g.admit(100, Duration::from_secs(1)).unwrap();
@@ -2180,6 +2245,29 @@ mod tests {
         assert_eq!(fetches().status().held, FETCH_WEIGHT);
         drop(start);
         assert_eq!(fetches().status().held, 0);
+    }
+
+    /// A fetch read by range holds its fetch permit while it builds its pack (main.rs `prebuilt`),
+    /// then is admitted again, at weight 0, for its flight. Queued in turn, that second admission
+    /// waited behind a fetch that was waiting for the room the first holds, and both waited out the
+    /// cap: product-head's load (2026-12-17), one fetch at a time in a small container's lane, fetches
+    /// of 108-120 s. Weighing nothing, it takes no one's room, so it goes in at once.
+    #[test]
+    fn a_permit_of_no_weight_never_waits_behind_the_queue() {
+        let gate: &'static Gate = Box::leak(Box::new(Gate::new("fetches", FETCH_WEIGHT, 0)));
+        let held = gate.admit(FETCH_WEIGHT, WAIT_CAP).expect("the lane's room");
+        let behind = std::thread::spawn(move || gate.admit(FETCH_WEIGHT, WAIT_CAP).map(|p| p.waited));
+        while gate.status().queued == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let t = Instant::now();
+        let again = gate.admit(0, WAIT_CAP).expect("admitted at weight 0");
+        assert!(t.elapsed() < Duration::from_secs(1), "waited {:?} behind the queue", t.elapsed());
+        assert_eq!(gate.status().held, FETCH_WEIGHT);
+        drop(again);
+        drop(held);
+        let waited = behind.join().unwrap().expect("the one behind, once the room is given back");
+        assert!(waited < WAIT_CAP, "{waited:?}");
     }
 
     /// A flight in the map is `held`, so a request joining it doesn't make room for a file that's

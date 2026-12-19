@@ -319,7 +319,10 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
     const waits: number[] = [];
     while (!run.done) {
       const t0 = Date.now();
-      const copied = await inRepo(9607, (c) => PacksSql.countJobRoots(c.sql));
+      const copied = await inRepo(
+        9607,
+        (c) => PacksSql.countJobRoots(c.sql).count,
+      );
       waits.push(Date.now() - t0);
       if (copied > 0 && copied < ROOTS) during++;
       // Spaced, as requests from a network are: back to back in one process they'd leave the
@@ -344,7 +347,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
   ): Promise<void> {
     for (;;) {
       const acted = await inRepo(repoId, (c) => {
-        const copied = PacksSql.countJobRoots(c.sql);
+        const copied = PacksSql.countJobRoots(c.sql).count;
         expect(copied, "the copy finished first").toBeLessThan(roots);
         if (copied <= past) return false;
         act(c);
@@ -448,7 +451,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
     expect(jobs.map((j) => j.job.kind)).toEqual(["check"]);
     await inRepo(9609, (c) => {
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBeDefined();
-      expect(PacksSql.countJobRoots(c.sql)).toBe(ROOTS);
+      expect(PacksSql.countJobRoots(c.sql).count).toBe(ROOTS);
     });
   });
 });

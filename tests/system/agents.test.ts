@@ -316,7 +316,7 @@ void describe("an agent makes, runs and retires another", () => {
     repositories: [SHOP],
   } as const;
 
-  void it("the lead can't give more than it has, or leave out the budget", async () => {
+  void it("the lead can't give more than it has", async () => {
     const wider = await refused(lead, "start_agent", {
       agent: "worker",
       grant: {
@@ -330,11 +330,9 @@ void describe("an agent makes, runs and retires another", () => {
       agent: "worker",
       grant: { ...NARROW, repositories: "all", budget_usd: 4 },
     });
-    match(everywhere, /exceeds/);
-    match(
-      await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
-      /budget/,
-    );
+    // A person chose the lead's grant, so widening past it is refused as that choice (#105).
+    match(everywhere, /A person chose this grant/);
+    match(everywhere, /repos: all/);
     // What it can give is named, so the lead can ask again.
     match(
       await refused(lead, "start_agent", {
@@ -404,22 +402,23 @@ void describe("an agent makes, runs and retires another", () => {
     match(JSON.stringify(read), /# Shop/);
     // Each sees what the other said it's on, but not where it speaks of a repository it can't see.
     await tool(worker, "status", {
-      text: "Counting the shelves",
-      issue: SHOP + "#1",
-      assuming: ["All of them are empty."],
+      text: `Counting the shelves for ${SHOP}#1. I'm taking it that all of them are empty.`,
     });
     const above = async (): Promise<unknown> =>
       field(await tool(worker, "whoami", {}), "answers_to");
-    await tool(lead, "status", { text: "Ordering stock", issue: SHOP + "#1" });
-    strictEqual(field(await above(), "text"), "Ordering stock");
-    await tool(lead, "status", { text: "Closing early", issue: NOTES + "#1" });
+    await tool(lead, "status", { text: `Ordering stock for ${SHOP}#1` });
+    strictEqual(field(await above(), "text"), `Ordering stock for ${SHOP}#1`);
+    await tool(lead, "status", { text: `Closing early on ${NOTES}#1` });
     const hidden = await above();
     strictEqual(field(hidden, "login"), LEAD);
     strictEqual(field(hidden, "text"), null);
     ok(field(hidden, "hidden") !== undefined, JSON.stringify(hidden));
     const below = list(await tool(lead, "whoami", {}), "made", "agents")[0];
     strictEqual(field(below, "login"), WORKER);
-    strictEqual(field(below, "text"), "Counting the shelves");
+    strictEqual(
+      field(below, "text"),
+      `Counting the shelves for ${SHOP}#1. I'm taking it that all of them are empty.`,
+    );
     // Its contents are only to read.
     const tip = list(await tool(worker, "log", { repo: SHOP }), "commits")[0];
     const commit = await refused(worker, "commit_files", {

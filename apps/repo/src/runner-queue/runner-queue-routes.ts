@@ -58,10 +58,29 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
       service(["repo"], "dispatch"),
       service(["auth"], "session"),
       service(["auth"], "wake"),
+      service(["auth"], "machine"),
     ],
     subrequests: 1,
     summary:
       "Enqueue a job (dispatch, session start, wake, fresh, stop, retire): auth's session or wake seal (mayRun was checked there), repo's dispatch, or the row's person owner. Sends 'ready' on the channel.",
+  },
+  {
+    aspect: "machine",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 1,
+    summary:
+      "A person in a container runner's agent's machine (program#394), auth having decided they may: carried to its ContainerDomain (1). A shell is a WebSocket passed through as it comes.",
+  },
+  {
+    aspect: "machine",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 1,
+    summary:
+      "A file put into a container runner's agent's machine: its body streamed to its ContainerDomain (1).",
   },
   {
     aspect: "channel",

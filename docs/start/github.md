@@ -57,6 +57,9 @@ githost has no importer for them.
   has far less installed than GitHub's, and `sudo` doesn't work
   ([what's supported](../using/ci.md#workflow-files-the-supported-subset)).
 - **A pull request's checks run on its own commit,** not on a merge with the base.
+- **Branches and commits made over REST** work as they do on GitHub (`git/refs`, `git/trees`,
+  `git/commits`), so bots and release tools can make theirs that way. Moving a branch counts as a push:
+  branch protection and workflows apply ([Making a commit from its parts](../api/code.md#making-a-commit-from-its-parts-writers)).
 - **GraphQL** serves the part of GitHub's schema that `gh` uses ([GraphQL](../api/graphql.md)).
 
 ## What's missing
@@ -69,15 +72,12 @@ If you depend on one of these, githost can't replace it today.
 - Checking commit signatures. Nothing shows as Verified.
 
 **Pull requests**
-- Changing a pull request's base branch after it's open. Close it and open another.
 - The button, and the API call, that bring a branch up to date with its base. Merge or rebase it
   yourself and push.
 
 **The API**
-- Creating a branch, or building a commit from blobs and trees, over REST. Many bots and release
-  tools make their branches this way, and they'll fail. Pushing with git works, and so does writing a file
-  with `PUT contents`.
-- Creating or changing rulesets. They can only be read; use branch protection.
+- Rulesets that cover several branch patterns, exclude some, or aren't active. One for a single pattern
+  works, as that pattern's branch protection ([Branch rules](../api/repositories.md)).
 
 **Organizations**
 - Moving a repository to another owner. Renaming it works.

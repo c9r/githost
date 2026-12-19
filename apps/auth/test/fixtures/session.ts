@@ -279,9 +279,6 @@ const wakeCheck = {
   body: {
     authors: [ACCOUNTS.person],
     at: 0,
-    reasons: [],
-    writer: null,
-    asked: null,
   },
   status: 200,
   answer: { wake: false, why: "no-session" },
@@ -349,6 +346,7 @@ const listed = {
       unpriced: [],
       exhaustedAt: null,
     },
+    stop: null,
   },
   status: 204,
   answer: null,
@@ -384,6 +382,7 @@ const ends = {
     spentAt: null,
     remoteControl: false,
     remoteControlBy: null,
+    personId: ACCOUNTS.person,
   },
   match: [
     "revokedAt",

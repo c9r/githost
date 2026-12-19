@@ -5,14 +5,21 @@
 // lib/sessions.ts's Runner, so the pages render as they did on the gateway.
 //
 // Bounds, in subrequests: listRunners 1 (the Account's list);
-// loadRunner 4 (the Account's runner and its RunnerQueue's view together, then the directory's
-// names); runnersPost 2 (the Account's register, capacity or remove, then the same on the runner's
+// loadRunner 4 (the Account's runner, who may start agents on it and its RunnerQueue's view together,
+// then the directory's names); runnersPost 2 (allow: the directory's id for a login, then the
+// Account's list; disallow: the list alone; the others: the Account's register, capacity or remove, then the same on the runner's
 // RunnerQueue: constructed, sized or revoked, as main's routes did, so the queue takes no more than
 // the owner allows and a removed runner takes nothing).
 
 import * as RunnerClient from "@githost/auth/runner-client";
 import type * as AuthRunner from "@githost/auth/runner";
-import { MAX_LOOKUP, namedByIds } from "@githost/directory/read";
+import {
+  accountByLogin,
+  agentsByLogins,
+  isAgentId,
+  MAX_NAMED,
+  namedByIds,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type { Runner } from "../sessions";
@@ -24,6 +31,22 @@ export interface RunnersOwner {
   readonly login: string;
   /** A person's or an organization's: its RunnerQueue is constructed with it. */
   readonly type: "User" | "Organization";
+}
+
+/** Someone its registrant lets start agents on a computer. */
+export interface RunnerAllowed {
+  readonly id: number;
+  /** A person's login or an agent's `owner/name`; null when the directory no longer has them. */
+  readonly login: string | null;
+  readonly agent: boolean;
+  readonly addedAt: number;
+}
+
+/** A runner's page: the runner, and who may start agents on it besides whoever registered it. */
+export interface RunnerPage extends Runner {
+  readonly allowed: readonly RunnerAllowed[];
+  /** Only whoever registered it adds someone, whatever anyone's role: it's their machine. */
+  readonly mayAllow: boolean;
 }
 
 /** Most sessions a runner runs at once (auth's MAX_CAPACITY). */
@@ -84,10 +107,11 @@ export async function loadRunner(
   s: Services,
   owner: Pick<RunnersOwner, "id" | "login">,
   id: string,
-): Promise<Runner> {
+): Promise<RunnerPage> {
   const e = await s.env();
-  const [row, view] = await s.withSeal(async (on) => {
+  const [row, list, view] = await s.withSeal(async (on) => {
     s.budget.spend("auth runner");
+    s.budget.spend("auth runner allowed");
     s.budget.spend("runner queue view");
     return Promise.all([
       RunnerClient.getRunner(
@@ -95,6 +119,11 @@ export async function loadRunner(
         {
           accountId: owner.id,
         },
+        id,
+      ),
+      RunnerClient.listAllowed(
+        await accountAccess(s, on),
+        { accountId: owner.id },
         id,
       ),
       RunnerQueueClient.view(
@@ -109,14 +138,15 @@ export async function loadRunner(
       type: "not-found",
       message: "Not Found",
     });
-  // The directory names at most MAX_LOOKUP at once: a busy runner's ids past that go unnamed.
+  // The list first: its names say who may start agents here. Ids past MAX_NAMED go unnamed.
   const ids = [
     ...new Set([
       row.createdBy,
+      ...list.allowed.map((a) => a.allowedId),
       ...view.sessions.map((x) => x.agentId),
       ...view.jobs.map((j) => j.agentId),
     ]),
-  ].slice(0, MAX_LOOKUP);
+  ].slice(0, MAX_NAMED);
   s.budget.spend("directory names by id");
   const named = await namedByIds(await s.directory(), ids);
   const name = (id: number): string =>
@@ -124,6 +154,13 @@ export async function loadRunner(
   const creator = name(row.createdBy);
   return {
     ...runnerOf(row, owner.login, creator !== "" ? creator : null),
+    allowed: list.allowed.map((a) => ({
+      id: a.allowedId,
+      login: name(a.allowedId) !== "" ? name(a.allowedId) : null,
+      agent: isAgentId(a.allowedId),
+      addedAt: a.addedAt,
+    })),
+    mayAllow: list.createdBy === s.viewerId,
     seenAt: view.runner.seenAt,
     diskFree: view.runner.diskFree,
     sessions: view.sessions.map((x) => ({
@@ -164,7 +201,58 @@ function capacityOf(v: string): number | null {
 }
 
 /**
- * Settings → Runners' writes: register (`register`), capacity, remove. A redirect back with a
+ * Who may start agents on a computer, changed: `allow` adds a login (a person's or an agent's),
+ * `disallow` takes an id off, so someone renamed or retired since still comes off. The flash's words.
+ */
+async function changeAllowed(
+  s: Services,
+  owner: RunnersOwner,
+  id: string,
+  form: FormData,
+  change: "added" | "removed",
+): Promise<{ done: string } | { failed: string }> {
+  const login = field(form, "login").trim().replace(/^@/, "");
+  let allowedId = Number(field(form, "allowed"));
+  let shown = login;
+  if (change === "added") {
+    if (login === "")
+      return { failed: "Name a person, or an agent as owner/name." };
+    const dir = await s.directory();
+    s.budget.spend("directory account by login");
+    const found = login.includes("/")
+      ? (await agentsByLogins(dir, [login])).get(login.toLowerCase())
+      : await accountByLogin(dir, login);
+    if (found === undefined)
+      return { failed: `There's no person or agent called ${login}.` };
+    if ("type" in found && found.type === "Organization")
+      return {
+        failed: `${found.login} is an organization: add its people or its agents by name.`,
+      };
+    allowedId = found.id;
+    shown = found.login;
+  } else if (!Number.isSafeInteger(allowedId) || allowedId <= 0)
+    return { failed: "That isn't someone on the list." };
+  await s.withSeal(async (on) => {
+    s.budget.spend("auth runner allowed");
+    return RunnerClient.changeAllowed(
+      await accountAccess(s, on),
+      { accountId: owner.id },
+      id,
+      allowedId,
+      change,
+    );
+  });
+  const who = shown !== "" ? shown : "That account";
+  return {
+    done:
+      change === "added"
+        ? `${who} can start agents on this computer.`
+        : `${who} can't start agents on this computer any more.`,
+  };
+}
+
+/**
+ * Settings → Runners' writes: register (`register`), capacity, allow, disallow, remove. A redirect back with a
  * flash, or, for a new runner, its credential to show once in this response (never in a URL).
  * auth decides who may: a refusal comes back as the page's flash, a 5xx throws.
  */
@@ -249,6 +337,16 @@ export async function runnersPost(
         done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.`,
       });
     }
+    if (action === "allow" || action === "disallow") {
+      const r = await changeAllowed(
+        s,
+        owner,
+        id,
+        form,
+        action === "allow" ? "added" : "removed",
+      );
+      return back(`${list}/${encodeURIComponent(id)}`, r);
+    }
     if (action === "remove") {
       const name =
         field(form, "name") !== "" ? field(form, "name") : "the runner";
@@ -271,6 +369,10 @@ export async function runnersPost(
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     if (action === "register") return { formError: e.message };
-    return back(list, { failed: `That didn't work: ${e.message}.` });
+    const at =
+      action === "allow" || action === "disallow"
+        ? `${list}/${encodeURIComponent(field(form, "id"))}`
+        : list;
+    return back(at, { failed: `That didn't work: ${e.message}.` });
   }
 }

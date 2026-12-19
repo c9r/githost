@@ -74,6 +74,11 @@ const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
 // Who has heard it, and who hasn't yet (program#393, journeys 2 and 8): an agent by its own name.
+// "Ada <ada@example.com>" reads "Ada": a numeric noreply address is nobody's name.
+const identityName = (identity: string) => {
+  const name = identity.replace(/\s*<[^>]*>\s*$/, "");
+  return name !== "" ? name : identity;
+};
 const shortName = (login: string) => login.slice(login.indexOf("/") + 1);
 const heardYet = heard.filter((m) => m.at !== null);
 const notYet = heard.filter((m) => m.at === null);
@@ -97,9 +102,11 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         </Menu>
       )}
     </header>
-    {imported !== undefined && (
+    {/* Provenance only where it says something: an issue file its author pushed themselves is simply
+        theirs, so it says nothing; another credit names the identity by its name, never its address. */}
+    {imported !== undefined && imported.from.credit !== "push" && (
       <p class="comment-imported">
-        Imported from <span class="comment-identity">{imported.from.identity}</span>'s commit{" "}
+        Imported from <span class="comment-identity">{identityName(imported.from.identity)}</span>'s commit{" "}
         {imported.from.sha === null ? "(unknown)" : <a href={imported.commits + imported.from.sha}><code>{imported.from.sha.slice(0, 7)}</code></a>},{" "}
         {credited}
         {imported.from.credit === "mapped" && imported.from.mapped_in !== null && <>{" "}<a href={imported.commits + imported.from.mapped_in}><code>{imported.from.mapped_in.slice(0, 7)}</code></a>.</>}
@@ -200,5 +207,8 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
     .comment-item { grid-template-columns: minmax(0, 1fr); }
     .comment-avatar { display: none; }
     .comment-who :global(.who > .mark) { display: inline-grid; }
+    /* The name stays on its mark's line, ending in its ellipsis there, rather than wrapping under a
+       mark left alone (20px, its sixth of margin, the gap); the kind wraps after it. */
+    .comment-who :global(.who > .mark + a) { max-width: calc(100% - 1.1 * 20px - var(--space-1)); }
   }
 </style>

@@ -108,7 +108,11 @@ function acquire(
     return "cancelled";
   }
   const stop = (p: CiConcurrencySql.Val): void => {
-    if (p.kind === "run") return CiCancelOps.cancelRun(access, p.id, now);
+    if (p.kind === "run")
+      return CiCancelOps.cancelRun(access, p.id, now, {
+        kind: "replaced",
+        run: runId,
+      });
     const job = CiRunsSql.selectJob(sql, repoId, p.id);
     if (job !== undefined) CiCancelOps.cancelJob(access, p.runId, job, now);
   };

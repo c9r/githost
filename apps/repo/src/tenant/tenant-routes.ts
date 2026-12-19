@@ -134,7 +134,8 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/audit",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    // The agent's read, and the directory once for the names the page lacks (audit-read.ts).
+    subrequests: 2,
     summary:
       "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
   },
@@ -905,7 +906,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "timeline")],
     subrequests: 1,
     summary:
-      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`) and carries its newest status, however far back (`latest`, null where it removed it). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`) and carries its newest status, however far back (`latest`, null where it removed it), and the newest of each agent it made (`made`, at most 20). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {
@@ -915,7 +916,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,
     summary:
-      "An agent says what it's on, at its home: {text, issue, assuming, answers?}, with who, when and (on a session's own token) the session added. 201 the status, with `dropped`: the beliefs of its last status that this one no longer says, nobody answered, and it didn't name in `answers`, when that status was the one just before on the same issue, so each is asked about once; and `notDropped`: those named in `answers` that it doesn't drop. 403 for anyone but an agent, 404 for one homed elsewhere, 422 for an answer naming no belief of its own (one read of the status each, at most 10).",
+      "An agent says what it's on, at its home: {text, issue}, its own words with the issue they're for (or null), with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
   },
   {
     aspect: "status",

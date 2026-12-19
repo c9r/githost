@@ -22,6 +22,7 @@ import {
 import { verifyCredential } from "@githost/auth/credential-client";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
+import { isChangeover } from "../changeover.ts";
 import type * as Rate from "@githost/lib/ratelimit";
 
 /** Whether auth's 401 says the credential itself is no good, which is all that drops a cookie. */
@@ -207,8 +208,8 @@ export async function identify(
   },
   deps: IdentityDeps,
 ): Promise<Identity> {
-  const { token } = request;
-  if (request.cookie === null || request.cookie === "")
+  const { token, cookie } = request;
+  if (cookie === null || cookie === "")
     return { kind: "anonymous", dropCookie: false };
   const key = addressKey(request.ip);
   if (isOver(deps.over, key, deps.now))
@@ -220,23 +221,34 @@ export async function identify(
         : { kind: "anonymous", dropCookie: true }
       : { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
   // A cookie that names no account is refused here, as auth would refuse it, without asking.
-  const named = verifiable(request.cookie);
+  const named = verifiable(cookie);
   if (named === null) return refused();
   let v: Credential.Verified;
   try {
     deps.spend("auth verify");
-    v = await verifyCredential(
-      { AccountDomain: deps.AccountDomain, token: request.cookie },
-      { accountId: named.accountId },
-      {
-        aud: ["repo", "auth"],
-        rid: request.rid,
-        meter: token ? TOKEN_METER : pageMeter(request.method),
-        // A page's cookie: the one verify an agent's browser session passes. A download's
-        // Authorization isn't a page's, so never takes one.
-        ...(token ? {} : { page: true as const }),
-      },
-    );
+    const verify = () =>
+      verifyCredential(
+        { AccountDomain: deps.AccountDomain, token: cookie },
+        { accountId: named.accountId },
+        {
+          aud: ["repo", "auth"],
+          rid: request.rid,
+          meter: token ? TOKEN_METER : pageMeter(request.method),
+          // A page's cookie: the one verify an agent's browser session passes. A download's
+          // Authorization isn't a page's, so never takes one.
+          ...(token ? {} : { page: true as const }),
+        },
+      );
+    // Mid-deploy, auth's answer can be lib's changeover (lib/changeover.ts): wait it out once, one more
+    // call, and if it stands the page says githost is updating.
+    v = await verify().catch(async (e: unknown) => {
+      if (!isChangeover(e)) throw e;
+      deps.spend("auth verify, after a changeover");
+      await new Promise((r) =>
+        setTimeout(r, Math.min(e.retryAfter ?? 1, 5) * 1000),
+      );
+      return verify();
+    });
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 401) throw e;
     // Only auth's own word that the credential is no good drops the cookie: bad credentials, or an

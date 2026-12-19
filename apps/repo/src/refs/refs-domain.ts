@@ -147,6 +147,7 @@ function logQuery(url: URL): Refs.LogQuery {
         limit,
         skip,
         ref: ref === null || ref === "" ? undefined : ref,
+        work: url.searchParams.get("work") === "true" ? true : undefined,
       };
 }
 

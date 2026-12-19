@@ -11,6 +11,8 @@
 //      refuses those hosts on another port.
 //   4. Nothing reloads: changing a Worker's source and the web UI's assets mid-run reloads
 //      nothing, and every request in flight is answered.
+//   4b. Another build in the checkout (its web Build Output gone mid-run) leaves /docs and its
+//      header island answering: serve runs its own copy of what it built.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
@@ -27,6 +29,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -142,24 +147,41 @@ const child = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
 });
 serverPid = child.pid;
 child.stderr.pipe(log);
+/** The serve's last lines, for a failure to say where it got to. */
+const serveTail = (): string =>
+  readFileSync(join(tmp, "serve.log"), "utf8")
+    .split("\n")
+    .slice(-30)
+    .join("\n");
+// A serve that says nothing for STALL is stuck. Not a deadline on "ready": the cold build before it
+// (cargo, release) takes what the machine gives it, minutes alone and many more beside a gate's
+// other suites and other agents' gates (a 10-minute deadline failed so, 2026-12-17, at a load
+// average near 400 on 10 cores). Cargo prints as each crate finishes, but nothing while one
+// compiles, and the engine's own crate, alone and under that load, can take a quarter of an hour.
+const STALL = 30 * 60_000;
+let heard = Date.now();
+child.stderr.on("data", () => (heard = Date.now()));
 await new Promise<void>((resolve, reject) => {
-  const t = setTimeout(
-    () => reject(new Error("no ready line in 10 min")),
-    600_000,
-  );
+  const t = setInterval(() => {
+    if (Date.now() - heard > STALL) {
+      clearInterval(t);
+      reject(
+        new Error(
+          `no ready line, and nothing from serve for ${STALL / 60_000} min:\n${serveTail()}`,
+        ),
+      );
+    }
+  }, 5_000);
   createInterface({ input: child.stdout }).on("line", (l) => {
+    heard = Date.now();
     log.write(l + "\n");
     if (l.includes("ready")) {
-      clearTimeout(t);
+      clearInterval(t);
       resolve();
     }
   });
   child.on("exit", (c) =>
-    reject(
-      new Error(
-        `serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-30).join("\n")}`,
-      ),
-    ),
+    reject(new Error(`serve exited ${c}:\n${serveTail()}`)),
   );
 });
 
@@ -368,6 +390,51 @@ await check(
   },
 );
 
+// 4b. Another build in the checkout leaves this serve whole. A second serve, `pnpm demo:team` or a ui
+// test's `astro build` rebuilds apps/web/.cloudflare/output while this one runs; a serve that read
+// its assets from there lost the prerendered /docs mid-run (a 500) and was handed pages whose server
+// islands carry another build's key (a 400): team-pages' web suite beside its demo:team, 2026-12-17.
+// So: under the build lock, as a build holds it, the checkout's web Build Output goes away, and
+// /docs, a page under it and its header island still answer.
+await check(
+  "another build in the checkout: with its web Build Output gone mid-run, /docs and its header island still answer",
+  async () => {
+    const out = join(root, "apps/web/.cloudflare/output");
+    const aside = `${out}.serve-test-${process.pid}`;
+    const unlock = await lock();
+    const restore = () => {
+      if (existsSync(aside)) {
+        rmSync(out, { recursive: true, force: true });
+        renameSync(aside, out);
+      }
+    };
+    process.on("exit", restore);
+    try {
+      renameSync(out, aside);
+      for (const path of ["/docs", "/docs/api/auth"]) {
+        const r = await fetch(`${BASE}${path}`);
+        const html = await r.text();
+        expect(
+          r.status === 200 && /<h1[ >]/.test(html),
+          `${path} with the checkout's web build gone: ${r.status}`,
+        );
+        if (path !== "/docs") continue;
+        const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+          html,
+        )?.[1];
+        expect(island !== undefined, "no header island on /docs");
+        const h = await fetch(`${BASE}${island}`);
+        await h.arrayBuffer();
+        expect(h.status === 200, `/docs's header island: ${h.status}`);
+      }
+    } finally {
+      restore();
+      process.off("exit", restore);
+      unlock();
+    }
+  },
+);
+
 // 7. Connections don't grow with requests. A serve whose connections grew with what it handled ran
 // the machine out of loopback ports in long suites, twice: wrangler's dev proxy logged each request
 // to Node, and its devtools inspector forwarded each console line to Node, each over a loopback
@@ -395,24 +462,99 @@ await check(
         .map((l) => l.trim().split(/\s+/))
         .filter((f) => f.length > 2);
     };
-    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches the serve. */
-    const sockets = (): {
+    /** Whether a process's parent chain reaches the serve, given each process's parent. */
+    const under = (parent: Map<string, string>, pid: string): boolean => {
+      let p: string | undefined = pid;
+      for (let i = 0; p !== undefined && i < 16; i++, p = parent.get(p))
+        if (p === String(serverPid)) return true;
+      return false;
+    };
+    /** TCP states as lsof names them, by /proc/net/tcp's hex code. */
+    const TCP_STATES: Readonly<Record<string, string>> = {
+      "01": "ESTABLISHED",
+      "02": "SYN_SENT",
+      "03": "SYN_RECV",
+      "04": "FIN_WAIT1",
+      "05": "FIN_WAIT2",
+      "06": "TIME_WAIT",
+      "07": "CLOSED",
+      "08": "CLOSE_WAIT",
+      "09": "LAST_ACK",
+      "0A": "LISTEN",
+      "0B": "CLOSING",
+    };
+    /**
+     * The serve's processes' TCP sockets by state, read from /proc where there is one (Linux). lsof isn't on
+     * every machine the gate runs on: where it's missing, the check saw no sockets at all and failed as "no
+     * workerd among the serve's processes' sockets ()" (main's gate, 2026-12-17). Each process's open sockets
+     * (/proc/<pid>/fd, socket:[inode]) are matched to /proc/net/tcp{,6}'s states by inode.
+     */
+    const procSockets = (): {
+      states: Map<string, number>;
+      commands: Set<string>;
+    } => {
+      const stateOf = new Map<string, string>();
+      for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+        if (!existsSync(table)) continue;
+        for (const line of readFileSync(table, "utf8").split("\n").slice(1)) {
+          const f = line.trim().split(/\s+/);
+          const inode = f[9];
+          const st = f[3];
+          if (inode === undefined || st === undefined) continue;
+          stateOf.set(inode, TCP_STATES[st.toUpperCase()] ?? "?");
+        }
+      }
+      const parent = new Map<string, string>();
+      const comm = new Map<string, string>();
+      const pids = readdirSync("/proc").filter((d) => /^\d+$/.test(d));
+      for (const pid of pids) {
+        try {
+          const status = readFileSync(`/proc/${pid}/status`, "utf8");
+          const ppid = /^PPid:\s+(\d+)/m.exec(status)?.[1];
+          if (ppid !== undefined) parent.set(pid, ppid);
+          comm.set(pid, /^Name:\s+(.+)$/m.exec(status)?.[1]?.trim() ?? "?");
+        } catch {
+          // gone meanwhile
+        }
+      }
+      const states = new Map<string, number>();
+      const commands = new Set<string>();
+      for (const pid of pids) {
+        if (!under(parent, pid)) continue;
+        let fds: string[] = [];
+        try {
+          fds = readdirSync(`/proc/${pid}/fd`);
+        } catch {
+          continue;
+        }
+        for (const fd of fds) {
+          let target = "";
+          try {
+            target = readlinkSync(`/proc/${pid}/fd/${fd}`);
+          } catch {
+            continue;
+          }
+          const inode = /^socket:\[(\d+)\]$/.exec(target)?.[1];
+          const state = inode === undefined ? undefined : stateOf.get(inode);
+          if (state === undefined || state === "LISTEN") continue;
+          commands.add(comm.get(pid) ?? "?");
+          states.set(state, (states.get(state) ?? 0) + 1);
+        }
+      }
+      return { states, commands };
+    };
+    /** The same from lsof, where there's no /proc (macOS). */
+    const lsofSockets = (): {
       states: Map<string, number>;
       commands: Set<string>;
     } => {
       // Every process once, with its parent (-R): the chain runs through processes without sockets.
       const parent = new Map<string, string>();
       for (const f of lsof(["-R", "-d", "cwd"])) parent.set(f[1]!, f[2]!);
-      const ours = (pid: string): boolean => {
-        let p: string | undefined = pid;
-        for (let i = 0; p !== undefined && i < 16; i++, p = parent.get(p))
-          if (p === String(serverPid)) return true;
-        return false;
-      };
       const states = new Map<string, number>();
       const commands = new Set<string>();
       for (const f of lsof(["-iTCP"])) {
-        if (!ours(f[1]!)) continue;
+        if (!under(parent, f[1]!)) continue;
         const state = /\((\w+)\)$/.exec(f.join(" "))?.[1] ?? "?";
         if (state === "LISTEN") continue;
         commands.add(f[0]!);
@@ -420,6 +562,8 @@ await check(
       }
       return { states, commands };
     };
+    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches the serve. */
+    const sockets = existsSync("/proc/net/tcp") ? procSockets : lsofSockets;
     const total = (s: Map<string, number>) =>
       [...s.values()].reduce((a, b) => a + b, 0);
     const show = (s: Map<string, number>) =>

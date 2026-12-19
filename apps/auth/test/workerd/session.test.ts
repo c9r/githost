@@ -293,9 +293,6 @@ async function wakeCheck(
     {
       authors: [ACCOUNTS.person],
       at: Date.now(),
-      reasons: ["mention"],
-      writer: null,
-      asked: null,
       ...body,
     },
   );
@@ -983,7 +980,7 @@ describe("starting", () => {
     });
     // Its maker hears, and its supervisors' timeline has it, as a start its runner refuses.
     expect(await makerHeard()).toEqual([
-      "mona/scout couldn't start: The queue is down",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     expect(await startMoments()).toEqual([
       { moment: "failed", why: "start", detail: "The queue is down" },
@@ -1678,6 +1675,8 @@ describe("when an agent's run ends", () => {
       spentAt: null,
       remoteControl: false,
       remoteControlBy: null,
+      // The person it answers to, whose Remote Control login it may use (cs-2).
+      personId: ACCOUNTS.person,
     });
     // Whether it runs under Remote Control and who turned it on, as of now (the login store asks).
     await inAccount(AGENT, (c) => {
@@ -1714,8 +1713,10 @@ describe("when an agent's run ends", () => {
 });
 
 describe("a renewal that fails while its agent is stopped or ended", () => {
-  it("has the session it was renewing stopped, not put back to work", async () => {
-    for (const way of ["stopped", "revoked", "retired"] as const) {
+  // One test per way: each builds its own world, and three in one ran past the timeout under load.
+  it.each(["stopped", "revoked", "retired"] as const)(
+    "has the session it was renewing stopped, not put back to work: %s",
+    async (way) => {
       await world();
       const id = await started();
       await move(moveOf(id, 1, "running"));
@@ -1772,8 +1773,8 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
           by: "mona",
         },
       });
-    }
-  });
+    },
+  );
 });
 
 describe("a stopped agent", () => {
@@ -2085,8 +2086,9 @@ describe("a stop that never finishes", () => {
     });
     await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
     expect(
-      await inAccount(ACCOUNTS.person, (c) =>
-        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      await inAccount(
+        ACCOUNTS.person,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed,
       ),
     ).toMatchObject({ session: { state: "none", session: null } });
     expect(
@@ -2378,7 +2380,7 @@ describe("goal and role", () => {
     expect(await newest()).toMatchObject({ state: "starting" });
     // Whoever made it hears: the 202 was long ago, and nobody else is looking.
     const heard = await makerHeard();
-    expect(heard[0]).toMatch(/^mona\/scout couldn't start: role: /);
+    expect(heard[0]).toMatch(/^mona\/scout couldn't read its role/);
     expect(heard.at(-1)).toMatch(
       /^mona\/scout keeps its role: ghost couldn't be read: /,
     );
@@ -2756,6 +2758,52 @@ describe("moves", () => {
   });
 });
 
+describe("a turn the model proxy refused for a spent budget (githost#126)", () => {
+  const refusedWhy =
+    "failed: its last turn failed: API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+
+  it("reads as waiting on funds, and funding it resumes it where it stopped", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // The proxy refused with a little headroom left, so the budget never read as spent.
+    await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      wakeRefused: refusedWhy,
+    });
+    const told = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter((s) =>
+        JSON.stringify(s.body).includes("Budget: funded"),
+      );
+    const before = (await told()).length;
+    const funded = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(funded.body).toMatchObject({ resumed: true });
+    // Its tell is what wakes it, from the agent's queue.
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await told()).length).toBeGreaterThan(before);
+  });
+
+  it("started again once funded, wakes the same session rather than answering busy", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
+    const queued = (await jobs()).length;
+    const again = await start({ message: "Carry on." });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(again.body).toMatchObject({ id, again: false, wokenBy: 101 });
+    const woken = (await jobs()).slice(queued);
+    expect(woken).toMatchObject([{ spec: { kind: "wake", session: id } }]);
+  });
+});
+
 describe("a wake its runner refused", () => {
   it("isn't the session going to sleep: the Inbox isn't told, so its wakes keep their backoff", async () => {
     await world();
@@ -2777,7 +2825,7 @@ describe("a wake its runner refused", () => {
     // Whoever made it hears, once for as long as it's refused, and again only after it has run.
     const heard = async (): Promise<unknown[]> =>
       (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
-        (s) => JSON.stringify(s.body).includes("couldn't be woken"),
+        (s) => JSON.stringify(s.body).includes("ran out of disk space"),
       );
     expect(await heard()).toMatchObject([
       {
@@ -2785,7 +2833,7 @@ describe("a wake its runner refused", () => {
         body: {
           reason: "account",
           subject: {
-            title: "mona/scout couldn't be woken: the disk is nearly full",
+            title: "mona/scout ran out of disk space",
           },
         },
       },
@@ -2919,7 +2967,7 @@ describe("a session asleep on its owner's Claude limit", () => {
     const notices = await heard();
     expect(notices).toMatchObject([{ path: "/deliver" }]);
     expect(JSON.stringify(notices[0])).toMatch(
-      /"title":"mona\/scout is waiting on its owner's Claude usage limit until \d{4}-\d\d-\d\d \d\d:\d\d UTC, and carries on by itself then"/,
+      /"title":"mona\/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then"/,
     );
     const before = (await jobs()).length;
     await new Promise((resolve) => setTimeout(resolve, 1_100));
@@ -3123,11 +3171,9 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "ended", why: "stopped", until: null, detail: null },
     ]);
     expect(await toMaker()).toEqual([
-      expect.stringContaining(
-        "mona/scout is waiting on its owner's Claude usage limit until",
-      ),
+      "mona/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
       "mona/scout is back at work",
-      "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
+      "mona/scout had its last turn refused by Claude",
       "mona/scout is back at work",
     ]);
   });
@@ -3206,9 +3252,7 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "resumed", ...plain },
     ]);
     // Its maker heard the failure; being back is in the home's timeline, at no call.
-    expect(await toMaker()).toEqual([
-      "mona/scout couldn't be woken: its last turn failed: You've hit your weekly limit",
-    ]);
+    expect(await toMaker()).toEqual(["mona/scout is out of Claude usage"]);
   });
 
   it("say nothing at a turn while the newest moment is already started or resumed", async () => {
@@ -3304,7 +3348,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect(await toMaker()).toEqual([
-      "mona/scout couldn't start: every container is in use",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     // Starting one runs the agent's queue, which may deliver (and so drop) what came before.
     const second = await started();
@@ -3321,7 +3365,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect((await toMaker()).slice(1)).toEqual([
-      "mona/scout stopped without being asked: ended on the runner",
+      "mona/scout stopped without being asked",
     ]);
     // Its runner refuses a wake: failed, said once.
     const third = await started();
@@ -3345,108 +3389,38 @@ describe("a session's moments, for its supervisors", () => {
 });
 
 describe("the wake check", () => {
-  it("wakes an asleep session for its tree and for anyone's message, its own included; asks once about anyone else; a teammate is trusted", async () => {
+  it("wakes an asleep session whoever caused what waits, and says who", async () => {
     await world();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     const id = await started();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     await move(moveOf(id, 1, "asleep"));
-    expect(await wakeCheck({})).toMatchObject({
+    expect(await wakeCheck({})).toEqual({
       wake: true,
-      ask: null,
       runner: "r1",
       session: id,
       ownerId: ACCOUNTS.person,
-      agent: { login: "mona/scout" },
+      agent: expect.objectContaining({ login: "mona/scout" }) as unknown,
     });
-    // The session says who woke it ("Woken by …").
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
-    // Its own deliveries wake nothing.
-    expect(await wakeCheck({ authors: [AGENT] })).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    const stranger = ACCOUNTS.stranger;
-    expect(await wakeCheck({ authors: [stranger] })).toMatchObject({
-      wake: true,
-      ask: stranger,
-    });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        asked: { id: stranger, chain: [], ownerId: null },
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    // Refused or asked about: who woke it last stands.
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
-    // Below the agent, by its chain.
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        asked: { id: stranger, chain: [AGENT, ACCOUNTS.person], ownerId: null },
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(await newest()).toMatchObject({
-      wokenBy: stranger,
-      wokenAt: expect.any(Number) as unknown,
-    });
-    // A message from anyone.
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: { id: stranger, chain: [ACCOUNTS.person], ownerId: null },
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    // An agent of the same owner, whatever its chain (an organization's agents made by different
-    // members): a message wakes it, anything else doesn't. Another owner's agent's message wakes it
-    // too (githost#105: anyone may message anyone), and its mention doesn't.
-    const peer = {
-      id: stranger,
-      chain: [ACCOUNTS.admin],
-      ownerId: ACCOUNTS.person,
-    };
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: peer,
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["mention"],
-        asked: peer,
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    const outsider = { ...peer, chain: [ACCOUNTS.org], ownerId: ACCOUNTS.org };
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: outsider,
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["mention"],
-        asked: outsider,
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    // A stranger's message wakes it without asking about them first.
-    expect(
-      await wakeCheck({ authors: [stranger], reasons: ["message"] }),
-    ).toMatchObject({ wake: true, ask: null });
-    // Its own message, a handover from its earlier session to its next, wakes it.
-    expect(
-      await wakeCheck({ authors: [AGENT], reasons: ["message"] }),
-    ).toMatchObject({ wake: true, ask: null });
-    // A teammate the producer judged: trusted, in one call.
-    expect(
-      await wakeCheck({ authors: [stranger], writer: stranger }),
-    ).toMatchObject({ wake: true, ask: null });
+    // The session says who woke it ("Woken by …"): the first who caused it, the agent itself only
+    // when no one else did, and no one when no one did.
+    const { stranger, person } = ACCOUNTS;
+    for (const [authors, wokenBy] of [
+      [[person], person],
+      [[stranger], stranger],
+      [[AGENT, stranger, person], stranger],
+      [[AGENT], AGENT],
+      [[], null],
+    ] as const) {
+      expect(await wakeCheck({ authors }), String(authors)).toMatchObject({
+        wake: true,
+        session: id,
+      });
+      expect(await newest(), String(authors)).toMatchObject({
+        wokenBy,
+        wokenAt: expect.any(Number) as unknown,
+      });
+    }
   });
 
   it("marks a running session unheard, unless a take came since; out of budget wakes nothing", async () => {
@@ -3483,54 +3457,196 @@ describe("the wake check", () => {
     expect(await compact()).toMatchObject({ state: "running", session: id });
 
     await move(moveOf(id, 2, "asleep"));
-    // A watch of its own was answered by a stranger: with no budget, only its own act wakes it.
-    const answered = (by: number): Promise<unknown> =>
-      wakeCheck({
-        authors: [by],
-        reasons: ["watch_done"],
-        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
-      });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    expect(await answered(AGENT)).toMatchObject({ wake: true, ask: null });
-    expect(await newest()).toMatchObject({ wokenBy: AGENT });
     // With no limit, what it has spent changes nothing.
     await inAccount(AGENT, (c) => {
       Money.spent(c, 5);
     });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    // With one, whoever did it; and nothing else a stranger does.
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
     await inAccount(AGENT, (c) => {
       Money.given(c, 1);
     });
-    expect(await answered(ACCOUNTS.stranger)).toMatchObject({
-      wake: true,
-      ask: null,
-    });
-    // It asked, so the wake is its own, not the stranger's.
-    expect(await newest()).toMatchObject({ wokenBy: AGENT });
-    expect(
-      await wakeCheck({
-        authors: [ACCOUNTS.stranger],
-        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
     await inAccount(AGENT, (c) => {
       Money.spent(c, 1);
     });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "budget",
-    });
-    await inAccount(AGENT, (c) => {
-      spendAll(c);
-    });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+  });
+});
+
+describe("a person's web sign-in link, made with their full personal token", () => {
+  const PERSON = ACCOUNTS.person;
+  /** `as`'s raw token of this kind, verified: auth's own seal for it. */
+  async function sealOf(
+    kind: "personal" | "fine-grained" | "session",
+  ): Promise<string> {
+    const raw = await rawToken("person", kind, "person");
+    const verified = await call(PERSON, raw, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "t",
+      meter: null,
+    });
+    expect(verified.status).toBe(200);
+    return text(verified.body, "seal");
+  }
+  const codeFor = (bearer: string, body: unknown = {}) =>
+    call(PERSON, bearer, "POST", "/browser/code", body);
+  const signIn = async (code: string) =>
+    call(
+      PERSON,
+      await serviceSeal("auth", "sign-in", { for: PERSON }),
+      "POST",
+      "/browser/sessions",
+      { code },
+    );
+  const linkRows = () =>
+    inAccount(PERSON, (c) =>
+      c.sql
+        .exec<{ after: string }>(
+          "SELECT json_extract(entry, '$.after') AS after FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'sign-in' ORDER BY seq",
+        )
+        .toArray()
+        .map((r): unknown => JSON.parse(r.after)),
+    );
+
+  it("signs a browser in once as the person, ending with the token, audited without its code", async () => {
+    await world();
+    const asked = await codeFor(await sealOf("personal"), { next: "/mona" });
+    expect(asked.status).toBe(201);
+    const code = text(asked.body, "code");
+    expect(code).toMatch(/^ghb_/);
+    expect(num(asked.body, "expiresAt")).toBeLessThanOrEqual(
+      Date.now() + 60_000,
+    );
+    const opened = await signIn(code);
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({ next: "/mona" });
+    const session = text(opened.body, "token");
+    expect(session).not.toMatch(/^ghw_/);
+    // Used once, even when asked again at once.
+    expect((await signIn(code)).status).toBe(401);
+    // A web session the token opened: a person's page, ending no later than the token.
+    const verified = await call(PERSON, session, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "t",
+      meter: null,
+      page: true,
+    });
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({
+      kind: "s",
+      viewer: { signedIn: false },
+    });
+    // The link's making and its use, by the token's id; never the code.
+    const rows = await linkRows();
+    expect(rows).toMatchObject([
+      { token: "t-personal", link: "made" },
+      { token: "t-personal", link: "used", session: anyString },
+    ]);
+    const all = await inAccount(PERSON, (c) =>
+      JSON.stringify(c.sql.exec("SELECT entry FROM audit_log").toArray()),
+    );
+    expect(all).not.toContain(code);
+    expect(all).not.toContain(session);
+    // No full token comes from it: a session a token opened makes none.
+    const made = await call(
+      PERSON,
+      text(verified.body, "seal"),
+      "POST",
+      "/tokens",
+      {
+        name: "from a link",
+        full: true,
+        permissions: {},
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expires: { kind: "default" },
+      },
+    );
+    expect(made.status).not.toBe(201);
+    // Nor another link: a link's session can't chain into the next.
+    const chained = await codeFor(text(verified.body, "seal"));
+    expect([401, 403]).toContain(chained.status);
+    expect(await linkRows()).toHaveLength(2);
+  });
+
+  it("is made with the person's own full token alone", async () => {
+    await world();
+    const refused: readonly [string, string][] = [
+      ["fine-grained", await sealOf("fine-grained")],
+      ["signed-in session", await principalSeal("person", "session")],
+      ["connector", await principalSeal("person", "full", true)],
+      ["agent", await principalSeal("agent", "full")],
+      [
+        "a service acting for them",
+        await serviceSeal("api", "session", { for: PERSON }),
+      ],
+    ];
+    for (const [what, bearer] of refused) {
+      const r = await codeFor(bearer);
+      expect([401, 403], what).toContain(r.status);
+    }
+    expect(await linkRows()).toEqual([]);
+  });
+
+  it("refuses a code whose token ended, or that expired; next stays on this site", async () => {
+    await world();
+    const bearer = await sealOf("personal");
+    const late = text((await codeFor(bearer)).body, "code");
+    await inAccount(PERSON, (c) => {
+      c.sql.exec("UPDATE BrowserCode SET expiresAt = ?", Date.now() - 1);
+    });
+    expect((await signIn(late)).status).toBe(401);
+    for (const next of [
+      "//evil.example/",
+      "/\\evil",
+      "https://evil.example/",
+      "javascript:alert(1)",
+      "%2F%2Fevil",
+      "/ok\n",
+      "x",
+    ]) {
+      const r = await codeFor(bearer, { next });
+      expect(r.status, next).toBe(422);
+    }
+    // Absent, it's the home page.
+    const home = await signIn(text((await codeFor(bearer)).body, "code"));
+    expect(home.body).toMatchObject({ next: "/" });
+    // An encoded slash is a path on this site, as a browser reads it.
+    const encoded = await signIn(
+      text((await codeFor(bearer, { next: "/%2F%2Fevil" })).body, "code"),
+    );
+    expect(encoded.body).toMatchObject({ next: "/%2F%2Fevil" });
+    // The token revoked between the link and its use (revoking keeps its row): refused.
+    const revoked = text((await codeFor(bearer)).body, "code");
+    const signedIn = await principalSeal("person", "session");
+    expect(
+      (await call(PERSON, signedIn, "DELETE", "/tokens/t-personal", null))
+        .status,
+    ).toBe(204);
+    expect(
+      await inAccount(PERSON, (c) =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM Token WHERE tokenId = 't-personal' AND revokedAt IS NOT NULL",
+          )
+          .one(),
+      ),
+    ).toEqual({ n: 1 });
+    expect((await signIn(revoked)).status).toBe(401);
+  });
+
+  it("refuses a code whose token is gone", async () => {
+    await world();
+    const bearer = await sealOf("personal");
+    // The token gone between the link and its use: refused.
+    const code = text((await codeFor(bearer)).body, "code");
+    await inAccount(PERSON, (c) => {
+      c.sql.exec("DELETE FROM Token WHERE tokenId = 't-personal'");
+    });
+    expect((await signIn(code)).status).toBe(401);
   });
 });
 
@@ -3987,7 +4103,7 @@ describe("the owner's list", () => {
     const listed = (): Promise<Session.Compact | undefined> =>
       inAccount(
         ACCOUNTS.person,
-        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
       );
     await tell();
     expect(await loads()).toBe(1);
@@ -4113,7 +4229,7 @@ describe("the owner's list, when its push fails", () => {
     const listed = (): Promise<Session.Compact | undefined> =>
       inAccount(
         ACCOUNTS.person,
-        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
       );
     expect(await listed()).toMatchObject({ state: "starting" });
     // The last change: it ended. Its message is lost (dropped); the push that runs fails.
@@ -4423,74 +4539,29 @@ describe("the queue consumers", () => {
     });
   });
 
-  it("githost-wake: asks an unknown author's tree once, and a teammate among the writers wakes it", async () => {
+  it("githost-wake: wakes it for a stranger, and reads a message with fields besides its own", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "asleep"));
-    const base: Inbound.WakeMessage = {
-      kind: "wake",
-      agentId: AGENT,
-      authors: [ACCOUNTS.stranger],
-      reasons: ["mention"],
-      at: Date.now(),
-    };
-    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
-      skipped: "not-trusted",
-    });
-    expect(
-      await SessionQueue.wakeOne(workerEnv(), {
-        ...base,
-        writers: [ACCOUNTS.stranger],
-      }),
-    ).toMatchObject({ woke: id });
-  });
-
-  it("githost-wake: a message from an agent of the same owner wakes it, whatever member made that agent", async () => {
-    await world();
-    const id = await started();
-    await move(moveOf(id, 1, "asleep"));
-    // A peer: the person's agent too, made under another root (as an organization's agents are).
-    const peer = AGENT + 7;
-    await runInDurableObject(
-      env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
-      async (instance, state) => {
-        await state.storage.deleteAll();
-        if (instance instanceof AccountDomain) instance.context = undefined;
-      },
-    );
-    const made = await call(
-      peer,
-      await serviceSeal("auth", "create", { for: peer }),
-      "POST",
-      "/",
+    const { batch, outcomes } = batchOf("githost-wake", [
       {
-        accountId: peer,
-        login: "mona/peer",
-        type: "Bot",
-        name: "peer",
-        ownerId: ACCOUNTS.person,
-        grant: null,
-        creatorId: ACCOUNTS.admin,
-        chain: [ACCOUNTS.admin],
-      } satisfies Account.CreateBody,
-    );
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
-    const base: Inbound.WakeMessage = {
-      kind: "wake",
-      agentId: AGENT,
-      authors: [peer],
-      reasons: ["mention"],
-      at: Date.now(),
-    };
-    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
-      skipped: "not-trusted",
+        body: {
+          kind: "wake",
+          agentId: AGENT,
+          authors: [ACCOUNTS.stranger],
+          writers: [ACCOUNTS.person],
+          reasons: ["mention"],
+          at: Date.now(),
+        },
+        attempts: 1,
+      },
+    ]);
+    await SessionQueue.consumeWakes(workerEnv(), batch);
+    expect(outcomes).toEqual([{ acked: true, retried: null }]);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "wake", session: id },
     });
-    expect(
-      await SessionQueue.wakeOne(workerEnv(), {
-        ...base,
-        reasons: ["message"],
-      }),
-    ).toMatchObject({ woke: id });
+    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.stranger });
   });
 
   it("retries what may pass (a throttle too) after 2, 10, then 30 s; acks a refusal that will answer the same", async () => {
@@ -4889,9 +4960,6 @@ describe("each route's calls, within its row", () => {
             {
               authors: [ACCOUNTS.person],
               at: Date.now(),
-              reasons: [],
-              writer: null,
-              asked: null,
             },
             Date.now(),
           ),
@@ -4931,5 +4999,114 @@ describe("each route's calls, within its row", () => {
       SessionOps.sessionMoved(a, moveOf(id, 1, "running"), Date.now()),
     );
     expect(moved).toEqual([]);
+  });
+});
+
+describe("an agent's machine (program#394)", () => {
+  const open = async (
+    as: FixtureAccount | "agent",
+    path = "/machine/ls?path=",
+  ): Promise<{ status: number; type: unknown }> => {
+    const answer = await call(AGENT, await seal(as), "GET", path, null).catch(
+      () => ({ status: 0, body: null }),
+    );
+    return { status: answer.status, type: field(answer.body, "type") };
+  };
+
+  it("opens only for a person who may steer it, only while it runs, and records each arrival", async () => {
+    await world();
+    const id = await started();
+    // Not running yet: no machine to open.
+    expect(await open("person")).toMatchObject({
+      status: 409,
+      type: "not-running",
+    });
+    await move(moveOf(id, 1, "running"));
+    // Nobody else's, and never the agent's own.
+    expect((await open("stranger")).status).toBe(404);
+    expect((await open("agent")).status).toBe(404);
+    // Its person: carried to the runner's queue (the test's stand-in answers 204), its answer as it came.
+    expect((await open("person")).status).toBe(204);
+    const acts = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "machine"),
+    );
+    expect(
+      acts.map((e) => [e.who?.id, e.after?.["op"], e.after?.["session"]]),
+    ).toEqual([[ACCOUNTS.person, "open", id]]);
+    // A file read to show it isn't recorded; nor is a path, ever.
+    await open("person", "/machine/file?path=notes%2Fsecret.md");
+    const after = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50).filter(
+        (r) => r.entry.what === "machine",
+      ),
+    );
+    expect(after).toHaveLength(1);
+    expect(JSON.stringify(after)).not.toContain("secret");
+  });
+
+  it("opens for a person in its chain, never a site administrator; on someone's Claude login, only for them", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await setChain("agent", ["stranger"]);
+    await setMembers("person", [], ["stranger"]);
+    // A site administrator may steer it, but never reaches in (rev-auth): its work and its keys are its person's.
+    expect((await open("admin")).status).toBe(404);
+    expect((await open("stranger")).status).toBe(204);
+    // Who it's by is the Account's word alone: a caller naming someone else is carried as themselves, so a
+    // machine holding that person's secrets refuses them (the engine's mayOpenHolding).
+    const claimed = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    ).fetch("https://auth/machine/ls?path=", {
+      headers: {
+        Authorization: "Bearer " + (await seal("stranger")),
+        "x-githost-by": String(ACCOUNTS.person),
+      },
+    });
+    expect(claimed.status).toBe(204);
+    const machineCalls = (await sentTo(env.RunnerQueueDomain, "rr1")).filter(
+      (s) => s.path.startsWith("/machine/"),
+    );
+    expect(machineCalls.map((s) => s.by)).toEqual([
+      String(ACCOUNTS.stranger),
+      String(ACCOUNTS.stranger),
+    ]);
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      SessionSql.setRemoteControl(state.storage.sql, AGENT, {
+        by: ACCOUNTS.person,
+        at: Date.now(),
+      });
+    });
+    // On the person's login: its chain may steer it, but only the person opens it.
+    expect(await open("stranger")).toMatchObject({
+      status: 403,
+      type: "machine-login-person-only",
+    });
+    expect((await open("person")).status).toBe(204);
+  });
+
+  it("wakes an asleep agent's machine for a visit, never the agent: an open job, and nothing for one running", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const before = (await jobs()).length;
+    const wake = async (as: FixtureAccount): Promise<number> =>
+      (await call(AGENT, await seal(as), "POST", "/machine/wake", null)).status;
+    // Running: its machine is up already.
+    expect(await wake("person")).toBe(202);
+    expect(await jobs()).toHaveLength(before);
+    await move(moveOf(id, 2, "asleep"));
+    expect(await wake("stranger")).toBe(404);
+    expect(await wake("admin")).toBe(404);
+    expect(await wake("person")).toBe(202);
+    const sent = await jobs();
+    expect(sent).toHaveLength(before + 1);
+    expect(sent.at(-1)).toMatchObject({
+      spec: { kind: "open", session: id, by: "mona" },
+    });
+    // Asleep, its machine may be up for a visit: the door answers whether it is.
+    expect((await open("person")).status).toBe(204);
   });
 });

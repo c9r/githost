@@ -53,6 +53,11 @@ interface IssueReactionVal {
   readonly at: Repo.Millis;
 }
 
+/** A reaction POSTed: the caller's, and whether it's new (201) or one they'd already made (200). */
+interface IssueReactionMade extends IssueReactionVal {
+  readonly created: boolean;
+}
+
 type IssueState = "open" | "closed";
 type IssueStateReason = "completed" | "not_planned" | "reopened" | "duplicate";
 type IssueLockReason = "off-topic" | "too heated" | "resolved" | "spam";
@@ -121,6 +126,8 @@ interface IssueFile {
   readonly author: string | null;
   /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
   readonly assignees: readonly string[];
+  /** An issue's board column, its front matter's state as written ("doing"); null for a comment. */
+  readonly column: string | null;
   /** `body` is the start of a longer text: the file has the rest. */
   readonly truncated: boolean;
 }
@@ -900,6 +907,7 @@ export type {
   IssueReactionCounts as ReactionCounts,
   IssueReactionSubject as ReactionSubject,
   IssueReactionVal as ReactionVal,
+  IssueReactionMade as ReactionMade,
   IssueState as State,
   IssueStateReason as StateReason,
   IssueLockReason as LockReason,

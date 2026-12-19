@@ -10,10 +10,10 @@
 // - A variable is configuration, readable by readers and not masked: every dispatch sends them all
 //   (`vars`), at most MAX_VARIABLES and MAX_VARIABLES_TOTAL bytes, so a dispatch's size is bounded.
 //
-// Names are GitHub's: letters, digits and underscores, not starting with a digit or GITHUB_, at most
-// 255, kept upper case. Without DATA_KEYS nothing is sealed, so a secret is refused with 503.
+// Names are lib's one rule (secret-names.ts), GitHub's for an Actions secret. Without DATA_KEYS nothing is sealed, so a secret is refused with 503.
 import { blake2b } from "@noble/hashes/blake2.js";
 import { HttpError } from "@githost/lib/http-error";
+import { nameAt, secretName } from "@githost/lib/secret-names";
 import nacl from "tweetnacl";
 import type * as Repo from "../repo/repo.ts";
 import { openSecret, sealSecret } from "../webhooks/webhooks-seal.ts";
@@ -54,19 +54,14 @@ const noKeys = (): never => {
   });
 };
 
-/** A secret's or a variable's name as GitHub takes it: upper-cased, then checked. 422 otherwise. */
+/**
+ * A secret's or a variable's name as GitHub takes it (lib's secret-names.ts), upper-cased. 422 otherwise.
+ * Setting a secret's value asks the rest of the rule too (putSecret), so one kept under a name an earlier
+ * rule let by can still be read and deleted.
+ */
 function nameOf(raw: unknown, what: "secret" | "variable"): string {
-  if (typeof raw !== "string" || raw === "")
-    return invalid(what + " name is required");
-  const n = raw.toUpperCase();
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
-    invalid(
-      what +
-        " names are letters, digits and underscores, not starting with a digit",
-    );
-  if (n.startsWith("GITHUB_"))
-    invalid(what + " names must not start with GITHUB_");
-  return n;
+  const named = secretName(raw, what);
+  return "refused" in named ? invalid(named.refused) : named.name;
 }
 
 const bytesOf = (s: string): number => encoder.encode(s).length;
@@ -225,6 +220,8 @@ async function putSecret(
   now: number,
 ): Promise<{ readonly created: boolean }> {
   const name = nameOf(rawName, "secret");
+  const at = nameAt(name, "actions", "repository");
+  if ("refused" in at) invalid(at.refused);
   const value = await valueOf(context, put);
   if (bytesOf(value) > MAX_SECRET_BYTES)
     invalid("a secret is at most " + String(MAX_SECRET_BYTES) + " bytes");
@@ -414,6 +411,7 @@ export {
   publicKey,
   putSecret,
   putVariable,
+  sealOpen,
   sealTo,
   secretsFor,
   unb64,

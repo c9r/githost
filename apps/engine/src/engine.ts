@@ -116,8 +116,6 @@ export interface HookSpec {
     p: string[];
     /** Wants the old and new text of the paths it covers. */
     c: boolean;
-    /** A built-in (keep-comments), whose glob steps are its own. */
-    b: boolean;
   }[];
 }
 
@@ -528,11 +526,17 @@ export interface CodeEngineCommit {
   committer: CodeSignature;
   message: string;
   sessions?: string[];
+  /** In a log that leaves merges out: the left-out merge that landed this commit on the line. */
+  landedIn?: string | undefined;
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
 /** A commit in a list (log, history): with its tree, which REST's commit.tree names. */
-export type CodeListedCommit = CodeCommit & { tree: string };
+export type CodeListedCommit = CodeCommit & {
+  tree: string;
+  /** With `landedIn`: the pull request that merged as that merge, if one did. */
+  landedPull?: number | undefined;
+};
 
 export interface CodeCommit extends Omit<
   CodeEngineCommit,
@@ -988,7 +992,13 @@ export interface CodeActions {
   };
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
   log: {
-    params: { ref?: string; limit?: number; after?: string };
+    /** `noMerges`: merge commits are walked through, not listed. */
+    params: {
+      ref?: string;
+      limit?: number;
+      after?: string;
+      noMerges?: boolean;
+    };
     answer: CodeListedCommit[];
   };
   /** History of a path, a page at a time: `next` is an opaque cursor. */
@@ -1186,10 +1196,11 @@ export interface CodeActions {
   };
   /**
    * A page of branches: the default first, then newest commit, then name. The Repo DO picks the
-   * page's tips and the base (the default branch, or `base`).
+   * page's tips and the base (the default branch, or `base`); `q` keeps the branches whose name
+   * contains it, ignoring case.
    */
   branches: {
-    params: { base?: string; page?: number; perPage?: number };
+    params: { base?: string; page?: number; perPage?: number; q?: string };
     answer: CodeBranches;
   };
   /** A page of tags, newest commit first: the branches answer over refs/tags (peeled), no base. */
@@ -1931,18 +1942,8 @@ export function jobDeadlineMs(bytes: number): number {
  */
 export const LARGEST_ENGINE_DISK = 20e9;
 
-/** Most packs a clone streams beside a cover (its packs since): RepoDomain's stream plans. */
-export const MAX_CONCAT = 8;
-
-/**
- * Most R2 gets one POST /packs/concat makes, its route's declared subrequests (routes.ts): a key's
- * one, a parted pack's one a part. A clone streams a base and a rest, each a cover that may be
- * parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a cover's parts so, cover-flight.md), and
- * the packs since: 2 × 20 + MAX_CONCAT. A clone streamed from the stored packs alone, with no cover,
- * makes one get a pack: as many as this (repo's MAX_CLONE_PACKS). RepoDomain plans no stream past
- * it; that clone's pack is built by the engine, or a cover.
- */
-export const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
+/** Most packs a clone streams beside a cover, and most R2 gets one concat makes: the route table's. */
+export { MAX_CONCAT, MAX_CONCAT_GETS } from "./routes.ts";
 
 /**
  * Most bytes a clone's tail may be (POST /tail, the engine's tail.rs MAX_TAIL_BYTES): what its

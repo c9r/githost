@@ -127,6 +127,7 @@ function fakes(
             cappedBy: null,
             grantVersion: 0,
             grant: null,
+            stopped: null,
             teams: [],
           };
         },
@@ -454,6 +455,68 @@ describe("cross-references over HTTP", () => {
         1,
       ),
     ]).toEqual([204, 404, 401, 401]);
+  });
+
+  it("records a public source's writer as the reference's actor, and a private one's as no one; being the actor confers nothing here", async () => {
+    // A private target, and a writer (OTHER) with no access to it.
+    const f = fakes(new Map());
+    const { stub } = await repo("private", f);
+    expect(
+      (await call(stub, OWNER, "POST", "/issues", { title: "T" })).status,
+    ).toBe(201);
+    const headers = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "cross-reference", anonymous: true },
+        })),
+      "Content-Type": "application/json",
+    };
+    const post = async (source: unknown): Promise<number> => {
+      const res = await stub.fetch("https://repo/issues/1/cross-references", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(source),
+      });
+      await res.arrayBuffer();
+      return res.status;
+    };
+    const by = { accountId: OTHER, ownerId: null };
+    expect(
+      await post({
+        repoId: 900,
+        number: 7,
+        isPull: false,
+        said: { title: "Wire it up", sentence: "As acme/self#1 says." },
+        by,
+      }),
+    ).toBe(204);
+    // A private source sends no words, and a writer sent beside none is not taken.
+    expect(await post({ repoId: 901, number: 8, isPull: false, by })).toBe(204);
+    const actors = await runInDurableObject(
+      stub,
+      (_i, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ actor_id: number | null }>(
+            "SELECT actor_id FROM issue_events WHERE event = 'cross-referenced' ORDER BY event_id",
+          )
+          .toArray()
+          .map((r) => r.actor_id),
+    );
+    expect(actors).toEqual([OTHER, null]);
+    // The writer is only left out: no subscription here, and nothing told them.
+    await drained(stub);
+    const subscribed = await runInDurableObject(
+      stub,
+      (_i, state: DurableObjectState) =>
+        state.storage.sql
+          .exec("SELECT 1 FROM issue_subscriptions WHERE account_id = ?", OTHER)
+          .toArray().length,
+    );
+    expect(subscribed).toBe(0);
+    expect(f.told.filter((t) => t.startsWith(String(OTHER) + " "))).toEqual([]);
   });
 });
 
@@ -1208,7 +1271,7 @@ describe("references over HTTP", () => {
 });
 
 describe("reach over HTTP", () => {
-  it("keeps a text's reach 'now' only from someone who could push: a token without contents:write sends", async () => {
+  it("marks whom a text asked to look now, whatever its writer's token may push", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);
     const opened = await call(stub, OWNER, "POST", "/pulls", {
@@ -1279,9 +1342,9 @@ describe("reach over HTTP", () => {
           .body as { reach?: unknown }
       ).reach,
     }).toEqual({
-      comment: undefined,
+      comment: now,
       pushing: now,
-      review: undefined,
+      review: now,
       person: now,
     });
   });
@@ -2224,7 +2287,6 @@ describe("what agents said, over HTTP", () => {
     at: statusId * 10,
     text: "On " + String(number),
     issue: { number },
-    assuming: ["Not checked"],
   });
   const send = async (
     stub: DurableObjectStub<RepoDomain>,
@@ -2312,38 +2374,6 @@ describe("what agents said, over HTTP", () => {
       "On 8",
       "On 7",
     ]);
-  });
-
-  it("gives each agent's newest with what it was last assuming on the same issue, when it no longer says", async () => {
-    const f = fakes(new Map([[AGENT, "write"]]));
-    const { stub } = await repo("public", f);
-    const mine = await agent(AGENT);
-    const earlier = async (): Promise<unknown> => {
-      const r = await call(stub, null, "GET", "/statuses?newest=true");
-      const list: unknown = Reflect.get(Object(r.body), "statuses");
-      return Array.isArray(list)
-        ? Reflect.get(Object(list[0]), "earlier")
-        : "no list";
-    };
-    const quiet = (id: number, number: number) => ({
-      ...said(id, number),
-      assuming: [],
-    });
-    await send(stub, mine, "POST", "/statuses", said(1, 7));
-    expect(await earlier()).toBeNull();
-    await send(stub, mine, "POST", "/statuses", quiet(2, 7));
-    expect(await earlier()).toMatchObject({
-      statusId: 1,
-      at: 10,
-      issue: { number: 7 },
-      assuming: ["Not checked"],
-    });
-    await send(stub, mine, "POST", "/statuses", quiet(3, 8));
-    expect(await earlier()).toBeNull();
-    // Removed, it isn't given back.
-    await send(stub, mine, "POST", "/statuses", quiet(4, 7));
-    await send(stub, mine, "DELETE", "/statuses/55/1");
-    expect(await earlier()).toBeNull();
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
@@ -2456,7 +2486,7 @@ describe("what agents said, over HTTP", () => {
     expect(told()).toHaveLength(2);
     expect(await call(stub, null, "GET", "/statuses/55/1")).toMatchObject({
       status: 200,
-      body: { text: "", assuming: [], removed: { by: AGENT } },
+      body: { text: "", removed: { by: AGENT } },
     });
     // The copy that arrives after its removal isn't kept.
     await send(stub, mine, "POST", "/statuses", said(4, 7));
@@ -2470,7 +2500,7 @@ describe("what agents said, over HTTP", () => {
       statuses: [
         { statusId: restored, text: "", removed: { by: AGENT } },
         { statusId: 4, text: "", issue: null, removed: { by: 55 } },
-        { statusId: 3, text: "", assuming: [], removed: { by: 55 } },
+        { statusId: 3, text: "", removed: { by: 55 } },
         { statusId: 2, text: "", removed: { by: MEMBER } },
         { statusId: 1, text: "", removed: { by: AGENT } },
       ],

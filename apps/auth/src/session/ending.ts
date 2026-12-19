@@ -97,17 +97,8 @@ const MAX_DETAIL = 200;
 const FOLD_MS = 15 * 60_000;
 const FOLD_AT = 3;
 
-/** Causes nobody asked for that githost answers by waking it again itself. */
-const ASKED: ReadonlySet<Cause> = new Set([
-  "stopped",
-  "stop-unconfirmed",
-  "retired",
-  "revoked",
-  "renewed",
-]);
-
 /** Whether ends of this cause may fold into one line: only what nobody asked for. */
-const folds = (cause: Cause): boolean => !ASKED.has(cause);
+const folds = (cause: Cause): boolean => !TABLE[cause].asked;
 
 /**
  * The runner's text read for a cause, first match wins: the fallback for a runner that reports
@@ -204,8 +195,89 @@ function sentence(
   }
 }
 
+/** The one act a failure told to a person asks: start it again, sign in, fund it, or look at billing. */
+type Act = "start" | "login" | "fund" | "billing";
+
+/** A failure as a person is told it (a notice to whoever answers for the agent): its words and its act. */
+interface Told {
+  /** Someone asked for it (stopped, retired, revoked, renewed): githost doesn't wake it again itself. */
+  readonly asked: boolean;
+  /**
+   * What went wrong, lower case, after the agent's name ("couldn't fetch its repository"); null when
+   * it was githost's own failure, or one this table doesn't know: the line then says githost
+   * couldn't run it, and the runner's own text stays on the agent's session (program#393).
+   */
+  readonly words: string | null;
+  readonly act: Act;
+}
+
+/**
+ * Each cause's properties: whether it was asked for, and what a person is told of it, in words
+ * without lease, container or machine in them. A Claude login and a spent budget are theirs to put
+ * right; what githost failed at (no runner took it, contact lost) is githost's, said once in the
+ * line's own words. Which cause a moment is stays momentEnding's, read from the same table.
+ */
+const TABLE: Readonly<Record<Cause, Told>> = {
+  stopped: { asked: true, words: null, act: "start" },
+  "stop-unconfirmed": { asked: true, words: null, act: "start" },
+  retired: { asked: true, words: null, act: "start" },
+  revoked: { asked: true, words: "its access was revoked", act: "start" },
+  renewed: { asked: true, words: null, act: "start" },
+  budget: { asked: false, words: "ran out of budget", act: "fund" },
+  "claude-limit": {
+    asked: false,
+    words: "is out of Claude usage",
+    act: "start",
+  },
+  "machine-lost": { asked: false, words: null, act: "start" },
+  "fetch-failed": {
+    asked: false,
+    words: "couldn't fetch its repository",
+    act: "start",
+  },
+  "role-unread": {
+    asked: false,
+    words: "couldn't read its role",
+    act: "start",
+  },
+  "no-machine": { asked: false, words: null, act: "start" },
+  "machine-minutes": {
+    asked: false,
+    words: "has used up its owner's runner minutes",
+    act: "billing",
+  },
+  "never-taken": { asked: false, words: null, act: "start" },
+  "claude-login": {
+    asked: false,
+    words: "can't use your Claude login",
+    act: "login",
+  },
+  "disk-full": { asked: false, words: "ran out of disk space", act: "start" },
+  "memory-failed": {
+    asked: false,
+    words: "couldn't restore or save its memory",
+    act: "start",
+  },
+  "turn-failed": {
+    asked: false,
+    words: "had its last turn refused by Claude",
+    act: "start",
+  },
+  "wake-refused": { asked: false, words: null, act: "start" },
+  "start-failed": { asked: false, words: null, act: "start" },
+  ended: { asked: false, words: null, act: "start" },
+};
+
+/**
+ * What a person is told of a moment's failure: its cause as momentEnding reads it (the runner's
+ * reported cause, else its text), from the table. Raw text never reaches the line.
+ */
+function toldOf(m: MomentFacts): Told {
+  return TABLE[momentEnding(m)?.cause ?? "start-failed"];
+}
+
 function nextOf(cause: Cause, waking: boolean): Next {
-  if (ASKED.has(cause)) return "none";
+  if (TABLE[cause].asked) return "none";
   if (cause === "budget") return "fund";
   return waking ? "wait" : "restart";
 }
@@ -221,7 +293,7 @@ function ending(
     cause,
     why: sentence(cause, who, text, waking),
     until: cause === "claude-limit" && waking ? until : null,
-    detail: ASKED.has(cause) && text === "" ? null : detailOf(text),
+    detail: TABLE[cause].asked && text === "" ? null : detailOf(text),
     next: nextOf(cause, waking),
   };
 }
@@ -281,6 +353,16 @@ function endingOf(f: EndingFacts): Ending | null {
     return ending("claude-limit", null, "", f.waitsUntil, true);
   if (f.wakeRefused === null) return null;
   const text = f.wakeRefused.replace(/^failed: /, "");
+  // A turn the model proxy refused for a spent budget waits on funds, whatever the runner called it:
+  // funding it wakes it where it stopped (githost#126).
+  if (causeOfText(text) === "budget")
+    return ending(
+      "budget",
+      null,
+      text.replace(/^its last turn failed: ?/, ""),
+      null,
+      false,
+    );
   if (reported !== null) return ending(reported, null, text, null, false);
   const turn = /^its last turn failed: ?/;
   if (turn.test(text)) {
@@ -378,7 +460,7 @@ function momentEnding(m: MomentFacts): Ending | null {
   }
 }
 
-export type { Cause, Ending, EndingFacts, MomentFacts, Next };
+export type { Act, Cause, Ending, EndingFacts, MomentFacts, Next, Told };
 export {
   CAUSES,
   FOLD_AT,
@@ -390,4 +472,5 @@ export {
   folds,
   isCause,
   momentEnding,
+  toldOf,
 };

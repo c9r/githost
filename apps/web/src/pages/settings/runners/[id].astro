@@ -17,6 +17,8 @@ const id = Astro.params.id!;
 // Your own: your account's id; the login only labels the rows' owner.
 const owner = { id: viewerRef(services).accountId, login: me?.name ?? "", type: "User" as const };
 const here = runnersPath(null, id);
+// Auth gives an agent no runners: the list's page says whose they are.
+if (me?.kind === "agent") return Astro.redirect(runnersPath(), 303);
 if (Astro.request.method === "POST") {
   const r = await runnersPost(services, owner, runnersPath(), await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);

@@ -52,12 +52,7 @@ async function postLate(
       message: "A late charge is for the account it's sent to",
     });
   const late = parseLateCharge(await AccountOps.readJson(request));
-  RateLimitOps.chargeLate(
-    context.sql,
-    context.entity.accountId,
-    late,
-    Date.now(),
-  );
+  RateLimitOps.chargeLate(context, context.entity.accountId, late, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -132,7 +127,7 @@ async function getRate(access: Account.ContextAccess): Promise<Response> {
     });
   const { context } = access;
   return AccountOps.json(
-    RateLimitOps.view(context.sql, context.entity.accountId, Date.now()),
+    RateLimitOps.view(context, context.entity.accountId, Date.now()),
   );
 }
 
@@ -164,12 +159,7 @@ async function putRate(
   );
   const { context } = access;
   return AccountOps.json(
-    RateLimitOps.setCaps(
-      context.sql,
-      context.entity.accountId,
-      change,
-      Date.now(),
-    ),
+    RateLimitOps.setCaps(context, context.entity.accountId, change, Date.now()),
   );
 }
 

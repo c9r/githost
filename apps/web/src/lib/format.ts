@@ -84,6 +84,17 @@ export function clock(ms: number, now = Date.now()): string {
     timeZoneName: "short",
   }).format(ms);
 }
+/** A moment's time of day alone ("6:03 AM"), in the reader's zone, for a page that says its day and
+ * zone elsewhere (the session page's conversation); relative where the zone isn't known. */
+export function timeOfDay(ms: number, now = Date.now()): string {
+  const zone = currentZone();
+  if (zone === undefined) return relative(ms, now);
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+  }).format(ms);
+}
 /** The day a moment fell on, written out, in American English: "December 3, 2026", in the reader's
  * zone. The locale is explicit so a runtime's default can't change it. */
 export function longDate(ms: number): string {
@@ -265,6 +276,8 @@ export const loginParam = (s: string | undefined): string => {
  * [...name].astro). A user's login here answers 301 to profilePath.
  */
 export const agentPath = (login: string) => `/agents/${repoSeg(login)}`;
+/** An agent's machine: its files and a shell, for a person who may steer it (program#394). */
+export const codespacePath = (login: string) => `${agentPath(login)}/codespace`;
 /** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=renew`). Target: `/agents/<name>?tab=sessions…`. */
 export const sessionsPath = (login: string, q: Record<string, string> = {}) =>
   `${agentPath(login)}?${new URLSearchParams({ tab: "sessions", ...q })}`;
@@ -279,6 +292,9 @@ export const accountPath = (login: string, kind?: string | null) =>
   kind === "agent" || kind === "Bot" ? agentPath(login) : profilePath(login);
 /** Target: `/<org>`. */
 export const orgPath = (org: string) => `/${seg(org)}`;
+/** An owner's Projects, GitHub's: `/orgs/<org>/projects` or `/users/<user>/projects`. */
+export const ownerProjectsPath = (kind: "orgs" | "users", login: string) =>
+  `/${kind}/${seg(login)}/projects`;
 /** Target: `/orgs/<org>/teams[/<slug>]`. */
 export const teamPath = (org: string, slug?: string) =>
   `/orgs/${seg(org)}/teams${slug !== undefined && slug !== "" ? `/${seg(slug)}` : ""}`;
@@ -370,10 +386,12 @@ export function commitsPath(
     after?: string | null | undefined;
     path?: string | null | undefined;
     cursor?: string | null | undefined;
+    /** "1": merge commits listed too (they're left out by default). */
+    merges?: string | null | undefined;
   } = {},
 ): string {
   const p = new URLSearchParams();
-  for (const k of ["ref", "path", "after", "cursor"] as const) {
+  for (const k of ["ref", "path", "after", "cursor", "merges"] as const) {
     const v = q[k];
     if (v !== undefined && v !== null && v !== "") p.set(k, v);
   }
@@ -384,7 +402,8 @@ export function commitsPath(
 export const repoLogPath = (repo: string, before?: number) =>
   `${repoPath(repo)}/log${before !== undefined && before !== 0 ? `?before=${before}` : ""}`;
 /** The ref log filtered to one ref (a branch's history of tips), with any of the page's own query
- *  (`before`, `confirm=restore&archive=`). */
+ *  (`before`, `confirm=restore&archive=`). Unfiltered it shows branches and tags; `all` adds every
+ *  other ref (queue places, locks, pull requests' refs). */
 export const refLogPath = (
   repo: string,
   ref: string | null | undefined,
@@ -394,10 +413,12 @@ export const refLogPath = (
     archive?: string;
     done?: string;
     failed?: string;
+    all?: boolean;
   } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
+  else if (q.all === true) p.set("refs", "all");
   if (q.before !== undefined && q.before !== 0)
     p.set("before", String(q.before));
   for (const k of ["confirm", "archive", "done", "failed"] as const) {

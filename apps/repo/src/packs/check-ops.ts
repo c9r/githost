@@ -96,7 +96,7 @@ async function start(
   const started = context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, message.jobId);
     if (job?.kind !== "check" || job.state !== "running") return undefined;
-    const count = PacksSql.countJobRoots(sql);
+    const { count } = PacksSql.countJobRoots(sql);
     if (count > ReclaimOps.MAX_ROOTS) {
       end(
         context,
@@ -118,7 +118,7 @@ async function start(
     const job2: Job = {
       kind: "check",
       rootsKey,
-      visible: PacksSql.countJobRoots(sql, true),
+      visible: PacksSql.countJobRoots(sql).visible,
       hidden: packs.filter((p) => p.hidden).map((p) => p.key),
     };
     return { job: job2, packs, count };

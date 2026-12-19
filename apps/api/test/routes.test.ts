@@ -80,7 +80,6 @@ const SAID = {
   session: null,
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -147,11 +146,10 @@ function runnerWorld(): FakeWorld {
   });
 }
 
-/** A container start's login calls, with stand-ins: a digest that is no real one, a box that is no seal. */
+/** A container start's login calls, with stand-ins: a box that is no seal. */
 const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
-const LOGIN_SEED = { seed: "a".repeat(64), box: "stand-in-box", expiresAt: 1 };
-const LOGIN_ASK = { seed: LOGIN_SEED, boot: LOGIN_BOOT };
-const LOGIN_RENEW = { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 };
+const LOGIN_ASK = { boot: LOGIN_BOOT };
+const LOGIN_RENEW = { boot: LOGIN_BOOT, generation: 1 };
 const LOGIN_PUT = { ...LOGIN_RENEW, box: "stand-in-box-2", expiresAt: 2 };
 
 /** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
@@ -949,6 +947,31 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/secrets/TOKEN",
     undefined,
   ],
+  ["GET", R_ + "/codespaces/secrets", PIN_ + "/codespaces/secrets", undefined],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/public-key",
+    PIN_ + "/codespaces/secrets/public-key",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    { value: "v" },
+  ],
+  [
+    "DELETE",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
   ["GET", R_ + "/actions/variables", PIN_ + "/actions/variables", undefined],
   [
     "POST",
@@ -1573,6 +1596,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
+  ["/api/v3/meta", "/api/v3/meta"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
   // Five repositories, each one call: the bound's worst.
   [
@@ -2633,7 +2657,7 @@ const CASES: readonly Case[] = [
   {
     method: "PUT",
     route: "/api/admin/accounts/:login/grant",
-    name: "a site administrator's grant naming a repository",
+    name: "a site administrator's grant naming a repository, with a choice whose chooser's chain is read",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -2647,6 +2671,11 @@ const CASES: readonly Case[] = [
           auth: "Bearer " + w.accounts.admin.token,
           body: {
             grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            chosen: {
+              by: "mona",
+              at: "2026-12-01T00:00:00.000Z",
+              grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            },
           },
         },
       );
@@ -3333,6 +3362,125 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // Codespaces secrets at a person's and an organization's level (codespaces-secrets-ops.ts).
+  ...(
+    [
+      ["GET", "", undefined],
+      ["GET", "/public-key", undefined],
+      ["GET", "/:secret_name", undefined],
+      ["PUT", "/:secret_name", { value: "v", selected_repository_ids: [1] }],
+      ["DELETE", "/:secret_name", undefined],
+      ["GET", "/:secret_name/repositories", undefined],
+      ["PUT", "/:secret_name/repositories", { selected_repository_ids: [1] }],
+      ["PUT", "/:secret_name/repositories/:repository_id", undefined],
+      ["DELETE", "/:secret_name/repositories/:repository_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/codespaces/secrets", "/api/v3/user/codespaces/secrets"],
+        [
+          "/api/v3/orgs/:org/codespaces/secrets",
+          "/api/v3/orgs/acceptance/codespaces/secrets",
+        ],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route: route + suffix,
+      name: "a codespace secret's call",
+      exact: false,
+      async run() {
+        const secret = {
+          name: "TOKEN",
+          createdAt: 0,
+          updatedAt: 0,
+          updatedBy: 101,
+          version: 1,
+          visibility: "all",
+          place: null,
+        };
+        const w = fakeWorld({
+          account: (s) =>
+            s.path === "/codespaces/claim"
+              ? { status: 200, body: { token: "claim", by: 101 } }
+              : undefined,
+          keys: (s) =>
+            s.method === "DELETE" ||
+            (s.path.endsWith("/repositories") && s.method === "PUT") ||
+            /\/repositories\/\d+$/.test(s.path)
+              ? { status: 204, body: null }
+              : s.path.endsWith("/public-key")
+                ? { status: 200, body: { keyId: "1", key: "k" } }
+                : s.path.endsWith("/repositories")
+                  ? { status: 200, body: { totalCount: 1, repoIds: [1] } }
+                  : s.method === "PUT"
+                    ? { status: 201, body: { created: true, secret } }
+                    : s.path.endsWith("/secrets") ||
+                        s.path.includes("/secrets?")
+                      ? {
+                          status: 200,
+                          body: { totalCount: 1, secrets: [secret] },
+                        }
+                      : { status: 200, body: secret },
+        });
+        await call(
+          w,
+          method,
+          path +
+            suffix
+              .replace(":secret_name", "TOKEN")
+              .replace(":repository_id", "1"),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
+  // Which of a person's agents use their secret (codespaces-secrets-ops.ts agentsRoute): a person's level only.
+  ...(
+    [
+      ["GET", "/:secret_name/agents", undefined],
+      ["PUT", "/:secret_name/agents", { selected_agent_ids: [2 ** 40 + 1] }],
+      ["PUT", "/:secret_name/agents/:agent_id", undefined],
+      ["DELETE", "/:secret_name/agents/:agent_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).map(([method, suffix, body]): Case => ({
+    method,
+    route: "/api/v3/user/codespaces/secrets" + suffix,
+    name: "a person's codespace secret's agents",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/codespaces/claim"
+            ? { status: 200, body: { token: "claim", by: 101 } }
+            : undefined,
+        keys: (s) =>
+          s.method === "GET"
+            ? {
+                status: 200,
+                body: { totalCount: 1, agentIds: [2 ** 40 + 1] },
+              }
+            : { status: 204, body: null },
+      });
+      await call(
+        w,
+        method,
+        "/api/v3/user/codespaces/secrets" +
+          suffix
+            .replace(":secret_name", "TOKEN")
+            .replace(":agent_id", String(2 ** 40 + 1)),
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      return w;
+    },
+  })),
   // The Claude key (claude-key-ops.ts).
   ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
     (
@@ -3367,32 +3515,126 @@ const CASES: readonly Case[] = [
   ),
   ...(
     [
-      ["POST", "/api/runner/claude"],
-      ["POST", "/api/runner/claude/used"],
-      ["POST", "/api/runner/ended"],
-      ["POST", "/api/runner/ran"],
-      ["POST", "/api/runner/claude-login", LOGIN_ASK],
-      ["PUT", "/api/runner/claude-login", LOGIN_PUT],
-      ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW],
-      ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }],
+      ["POST", "/api/runner/claude", undefined, true],
+      ["POST", "/api/runner/claude/used", undefined, true],
+      ["POST", "/api/runner/ended", undefined, true],
+      ["POST", "/api/runner/ran", undefined, true],
+      // A login call that doesn't verify stops at auth's standing: its bound is a standing agent's.
+      ["POST", "/api/runner/claude-login", LOGIN_ASK, false],
+      ["PUT", "/api/runner/claude-login", LOGIN_PUT, false],
+      ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW, false],
+      ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }, false],
+      ["POST", "/api/runner/claude-login/carry", { boot: LOGIN_BOOT }, true],
+      [
+        "PUT",
+        "/api/runner/claude-login/carry",
+        { boot: LOGIN_BOOT, box: "stand-in-box" },
+        false,
+      ],
     ] as const
-  ).map(([method, path, body]: readonly [string, string, object?]): Case => ({
-    method,
-    route: path,
-    name: "a container's claim that doesn't verify",
+  ).map(
+    ([method, path, body, exact]: readonly [
+      string,
+      string,
+      object | undefined,
+      boolean,
+    ]): Case => ({
+      method,
+      route: path,
+      name: "a container's claim that doesn't verify",
+      exact,
+      async run() {
+        const w = fakeWorld({
+          account: () => ({ status: 401, body: { message: "no" } }),
+        });
+        await call(w, method, path, {
+          auth: "Bearer v2.forged.signature",
+          headers: { "x-githost-owner": "9" },
+          body: body ?? { agent: 9 },
+        });
+        return w;
+      },
+    }),
+  ),
+  {
+    method: "POST",
+    route: "/api/runner/secrets",
+    name: "a container start's codespace secrets: auth, the directory, the repository's Repo, and three levels' keys objects",
     exact: true,
     async run() {
+      const claim = "Bearer v2.engine-claim.signature";
       const w = fakeWorld({
-        account: () => ({ status: 401, body: { message: "no" } }),
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  chain: [101],
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/start"
+            ? { status: 200, body: { secrets: [] } }
+            : undefined,
       });
-      await call(w, method, path, {
-        auth: "Bearer v2.forged.signature",
+      await call(w, "POST", "/api/runner/secrets", {
+        auth: claim,
         headers: { "x-githost-owner": "9" },
-        body: body ?? { agent: 9 },
       });
       return w;
     },
-  })),
+  },
+  {
+    method: "POST",
+    route: "/api/runner/secrets/use",
+    name: "a held-back secret's use at the key door: auth, the directory, the repository's Repo, and the one level's keys object",
+    exact: true,
+    async run() {
+      const claim = "Bearer v2.engine-claim.signature";
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  chain: [101],
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/use"
+            ? { status: 200, body: { may: false, message: "no" } }
+            : undefined,
+      });
+      await call(w, "POST", "/api/runner/secrets/use", {
+        auth: claim,
+        headers: { "x-githost-owner": "9" },
+        body: { secret: "a101:CLOUDFLARE_API_TOKEN" },
+      });
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3522,6 +3764,7 @@ const CASES: readonly Case[] = [
         undefined,
         "person",
       ],
+      ["GET", "/:session_id", "/" + SESSION, undefined, "person"],
       [
         "GET",
         "/:session_id/transcript",
@@ -3577,28 +3820,24 @@ const CASES: readonly Case[] = [
       const r = await call(w, "POST", "/api/v3/user/statuses", {
         auth: "Bearer " + w.accounts.agent.token,
         body: {
+          // A status is just text: the issue it names first indexes it.
           text: "Moving the carriers",
+          // A client written before a status was just text may still send its other fields.
           issue: "acceptance/pin#7",
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [{ status: 2, n: 1 }],
+          assuming: ["One server runs it; I haven't checked"],
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
+      // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
-        // What its last status said and this one doesn't: asked about once.
-        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-        // One it named as answered that this status doesn't drop: said back, so a typo shows.
-        not_dropped: [{ status: 2, n: 1 }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers",
+        text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-        assuming: ["One server runs it; I haven't checked."],
-        answers: [{ status: 2, n: 1 }],
       });
       return w;
     },
@@ -3629,7 +3868,7 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual(
         path.endsWith("latest")
-          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          ? [{ agent: "mona/scout", status: SAID }]
           : [SAID],
       );
       return w;
@@ -3760,7 +3999,6 @@ const CASES: readonly Case[] = [
           agent: "mona/scout",
           text: "",
           issue: { number: 7 },
-          assuming: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -3873,6 +4111,21 @@ const CASES: readonly Case[] = [
         "/api/v3/user/sessions/" + SESSION + "/web-session",
         { auth: "Bearer " + w.accounts.agent.token },
       );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/user/web-session",
+    name: "a person's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(w, "POST", "/api/v3/user/web-session", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       return w;
     },
@@ -4085,7 +4338,12 @@ describe("each route's subrequest bound", () => {
         ),
       ),
     ).toEqual({
-      "GET /api/v3/user/agents": 3 + AgentsRest.BOUNDS.listOwnAgents,
+      "GET /api/v3/user/agents":
+        3 +
+        Math.max(
+          AgentsRest.BOUNDS.listOwnAgents,
+          AgentsRest.BOUNDS.listOwnListing,
+        ),
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":
@@ -4198,6 +4456,7 @@ describe("each route's subrequest bound", () => {
         3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/v3/meta": 3,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
@@ -4654,7 +4913,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
-      "PUT /api/admin/accounts/:login/grant": 7,
+      "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
@@ -4712,10 +4971,14 @@ describe("each route's subrequest bound", () => {
       "GET /api/runner": 4,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
-      "POST /api/runner/claude-login": 2,
-      "PUT /api/runner/claude-login": 2,
-      "POST /api/runner/claude-login/lease": 2,
-      "DELETE /api/runner/claude-login/lease": 2,
+      "POST /api/runner/claude-login": 3,
+      "POST /api/runner/secrets": 6,
+      "POST /api/runner/secrets/use": 4,
+      "PUT /api/runner/claude-login": 3,
+      "POST /api/runner/claude-login/lease": 3,
+      "DELETE /api/runner/claude-login/lease": 3,
+      "POST /api/runner/claude-login/carry": 2,
+      "PUT /api/runner/claude-login/carry": 3,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,

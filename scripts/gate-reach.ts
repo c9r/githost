@@ -11,6 +11,9 @@
 // the git battery, the API shards or cargo. `--all` (the nightly run, and anyone who wants it)
 // runs every suite whatever changed.
 
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 /** A suite's name as scripts/gate.ts has it; "api" covers every api shard. */
 export type SuiteName =
   | "paths"
@@ -28,7 +31,8 @@ export type SuiteName =
   | "billing"
   | "ui"
   | "serve"
-  | "selfhost";
+  | "selfhost"
+  | "rows";
 
 /** Every suite: what a file under the shared machinery, or one no rule claims, reaches. */
 export const EVERY: readonly SuiteName[] = [
@@ -48,6 +52,7 @@ export const EVERY: readonly SuiteName[] = [
   "ui",
   "serve",
   "selfhost",
+  "rows",
 ];
 
 // What serves githost: a change to the gateway or the engine can break anything served.
@@ -64,6 +69,7 @@ const SERVED: readonly SuiteName[] = [
   "ui",
   "serve",
   "selfhost",
+  "rows",
 ];
 
 /** A path prefix ("dir/") or exact file, and the suites a change to it can make fail. */
@@ -94,6 +100,7 @@ const RULES: readonly Rule[] = [
       "scripts/vapid-keys.ts",
       "scripts/gate.ts",
       "scripts/gate-reach.ts",
+      "scripts/turns.ts",
       "tests/port.ts",
     ],
     suites: EVERY,
@@ -156,6 +163,14 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/gh/"], suites: ["gh", "unit"] },
   { paths: ["tests/billing/"], suites: ["billing"] },
   { paths: ["tests/serve/"], suites: ["serve"] },
+  {
+    paths: [
+      "tests/system/rows.ts",
+      "tests/system/rows.test.ts",
+      "tests/system/rows.json",
+    ],
+    suites: ["rows"],
+  },
   // Fixtures and stand-ins other suites share.
   { paths: ["tests/markdown/"], suites: ["web", "ui"] },
   { paths: ["tests/push/", "tests/images/"], suites: ["unit", "web"] },
@@ -220,11 +235,14 @@ const RULES: readonly Rule[] = [
   },
 ];
 
+const PACKAGE_TEST = /^(?:apps|packages)\/[^/]+\/test\/.*\.test\.tsx?$/;
 const matches = (file: string, path: string): boolean =>
   path.endsWith("/") ? file.startsWith(path) : file === path;
 
 /** The suites one file can reach: its first matching rule's, or every suite when none matches. */
 export function reachOf(file: string): readonly SuiteName[] {
+  // A package's test file is read by its own tests alone, and nothing serves it.
+  if (PACKAGE_TEST.test(file)) return ["unit"];
   const rule = RULES.find((r) => r.paths.some((p) => matches(file, p)));
   return rule === undefined ? EVERY : rule.suites;
 }
@@ -233,5 +251,76 @@ export function reachOf(file: string): readonly SuiteName[] {
 export function reached(files: readonly string[]): Set<SuiteName> {
   const out = new Set<SuiteName>();
   for (const f of files) for (const s of reachOf(f)) out.add(s);
+  return out;
+}
+
+/** A workspace package: where it is, its name, and the workspace packages it depends on. */
+export interface Package {
+  dir: string;
+  name: string;
+  needs: readonly string[];
+}
+
+/** The workspace's packages (apps/*, packages/*), from their package.json files. */
+export function workspace(root: string): Package[] {
+  return ["apps", "packages"].flatMap((top) =>
+    readdirSync(join(root, top)).flatMap((leaf): Package[] => {
+      const file = join(root, top, leaf, "package.json");
+      if (!existsSync(file)) return [];
+      const json = JSON.parse(readFileSync(file, "utf8")) as {
+        name: string;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      return [
+        {
+          dir: `${top}/${leaf}`,
+          name: json.name,
+          needs: Object.keys({ ...json.dependencies, ...json.devDependencies }),
+        },
+      ];
+    }),
+  );
+}
+
+// Files outside every package that only some packages' own tests read.
+const READ_BY: readonly { path: string; dirs: readonly string[] }[] = [
+  { path: "tests/parity/", dirs: ["apps/web"] },
+  { path: "tests/gh/", dirs: ["apps/api"] },
+  { path: "tests/vectors/", dirs: ["apps/repo"] },
+];
+
+/**
+ * The packages whose own tests (the suite `unit`) a change can make fail, or undefined for all of
+ * them: a package's test file reaches that package; its other files reach it, every package that
+ * depends on it, however far, and apps/web, whose gaps.test.ts holds the parity record to lines of
+ * any app's code. A file outside the packages reaches those READ_BY names, else all.
+ */
+export function unitReach(
+  files: readonly string[],
+  packages: readonly Package[],
+): Set<string> | undefined {
+  const out = new Set<string>();
+  for (const file of files) {
+    if (!reachOf(file).includes("unit")) continue;
+    const home = packages.find((p) => file.startsWith(`${p.dir}/`));
+    if (home === undefined) {
+      const by = READ_BY.find((r) => file.startsWith(r.path));
+      if (by === undefined) return undefined;
+      for (const d of by.dirs) out.add(d);
+      continue;
+    }
+    out.add(home.dir);
+    if (PACKAGE_TEST.test(file)) continue;
+    out.add("apps/web");
+    const met = new Set([home.name]);
+    // A Set's iteration reaches what is added to it on the way, so this follows every dependent.
+    for (const name of met)
+      for (const p of packages)
+        if (p.needs.includes(name)) {
+          met.add(p.name);
+          out.add(p.dir);
+        }
+  }
   return out;
 }

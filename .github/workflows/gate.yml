@@ -1,15 +1,13 @@
 # The gate as githost's required check, on a githost instance that lands githost through its own
 # merge queue (program repo: projects/selfhost/LANDING-ON-GITHOST.md).
 #
-#   pull_request: a quick signal (tsc, unit). Branch protection reads the required check `gate` at
-#                 the pull request's head before it may enter the queue, so this job has the same
-#                 name as the full one.
-#   merge_group:  the gate (scripts/gate.ts) once per landing, against exactly what will land: the
-#                 suites the landing's changes can reach (scripts/gate-reach.ts, from GATE_BASE),
-#                 plus tsc, fmt and lint. The nightly run (`--all`) runs every suite on main.
-#   push to main: the same gate for what each push brought (GATE_BASE is the push's `before`), so
-#                 a red on main shows within one run; and the one run that saves the gate's build
-#                 cache, since only main's scope is read by pull requests and merge groups.
+#   pull_request: the suites the change can make fail (scripts/gate.ts --plan, from the pull
+#                 request's base): typecheck, lint and format always, and the unit tests of the
+#                 packages it touches and of those that depend on them. A page is two machines.
+#   merge_group:  typecheck, lint and format on the merged result: what two changes that each passed
+#                 most often break together, in about three minutes. Tests aren't run again there.
+#
+# main's own tests run on GitHub, after a landing (main.yml).
 #
 # This relies on the queue's groups being commits of their own (as on GitHub; githost since
 # 16a5c30b): a check at the pull request's head never stands in for the group's.
@@ -25,26 +23,57 @@ name: gate
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
 
-# A newer push to a pull request cancels its older run. One gate on the machine at a time is the
-# runner's (one job slot), not a concurrency group's: a group would cancel a waiting run whenever
-# a newer one arrived, failing a queue entry or another pull request's check. main's pushes share
-# one group that never cancels, as suites.yml's do: the newest push waits, and replaces any older
-# one waiting, so main is gated about once per gate's length however often it moves.
+# A newer push to a pull request cancels its older run. Each job has a machine of its own, so runs
+# needn't wait on one another; a shared group would cancel a waiting run whenever a newer one
+# arrived, failing a queue entry or another pull request's check.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  group: gate-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
-    name: gate
+  # What this event runs, as machines: `gate.ts --plan`, which reads the change against GATE_BASE. Cheap:
+  # a checkout and git, no install (the plan reads package.json files, and gate.ts only node:*).
+  plan:
+    name: gate plan
     if: github.server_url != 'https://github.com'
-    # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76),
-    # too slow and too uneven to queue 20 groups behind.
+    runs-on: [githost, standard-1]
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+    env:
+      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Plan
+        id: plan
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            merge_group) set -- --only tsc,fmt,lint,paths ;;
+            *) set -- ;;
+          esac
+          plan=$(node scripts/gate.ts --plan "$@" | tail -1)
+          echo "$plan"
+          echo "parts=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).map((c) => c.replace("node scripts/gate.ts --only ", ""))))' "$plan")" >> "$GITHUB_OUTPUT"
+
+  # The plan's machines side by side: unit, the long pole (12 to 19 minutes whole on one standard-4), in
+  # the parts gate.ts splits it into, only those the change reaches, and the short suites together. Each
+  # builds what it needs from main's build cache rather than waiting on one build to be handed round: a
+  # warm build is 2 to 5 minutes, about what moving the build's output between machines would take.
+  # `gate` (below) is the one check a branch rule or the merge queue requires.
+  part:
+    name: gate ${{ matrix.part }}
+    needs: plan
+    if: github.server_url != 'https://github.com'
+    # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76).
     runs-on: [githost, standard-4]
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
       RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
@@ -54,7 +83,7 @@ jobs:
       # The gate builds; the install needn't (scripts/build.ts --prebuild).
       GITHOST_SKIP_PREBUILD: "1"
       # What the change touches (gate.ts decides ui and the browser passes from it).
-      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,15 +129,10 @@ jobs:
       # A job Container starts empty, so a cold gate's build (scripts/build.ts) is about 9 of its
       # minutes: the native engine and runner, the wasm, the web UI. Each piece skips itself when its
       # inputs match what's there (cargo's fingerprints, the bin cache's source hash, the web UI's
-      # stamp), so restoring the last build of main leaves only what the change touched. Restored
-      # here from main's scope, where only a push to main saves (below): a pull request's or merge
-      # group's own scope is read by nothing else. suites.yml's entries don't serve: they hold a
-      # `cargo test` build, which spared the gate about 17 s (#76).
+      # stamp), so a pull request's next push compiles only what it touched.
       - name: Build cache
-        id: build-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache@v6
         with:
-          # The same lines as the save's below: an entry's version is a hash of them.
           path: |
             ~/.cargo/registry
             ~/.cargo/git
@@ -121,23 +145,25 @@ jobs:
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
+      # One machine's share of the plan: suites by name, as `gate.ts --plan` cut them.
       - name: Gate
+        env:
+          PART: ${{ matrix.part }}
+        run: node scripts/gate.ts --only "$PART"
+
+  # The gate's one check: every part passed. What a part found is in its own job.
+  gate:
+    name: gate
+    needs: [plan, part]
+    if: always() && github.server_url != 'https://github.com'
+    runs-on: [githost, standard-1]
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RESULT: ${{ needs.part.result }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            node scripts/gate.ts
-          else
-            node scripts/gate.ts --only tsc,unit
-          fi
-      # main's build, for the next gate to start from: after the gate, whatever it found, since the
-      # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
-      - name: Save the build cache
-        if: always() && github.event_name == 'push' && steps.build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cache/githost
-            target
-            apps/web/.cloudflare/output
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+          if [ "$PLAN" = success ] && [ "$RESULT" = success ]; then exit 0; fi
+          echo "::error::the gate didn't pass (plan $PLAN, parts $RESULT): the failed job says which"
+          exit 1

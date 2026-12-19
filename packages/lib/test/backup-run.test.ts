@@ -57,6 +57,10 @@ void describe("a backup report's errors", () => {
   void it("take time bounded by what's kept, however long and odd the error", () => {
     const t0 = performance.now();
     const kept = scrubError("a.".repeat(500_000) + "x://" + TOKEN);
+    // URLs with no query, and with no userinfo, back to back: each `://` once sent the patterns
+    // back over all that followed it.
+    for (const odd of ["a://".repeat(250_000), "a://b".repeat(200_000)])
+      scrubError(odd);
     assert.ok(performance.now() - t0 < 200, "scrubbed in under 200 ms");
     assert.equal(kept.length, 2000);
   });
@@ -84,6 +88,82 @@ void describe("a backup report's errors", () => {
     ]);
     assert.equal(report.stopped, "not uploaded: GET https://r2.example/x?…");
   });
+
+  void it("carry the read-back's problems by name, scrubbed as failures are, and refuse a malformed one", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: 138,
+      done: ["githost/program", "githost/githost"],
+      failed: [],
+      uploaded: "backups/20261217T031700Z-0123456789ab",
+      stopped: null,
+    };
+    const report = parseReport({
+      ...base,
+      readback: {
+        verified: 1,
+        repositories: 2,
+        problems: [
+          {
+            what: "githost/githost",
+            error: `GET https://r2.example/p?X-Amz-Signature=${TOKEN} → 5 bytes, expected 9`,
+          },
+        ],
+      },
+    });
+    assert.ok(report !== undefined);
+    assert.deepEqual(report.readback, {
+      verified: 1,
+      repositories: 2,
+      problems: [
+        {
+          what: "githost/githost",
+          error: "GET https://r2.example/p?… → 5 bytes, expected 9",
+        },
+      ],
+    });
+    assert.equal(parseReport({ ...base, readback: null })?.readback, null);
+    // An older image's Container sends none: its report is kept, with no read-back.
+    assert.equal(parseReport(base)?.readback, null);
+    for (const readback of [
+      { verified: 1, repositories: 2 },
+      { verified: -1, repositories: 2, problems: [] },
+      { verified: 1, repositories: 2, problems: [{ what: "", error: "x" }] },
+      { verified: 1, repositories: 2, problems: [{ what: "a/b" }] },
+    ])
+      assert.equal(parseReport({ ...base, readback }), undefined);
+  });
+
+  void it("read a repository deleted during the run as gone, and an older Container's report as none gone", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: 1,
+      done: ["acme/pin"],
+      failed: [],
+      uploaded: "backups/a",
+      stopped: null,
+    };
+    assert.deepEqual(parseReport({ ...base, gone: ["acme/gone"] })?.gone, [
+      "acme/gone",
+    ]);
+    assert.deepEqual(parseReport(base)?.gone, []);
+    assert.equal(parseReport({ ...base, gone: [""] }), undefined);
+  });
+
+  void it("read the stored copies an upload found damaged by key, and an older Container's report as none", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: null,
+      done: [],
+      failed: [],
+      uploaded: "backups/a",
+      stopped: null,
+    };
+    const key = "githost.ai/packs/2026-12-14/githost/selfhost-check/p.ab";
+    assert.deepEqual(parseReport({ ...base, damaged: [key] })?.damaged, [key]);
+    assert.deepEqual(parseReport(base)?.damaged, []);
+    assert.equal(parseReport({ ...base, damaged: "all" }), undefined);
+  });
 });
 
 void describe("the newest verified run, as the instance's line reads it", () => {
@@ -99,8 +179,14 @@ void describe("the newest verified run, as the instance's line reads it", () => 
       what: "acme/f" + String(i),
       error: "a 404",
     })),
+    gone: [],
+    damaged: [],
     uploaded,
     stopped: uploaded === null ? "not uploaded: the disk" : null,
+    readback:
+      uploaded === null
+        ? null
+        : { verified: done, repositories: done, problems: [] },
   });
 
   void it("is a verified run's, with what it saved of what it tried", () => {
@@ -116,6 +202,32 @@ void describe("the newest verified run, as the instance's line reads it", () => 
     const good = verifiedAfter(null, report("backups/a", 80, 0), 5);
     assert.equal(verifiedAfter(good, report(null, 10, 70), 9), good);
     assert.equal(verifiedAfter(null, report(null, 80, 0), 9), null);
+  });
+
+  void it("counts a run only when its copy read back whole: not on an upload alone, a read-back's problem, or a stop after it", () => {
+    const good = verifiedAfter(null, report("backups/a", 80, 0), 5);
+    const sent = report("backups/b", 80, 0);
+    // An older image's Container: uploaded, never read back.
+    assert.equal(verifiedAfter(good, { ...sent, readback: null }, 9), good);
+    assert.equal(
+      verifiedAfter(
+        good,
+        {
+          ...sent,
+          readback: {
+            verified: 79,
+            repositories: 80,
+            problems: [{ what: "acme/r1", error: "arrived as sha256 …" }],
+          },
+        },
+        9,
+      ),
+      good,
+    );
+    assert.equal(
+      verifiedAfter(good, { ...sent, stopped: "index.json not written" }, 9),
+      good,
+    );
   });
 
   void it("is replaced by a newer verified run, failures and all", () => {

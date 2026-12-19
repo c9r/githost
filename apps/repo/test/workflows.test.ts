@@ -248,6 +248,7 @@ async function inWorld<T>(
                 cappedBy: null,
                 grantVersion: 0,
                 grant: null,
+                stopped: null,
                 teams: [],
               };
             },
@@ -360,7 +361,6 @@ async function land(
         tree: "c".repeat(40),
         bundle: BUNDLE,
         hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
-        builtins: { "keep-comments": null },
       },
       code: "the test's leaf runs the function itself",
     },
@@ -822,7 +822,6 @@ describe("what register.ts may write", () => {
           tree: "c".repeat(40),
           bundle: BUNDLE,
           hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
-          builtins: { "keep-comments": null },
         };
         return [
           PushHooksLanding.landingNote(reg, act),
@@ -1249,7 +1248,6 @@ describe("a file registered before `push` was the webhook's", () => {
                   from: null,
                 },
               ],
-              builtins: { "keep-comments": null },
             },
             code: "export function register() {}",
           },

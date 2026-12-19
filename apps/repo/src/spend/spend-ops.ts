@@ -9,6 +9,7 @@
 //   agent could aim its goal at a stranger's issue and write its spend onto their board. A row refused
 //   is answered `accepted: false`, and auth counts that money as not said.
 // - Never exported (export-tables.ts), and read only through the budget-read filter.
+import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Acts from "../acts/acts.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -50,17 +51,17 @@ function parseOn(
 ): Pick<Spend.GoalBody, "issue" | "chain"> | null {
   const number = field(field(body, "issue"), "number");
   const path = field(field(body, "issue"), "path");
+  const chain = field(body, "chain");
   if (
-    !isCount(ownerId) ||
-    !isCount(microUsd) ||
-    !isCount(turns) ||
-    !isCount(lastAt)
+    !Array.isArray(chain) ||
+    chain.length > MAX_CLAIMS_CHAIN ||
+    !chain.every(isCount)
   )
     return null;
   if (isCount(number) && number >= 1 && path === undefined)
-    return { ownerId, issue: { number }, microUsd, turns, lastAt };
+    return { chain, issue: { number } };
   if (typeof path === "string" && path !== "" && number === undefined)
-    return { ownerId, issue: { path }, microUsd, turns, lastAt };
+    return { chain, issue: { path } };
   return null;
 }
 
@@ -122,6 +123,7 @@ async function reader(
   access: Repo.ContextAccess,
   agentId: number,
   ownerId: number,
+  chain: readonly number[],
 ): Promise<Acts.Def | undefined> {
   try {
     const answer = await Can.canNow(
@@ -129,7 +131,7 @@ async function reader(
       { accountId: agentId, ownerId },
       "issues:read",
       {},
-      [],
+      chain,
     );
     return answer.act;
   } catch (error) {
@@ -295,5 +297,75 @@ function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
   };
 }
 
+/** A cause's kind ("mod", "assignment"), and the longest rule name kept. */
+const KIND = /^[a-z][a-z-]{0,31}$/;
+const MAX_RULE = 400;
+
+/** POST /spend/rule's body, or null when it isn't one. */
+function parseRule(body: unknown): Spend.RuleBody | null {
+  const told = parseTold(body);
+  const kind = field(body, "kind");
+  const rule = field(body, "rule");
+  return told !== null &&
+    typeof kind === "string" &&
+    KIND.test(kind) &&
+    typeof rule === "string" &&
+    rule.length <= MAX_RULE
+    ? { ...told, kind, rule }
+    : null;
+}
+
+/**
+ * POST /spend/rule: keep the agent's spend in the sessions one rule here started. The cause is auth's
+ * own record of what started them, never the agent's words, so there's nothing here to check it
+ * against: the claim says which agent, and auth's record says which rule.
+ */
+function tellRule(access: Repo.ContextAccess, body: Spend.RuleBody): void {
+  SpendSql.put(
+    access.context.sql,
+    body.kind + "/" + body.rule,
+    agentOf(access),
+    body,
+  );
+}
+
+/** GET /spend/rules?limit=: the largest rule rows here (50 when none is asked, at most MAX_ROWS). */
+function parseRulesLimit(params: URLSearchParams): number | null {
+  const text = params.get("limit");
+  const limit = text === null ? DEFAULT_ROWS : Number(text);
+  return Number.isSafeInteger(limit) && limit >= 1
+    ? Math.min(limit, MAX_ROWS)
+    : null;
+}
+
+/** GET /spend/rules: unfiltered, as GET /spend; the reader filters before showing any. */
+function listRules(access: Repo.ContextAccess, limit: number): Spend.RuleRows {
+  const rows = SpendSql.selectTop(access.context.sql, "rules", limit + 1);
+  return {
+    rows: rows.slice(0, limit).map(({ subject, ...row }) => {
+      // A kind has no "/" (KIND).
+      const at = subject.indexOf("/");
+      return {
+        ...row,
+        kind: subject.slice(0, at),
+        rule: subject.slice(at + 1),
+      };
+    }),
+    more: rows.length > limit,
+  };
+}
+
 export type { ListQuery };
-export { listSpend, MAX_ROWS, parseGoal, parseList, tellGoal };
+export {
+  listRules,
+  listSpend,
+  MAX_ROWS,
+  parseGoal,
+  parseList,
+  parseRule,
+  parseRulesLimit,
+  parseSpent,
+  tellGoal,
+  tellRule,
+  tellSpent,
+};

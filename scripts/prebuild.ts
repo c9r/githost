@@ -32,6 +32,17 @@ export function missingFrom(dir: string): string[] {
     .filter((p) => !existsSync(p));
 }
 
+/**
+ * Copy every system Worker's Build Output from the checkout into `dir`. Call it holding the
+ * checkout's build lock, so the copy is one build's whole output, never two builds' halves.
+ */
+export function copyOutputs(dir: string): void {
+  for (const p of outputs()) {
+    rmSync(join(dir, p), { recursive: true, force: true });
+    cpSync(join(ROOT, p), join(dir, p), { recursive: true });
+  }
+}
+
 /** Build the system under the checkout's build lock, and copy it into `dir`. */
 export async function prebuildSystem(dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true });
@@ -49,10 +60,7 @@ export async function prebuildSystem(dir: string): Promise<void> {
         buildSystem();
       }),
     ]);
-    for (const p of outputs()) {
-      rmSync(join(dir, p), { recursive: true, force: true });
-      cpSync(join(ROOT, p), join(dir, p), { recursive: true });
-    }
+    copyOutputs(dir);
   } finally {
     unlock();
   }

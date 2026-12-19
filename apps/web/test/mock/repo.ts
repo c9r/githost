@@ -1227,6 +1227,9 @@ export default {
       const cursor = url.searchParams.get("cursor");
       if (cursor === "c1.more")
         return json({ repos: [], cursor: null, omitted: 2 });
+      // A refusal no page catches (middleware's refusedPage): said as one, never a 500.
+      if (cursor === "c1.refused")
+        return json({ type: "forbidden", message: "Forbidden" }, 403);
       if (cursor === "c1.some")
         return json({ repos: [atlasEntry], cursor: null, omitted: 2 });
       return json({ repos: [atlasEntry], cursor: null });
@@ -1767,6 +1770,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   conclusion: "failure",
   suiteId: runId,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,
@@ -3586,7 +3590,37 @@ export class RepoDomain {
             i.labels.some((l) => (l as { name: string }).name === lbl)) &&
           (who === null || i.assignees.includes(Number(who))),
       );
-      return listed(shown, (i) => i.state, url.searchParams.get("state"));
+      // With `files`, atlas's issue files join as the issues they are, under their numbers (31…),
+      // as repo's merged list has them: none carries a label or an assignee, and Ada opened them.
+      const files =
+        url.searchParams.get("files") === "true" &&
+        lbl === null &&
+        (who === null || who === "none")
+          ? [...BOARD_CARDS].map(([path, card], i) => ({
+              ...issue(
+                31 + i,
+                /title: (.*)/.exec(card.text)?.[1] ?? path,
+                ADA,
+                {
+                  state: /state: done/.test(card.text) ? "closed" : "open",
+                  at: now - (10 + i) * H,
+                },
+              ),
+              file: {
+                path,
+                branch: null,
+                author: null,
+                assignees: [],
+                column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
+                truncated: false,
+              },
+            }))
+          : [];
+      return listed(
+        [...shown, ...files],
+        (i) => i.state,
+        url.searchParams.get("state"),
+      );
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
@@ -3701,14 +3735,20 @@ export class RepoDomain {
               : { queue: null, queueEntry: null, queueRequired: false }),
           });
     }
-    // The ref log, newest first below `before` (one ref's with `ref`), as repo's GET /log pages it:
+    // The ref log, newest first below `before` (one ref's with `ref`, branches' and tags' with `work`), as repo's GET /log pages it:
     // a full page's `next` is its last seq.
     if (request.method === "GET" && url.pathname === "/log") {
       const before = Number(url.searchParams.get("before") ?? Infinity);
       const limit = Number(url.searchParams.get("limit") ?? "100");
       const ref = url.searchParams.get("ref");
+      const work = url.searchParams.get("work") === "true";
       const items = atlasLog()
-        .filter((u) => u.seq < before && (ref === null || u.ref === ref))
+        .filter(
+          (u) =>
+            u.seq < before &&
+            (ref === null || u.ref === ref) &&
+            (!work || /^refs\/(heads|tags)\//.test(u.ref)),
+        )
         .slice(0, limit);
       return json({
         items,
@@ -4332,13 +4372,38 @@ const TENANTS: Record<
           ? body.slugs
           : [];
       const known = [
-        { slug: "core", teamId: 1 },
-        { slug: "reviewers", teamId: 2 },
+        { slug: "core", teamId: 1, name: "Core" },
+        { slug: "reviewers", teamId: 2, name: "Reviewers" },
+        // Made a moment ago by the Teams tab's New team.
+        { slug: "triage", teamId: 3, name: "Triage" },
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
+    // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
+    if (
+      method === "GET" &&
+      /^\/reach\/team-slugs\/[^/]+\/repos$/.test(url.pathname)
+    )
+      return json({
+        repos: url.pathname.includes("/core/")
+          ? [
+              {
+                repoId: 7,
+                name: "atlas",
+                visibility: "public",
+                description: null,
+                defaultBranch: "main",
+                createdAt: now,
+                updatedAt: now,
+                pushedAt: now,
+                role: "write",
+              },
+            ]
+          : [],
+        next: null,
+      });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
     // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
@@ -4479,7 +4544,7 @@ const TENANTS: Record<
       });
     // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
-    // atlas#3 with two guesses, the first answered; back at work after waiting on its limit; an
+    // atlas#3; back at work after waiting on its limit; an
     // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
     if (
       method === "GET" &&
@@ -4517,7 +4582,6 @@ const TENANTS: Record<
         mins: number,
         text: string,
         issue: { repoId: number; number: number } | null,
-        assuming: string[],
       ) => ({
         id,
         at: at + mins * 60_000,
@@ -4529,7 +4593,6 @@ const TENANTS: Record<
           agentId: BUILDER,
           text,
           issue,
-          assuming,
           session: "s2",
           removed: null,
           sessionNow: null,
@@ -4564,10 +4627,10 @@ const TENANTS: Record<
         15,
         "Making a note\u2019s link open the file it names, at its line",
         { repoId: 7, number: 3 },
-        [],
       );
       return json({
         latest: newest.status,
+        made: [],
         events: [
           message(
             "m3",
@@ -4589,9 +4652,7 @@ const TENANTS: Record<
             at + 11 * 60_000 + 3_600_000,
             null,
           ),
-          status("st1", 10, "Making the index load faster", null, [
-            "The cache is cold on each deploy",
-          ]),
+          status("st1", 10, "Making the index load faster", null),
           // s1 renewed into s2, the session running now, on auth's clock (mock/auth-worker.ts).
           moment(
             "se1",
@@ -4617,6 +4678,34 @@ const TENANTS: Record<
         unheard: 1,
       });
     }
+    // The keys builder-1 was given: one in atlas, from ada, used an hour ago.
+    if (
+      method === "GET" &&
+      url.pathname === `/reach/agent-keys/${String(BUILDER)}/uses`
+    )
+      return json({
+        repos: [
+          {
+            repoId: 7,
+            fullName: "acceptance/atlas",
+            mayTakeAway: true,
+            keys: [
+              {
+                key: "r7.2",
+                number: 2,
+                name: "TILE_CDN_TOKEN",
+                hosts: ["tiles.example.com"],
+                givenBy: 101,
+                givenByLogin: "ada",
+                givenAt: Date.now() - 86_400_000,
+                until: null,
+                lastUsedAt: Date.now() - 3_600_000,
+              },
+            ],
+          },
+        ],
+        next: null,
+      });
     // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
     // nobody here can name, and a CI run (only asked while it's stopped).
     if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)
@@ -4749,6 +4838,9 @@ export class TenantDomain {
           next: null,
           count: { n: 1, of: "public" },
         });
+      // hopper's only repository is private: a stranger lists none, as her Tenant answers.
+      if (this.name === "t103" && url.pathname === "/directory/repos")
+        return json({ repos: [], next: null, count: { n: 0, of: "public" } });
       return json({ type: "not-found", message: "Not Found" }, 404);
     }
     const body: unknown =
@@ -4831,7 +4923,7 @@ const threads = [
       title: "Empty input crashes parse()",
       url: "/repos/7/issues/5",
     },
-    reason: "mention",
+    reason: "comment",
     unread: false,
     ago: 5,
     actor: 102,

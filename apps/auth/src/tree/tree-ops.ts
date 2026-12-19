@@ -731,8 +731,8 @@ async function requireReassigner(access: Account.ContextAccess): Promise<void> {
 
 /**
  * What a reassign of `childId` to `to` checks here: this account is live, both are its children and
- * not the same, the chain `childId` would head stays within MAX_CLAIMS_CHAIN, a retired child stays,
- * and one with an allotment goes only to an agent with a budget of its own to hold it. The chain.
+ * not the same, the chain `childId` would head stays within MAX_CLAIMS_CHAIN, and a retired child
+ * stays. The chain.
  */
 function requireReassignable(
   context: Account.Context,
@@ -1388,6 +1388,8 @@ async function workPage(
       readonly done: boolean;
       readonly next: string | null;
       readonly handed: number;
+      /** Of those, what its creator may not have. */
+      readonly unreached: number;
       /** A repository's hand-back failed and will be tried again, after a backoff. */
       readonly failed: boolean;
     }
@@ -1433,10 +1435,16 @@ async function workPage(
             repoId,
             { agentId: entity.accountId, ownerId, to },
           );
-          return { done: !answer.more, handed: answer.handed, failed: false };
+          return {
+            done: !answer.more,
+            handed: answer.handed,
+            unreached: answer.unreached,
+            failed: false,
+          };
         } catch (error) {
           console.error("tree/step: handing back work in", repoId, error);
-          if (isFinal(error)) return { done: true, handed: 0, failed: false };
+          if (isFinal(error))
+            return { done: true, handed: 0, unreached: 0, failed: false };
           if (giveUp) {
             console.error(
               "tree/step: gave up handing back work in",
@@ -1445,9 +1453,9 @@ async function workPage(
               attempt,
               "failed steps",
             );
-            return { done: true, handed: 0, failed: false };
+            return { done: true, handed: 0, unreached: 0, failed: false };
           }
-          return { done: false, handed: 0, failed: true };
+          return { done: false, handed: 0, unreached: 0, failed: true };
         }
       }),
     );
@@ -1455,11 +1463,124 @@ async function workPage(
       done: visits.every((v) => v.done),
       next: page.next,
       handed: visits.reduce((n, v) => n + v.handed, 0),
+      unreached: visits.reduce((n, v) => n + v.unreached, 0),
       failed: visits.some((v) => v.failed),
     };
   } catch (error) {
     console.error("tree/step: reading open work of", entity.accountId, error);
     return undefined;
+  }
+}
+
+const plural = (n: number, one: string, many: string): string =>
+  String(n) + " " + (n === 1 ? one : many);
+
+/** What a retired agent's creator is told once all it left is theirs. It names no repository: they may not read it. */
+function retiredTitle(
+  login: string,
+  { workHanded, moved }: Pick<TreeSql.State, "workHanded" | "moved">,
+  unreached: number,
+): string {
+  const given = workHanded - unreached;
+  const parts = [
+    ...(given === 0
+      ? []
+      : [plural(given, "open item was", "open items were") + " handed to you"]),
+    ...(unreached === 0
+      ? []
+      : [
+          unreached === 1
+            ? "1 item in a repository you can't reach was left unassigned"
+            : String(unreached) +
+              " items in repositories you can't reach were left unassigned",
+        ]),
+    ...(moved === 0
+      ? []
+      : [
+          plural(moved, "agent it made reports", "agents it made report") +
+            " to you now",
+        ]),
+  ];
+  return (
+    login + " was retired" + (parts.length === 0 ? "" : ": " + parts.join("; "))
+  );
+}
+
+/** The notice a retirement ends with (tree/notice). */
+interface RetiredNotice {
+  readonly to: number;
+  readonly title: string;
+  readonly at: number;
+  /** Failures before it. */
+  readonly attempt?: number | undefined;
+}
+
+/** Call inside the transaction that ends the hand-back. */
+function enqueueNotice(
+  context: Account.Context,
+  notice: RetiredNotice,
+  scheduled = notice.at,
+): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "tree/notice", ...notice },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled },
+  );
+}
+
+/**
+ * Tell a retired agent's creator, once, what came to them (1): an account notice, beside the items'
+ * own lines. Its event is the retirement's, so a second sending, or a late child's, changes nothing.
+ */
+async function tellNotice(
+  context: Account.Context,
+  notice: RetiredNotice,
+): Promise<void> {
+  const { entity, env } = context;
+  if (entity.type !== "Bot" || entity.retiredAt === null) return;
+  try {
+    const token = await claimFor(
+      context,
+      "deliver",
+      "repo",
+      notice.to,
+      crypto.randomUUID(),
+    );
+    await InboxClient.deliver(
+      { InboxDomain: env.InboxDomain, token },
+      { accountId: notice.to },
+      {
+        event:
+          "retired:" +
+          String(entity.accountId) +
+          ":" +
+          String(entity.retiredAt),
+        repo: null,
+        subject: {
+          type: "AccountNotice",
+          title: notice.title,
+          url: "/agents/" + entity.login,
+        },
+        reason: "account",
+        involved: null,
+        actor: null,
+        retiredMentionId: null,
+        watch: null,
+        state: null,
+        look: false,
+        admin: false,
+        at: notice.at,
+      },
+    );
+  } catch (error) {
+    console.error("tree/notice: telling", notice.to, error);
+    if (isFinal(error)) return;
+    const attempt = (notice.attempt ?? 0) + 1;
+    enqueueNotice(
+      context,
+      { ...notice, attempt },
+      Date.now() + Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_CAP_MS),
+    );
   }
 }
 
@@ -1515,7 +1636,12 @@ async function retirePage(
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     // Nobody above it: its work stays where it is.
     if (tree === undefined) {
-      TreeSql.advanceRetireWork(sql, { done: true, next: null, handed: 0 });
+      TreeSql.advanceRetireWork(sql, {
+        done: true,
+        next: null,
+        handed: 0,
+        unreached: 0,
+      });
       return false;
     }
     const page = await workPage(
@@ -1527,7 +1653,15 @@ async function retirePage(
       rid,
     );
     if (page === undefined) return true;
-    TreeSql.advanceRetireWork(sql, page);
+    context.storage.transactionSync(() => {
+      const now = TreeSql.advanceRetireWork(sql, page);
+      if (!now.workPending)
+        enqueueNotice(context, {
+          to: tree.creatorId,
+          title: retiredTitle(entity.login, now, TreeSql.selectUnreached(sql)),
+          at: Date.now(),
+        });
+    });
     // A repository that has more takes this page again, at once; one that failed, after a backoff
     // (never at once: a hand-back that fails every time would otherwise run as fast as the queue).
     return page.failed;
@@ -1779,9 +1913,11 @@ async function step(context: Account.Context): Promise<void> {
   });
 }
 
+export type { RetiredNotice };
 export {
   CASCADE_PAGE,
   STEP_COST,
+  tellNotice,
   addChild,
   parseChild,
   cancelMaking,

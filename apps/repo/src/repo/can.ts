@@ -113,7 +113,7 @@ interface CanAnswer {
   readonly on: (ref: string) => string | null;
   /**
    * The caller could push here: the write role, and contents:write on its token, job token and
-   * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
+   * agent grant (each it has).
    */
   readonly pushes: boolean;
   /** Who they are here, and what their credential lets them do: what a write they make records. */
@@ -157,6 +157,11 @@ interface CanFacts {
   readonly jobPerms: CanPerms | null;
   /** The caller's stop, if it was stopped: it reads, and saves its work to ended/. */
   readonly stopped: ClaimsStopped | null;
+  /**
+   * The caller holds a seal of its own, so a write it's let through coarsely names each ref next (a
+   * push). Without one (canStill), nothing comes next: the coarse check is the whole of it.
+   */
+  readonly sealed: boolean;
 }
 
 type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
@@ -180,6 +185,22 @@ function refuse(
     message: hint === undefined ? message : `${message} (${hint})`,
   });
 }
+
+/** GitHub's words for a write to an archived repository, over REST and git alike. */
+const ARCHIVED_MESSAGE = "Repository was archived so is read-only.";
+
+/** What an archived repository refuses: every write to its work. Its settings aren't among them. */
+const READ_ONLY_WHEN_ARCHIVED: ReadonlySet<Action> = new Set<Action>([
+  "contents:write",
+  "issues:write",
+  "issues:triage",
+  "pulls:write",
+  "pulls:triage",
+  "pulls:review",
+  "pulls:merge",
+  "checks:write",
+  "actions:write",
+]);
 
 /** `outside`: why, to a caller who holds a role here and whose credential leaves the repository out. */
 const notFound = (outside?: CanLacks): never =>
@@ -258,7 +279,11 @@ async function factsOf(
     token: principal?.token ?? null,
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
+    arranged,
+    // A seal carries its own stop. Without one (canStill), the agent's home answers it below: acting
+    // for an agent follows the home's state, as the agent itself would.
     stopped: principal?.stopped ?? null,
+    sealed: principal !== undefined,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
   // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
@@ -331,7 +356,14 @@ async function factsOf(
         subject.ownerId,
         subject.accountId,
       );
-      return { ...base, role: floor, reach: null, ...home };
+      return {
+        ...base,
+        role: floor,
+        reach: null,
+        grant: home.grant,
+        latest: home.latest,
+        stopped: base.stopped ?? home.stopped ?? null,
+      };
     }
   }
   const reach = await reachOf(
@@ -350,6 +382,7 @@ async function factsOf(
     reach,
     grant: reach.grant,
     latest: reach.grantVersion,
+    stopped: base.stopped ?? reach.stopped ?? null,
   };
 }
 
@@ -448,6 +481,14 @@ async function arrangementEnded(
   return isCutOff(answer) || isBefore(at, answer.resumedAt)
     ? { accountId, ownerId, by: answer.stoppedBy }
     : undefined;
+}
+
+/** What a page may still go on about agent `accountId`'s stop is dropped: it's retired, told by auth. */
+function forgetStanding(
+  context: Repo.Context,
+  accountId: Repo.AccountId,
+): void {
+  standingBy.get(context.state)?.delete(accountId);
 }
 
 /** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
@@ -554,11 +595,16 @@ async function homeGrantOf(
   access: Repo.ContextAccess,
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
-): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+): Promise<{
+  grant: Reach.RoleGrant | null;
+  latest: number;
+  stopped: Reach.AgentStop | null;
+}> {
   const a = await readHomeGrant(access, homeId, accountId);
   return {
     grant: a.grant === null ? null : { ...a.grant, version: a.version },
     latest: a.version,
+    stopped: a.stopped ?? null,
   };
 }
 
@@ -732,10 +778,13 @@ function checkStopped(
   params: CanParams,
 ): void {
   if (action.endsWith(":read")) return;
-  // Without a ref it's the coarse check: the push names each ref next.
+  // Without a ref it's the coarse check: the push names each ref next. Work acting without a seal
+  // names none after it, so for that a write without a ref is refused.
   if (
     action === "contents:write" &&
-    (params.ref === undefined || isEnded(normalizePattern(params.ref)))
+    (params.ref === undefined
+      ? f.sealed
+      : isEnded(normalizePattern(params.ref)))
   )
     return;
   throw stoppedRefusal(f.subject.login ?? "<agent>", stopped);
@@ -1329,6 +1378,11 @@ async function canAs(
       );
     return notFound();
   }
+  // An archived repository is read-only to everyone, its admins too, as on GitHub: no push, no new
+  // issue, pull request, comment, review, label or merge, and no run. Its settings stay an admin's,
+  // so unarchiving (settings:write) lifts it. One place every write passes through, not route by route.
+  if (repo.settings.archived && READ_ONLY_WHEN_ARCHIVED.has(action))
+    refuse(403, "forbidden", ARCHIVED_MESSAGE);
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
@@ -1342,7 +1396,8 @@ async function canAs(
       lacks.code,
       acceptedPermissions([rule.token]),
     );
-  if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
+  // A home or reach answer without a stop (a person's, or one from before stops were carried) is no stop.
+  if (f.stopped != null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =
       rank(role) < rank("write") && rank(rule.min) >= rank("write");
@@ -1376,7 +1431,8 @@ async function canAs(
       f.grant?.scopes ?? null,
       arranged?.credential.scopes ?? null,
     ].every((have) => have === null || missingPermission(asked, have) === null);
-  const pushes = rank(role) >= rank(push.min) && holds(push);
+  const pushes =
+    !repo.settings.archived && rank(role) >= rank(push.min) && holds(push);
   const withheld =
     repo.visibility === "public"
       ? []
@@ -1410,6 +1466,7 @@ export {
   BRANCH_LOCKED,
   allows,
   forgetRoles,
+  forgetStanding,
   callerOf,
   can,
   canAsCaller,

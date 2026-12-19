@@ -216,8 +216,11 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
   CI's approval for a fork's pull request caps an agent author the same way (its ancestors'
   direct grants only: an ancestor who writes only through an org or a team holds the run).
-- **`GET /api/v3/users/:agent`** also has `creator` (`{"login", "id"}` or null) and `chain`; to
-  the agent itself, its chain, its owner and site administrators, `grant` too.
+- **`GET /api/v3/users/:agent`** answers anyone, as a person's and an organization's profile do:
+  signed out, its public face (its login, and `retired_at` once retired; whose it is stays behind
+  sign-in, as in every answer to a stranger), as its web profile shows a stranger. Signed in, it
+  also has `creator` (`{"login", "id"}` or null) and `chain`; to the agent itself, its chain, its
+  owner and site administrators, `grant` too.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
   approve it, as the author and the author's own agents can't. An agent somebody gave a role of its
   own on the repository may approve what an agent above it wrote.
@@ -360,8 +363,7 @@ is. Once it arrives, a grant a person chose for the new creator, if any, reaches
 agent that one made: it keeps only what lies within it. A budget of its own goes with it, with what's
 left of it; with none, it spends from the new creator's from then on. Only direct reports, both
 of them; `404` for one it didn't make, `422` for a `to` it didn't make, the same agent, or a chain
-deeper than 8; `409` for a retired agent, a `to` revoked or retired, or an agent with a budget handed
-to one with none of its own to hold it. Asked again while it moves, the same answer.
+deeper than 8; `409` for a retired agent, or a `to` revoked or retired. Asked again while it moves, the same answer.
 
 ### Retiring an agent
 
@@ -387,13 +389,15 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     assignments and review requests move to the creator, and a pull request it authored keeps its
     author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`), and a
     pull request it put in a merge queue leaves it. Each event
-    carries `handed_from` (the retired agent, as a user object, on the timeline), and the creator is notified of each (reasons `assign`,
+    records whom it was handed from, and githost's issue and pull request pages say so ("…, handed back from <agent>").
+    REST's timeline carries it as `handed_from` (the retired agent, as a user object). The creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request
     write (the role it acts with, within its grant). Where it can't, the retired agent
     is removed and nobody is added;
-  - the creator gets one notice: "<agent> was retired: N open items were handed to you", and "M
-    items in repositories you can't reach were left unassigned", naming none of them.
+  - the creator gets one notice: "<agent> was retired: N open items were handed to you; M
+    items in repositories you can't reach were left unassigned; K agents it made report to you now", naming no
+    repository.
 - **What's addressed to it later** (a mention, an assignment in an issue file, a review request, a
   decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
   any retired or revoked ones, to the person it starts from. The reason stays what it was, and
