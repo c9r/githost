@@ -472,6 +472,33 @@ async function createRelease(
   });
 }
 
+/** A text as compared: no name and an empty one alike, and line endings evened out. */
+const evened = (v: string | null): string => (v ?? "").replace(/\r\n?/g, "\n");
+
+/** 409 for a field that isn't as its editor opened it (Releases.Patch's `…Was`), nor as asked. */
+function unchanged(patch: Releases.Patch, current: ReleasesSql.Row): void {
+  const moved = (
+    [
+      ["tag", patch.tagWas, patch.tag],
+      ["target", patch.targetWas, patch.target],
+      ["name", patch.nameWas, patch.name],
+      ["body", patch.bodyWas, patch.body],
+    ] as const
+  ).filter(([field, was, asked]) => {
+    if (was === undefined || asked === undefined) return false;
+    const now = evened(current[field]);
+    return now !== evened(was) && now !== evened(asked);
+  });
+  if (moved.length > 0)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message:
+        "changed since you opened it: " +
+        moved.map(([field]) => field).join(", "),
+    });
+}
+
 /** `PATCH /releases/:id`: publishing a draft sets publishedAt and creates its tag if it must. */
 async function updateRelease(
   access: Repo.ContextAccess,
@@ -499,6 +526,7 @@ async function updateRelease(
   return context.storage.transactionSync(() => {
     const current =
       ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
+    unchanged(patch, current);
     const tag = patch.tag ?? current.tag;
     const draft = patch.draft ?? current.draft !== 0;
     const target = patch.target ?? current.target;

@@ -49,6 +49,7 @@ const sendPolicy: Queue.TypePolicy = {
     "after RETRY_MS; one that's gone (404, 410), or that they won't fit (413, 422), has its rows " +
     "dropped. Never thrown.",
   cost: 1,
+  rows: { read: 40, written: 7 },
 };
 
 /** One message as it was taken, with where each end is homed. */

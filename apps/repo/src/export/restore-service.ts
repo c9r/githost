@@ -3,6 +3,7 @@
 // the Domain (system-design.md); the Domain answers who may, where each goes, and what's staged.
 //
 // - `POST …` {manifest}, at most 4 MiB (B-6) → 201 {id}: the directory, RepoDomain. 2 subrequests.
+// - `POST …/publish` → {visibility}: the directory, RepoDomain. 2.
 // - `DELETE …/:id`, `POST …/:id/commit` → the directory, RepoDomain (the commit's one Tenant call is
 //   the Domain's). 2.
 // - `POST …/:id/tables/:table` {columns, rows}, at most 2 × PAGE_BYTES (B-7) → {staged}: 2.
@@ -109,6 +110,8 @@ async function routeRestoreService(routing: Routing<Env>): Promise<Response> {
     );
   }
   const [id = "", afterId] = nextPathSegment(rest);
+  if (id === "publish" && isPathEnd(afterId) && method === "POST")
+    return await call("POST", "/publish");
   if (!EXPORT_ID.test(id)) return notFound();
   if (isPathEnd(afterId))
     return method === "DELETE" ? await call("DELETE", "/" + id) : notFound();

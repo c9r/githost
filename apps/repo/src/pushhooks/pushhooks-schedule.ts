@@ -184,7 +184,7 @@ async function receiveSchedule(
   if (act === undefined || lander === null) {
     // Nothing to wait for: no one it could act as.
     const why =
-      "didn't run: githost has no record of who landed register.ts, as whom it acts; land it again";
+      "didn't run: githost has no record of who put register.ts in place, as whom it acts; push or merge it again";
     record(
       context,
       due,
@@ -201,7 +201,7 @@ async function receiveSchedule(
     // still push here, as they could when it landed (1).
     const may = await PushHooksLanding.landerMay(access, act, "contents:write");
     if ("refused" in may) {
-      const who = `${PushHooksLanding.nameOf(act)}, who landed register.ts,`;
+      const who = `${PushHooksLanding.nameOf(act)}, who put register.ts in place,`;
       // Who stopped them and when: the refusal's first sentence ("mona stopped you at …").
       const stopped = (may.refused.split(". ")[0] ?? may.refused).replace(
         " stopped you at ",
@@ -211,7 +211,7 @@ async function receiveSchedule(
       const why =
         may.stopped === true
           ? `didn't run: ${who} is stopped (${stopped}), and a schedule runs only for those who can act here; it runs again once they're unsuspended ("Start it again" on their page, or unsuspend_agent)`
-          : `didn't run: ${who} can no longer push here, and a schedule runs only for those who can; land register.ts again`;
+          : `didn't run: ${who} can no longer push here, and a schedule runs only for those who can; push or merge register.ts again`;
       record(
         context,
         due,

@@ -119,6 +119,11 @@ void test("a mention asks it to look now, and the line says what that does", () 
     words("ines/scout", read({ state: "asleep" }), null),
     "ines/scout is asleep. It starts on its runner and reads this first.",
   );
+  // On a person's own machine githost can't wake it, so the line doesn't say it does.
+  assert.equal(
+    words("ines/scout", read({ state: "away" }), null),
+    "ines/scout is asleep. It reads this when Claude Code is next opened on its machine.",
+  );
   // Stopped or out of budget, a mention can't reach it now.
   assert.equal(
     words("ines/planner", read({ state: "stopped" }), null),

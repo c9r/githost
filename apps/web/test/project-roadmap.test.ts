@@ -33,7 +33,6 @@ const read = (
     { key: "all", name: "", count: rows.length, span: null, rows, after: null },
   ],
   manualOrder: true,
-  groupsMore: 0,
   iterations: [],
   milestones: [],
   ...over,

@@ -453,6 +453,7 @@ async function resetWorld(): Promise<void> {
     for (const stub of [
       env.TenantDomain.getByName("t" + id),
       env.InboxDomain.getByName("i" + id),
+      env.KeysDomain.getByName("a" + id),
     ])
       await runInDurableObject(stub, async (_instance, state) => {
         await state.storage.deleteAll();

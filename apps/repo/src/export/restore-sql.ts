@@ -26,7 +26,11 @@ import { PEOPLE, SEQUENCES, type IdKind } from "./export.ts";
 /** What a restore keeps of the manifest the client sent: what it checks and what it moves. */
 interface RestoreManifest {
   readonly format: number;
-  readonly repo: { readonly id: number; readonly full_name: string };
+  readonly repo: {
+    readonly id: number;
+    readonly full_name: string;
+    readonly visibility: string | null;
+  };
   readonly migrations: readonly string[];
   readonly tables: readonly {
     readonly name: string;
@@ -133,7 +137,11 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
   }
   return {
     format,
-    repo: { id: repo.id, full_name: repo.full_name },
+    repo: {
+      id: repo.id,
+      full_name: repo.full_name,
+      visibility: typeof repo.visibility === "string" ? repo.visibility : null,
+    },
     migrations: v.migrations,
     tables: kept,
     packs: keptPacks,
@@ -599,6 +607,44 @@ function selectDangling(sql: SqlStorage): string | undefined {
     ?.table;
 }
 
+/** How far back publishable looks for the restore: its read stays bounded however long the log is. */
+const PUBLISH_WITHIN = 1_000;
+
+/**
+ * Whether a restore made this repository, for an administrator, rather than its owner: read before the
+ * commit, which puts the export's log in place of its own.
+ */
+function madeByRestore(sql: SqlStorage): boolean {
+  const first = sql
+    .exec<{ type: string; restored: number }>(
+      "SELECT type, json_extract(payload, '$.restore') IS 1 AS restored FROM repo_events ORDER BY seq LIMIT 1",
+    )
+    .toArray()[0];
+  return first?.type === "repo.created" && first.restored === 1;
+}
+
+/**
+ * Whether a restore brought this repository from a backup that had it public, and nobody has acted in
+ * it since: what someone adds to a private repository stays private until they say otherwise. A push
+ * or a release counts whoever made it, since a caller with no account is recorded as no one. The
+ * restore's own later steps (its collaborators, its teams, its wiki) record nothing here. Past
+ * PUBLISH_WITHIN events it isn't.
+ */
+function publishable(sql: SqlStorage): boolean {
+  const last = sql
+    .exec<{ restored: number; was: string | null }>(
+      "SELECT type = 'repo.edited' AND json_extract(payload, '$.restore') IS 1 AS restored, " +
+        "json_extract(payload, '$.visibilityWas') AS was FROM repo_events " +
+        "WHERE seq > (SELECT MAX(seq) FROM repo_events) - ? AND (actor_id IS NOT NULL OR " +
+        "type IN ('repo.transferred', 'refs.pushed') OR type LIKE 'releases.%' OR (type = 'repo.edited' AND " +
+        "(json_extract(payload, '$.restore') IS 1 OR " +
+        "json_extract(payload, '$.visibilityFrom') IS NOT NULL))) ORDER BY seq DESC LIMIT 1",
+      PUBLISH_WITHIN,
+    )
+    .toArray()[0];
+  return last?.restored === 1 && last.was === "public";
+}
+
 /** The applied migrations, for a restore's refusal check. */
 const applied = (sql: SqlStorage): Set<string> => appliedMigrations(sql);
 
@@ -613,7 +659,9 @@ export {
   insertPeople,
   insertRows,
   insertUpload,
+  madeByRestore,
   owners,
+  publishable,
   refusal,
   restorable,
   select,

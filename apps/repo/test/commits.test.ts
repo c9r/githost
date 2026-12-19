@@ -266,7 +266,7 @@ async function refused(p: Promise<unknown>): Promise<{
 const settles = (access: Repo.ContextAccess): number[] =>
   access.context.sql
     .exec<{ payload: string }>(
-      "SELECT payload FROM actor_queue WHERE type = 'packs/settle'",
+      "SELECT payload FROM actor_queue WHERE type = 'packs/settle' ORDER BY messageId",
     )
     .toArray()
     .map((r) => (JSON.parse(r.payload) as { bytes: number }).bytes);
@@ -1239,7 +1239,7 @@ describe("POST /commits", () => {
         status: 409,
         type: "conflict",
         message:
-          "other pushes to main kept landing first, so nothing was committed; try again",
+          "other pushes to main kept arriving first, so nothing was committed; try again",
       });
       expect(out.puts).toBe(puts);
       expect(out.judged).toEqual(

@@ -12,7 +12,9 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
   childArgs,
-  destructiveMigrations,
+  cantGoBack,
+  oneWayMigrations,
+  onlyAdds,
   floorProblem,
   gitIn,
   liveFloorProblems,
@@ -151,6 +153,16 @@ put(origin, "apps/repo/src/fix.ts", "export {};\n");
 const fix = commit(origin, "fix");
 sh(origin, "branch", "fix/108", fix);
 sh(origin, "branch", "old", base);
+// A migration in a package every Worker shares, as the actor queue's are: one that a rollback couldn't go past
+// was missed when only apps/ was read.
+sh(origin, "checkout", "-q", "-b", "shared", fix);
+put(
+  origin,
+  "packages/lib/migrations/actor/0002-rebuilt.sql",
+  "CREATE TABLE q2 (id INTEGER);\nINSERT INTO q2 SELECT id FROM q;\nDROP TABLE q;\nALTER TABLE q2 RENAME TO q;\n",
+);
+const shared = commit(origin, "shared");
+sh(origin, "checkout", "-q", "main");
 sh(dir, "clone", "-q", origin, clone);
 const git = gitIn(clone);
 const FLOOR = {
@@ -185,6 +197,36 @@ void describe("resolveRef", () => {
   });
 });
 
+void describe("onlyAdds", () => {
+  const adds = [
+    "CREATE TABLE a (id INTEGER); CREATE UNIQUE INDEX a_id ON a (id); INSERT INTO a VALUES (1);",
+    "ALTER TABLE a ADD COLUMN b TEXT;\nCREATE INDEX a_b ON a (b);",
+    "CREATE TABLE a (id INTEGER);\nCREATE TRIGGER a_i AFTER INSERT ON b BEGIN\n  UPDATE a SET id = 1;\n  DELETE FROM a;\nEND;",
+    "-- UPDATE nothing; it's said here only\nCREATE TABLE a (note TEXT DEFAULT 'DROP TABLE -- b');",
+  ];
+  const more = [
+    "UPDATE a SET b = json_remove(b, '$.c');",
+    "-- What's kept isn't much\nUPDATE a SET b = 1;",
+    "DROP TABLE a;",
+    "ALTER TABLE a RENAME TO b;",
+    "ALTER TABLE a DROP COLUMN b;",
+    "DELETE FROM a;",
+    "INSERT INTO there (id) VALUES (1);",
+    "CREATE UNIQUE INDEX there_id ON there (id);",
+    "CREATE TRIGGER t BEFORE INSERT ON a BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    "CREATE TABLE a (id INTEGER);\nCREATE TRIGGER t AFTER INSERT ON a BEGIN SELECT 1; END;\nUPDATE b SET c = 1;",
+    "SOMETHING NEW;",
+  ];
+  for (const sql of adds)
+    void it(`passes ${JSON.stringify(sql.slice(0, 60))}`, () => {
+      assert.equal(onlyAdds(sql), true);
+    });
+  for (const sql of more)
+    void it(`stops at ${JSON.stringify(sql.slice(0, 60))}`, () => {
+      assert.equal(onlyAdds(sql), false);
+    });
+});
+
 void describe("the floor", () => {
   void it("holds for a commit that contains it, and refuses one below", () => {
     assert.equal(floorProblem(git, fix, FLOOR), undefined);
@@ -193,11 +235,63 @@ void describe("the floor", () => {
       /below the rollback floor/,
     );
   });
-  void it("finds destructive migrations in a commit's tree", () => {
-    assert.deepEqual(destructiveMigrations(git, fix), [
+  void it("finds the migrations a commit adds that code before it can't follow", () => {
+    assert.deepEqual(oneWayMigrations(git, fix, base), [
       "apps/repo/migrations/feed/0002-gone.sql",
     ]);
-    assert.deepEqual(destructiveMigrations(git, base), []);
+    assert.deepEqual(oneWayMigrations(git, fix, floor), []);
+    assert.deepEqual(
+      oneWayMigrations(git, fix, base, [
+        { path: "apps/repo/migrations/feed/0002-gone.sql", why: "tried" },
+      ]),
+      [],
+    );
+  });
+  void it("keeps on a deploy the Workers whose own migrations are one-way, and any it can't read", () => {
+    const folders = new Map([
+      ["gh-repo", "apps/repo"],
+      ["gh-web", "apps/web"],
+      ["gh-api", "apps/api"],
+    ]);
+    const stays = cantGoBack(
+      git,
+      fix,
+      [
+        { worker: "gh-repo", tag: base.slice(0, 12) },
+        { worker: "gh-web", tag: base.slice(0, 12) },
+        { worker: "gh-api", tag: null },
+      ],
+      folders,
+    );
+    assert.deepEqual(
+      [...stays],
+      [
+        ["gh-repo", ["apps/repo/migrations/feed/0002-gone.sql"]],
+        ["gh-api", []],
+      ],
+    );
+    assert.equal(
+      cantGoBack(git, fix, [{ worker: "gh-repo", tag: floor }], folders).size,
+      0,
+    );
+  });
+  void it("sees a shared package's one-way migration, and keeps every Worker for it", () => {
+    assert.deepEqual(oneWayMigrations(git, shared, fix), [
+      "packages/lib/migrations/actor/0002-rebuilt.sql",
+    ]);
+    const stays = cantGoBack(
+      git,
+      shared,
+      [
+        { worker: "gh-repo", tag: fix.slice(0, 12) },
+        { worker: "gh-web", tag: fix.slice(0, 12) },
+      ],
+      new Map([
+        ["gh-repo", "apps/repo"],
+        ["gh-web", "apps/web"],
+      ]),
+    );
+    assert.deepEqual([...stays.keys()], ["gh-repo", "gh-web"]);
   });
   void it("refuses going below what a live Worker's commit applied, and passes a descendant", () => {
     const notes: string[] = [];

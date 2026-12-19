@@ -155,7 +155,7 @@ function projectShape(origin: string, p: Projects.ProjectVal) {
     deleted_at: null,
     deleted_by: null,
     state: p.closedAt === null ? "open" : "closed",
-    is_template: false,
+    is_template: p.template,
     latest_status_update: null,
   };
 }
@@ -183,7 +183,7 @@ function listedShape(origin: string, p: DirectoryProject) {
     deleted_at: null,
     deleted_by: null,
     state: p.closed ? "closed" : "open",
-    is_template: false,
+    is_template: p.template,
     latest_status_update: null,
   };
 }
@@ -754,10 +754,18 @@ async function getItems(call: RestCall, path: ProjectPath): Promise<Response> {
   const caller = await callerOf(call, READ_METER);
   if (call.url.searchParams.get("before") !== null)
     return unprocessable("before isn't served: page with after");
-  const q = call.url.searchParams.get("q");
-  if (q !== null && q.trim() !== "")
+  // Of GitHub's filters, `q` takes only is:archived (the archived items) and -is:archived (the
+  // rest, as with no q); a view's own filter is read through its items (…/views/:n/items).
+  const q = (call.url.searchParams.get("q") ?? "").trim().toLowerCase();
+  const archived =
+    q === "is:archived"
+      ? "yes"
+      : q === "" || q === "-is:archived"
+        ? "no"
+        : null;
+  if (archived === null)
     return unprocessable(
-      "q isn't served yet: githost filters items with a Project's views",
+      "q takes is:archived or -is:archived; for any other filter, read a view's items (…/views/:view_number/items)",
     );
   const asked = fieldIdsOf(call.url);
   const found = await located(call, path);
@@ -766,7 +774,7 @@ async function getItems(call: RestCall, path: ProjectPath): Promise<Response> {
     fields: all,
     page,
   } = await ProjectsClient.items(access(call, caller), found.id, {
-    archived: "no",
+    archived,
     first: perPageOf(call.url),
     after: call.url.searchParams.get("after") ?? undefined,
     texts: true,

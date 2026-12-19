@@ -347,6 +347,17 @@ loop, and never a pull request. Writing them takes triage. A sub-issue is in the
 its parent: an `id` names an issue only within its repository. An issue file's parent is its front
 matter's, as above, and it is no sub-issue.
 
+**Issue dependencies.** An issue can be blocked by others, in GitHub's REST and GraphQL shapes:
+`GET …/issues/:n/dependencies/blocked_by` and `…/dependencies/blocking` (the latest linked first),
+`POST …/dependencies/blocked_by {issue_id}` and `DELETE …/dependencies/blocked_by/{issue_id}`, each
+write answering the blocked issue. An issue carries `issue_dependencies_summary`: `blocked_by` and
+`blocking` count the open issues, `total_blocked_by` and `total_blocking` all of them, so an issue is
+blocked while `blocked_by` is above 0. Closing the blocker unblocks it and the link stays. GraphQL has
+`Issue.blockedBy`, `blocking` and `issueDependenciesSummary`, and the `addBlockedBy` and
+`removeBlockedBy` mutations. Writing them takes triage. An issue is blocked by at most 50 and blocks
+at most 50, never itself; a pull request and an issue file have none. `issue_id` is the issue's number,
+as for sub-issues. A dependency on another repository's issue, which GitHub has, is missing so far.
+
 **Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
 (anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
 `PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
@@ -435,7 +446,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   It asks the agents it mentions to look now, as a database comment does
   (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
   commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
-  A second comment the same day, or two at once, takes the next name (`-2`): both land.
+  A second comment the same day, or two at once, takes the next name (`-2`): both are kept.
 - **Editing or deleting a comment** (`edit_comment`, `delete_comment`) is for whoever may write the
   issue file (a database comment, by GitHub's rule for its comments: its author, or someone with
   triage). Each is one commit (`Edit a comment`, `Remove a comment on <path>`) against
@@ -492,7 +503,7 @@ Each part is credited by the commit it came from:
    never to a real agent of the name. Only for commits githost recorded pushed before the import
    began, by the repository's owner or one of the owner's own agents.
 4. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
-   history move carries every older commit, lands here unless the mapping or a placeholder names it.
+   history move carries every older commit, is credited this way unless the mapping or a placeholder names it.
 
 A comment's commit is the one the record says added its file. If the record still holds a commit that
 a history push replaced, the walked commit with the same author name and time stands in for it, and

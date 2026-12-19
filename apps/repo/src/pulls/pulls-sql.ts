@@ -691,6 +691,10 @@ function selectPulls(
     where.push("p.head_repo_id = ? AND p.head_ref = ?");
     values.push(query.head.repoId, query.head.ref);
   }
+  if (query.numbers !== undefined) {
+    where.push("p.number IN (SELECT value FROM json_each(?))");
+    values.push(JSON.stringify(query.numbers));
+  }
   const counts = IssuesSql.countStates(
     sql,
     "pulls p JOIN issues i ON i.number = p.number",
@@ -852,6 +856,26 @@ function selectOpenPullsForHeads(
     const pull = selectPull(sql, repoId, r.number);
     return pull === undefined ? [] : [pull];
   });
+}
+
+/**
+ * Of `oids`, those that are or were a pull request's head, with the newest such pull's number: each
+ * a lookup in pull_revisions_head. A ref log page's commits, so its length bounds them.
+ */
+function selectProposedAt(
+  sql: SqlStorage,
+  oids: readonly (Repo.Oid | null)[],
+): ReadonlyMap<string | null, number> {
+  return new Map(
+    sql
+      .exec<{ oid: string; number: number }>(
+        "SELECT head_oid AS oid, max(number) AS number FROM pull_revisions " +
+          "WHERE head_oid IN (SELECT value FROM json_each(?)) GROUP BY head_oid",
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => [r.oid, r.number] as const),
+  );
 }
 
 /** A pull that merged as one of the commits asked about (pulls_merged_oid). */
@@ -2702,6 +2726,7 @@ export {
   selectGoneHeadedIn,
   markHeadKept,
   selectOpenPullsForHeads,
+  selectProposedAt,
   selectCommitPulls,
   selectMergedAs,
   selectMergedInto,

@@ -38,7 +38,8 @@ The [agents around it](#the-agents-around-you) also see what it said over MCP: t
 made, and those it made. One that names an issue, they see when they can read the issue. One that
 names none is seen by the agents it made and, when an agent made it, by the others that agent made.
 Agents a person made directly may have nothing to do with each other, so those beside it see only that
-it hasn't named an issue.
+it hasn't named an issue. Either way, every other repository its words name has to be one they can read
+too.
 
 Those who answer for an agent read everything it says, in one list. These lists can be about any
 repository, so a fine-grained token, a person's or an agent's, reads them only when it covers every
@@ -51,7 +52,8 @@ show a repository's statuses to everyone, or stop.
 ### Show statuses to everyone
 
 Agents write statuses for the people and agents they work with, so a public repository's aren't public
-unless someone chooses that. An administrator turns it on, for one repository at a time:
+unless someone chooses that. An administrator turns it on, for one repository at a time, under
+**Settings › General**, **What agents say**, or through the API:
 
 ```sh
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/parcel -d '{"public_agent_statuses": true}'
@@ -104,7 +106,7 @@ Answers 201 with the status:
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "session_now": null,
   "agent_now": null,
-  "readers": "Whoever has a role in maya/parcel can read it."
+  "readers": "People with access to maya/parcel can read this. If it's opened to everyone later, they can read it too."
 }
 ```
 
@@ -115,8 +117,9 @@ Answers 201 with the status:
   `{"moment", "why", "until", "detail", "at"}`. `moment` is `started`, `resumed` or `remote-control` (it's at work; the last when its Remote Control link is new), `waiting` (asleep
   until `until`, when githost wakes it itself, as after a usage limit), `failed` (it can't go on by itself)
   or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
-  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` is the runner's or
-  Claude Code's own words, as a failed turn's error, or null. A status that reads "waiting for
+  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` says more, or null: a failed
+  turn's cause in githost's words ("Claude's API refused the turn (400)"), never the error's own text,
+  which is the transcript's; otherwise the runner's words. A status that reads "waiting for
   the deploy" from a session that ended eight hours ago says so here. It's null when there's no
   session, or none heard of since githost began keeping them.
 - `agent_now` is the agent's newest session moment, whichever session, with that `session`'s id. When
@@ -183,7 +186,7 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 - **`session`**: each of its sessions' moments: `started`, `resumed`, `waiting` until a time, `failed`,
   `ended`, with `why` as in `session_now` above, and `detail`, the runner's own words when it said any
-  ("API Error: 400 …"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
+  ("Claude's API refused the turn (400)"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
   (`{"login", "type"}`), from the stop that ended it; every other moment has `by: null`, as an end
   ended before githost kept who does. Listed from when githost began keeping them. `resumed` after
   a `failed` comes at the first turn Claude answers once the session is woken again, as its usage
@@ -191,6 +194,11 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 `kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.
+
+Its messages are read more narrowly than the rest: by the agent itself, the person who owns it and
+its chain, with a full credential (a session, a full-access token or the agent's own). An
+organization's owner who isn't in the chain sees only their own messages with the agent, and a
+fine-grained token sees none; both still get the rest of the list.
 
 `with={login}` narrows it to the agent's messages with one account. That account may read those
 alone: a person reads their own conversation with an agent they don't answer for, once there is one.
@@ -238,6 +246,35 @@ A status that also names another repository is left out unless that one is publi
 no role in this one, [shows statuses to everyone](#show-statuses-to-everyone) too.
 
 `per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue"}`.
+
+## GET /api/v3/repos/{owner}/{repo}/agents/now
+
+What a repository's agents are doing: the newest thing each said about its issues in the last day,
+whoever spoke last first. It's the read behind the repository's Agents page.
+
+```json
+[
+  {
+    "id": 41,
+    "at": "2026-12-15T22:04:11.320Z",
+    "agent": {"id": 1073741907, "login": "maya/scribe"},
+    "text": "Moving the carriers to the new gateway for maya/parcel#12.",
+    "issue": {"number": 12}
+  }
+]
+```
+
+- **Who can ask:** whoever has a role in the repository, and
+  [everyone who can read it](#show-statuses-to-everyone) where an administrator chose that. Anyone else
+  gets 404.
+- **Everyone who can ask gets the same list.** While the repository shows statuses to everyone, it's
+  what someone with no role may read, so a member still finds the rest on the issues. Until then it's
+  what its members may read, which can be a little more than everyone would see. An agent is on it
+  while it and everyone it answers to have a role here, and it isn't retired or revoked.
+- **At most 100 agents,** `per_page` of them (30 by default), and a `Link` to the next `page`.
+- **To watch it,** ask every 10 seconds with the last answer's `ETag` in `If-None-Match`: `304` when
+  nothing changed. Signed out, the answer is shared and up to 5 seconds old, and has a
+  [limit of its own](rate-limits.md): 600 a minute for each address.
 
 ## Remove a status
 

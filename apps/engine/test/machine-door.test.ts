@@ -78,6 +78,38 @@ void describe("machine door", () => {
     assert.ok(!visits.under(1_000 + VISIT_IDLE_MS));
   });
 
+  void it("carries a file's digest both ways, and the door's refusal of a damaged one", async () => {
+    const digest = "sha-256=:EUvRUfj7DFhkLSFw2krn18V5dyYKwsyJBTBsq2sqyrw=:";
+    let sent: Headers | undefined;
+    const call = (answer: Response, init: RequestInit): Promise<Response> =>
+      relay(
+        {
+          async fetch(_url, passed) {
+            sent = new Headers(passed?.headers);
+            return answer;
+          },
+        },
+        "k",
+        "file",
+        new Request("https://container/machine/file?path=x", init),
+        new Visits(),
+        () => 1_000,
+        () => new Response(null, { status: 500 }),
+      );
+    const read = await call(
+      new Response("234", { headers: { "content-digest": digest } }),
+      {},
+    );
+    assert.equal(read.headers.get("content-digest"), digest);
+    const refused = await call(
+      Response.json({ type: "damaged" }, { status: 422 }),
+      { method: "PUT", body: "2x4", headers: { "content-digest": digest } },
+    );
+    assert.equal(sent?.get("content-digest"), digest);
+    assert.equal(refused.status, 422);
+    assert.deepEqual(await refused.json(), { type: "damaged" });
+  });
+
   void it("counts an open shell as a visit however long it's quiet", () => {
     const visits = new Visits();
     visits.opened(0);

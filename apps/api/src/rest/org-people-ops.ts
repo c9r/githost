@@ -346,8 +346,8 @@ function beforeOf(url: URL): number | null {
 
 /**
  * @route GET /api/v3/orgs/:org/audit-log
- * GitHub's route: the org's audit log, newest first, for its owners and site administrators (404
- * outside, 403 for a member). `?per_page=≤100&before=<_document_id>&what=&why=`, Link-paged with
+ * GitHub's route: the org's audit log, newest first, for its owners and site administrators (403
+ * for anyone else, 401 signed out). `?per_page=≤100&before=<_document_id>&what=&why=`, Link-paged with
  * `before`. Each entry in GitHub's keys where it has them (`@timestamp`, `_document_id`, `action`,
  * `actor`, `org`, `repo`, `user`) and githost's whole entry as `entry` (the notebook audit-log.md
  * says each key): `action` is its `what`, `why` what it followed from (`repository-made`).

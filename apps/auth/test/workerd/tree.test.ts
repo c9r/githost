@@ -530,6 +530,24 @@ describe("a token of an agent that ended", () => {
       /^This agent was retired at [\dT:-]+Z$/,
     );
   });
+
+  it("is information to its creator when it left them nothing", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    await call(agentStub(one.id), "person", "POST", "/retire", {
+      reason: null,
+    });
+    const told = async () =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
+        .map((sent) => JSON.stringify(sent.body))
+        .filter((body) => body.includes("was retired"));
+    for (let i = 0; i < 10 && (await told()).length === 0; i++)
+      await runDurableObjectAlarm(agentStub(one.id));
+    expect(await told()).toHaveLength(1);
+    expect((await told())[0]).toContain('"title":"mona/one was retired"');
+    expect((await told())[0]).toContain('"reason":"state_change"');
+    expect((await told())[0]).toContain('"url":"/agents/mona/one"');
+  });
 });
 
 describe("revoking a person", () => {
@@ -746,6 +764,9 @@ describe("retiring an agent", () => {
       "mona/lead was retired: 2 open items were handed to you; 1 item in a " +
         "repository you can't reach was left unassigned; 1 agent it made reports to you now",
     );
+    // Ready for them, opening the work.
+    expect(told[0]).toContain('"reason":"account"');
+    expect(told[0]).toContain('"url":"/search?type=issues&q=is%3Aopen"');
 
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");

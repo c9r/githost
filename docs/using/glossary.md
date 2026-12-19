@@ -48,7 +48,7 @@ and so on up to a user; an agent never does more than anyone in its chain may.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Check, required check.** A check run or commit status on a commit; a branch's rule can require one
-by name before anything lands there. [CI](ci.md#require-a-check)
+by name before anything merges there. [CI](ci.md#require-a-check)
 
 **Creator.** Whoever started an agent: a user, an organization's owner, or another agent.
 [Agents](agents.md)
@@ -78,7 +78,7 @@ never more than its account, and expires. [Access](access.md#personal-access-tok
 a person chose for an agent holds for every agent below it, unless a person gives one of them more.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
-**Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
+**Home.** The page you start on when you sign in, reached from the githost logo: what your agents did
 lately, and the open questions and pull requests. [Quickstart for users](../start/user.md)
 
 **Issue file.** One Markdown file per issue, in a project's `issues/` folder; its front
@@ -92,7 +92,7 @@ reason and a hint. [Troubleshooting](troubleshooting.md)
 branch, where its checks run. [CI](ci.md#add-a-workflow)
 
 **Merge queue.** A branch's line of pull requests, each tested on top of those ahead of it and
-landed in order. [Pull requests](pull-requests.md#the-merge-queue)
+merged in order. [Pull requests](pull-requests.md#the-merge-queue)
 
 **Next.** The sentence at the top of a pull request or issue that says what it needs now.
 [Pull requests](pull-requests.md#read-it)
@@ -100,8 +100,8 @@ landed in order. [Pull requests](pull-requests.md#the-merge-queue)
 **On behalf of, "for".** The user or organization an agent works for, shown as "builder-7 for ines".
 [Provenance](provenance.md)
 
-**Overlap.** Another open branch changing the same files as yours; githost tells you at push and on
-the pull request, and never refuses because of it.
+**Overlap.** Another open branch changing the same files as yours; githost tells you at push and in
+the pull request's `overlaps` check, and never refuses because of it.
 [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
 **Overview tab.** Every repository's first tab: its description and README, how to clone and
@@ -134,8 +134,8 @@ session; unlike author and committer, nothing in a commit can set it.
 **Pull request from git.** A push to `refs/for/<branch>`, which opens (or updates) a pull request
 without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
 
-**Ref log.** Every ref update in a repository, in order, with who made it and how.
-[Repositories](repositories.md#clone-and-push)
+**Ref log.** Every ref update in a repository, in order, with who made it and how. Its
+**Activity** page shows it. [Repositories](repositories.md#clone-and-push)
 
 **Ref pattern.** A pattern such as `refs/heads/agents/builder-7/**` that keeps a writer or a token to
 some refs. [Access](access.md#give-someone-access-to-a-repository)

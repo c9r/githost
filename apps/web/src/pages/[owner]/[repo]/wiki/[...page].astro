@@ -22,7 +22,8 @@ import PageHeader from "../../../../components/PageHeader.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
-import WikiEditor, { type Passage } from "../../../../components/wiki/WikiEditor.astro";
+import type { Passage } from "../../../../components/repo/OverlapNotice.astro";
+import WikiEditor from "../../../../components/wiki/WikiEditor.astro";
 import Icon from "../../../../components/Icon.astro";
 import Outline from "../../../../components/Outline.astro";
 import OutlineButton from "../../../../components/OutlineButton.astro";
@@ -39,14 +40,14 @@ import { HttpError } from "@githost/lib/http-error";
 import { outline, splitTitle } from "../../../../lib/doc";
 import { blobPath, commitPath, plural, repoParam, repoPath, subject } from "../../../../lib/format";
 import { proseDiff } from "../../../../lib/prose-diff";
-import { editorOf, isOid, touched, versionsOf, type Editor } from "../../../../lib/wiki-history";
+import { editorOf, fileEdited, isOid, touched, versionsOf, type Editor } from "../../../../lib/wiki-history";
 import { readmeLinks } from "../../../../lib/code/reads";
 import { repoPage } from "../../../../lib/repo/page";
 import { readRepo } from "../../../../lib/repo/read";
 import { viewerCan } from "../../../../lib/can";
-import { FOOTER, HOME, isOwn, nameOfTitle, neighbors, otherFormats, pagesNav, renameLinks, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiComparePath, wikiEditPath, wikiLinks, wikiNewPath, wikiPath, wikiRecentPath, wikiRepo, wikiVersionPath, wikiView, withFile } from "../../../../lib/wiki";
+import { FOOTER, HOME, isOwn, nameOfFile, nameOfTitle, nameProblem, neighbors, otherFormats, pagesNav, renameLinks, renames, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiChangePath, wikiComparePath, wikiEditPath, wikiLinks, wikiNewPath, wikiPath, wikiRecentPath, wikiRepo, wikiVersionPath, wikiView, withFile } from "../../../../lib/wiki";
 import { addRename, nowCalled, onceCalled, RENAMED, renamesOf } from "../../../../lib/wiki-renames";
-import { defaultMessage, goneFile, movePage, nameProblem, pageTitle, readWikiForm, renamedFile, renames, savePage, sidebarDraft } from "../../../../lib/wiki-write";
+import { defaultMessage, goneFile, movePage, pageTitle, readWikiForm, renamedFile, savePage, sidebarDraft } from "../../../../lib/wiki-write";
 import "../../../../styles/docs.css";
 import "../../../../styles/wiki.css";
 
@@ -98,6 +99,17 @@ const own = isOwn(route.name);
 /** The file a name is in now: a page's, or the sidebar's or footer's. */
 const fileNow = (n: string) => (isOwn(n) ? index.own : index.files).get(n);
 
+// An edit from Recent edits opens as its page's, where it can be reverted or the page brought back; one to several files, as the commit.
+if (route.view === "change" && route.arg !== undefined) {
+  const commit = made ? await code.commit(wiki, route.arg).catch((e: unknown) => { if (notFound(e)) return null; throw e; }) : null;
+  if (commit === null) return Astro.rewrite("/404");
+  const edited = fileEdited(commit.files);
+  const now = edited === undefined ? undefined : fileNow(edited.name);
+  // Another file has the name now: this edit isn't in that page's history.
+  if (edited === undefined || (now !== undefined && now !== edited.path)) return Astro.redirect(commitPath(wiki, route.arg), 302);
+  return Astro.redirect(withFile(wikiEditPath(name, edited.name, route.arg), now === undefined ? edited.path : undefined), 302);
+}
+
 /** The names this wiki's pages had before they were renamed (lib/wiki-renames.ts). Read only where one is asked about. */
 const readRenames = async () => {
   if (!made || !files.includes(RENAMED)) return { text: "", base: null, list: [] };
@@ -114,6 +126,28 @@ const asked = Astro.url.searchParams.get("name") ?? "";
 const lastEdit = async (path: string, ref?: string) => {
   const commit = (await code.history(wiki, { ref, path, limit: 1 })).commits[0];
   return commit === undefined ? null : { by: editorOf(commit), at: commit.committer.at, commit };
+};
+/**
+ * A page that isn't here now: where its file was and when it went, or null when nothing says it was
+ * ever here. At the root, its file's own history says. In a folder, the deletion githost wrote
+ * ("Delete <Title>") is found among the latest edits or, older, by commit search (whose index follows
+ * a few seconds behind), and checked against the files it took out. One deleted from a folder with
+ * git, under other words, isn't found.
+ */
+const wentFrom = async (name: string): Promise<{ at: number; file: string } | null> => {
+  const said = `Delete ${titleOf(name)}`;
+  const [root, latest, found] = await Promise.all([
+    lastEdit(`${name}.md`).catch(() => null),
+    code.commits(wiki, { limit: 30 }).catch(() => null),
+    code.searchCommits(wiki, { q: `"${said}"`, page: 1, per_page: 5 }, Astro.url.origin).catch(() => null),
+  ]);
+  if (root !== null) return { at: root.at, file: `${name}.md` };
+  const recent = latest?.find((c) => subject(c.message) === said);
+  const searched = found?.items.find((c) => subject(c.commit.message) === said);
+  const hit = recent !== undefined ? { sha: recent.oid, at: recent.committer.at } : searched !== undefined ? { sha: searched.sha, at: Date.parse(searched.commit.committer.date) } : undefined;
+  if (hit === undefined) return null;
+  const file = ((await code.commit(wiki, hit.sha).catch(() => null))?.files ?? []).find((f) => f.status === "deleted" && nameOfFile(f.path) === name);
+  return file === undefined ? null : { at: hit.at, file: file.path };
 };
 let write: { isNew: boolean; name: string; typed?: string | undefined; problemTitle?: string | undefined; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; version?: boolean | undefined; overlap?: { undo: boolean; by: Editor | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined } | undefined;
 let tooLarge = false;
@@ -204,7 +238,7 @@ if (writing) {
         // Whose save it is: one more read, only here. Without an answer, the notice says "Someone".
         const path = fileNow(pageName);
         const by = path === undefined || undo !== undefined ? undefined : (await lastEdit(path).catch(() => null))?.by;
-        write.overlap = { undo: undo !== undefined, by, mine: by !== undefined && by.name === Astro.locals.me?.name, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName), deleted: saved.current === null };
+        write.overlap = { undo: undo !== undefined, by, mine: by !== undefined && by.name === Astro.locals.me?.name, passages: saved.passages, theirs: wikiPath(name, pageName), deleted: saved.current === null };
       } catch (e) {
         // Any failure keeps the text: an error page in its place would lose it.
         const status = e instanceof HttpError || e instanceof ApiError ? e.status : 500;
@@ -306,7 +340,7 @@ const readCompare = async (path: string) => {
   const [before, after, files] = asMarkdown ? [null, null, await source()] : [...(await Promise.all([html(from), html(to)])), null];
   return { one, edit, from, to, since, older: one ? at.commits[1] : undefined, before, after, files };
 };
-const [rendered, side, foot, last, edits, recent, change, before] = await Promise.all([
+const [rendered, side, foot, last, edits, recent, change, before, gone] = await Promise.all([
   file !== undefined ? code.readme(wiki, { ref: version, path: file, links }).catch(orNone) : null,
   sideFile !== undefined ? code.blob(wiki, { path: sideFile }).catch(() => null) : null,
   footFile !== undefined ? code.readme(wiki, { path: footFile, links }).catch(() => null) : null,
@@ -316,6 +350,8 @@ const [rendered, side, foot, last, edits, recent, change, before] = await Promis
   recordFile !== undefined ? readCompare(recordFile).catch(orNone) : null,
   // What the page was called before, for the end of its history.
   route.view === "history" && !own ? readRenames().then((r) => ({ was: onceCalled(page, r.list), is: goneRecord === undefined ? undefined : nowCalled(page, r.list, (n) => index.find(n)) }), () => undefined) : undefined,
+  // No such page now: whether there was one, to bring back.
+  made && route.view === "read" && file === undefined ? wentFrom(page) : null,
 ]);
 // An address that names a commit which didn't change this page goes to the edit the page was at.
 if (change !== null && change.one && change.edit.oid !== change.to) return Astro.redirect(withFile(wikiEditPath(name, page, change.edit.oid), goneRecord), 302);
@@ -331,6 +367,8 @@ const { prev, next } = neighbors(groups, page);
 const title = own ? pageTitle(page) : titleOf(page);
 /** The edit shown is the one that gave the page another name: its file went from here. */
 const movedAway = change !== null && change.one && subject(change.edit.message).startsWith(`Rename ${title} to `);
+/** The edit shown is the one that gave the page the name it has here: its file starts with it. */
+const movedHere = change !== null && change.one && change.from !== undefined && (change.files !== null ? change.files[0]?.status === "added" : change.before === null) && /^Rename .+ to /.test(subject(change.edit.message)) && subject(change.edit.message).endsWith(` to ${title}`);
 /** The edit shown is the one that deleted the page. */
 const deletion = change !== null && change.one && change.from !== undefined && (change.files !== null ? change.files[0]?.status === "deleted" : change.before !== null && change.after === null);
 const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
@@ -405,7 +443,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
           <>
             <PageHeader title={heading} />
             <p class="wk-lede">Every edit to this wiki, newest first.</p>
-            {recent.length === 0 ? <p class="empty">No edits past this point.</p> : <WikiEdits commits={recent} href={(oid) => commitPath(wiki, oid)} />}
+            {recent.length === 0 ? <p class="empty">No edits past this point.</p> : <WikiEdits commits={recent} href={(oid) => wikiChangePath(name, oid)} />}
             <Pagination label="Edit pages" newest={q.has("after") ? wikiRecentPath(name) : undefined} older={recent.length === PAGE ? `${wikiRecentPath(name)}?after=${recent.at(-1)?.oid ?? ""}` : undefined} />
           </>
         ) : route.view === "pages" ? (
@@ -447,7 +485,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
               <PageHeader title={heading} />
               <div class="wk-bar">
               {change.one ? (
-                <p class="wk-by"><Who name={editorOf(change.edit).name} kind={editorOf(change.edit).kind} size={20} /><span>{change.from === undefined || (change.files === null && change.before === null) ? "created" : movedAway ? "renamed" : deletion ? "deleted" : "edited"} {goneRecord === undefined ? <a href={wikiPath(name, page)}>{title}</a> : title} <Time at={change.edit.committer.at} /></span></p>
+                <p class="wk-by"><Who name={editorOf(change.edit).name} kind={editorOf(change.edit).kind} size={20} /><span>{movedHere ? "renamed" : change.from === undefined || (change.files === null && change.before === null) ? "created" : movedAway ? "renamed" : deletion ? "deleted" : "edited"} {goneRecord === undefined ? <a href={wikiPath(name, page)}>{title}</a> : title} <Time at={change.edit.committer.at} /></span></p>
               ) : (
                 <p class="wk-by"><span>From {change.since === null ? "before it was written" : goneRecord === undefined ? <a href={wikiVersionPath(name, page, change.from ?? "")}><Time at={change.since.at} format="moment" /></a> : <Time at={change.since.at} format="moment" />} to {goneRecord === undefined ? <a href={wikiVersionPath(name, page, change.to)}><Time at={change.edit.committer.at} format="moment" /></a> : <Time at={change.edit.committer.at} format="moment" />}</span></p>
               )}
@@ -482,6 +520,14 @@ const merged = Astro.url.searchParams.get("merged") === "1";
             <PageHeader title={title} />
             <Blankslate icon="pages" title="No such version" level={2}>
               <strong>{title}</strong> has no version at this address. <a href={wikiView(name, page, "_history")}>See its history</a>.
+            </Blankslate>
+          </div>
+        ) : gone !== null ? (
+          <div class="wk-empty">
+            <PageHeader title={title} />
+            <Blankslate icon="pages" title="This page isn't here any more" level={2}>
+              <strong>{title}</strong> was taken out of this wiki <Time at={gone.at} />. Its history still has it{canWrite && ", and can bring it back"}.
+              <Button slot="action" variant="primary" href={withFile(wikiView(name, page, "_history"), gone.file)} icon="history">See its history</Button>
             </Blankslate>
           </div>
         ) : rendered === null || body === null ? (

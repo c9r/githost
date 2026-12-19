@@ -24,7 +24,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `GET …/projectsV2/{number}`                                                                      | A project.                                                                                       |
 | `GET`, `POST …/projectsV2/{number}/fields`                                                       | Its fields; add a text, number, date, single select or iteration field.                          |
 | `GET …/projectsV2/{number}/fields/{field_id}`                                                    | A field.                                                                                         |
-| `GET`, `POST …/projectsV2/{number}/items`                                                        | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request.               |
+| `GET`, `POST …/projectsV2/{number}/items`                                                        | A page of its items (`fields`, `per_page`, `after`, `q=is:archived` for the archived ones); add an issue or pull request. |
 | `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}`                                   | An item; set its field values; remove it.                                                        |
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                     |
 | `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                              |
@@ -66,7 +66,7 @@ Where githost differs:
 
 ## GraphQL
 
-`gh project` works unchanged: create, list, view, close, delete, field-list, field-create,
+`gh project` works unchanged: create, copy, list, view, close, delete, mark-template, field-list, field-create,
 field-delete, item-add, item-create, item-edit, item-list, item-archive, item-delete, link and unlink.
 `POST /api/graphql` answers GitHub's `ProjectV2` and its parts:
 
@@ -79,7 +79,11 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
   `columns`.
 - An item has its `content` (`Issue`, `PullRequest` or `DraftIssue`), `fieldValues` and
   `fieldValueByName`.
-- The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
+- `workflows` and `workflow(number)` are GitHub's built-in workflows, each with its `name` and whether
+  it's `enabled`. Their `createdAt` is the project's, since every project has them from the start.
+- The mutations are `createProjectV2`, `copyProjectV2`, `updateProjectV2` and `deleteProjectV2`;
+  `markProjectV2AsTemplate` and `unmarkProjectV2AsTemplate` (an organization's project only);
+  `convertProjectV2DraftIssueItemToIssue`; `createProjectV2Field`,
   `updateProjectV2Field` and `deleteProjectV2Field`; `addProjectV2ItemById`, `addProjectV2DraftIssue`
   and `updateProjectV2DraftIssue`; `updateProjectV2ItemFieldValue`, `clearProjectV2ItemFieldValue` and
   `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and

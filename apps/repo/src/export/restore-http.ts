@@ -4,6 +4,7 @@
 // never come here; RepoService asks where they go and reports what it stored.
 //
 // - `POST /export-restore` {manifest} → 201 {id}
+// - `POST /export-restore/publish` → {visibility}: after the commit, public again as the backup had it
 // - `DELETE /export-restore/:id` → 204
 // - `POST /export-restore/:id/tables/:table` {columns, rows} → {staged}
 // - `POST /export-restore/:id/commit` → {rows}
@@ -100,6 +101,8 @@ async function routeRestore(
     const b = await body(request);
     return json(await RestoreOps.start(access, b.manifest), 201);
   }
+  if (id === "publish" && isPathEnd(rest) && method === "POST")
+    return json(await RestoreOps.publish(access));
   if (!EXPORT_ID.test(id)) return notFound();
   if (isPathEnd(rest)) {
     if (method !== "DELETE") return notFound();

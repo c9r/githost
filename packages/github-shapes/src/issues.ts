@@ -100,6 +100,13 @@ export interface IssueFacts {
   readonly parent: number | null;
   /** Its sub-issues, counted. */
   readonly subIssues: { readonly total: number; readonly completed: number };
+  /** Its dependencies, open and all. */
+  readonly dependencies: {
+    readonly blockedBy: number;
+    readonly blocking: number;
+    readonly totalBlockedBy: number;
+    readonly totalBlocking: number;
+  };
   /** Its issue type (its owner's), null for none. */
   readonly type: IssueTypeFacts | null;
 }
@@ -281,6 +288,16 @@ export function subIssuesSummary(c: {
   };
 }
 
+/** GitHub's issue_dependencies_summary: the open issues each way, and all of them (total_*). */
+export function dependenciesSummary(c: IssueFacts["dependencies"]) {
+  return {
+    blocked_by: c.blockedBy,
+    blocking: c.blocking,
+    total_blocked_by: c.totalBlockedBy,
+    total_blocking: c.totalBlocking,
+  };
+}
+
 export function issueShape(
   s: Shaping,
   i: IssueFacts,
@@ -339,6 +356,7 @@ export function issueShape(
       : {
           type: i.type === null ? null : issueTypeShape(s.repo.owner, i.type),
           sub_issues_summary: subIssuesSummary(i.subIssues),
+          issue_dependencies_summary: dependenciesSummary(i.dependencies),
           parent_issue_url:
             i.parent === null ? null : `${api}/issues/${i.parent}`,
         }),
