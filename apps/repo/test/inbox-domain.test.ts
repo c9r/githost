@@ -48,7 +48,8 @@ import {
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { acting, withCollab } from "./fixtures/collab-world.ts";
 import { addAccount } from "./directory.ts";
-import { answersFor, reads } from "@githost/directory/read";
+import { answersFor, JOB_ID, reads } from "@githost/directory/read";
+import { isWakeQueueMessage } from "@githost/lib/inbound";
 import { noGrant } from "../src/tenant/reach/reach-grant.ts";
 import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -4154,6 +4155,19 @@ describe("who's asking", () => {
       await settle(name);
       expect(wakes(), String(role)).toEqual([[A.member]]);
     }
+  });
+
+  it("wakes an agent a workflow job mentions, in a message the wake queue takes", async () => {
+    const job: Inbox.ActorRef = {
+      accountId: JOB_ID,
+      kind: "Bot",
+      ownerId: null,
+    };
+    const name = await gone();
+    await deliver(name, delivery(1, { event: "j1", actor: job }));
+    await settle(name);
+    expect(wakes()).toEqual([[JOB_ID]]);
+    expect(fake.wakes.every(isWakeQueueMessage)).toBe(true);
   });
 
   it("wakes an agent for what no one caused, never for its own act alone", async () => {
