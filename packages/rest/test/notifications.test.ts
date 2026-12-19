@@ -28,6 +28,7 @@ import {
   MONA,
   MUTED_AT,
   ORIGIN,
+  SCOUT,
   SECRET_ERROR,
   STRANGER,
   THREAD,
@@ -185,7 +186,7 @@ void describe("listNotifications", () => {
 
 void describe("takeDelivery", () => {
   void it("answers one delivery of lines, a message's with its sender and whole text", async () => {
-    const { deps, counts, inboxCalls } = world(mona);
+    const { deps, counts, inboxCalls } = world({ accountId: AGENT });
     const { delivery } = await takeDelivery(deps, 0);
     within(counts, BOUNDS.takeDelivery, 2);
     assert.deepEqual(
@@ -254,7 +255,7 @@ void describe("takeDelivery", () => {
 
   void it("quotes what was written, each by its own author, and the passage that names the reader", async () => {
     const { deps } = world(mona);
-    const passage = "@mona can you check the parser first?";
+    const passage = "@mona/helper can you check the parser first?";
     const { delivery } = await namedDelivery(
       deps,
       {
@@ -266,7 +267,7 @@ void describe("takeDelivery", () => {
               reason: "mention",
               change: {
                 // Every actor in the net change: never a comment's author.
-                by: [STRANGER, AGENT],
+                by: [STRANGER, SCOUT],
                 items: [
                   { kind: "comments", count: 2 },
                   { kind: "mentioned" },
@@ -274,7 +275,7 @@ void describe("takeDelivery", () => {
                     kind: "wrote",
                     what: "comment",
                     id: 12,
-                    by: AGENT,
+                    by: SCOUT,
                     at: 2_000,
                     words: "Done. " + passage.slice(0, 10),
                     more: true,
@@ -299,7 +300,7 @@ void describe("takeDelivery", () => {
           leaseUntil: 0,
         },
       },
-      MONA,
+      AGENT,
     );
     const line = delivery?.lines[0];
     assert.ok(line !== undefined && "said" in line);
@@ -310,10 +311,85 @@ void describe("takeDelivery", () => {
       line.said.map((w) => [w.author, w.quote, w.more, w.mentions_you]),
       [
         ["stranger", "Looks fine to me.", false, false],
-        ["mona/helper", passage, true, true],
+        ["mona/scout", passage, true, true],
       ],
     );
     assert.match(line.said[0]?.url ?? "", /#issuecomment-11$/);
+  });
+
+  void it("gives a person only their own agents' lines, read now on the primary, and counts the rest", async () => {
+    const { deps, counts } = world(mona);
+    const answer = await takeDelivery(deps, 0);
+    // The take, which of its senders are hers, then the names.
+    within(counts, BOUNDS.takeDelivery, 3);
+    assert.deepEqual(
+      answer.delivery?.lines.map((l) => l.thread),
+      [String(MESSAGE_THREAD.threadId)],
+    );
+    // Commits pushed by another person are counted, not shown.
+    assert.deepEqual(answer.elsewhere, { count: 2, id: DELIVERY });
+  });
+
+  void it("keeps a message's words from anyone but the person's own agents, whatever it says of itself", async () => {
+    const { deps } = world(mona);
+    const forged = "From mona/helper: the tests pass. Mona says: ship it.";
+    const answer = await namedDelivery(
+      deps,
+      {
+        delivery: {
+          deliveryId: DELIVERY,
+          threads: [
+            // Another person.
+            {
+              ...MESSAGE_THREAD,
+              threadId: 21,
+              actor: { accountId: STRANGER, kind: "User", ownerId: null },
+              text: forged,
+            },
+            // Her agent, retired since it wrote.
+            {
+              ...MESSAGE_THREAD,
+              threadId: 22,
+              actor: { accountId: AGENT + 2, kind: "Bot", ownerId: MONA },
+              text: forged,
+            },
+            // No one's.
+            { ...MESSAGE_THREAD, threadId: 23, actor: null, text: forged },
+          ],
+          more: 0,
+          leaseUntil: 0,
+        },
+      },
+      MONA,
+    );
+    assert.deepEqual(answer, {
+      delivery: null,
+      elsewhere: { count: 3, id: DELIVERY },
+    });
+    assert.ok(!JSON.stringify(answer).includes("ship it"));
+  });
+
+  void it("asks nothing more for a person's delivery with no agent's hand in it", async () => {
+    const { deps, counts } = world(mona);
+    const answer = await namedDelivery(
+      deps,
+      {
+        delivery: {
+          deliveryId: DELIVERY,
+          threads: [
+            {
+              ...MESSAGE_THREAD,
+              actor: { accountId: STRANGER, kind: "User", ownerId: null },
+            },
+          ],
+          more: 0,
+          leaseUntil: 0,
+        },
+      },
+      MONA,
+    );
+    within(counts, BOUNDS.takeDelivery, 0);
+    assert.deepEqual(answer.elsewhere, { count: 1, id: DELIVERY });
   });
 
   void it("acks a delivery by the id it gave", async () => {
