@@ -48,8 +48,10 @@ const BOUNDS = {
   list: 3,
   /** The Project in the directory (1), the Project (1). */
   one: 2,
-  /** And the repository's id from the directory (1). */
-  addItem: 3,
+  /** Items, a page, one read or changed: as `one`, and what their issues say now (1). */
+  items: 3,
+  /** As `items`, and the repository's id from the directory (1). */
+  addItem: 4,
   /** And the owner's login by its id, GitHub's `/user/:user_id` path (1). */
   userDraft: 3,
 } as const;
@@ -277,10 +279,12 @@ const labelsShape = (f: Projects.ContentFacts) =>
     description: l.description,
   }));
 
+/** `text`: what its issue or pull request says now (textsOf); null for one that couldn't be read. */
 function contentShape(
   origin: string,
   p: Projects.ProjectVal,
   item: Projects.ItemVal,
+  text: string | null,
 ) {
   const c = item.content;
   if (c.type === "DraftIssue")
@@ -306,7 +310,7 @@ function contentShape(
     ),
     number: f.number,
     title: f.title,
-    body: f.body,
+    body: text,
     state: f.state,
     state_reason: f.stateReason,
     ...urls,
@@ -438,6 +442,7 @@ function itemShape(
   p: Projects.ProjectVal,
   item: Projects.ItemVal,
   fields: readonly Projects.FieldVal[] | undefined,
+  texts: ReadonlyMap<number, string>,
 ) {
   const base = projectUrl(origin, p);
   return {
@@ -445,7 +450,7 @@ function itemShape(
     node_id: projectNodeId("ProjectV2Item", p.id, item.itemId),
     project_url: base,
     content_type: item.content.type,
-    content: contentShape(origin, p, item),
+    content: contentShape(origin, p, item, texts.get(item.itemId) ?? null),
     creator: person(origin, item.creator),
     created_at: iso(item.createdAt),
     updated_at: iso(item.updatedAt),
@@ -764,11 +769,17 @@ async function getItems(call: RestCall, path: ProjectPath): Promise<Response> {
     archived: "no",
     first: perPageOf(call.url),
     after: call.url.searchParams.get("after") ?? undefined,
+    texts: true,
   });
+  const texts = await ProjectsClient.texts(
+    access(call, caller),
+    found.id,
+    page.rows,
+  );
   const origin = originOf(call.env, call.url);
   const shown = shownFields(all, asked);
   return json(
-    page.rows.map((i) => itemShape(origin, project, i, shown)),
+    page.rows.map((i) => itemShape(origin, project, i, shown, texts)),
     200,
     page.after === null ? {} : { Link: nextLink(origin, call.url, page.after) },
   );
@@ -788,12 +799,16 @@ async function getItem(
     found.id,
     numberOf(rawId),
   );
+  const texts = await ProjectsClient.texts(access(call, caller), found.id, [
+    item,
+  ]);
   return json(
     itemShape(
       originOf(call.env, call.url),
       project,
       item,
       shownFields(fields, asked),
+      texts,
     ),
   );
 }
@@ -843,8 +858,11 @@ async function postItem(call: RestCall, path: ProjectPath): Promise<Response> {
     found.id,
     add,
   );
+  const texts = await ProjectsClient.texts(access(call, caller), found.id, [
+    item,
+  ]);
   return json(
-    itemShape(originOf(call.env, call.url), project, item, undefined),
+    itemShape(originOf(call.env, call.url), project, item, undefined, texts),
     201,
   );
 }
@@ -891,6 +909,9 @@ async function patchItem(
       p,
     ),
   );
+  const texts = await ProjectsClient.texts(access(call, caller), found.id, [
+    item,
+  ]);
   return json(
     itemShape(
       originOf(call.env, call.url),
@@ -900,6 +921,7 @@ async function patchItem(
         fields,
         p.values.map((v) => v.fieldId),
       ),
+      texts,
     ),
   );
 }
@@ -938,7 +960,13 @@ async function postDraft(call: RestCall, path: ProjectPath): Promise<Response> {
     },
   );
   return json(
-    itemShape(originOf(call.env, call.url), project, item, undefined),
+    itemShape(
+      originOf(call.env, call.url),
+      project,
+      item,
+      undefined,
+      new Map(),
+    ),
     201,
   );
 }
@@ -1224,11 +1252,17 @@ async function getViewItems(
   } = await ProjectsClient.viewItems(access(call, caller), found.id, view, {
     first: perPageOf(call.url),
     after: call.url.searchParams.get("after"),
+    texts: true,
   });
+  const texts = await ProjectsClient.texts(
+    access(call, caller),
+    found.id,
+    page.rows,
+  );
   const origin = originOf(call.env, call.url);
   const shown = shownFields(all, asked);
   return json(
-    page.rows.map((i) => itemShape(origin, project, i, shown)),
+    page.rows.map((i) => itemShape(origin, project, i, shown, texts)),
     200,
     page.after === null ? {} : { Link: nextLink(origin, call.url, page.after) },
   );

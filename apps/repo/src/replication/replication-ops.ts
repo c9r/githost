@@ -437,8 +437,10 @@ async function send(
   const events = items.flatMap((i) => {
     const v: unknown = { ...(JSON.parse(i.item) as object), seq: i.seq };
     const e = kind === "tenant" ? parseEvent(v) : inboxEvent(v);
-    // Written from a typed body, so it parses; one that doesn't is a bug, skipped loudly.
-    if (e === null) console.error("replication: an unreadable item", kind, id);
+    // One an earlier version wrote and this one no longer has: skipped loudly. A destination takes a
+    // stream with gaps, so what follows it arrives.
+    if (e === null)
+      console.error("replication: an unreadable item", kind, id, i.seq);
     return e === null ? [] : [e];
   });
   const last = items.at(-1)?.seq ?? 0;

@@ -3,6 +3,7 @@
 // hook's name on what it writes ("when ines labeled #12"). Pure.
 import type { RunCause } from "@githost/hooks/types";
 import type { WebhookEvent } from "@githost/github-shapes/webhooks";
+import type { Landing } from "./pushhooks.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -209,5 +210,74 @@ function aboutOf(w: WebhookEvent, body: Body, draft: boolean): About {
   }
 }
 
-export type { About };
-export { aboutOf, nameOf, senderOf };
+/**
+ * What every act of a mod says of itself (MECHANISMS.md §7, "Who answers for it"): the mod, its
+ * repository, the event and who caused it. Read from the body the run was given (its `repository`),
+ * so it names the repository as a webhook would.
+ */
+interface ModLine {
+  /** `owner/name`. */
+  readonly repo: string;
+  /** The repository's page, for the link to the hook. */
+  readonly url: string;
+  /** GitHub's name for the event, with its action (`issues.opened`), or "its daily schedule". */
+  readonly event: string;
+  /** Who caused it; null for a schedule, which nobody did. */
+  readonly by: string | null;
+  /** The commit that landed the register.ts that ran, and by whom, as it stood then; null: unknown. */
+  readonly landed: {
+    readonly login: string | null;
+    readonly commit: string;
+  } | null;
+}
+
+function modOf(
+  event: string,
+  body: Body,
+  by: string | null,
+  landing: Landing | null,
+): ModLine {
+  return {
+    repo: at(body, "repository", "full_name"),
+    url: at(body, "repository", "html_url"),
+    event,
+    by,
+    landed:
+      landing === null
+        ? null
+        : { login: landing.act.login, commit: landing.new },
+  };
+}
+
+/** Markdown's own characters in a name, escaped. */
+const escaped = (s: string): string => s.replace(/[\\`*_[\]()<>#|~!]/g, "\\$&");
+
+/**
+ * "mod [routeIssue](…/blob/<sha>/.githost/register.ts) in acme/web, on issues.opened by ines ·
+ * ana answers for it": the hook linked at the version that ran, and whoever githost saw push or
+ * merge that version (the ref log's, never a commit's author line), or that githost didn't see.
+ */
+function modLine(mod: ModLine, hook: string): string {
+  const { landed } = mod;
+  const name =
+    mod.url === "" || landed === null
+      ? escaped(hook)
+      : `[${escaped(hook)}](${mod.url}/blob/${landed.commit}/.githost/register.ts)`;
+  const where = mod.repo === "" ? "" : ` in ${escaped(mod.repo)}`;
+  const by = mod.by === null ? "" : ` by ${escaped(mod.by)}`;
+  return `mod ${name}${where}, on ${escaped(mod.event)}${by} · ${answersFor(mod, escaped)}`;
+}
+
+/** "ana answers for it", as plain text unless `shown` makes it Markdown. */
+function answersFor(
+  mod: ModLine,
+  shown: (s: string) => string = (s) => s,
+): string {
+  const login = mod.landed?.login ?? null;
+  return login === null
+    ? "githost didn't see who landed it"
+    : `${shown(login)} answers for it`;
+}
+
+export type { About, ModLine };
+export { aboutOf, answersFor, modLine, modOf, nameOf, senderOf };

@@ -578,7 +578,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:316",
+    system: "apps/repo/src/refs/refs-sql.ts:322",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -2645,7 +2645,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:102",
     check:
       "Job report: status/conclusion enums, completed needs conclusion, ISO times, ≤1000 steps with shape, ≤200 annotations.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:134",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:145",
     anchor: "function parseJobReport(body: unknown): Ci.JobReport {",
     status: "same",
     how: "[G-ci-53] Times are milliseconds rather than ISO, as the system's reads are. Annotations are taken in the checks API's own form and checked as it checks them (CiOps.annotationsOf: at most 50 a report, 422 for a bad one, the report refused whole), then kept on the job's check run up to its cap. The runner sends at most 50 a report, so main's 200 never binds. A missing conclusion defaults to failure (fails closed).",
@@ -2657,7 +2657,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:602",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:654",
     anchor:
       'if (before.attempt !== run.attempt || before.status === "completed")',
     status: "same",
@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:577",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:584",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:534",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:541",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:518",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:525",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -3020,7 +3020,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3197",
+    system: "apps/auth/src/session/session-ops.ts:3241",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3045,10 +3045,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/transcripts-sql.ts:131",
     check:
       "only the session's runner appends; refused once closed; offset must equal the end; MAX_PARTS.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:120",
-    anchor: "function runnersSession(",
-    status: "same",
-    how: "[G-ci-87] ",
+    system: "apps/auth/src/transcript/transcript-ops.ts:124",
+    anchor: "async function appendersSession(",
+    status: "different",
+    how: "[G-ci-87] The same for a runner's session. Besides it, an agent appends to its own session on a person's own machine, which no runner holds: to no other session, and only while that person says the machine's transcripts go to githost, asked of their own object at every check and append (refused not-chosen otherwise).",
     owner: "plat-md",
   },
   {
@@ -3057,7 +3057,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:271",
+    system: "apps/auth/src/transcript/transcript-ops.ts:313",
     anchor: "if (await AccountOps.isSiteAdmin(access)) return;",
     status: "same",
     how: "The transcript read admits the agent itself, its person owner, its chain (still a member), or a site administrator, as main's did: mayRun, or the agent's own login. Anyone else gets 404. The administrator check is asked only when nothing nearer settles it, and the route's bound is 3 (chain, administrator, R2). Tested in transcript.test.ts.",
@@ -3161,7 +3161,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:296",
+    system: "apps/auth/src/session/session-ops.ts:297",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
@@ -3198,7 +3198,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:466",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:510",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "same",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. A charge that crosses 80% or 100% queues its notice in its own transaction (usage/notice, once a period), and auth tells the payer's people (notice-ops.ts). apps/repo/test/tenant-domain.test.ts",
@@ -3548,7 +3548,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:732",
     check:
       "Repository name shape validated before any call: owner LOGIN and validRepoName, else 404, or 401 when anonymous.",
-    system: "packages/rest/src/names.ts:73",
+    system: "packages/rest/src/names.ts:78",
     anchor: "export async function readableRepo(",
     status: "different",
     how: "[G-rest-18] As strong: any owner/name goes to a directory lookup with no shape check, but a malformed name resolves to nothing and gets 404 as on main; an anonymous caller gets 404 instead of 401. Costs a D1 query main didn't make.",
@@ -4039,7 +4039,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/api/v3-repos.ts:165",
     check: "Create: description string <= 350 chars.",
-    system: "apps/repo/src/repo/repo-messages.ts:237",
+    system: "apps/repo/src/repo/repo-messages.ts:242",
     anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
     status: "same",
     how: "[G-rest-60] SYSTEM counts code points, MAIN UTF-16 units; immaterial.",
@@ -4630,7 +4630,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:398",
+    system: "apps/repo/src/repo/repo-messages.ts:403",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",
@@ -5124,7 +5124,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-pushhooks.ts:69",
     check: "GET /repos/:o/:r/push-hooks needs contents:read.",
-    system: "apps/repo/src/pushhooks/pushhooks-http.ts:63",
+    system: "apps/repo/src/pushhooks/pushhooks-http.ts:71",
     anchor: "const writes = await readerMayWrite(access);",
     status: "same",
     how: "readerMayWrite asks contents:read, then whether the reader also writes, who alone sees a draft release's runs.",
@@ -5655,7 +5655,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/protection.ts:934",
     check: "PUT .../branches/*rest/protection requires settings:write.",
-    system: "packages/rest/src/names.ts:253",
+    system: "packages/rest/src/names.ts:261",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-198] As strong since 77dc78c99 (rest-parity-2): an unknown bypass login is answered only after the Repo has read the repository to the caller, so a stranger gets 404 whether or not the private repository exists, as on main; settings:write is then the Repo's (G-472). Only a reader without settings:write who names an unknown login gets 422 where main said 403: refused either way, and nothing they can't read is disclosed.",
@@ -6155,7 +6155,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:738",
     check:
       "PUT collaborators/:username: authorize()+can(members:admin) run before any lookup of the login, so a caller who can't read the repo gets 404 whatever the body.",
-    system: "packages/rest/src/names.ts:253",
+    system: "packages/rest/src/names.ts:261",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-241] Since rest-parity-2 (77dc78c99, 050e33d13), as strong: every answer that depends on the repository existing comes after a read to the caller: an unknown login and an agent-owned repository are read by the Repo first (404 to a stranger), and a known login reaches the Tenant's requireRepoAdmin, rank 0 is 404. Only a malformed body is refused (422) before any lookup, the same for a missing repository, so it reveals nothing; main answered that 404 to a stranger.",

@@ -154,6 +154,29 @@ function selectNewest(
 }
 
 /**
+ * A session some runner holds, not one on a person's own machine (Machine.onMachine), which has no
+ * runner to ask and no folder githost keeps.
+ */
+const ON_RUNNER = "AND s.runner NOT GLOB 'machine:*' ";
+
+/** The agent's newest session on a runner, whose folder for it is there. */
+function selectNewestOnRunner(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? " +
+        ON_RUNNER +
+        "ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
  * The session an agent's calls through githost's own door are: its newest whose calls it counts. One
  * that has ended still takes what its last calls cost.
  */
@@ -206,7 +229,7 @@ function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
     .one().endedAt;
 }
 
-/** The agent's newest session that ran: a conversation was started in it. */
+/** The agent's newest session that ran on a runner: a conversation was started in it. */
 function selectLastRan(
   sql: SqlStorage,
   accountId: number,
@@ -214,11 +237,32 @@ function selectLastRan(
   const row = sql
     .exec<Session.Row>(
       SELECT +
-        "WHERE s.accountId = ? AND s.nativeId IS NOT NULL ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+        "WHERE s.accountId = ? AND s.nativeId IS NOT NULL " +
+        ON_RUNNER +
+        "ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
       accountId,
     )
     .toArray()[0];
   return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
+ * The goal the agent's last session had, for a start that names none. One on a person's own machine
+ * starts without one, so it's passed over unless it was given one since.
+ */
+function selectLastGoal(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val["goal"] {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND (s.goal IS NOT NULL OR s.runner NOT GLOB 'machine:*') " +
+        "ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? null : Session.fromRow(row).goal;
 }
 
 /** A page of the agent's sessions, newest first, started before `before` when given. */
@@ -1055,6 +1099,8 @@ export {
   revertSession as revert,
   selectLastEnded,
   selectNewest,
+  selectNewestOnRunner,
+  selectLastGoal,
   selectLastRan,
   selectLive,
   selectOpen,

@@ -1,0 +1,87 @@
+# What keeps agents on a person's own computer to their own files (crates/githostd/src/walls.rs), tried
+# by a real Claude Code in its real sandbox, on Linux and on a Mac. No other suite can: the sandbox
+# doesn't start inside the ones our tests run in, and it differs between the two systems.
+#
+# It runs when main gains a change to these files. If you change walls.rs, how githostd starts a session, or
+# the plugin's hooks, start it on your own branch before you merge:
+#   gh workflow run walls.yml --ref <branch on GitHub>
+# It doesn't run on every push to every branch, because each run takes two of the few machines everyone's
+# tests share, one of them a Mac.
+#
+# It uses no secret. The credentials, githost and the model are all made up (tests/walls.rs).
+name: walls
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/githostd/**
+      - plugins/githost/**
+      - .github/workflows/walls.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: walls-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  walls:
+    name: walls (${{ matrix.os }})
+    # GitHub's machines only: githost has no Mac, and its own are containers.
+    if: github.server_url == 'https://github.com'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Rust
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt
+          rustup default 1.98.1
+      # The version the agents' image has (crates/githostd/Dockerfile).
+      - name: Claude Code
+        run: |
+          npm install -g "$(grep -o '@anthropic-ai/claude-code@[0-9.]*' crates/githostd/Dockerfile | head -1)"
+          claude --version
+      - name: Sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          # Ubuntu's own profile lets bubblewrap start, but not the step Claude Code takes inside it. This
+          # is the one Claude Code's documentation gives, in its place.
+          ls /etc/apparmor.d | grep -i -e bwrap -e userns || true
+          for p in /etc/apparmor.d/*bwrap*; do [ -e "$p" ] && sudo apparmor_parser -R "$p" && sudo rm "$p"; done
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' | sudo tee /etc/apparmor.d/bwrap
+          sudo systemctl reload apparmor
+          # Claude Code's proxy refuses a name that leads to this machine, so the made-up githost is
+          # reached through a container that relays to it.
+          docker run -d --name relay --add-host host.docker.internal:host-gateway node:24-trixie-slim node -e '
+            const net = require("node:net");
+            net.createServer((c) => {
+              const d = net.connect(7979, "host.docker.internal");
+              for (const [a, b] of [[c, d], [d, c]]) a.on("error", () => b.destroy()).pipe(b);
+            }).listen(7979);'
+          echo "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' relay) githost.test" | sudo tee -a /etc/hosts
+          echo "WALLS_GITHOST=http://githost.test:7979" >> "$GITHUB_ENV"
+      - name: Walls
+        if: "!cancelled()"
+        run: cargo test --locked -p githostd --test walls -- --ignored --nocapture
+      - name: Tests
+        if: "!cancelled()"
+        run: cargo test --locked -p githostd
+      - name: Clippy
+        if: "!cancelled()"
+        run: cargo clippy --locked -p githostd --all-targets -- -D warnings

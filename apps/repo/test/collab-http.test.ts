@@ -11,6 +11,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
+import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import type * as Decisions from "../src/decisions/decisions.ts";
@@ -190,10 +191,10 @@ function fakes(
       engine: noEngine,
       inbox: {
         deliver: async (a, b) => {
-          for (const e of b.events)
-            if (e.type === "inbox/delivery")
+          for (const { applied } of StreamOps.parse(b).events)
+            if (applied?.kind === "delivery")
               told.push(
-                `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
+                `${String(a)} ${applied.delivery.look ? "look" : (applied.delivery.reason ?? "look")}`,
               );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
@@ -1569,6 +1570,7 @@ describe("merge over HTTP", () => {
     expect(credential).toEqual({
       kind: "signed-in",
       id: null,
+      limited: false,
       scopes: null,
       refs: [],
       paths: [],
