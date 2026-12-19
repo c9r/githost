@@ -173,25 +173,33 @@ type IterationRow = {
   duration: number;
 };
 
-/** The fields `rows` name, with their options and iterations (two reads, whatever the count). */
+/**
+ * The fields `rows` name, with their options and iterations (two reads, whatever the count): every
+ * field's (the wake's fill, which reads them all) or one field's (fieldChanged), on the tables'
+ * primary keys. A list of ids would read each id as a row besides (json_each), for nothing here.
+ */
 function fieldsOf(
   sql: SqlStorage,
   rows: readonly FieldRow[],
 ): Projects.FieldVal[] {
-  if (rows.length === 0) return [];
-  const ids = JSON.stringify(rows.map((r) => r.field_id));
+  const [one] = rows;
+  if (one === undefined) return [];
+  const where = rows.length === 1 ? "WHERE field_id = ? " : "";
+  const ids = rows.length === 1 ? [one.field_id] : [];
   const options = sql
     .exec<OptionRow>(
       "SELECT field_id, option_id, name, color, description FROM field_options " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, position",
-      ids,
+        where +
+        "ORDER BY field_id, position",
+      ...ids,
     )
     .toArray();
   const iterations = sql
     .exec<IterationRow>(
       "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, start_date",
-      ids,
+        where +
+        "ORDER BY field_id, start_date",
+      ...ids,
     )
     .toArray();
   return rows.map((r) => {
