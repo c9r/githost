@@ -8222,6 +8222,117 @@ jobs:
   );
 
   await check(
+    "Branches: a writer makes one from the branch picker and deletes it; one with an open pull request asks first; axe-clean",
+    async () => {
+      const R = "/api/v3/repos/ada/boughs";
+      await api("POST", "/api/v3/user/repos", {
+        body: { name: "boughs", private: false, auto_init: true },
+      });
+      const here = "/ada/boughs/branches";
+      const files = await b.get("/ada/boughs/tree");
+      const link = /<a href="([^"]*)" class="bpick-create/.exec(
+        files.html,
+      )?.[1];
+      const form = must(link, "the picker's New branch").replaceAll(
+        "&amp;",
+        "&",
+      );
+      const asked = await b.get(form);
+      expect(
+        asked.status === 200 && asked.html.includes("Create a branch"),
+        `${form}: ${asked.status}`,
+      );
+      let v = await audit(form, asked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const make = (name: string, next = "") =>
+        b.post(here, { action: "create", name, from: "main", next });
+      let r = await make("limb/one", "files");
+      expect(
+        r.status === 303 && r.location?.includes("limb%2Fone") === true,
+        `create: ${r.status} ${r.location}`,
+      );
+      expect((await b.get(r.location)).status === 200, "its files");
+      // Refused, with what was typed still there.
+      for (const [name, why] of [
+        ["limb/one", "already exists"],
+        ["two words", "be a branch name"],
+      ] as const) {
+        r = await make(name);
+        expect(
+          r.status === 200 &&
+            r.html.includes(why) &&
+            r.html.includes(`value="${name}"`),
+          `${name}: ${r.status} ${r.location}`,
+        );
+      }
+      v = await audit(here, r.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      // One with an open pull request asks first, and the pull request outlives it.
+      await api("PUT", `${R}/contents/LIMB.md`, {
+        body: {
+          message: "Add a limb",
+          content: Buffer.from("limb\n").toString("base64"),
+          branch: "limb/one",
+        },
+      });
+      const pull = await api<Pull>("POST", `${R}/pulls`, {
+        body: { title: "Grow a limb", head: "limb/one", base: "main" },
+      });
+      const list = await b.get(here);
+      expect(
+        list.html.includes("confirm=delete&amp;branch=limb%2Fone"),
+        "Delete doesn't ask first with a pull request open",
+      );
+      const confirm = `${here}?confirm=delete&branch=limb%2Fone`;
+      const ask = await b.get(confirm);
+      expect(
+        ask.html.includes("Delete limb/one?") &&
+          ask.html.includes("Grow a limb"),
+        "the question doesn't name the pull request",
+      );
+      v = await audit(confirm, ask.html);
+      expect(v.length === 0, v.join("\n    "));
+      r = await b.post(here, { action: "delete", branch: "limb/one" });
+      expect(
+        said(r, "done").startsWith("Deleted branch limb/one."),
+        `delete: ${r.status} ${r.location}`,
+      );
+      const after = await b.get(r.location!);
+      expect(
+        after.html.includes("Restore limb/one"),
+        "the deleted branch isn't offered back",
+      );
+      const still = await api<{ state: string }>(
+        "GET",
+        `${R}/pulls/${pull.number}`,
+      );
+      expect(still.state === "open", `its pull request is ${still.state}`);
+      // Never the default branch, whatever is posted.
+      r = await b.post(here, { action: "delete", branch: "main" });
+      expect(
+        r.status === 200 && r.html.includes("Not deleted."),
+        `delete main: ${r.status} ${r.location}`,
+      );
+      // A reader is offered neither.
+      const out = browser();
+      const seen = await out.get(here);
+      expect(
+        seen.status === 200 &&
+          !seen.html.includes("New branch") &&
+          !seen.html.includes('value="delete"'),
+        `a reader is offered a write (${seen.status})`,
+      );
+      const theirs = await out.get("/ada/boughs/tree");
+      expect(
+        theirs.html.includes("data-bpick") &&
+          !theirs.html.includes('class="bpick-create'),
+        "a reader's picker is missing, or offers New branch",
+      );
+    },
+  );
+
+  await check(
     "Danger zone: an admin deletes a scratch repository by typing its name; a wrong name deletes nothing",
     async () => {
       await api("POST", "/api/v3/user/repos", {
@@ -9213,6 +9324,7 @@ jobs:
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
+        paths: "",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -9245,6 +9357,7 @@ jobs:
         login: "nobody-here",
         permission: "push",
         patterns: "",
+        paths: "",
       });
       expect(
         bad.status === 200 && bad.html.includes("didn"),
