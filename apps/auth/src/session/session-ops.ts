@@ -325,18 +325,23 @@ async function requireMayRun(
  * owner of its organization (1), or a deputy of it (2), as may read its budget. 404 otherwise.
  */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
+  if (!(await isReader(access))) throw notFound();
+}
+
+/** Whether the caller may read its sessions, as requireReader judges it (2 calls at most). */
+async function isReader(access: Account.ContextAccess): Promise<boolean> {
   const { context } = access;
-  if (context.entity.type !== "Bot") throw notFound();
-  if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
+  if (context.entity.type !== "Bot") return false;
+  if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access))
+    return true;
   // Its chain, or else an owner of its organization, who may start, stop and fund it (1 either way).
   const chain = chainOf(context);
   const principal = AccountOps.principalOf(access);
-  if (principal !== undefined && chain.includes(principal.id)) {
-    if (await AccountOps.isChainMember(access, chain)) return;
-  } else if (await AccountOps.isOrgOwner(access)) return;
+  if (principal !== undefined && chain.includes(principal.id))
+    return await AccountOps.isChainMember(access, chain);
+  if (await AccountOps.isOrgOwner(access)) return true;
   // A deputy may start, stop and fund it, so it reads how its sessions went (DeputyOps, 2).
-  else if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
-  throw notFound();
+  return (await DeputyOps.deputyOf(access, Date.now())) !== undefined;
 }
 
 /** A service caller acting for `id`, by id: the queue consumers' and the agents' own messages. */
@@ -2857,10 +2862,10 @@ function withLink<V extends Session.View>(
 }
 
 /**
- * GET /session/reach: the agent as a comment box sees it, for a front acting on a viewer's seal (no
- * calls). The front has judged the viewer may read the comment's repository; this says only what
- * the agent's own rows hold, and `manage` from the seal. 404 for a retired or revoked agent, or
- * no viewer.
+ * GET /session/reach: the agent as a comment box sees it, for a front acting on a viewer's seal: what
+ * its own rows hold, `manage` from the seal, and whether the viewer reads its sessions anywhere
+ * (`sees`, 2 calls at most). To anyone else the front shows it only where the agent works, on a
+ * repository they both reach. 404 for a retired or revoked agent, or no viewer.
  */
 async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
   const { context } = access;
@@ -2889,6 +2894,7 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
     manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),
+    sees: await isReader(access),
   };
 }
 
