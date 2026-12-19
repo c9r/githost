@@ -81,6 +81,7 @@ async function receiveCredentialMessage(
       return;
     case "credential/ending-notice":
       EndingOps.tell(context, message.endsAt, message.warning, now);
+      return;
     default:
       return Queue.unknownMessage(message);
   }
