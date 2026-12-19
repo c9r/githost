@@ -252,6 +252,11 @@ interface ListingListed extends Omit<ListingRow, "machine"> {
   readonly goalWithheld: boolean;
   /** An organization's agent whose chain starts from a person who's no longer a member: stopped. */
   readonly creatorLeft: boolean;
+  /**
+   * Whether the reader may call its goal done or not yet now, as auth's GoalOps.mayCall judges it from
+   * the chain: over whoever set it, and over a call that still stands. False with no `held`.
+   */
+  readonly mayCall: boolean;
 }
 
 /** GET /agents/listing's answer. */

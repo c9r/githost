@@ -17,6 +17,7 @@ import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import migration0012 from "../../migrations/projects/0012-iteration-start.sql";
 import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
 import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
+import migration0015 from "../../migrations/projects/0015-open-items.sql";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
@@ -60,6 +61,7 @@ const projectsMigrations: readonly Migration[] = [
     name: "archived-repos",
     sql: migration0014,
   },
+  { aspect: "projects", version: 15, name: "open-items", sql: migration0015 },
 ];
 
 // ---- the Project ----
@@ -520,6 +522,15 @@ interface Kept {
   /** The day `fields` were filled on: their iterations' window is that day's (iterationWindow). */
   day: string | undefined;
   views: readonly Projects.ViewVal[] | undefined;
+  /**
+   * The open items with their values, by id (selectLiveItems): read whole on first ask, then kept
+   * current by this file's writes to one item (insertItem, setValue, setArchived and the rest), which
+   * change the copy as they change the row. A write to many items' rows at once (a field's values
+   * cleared, every position renumbered) drops it, to be read again when next asked.
+   */
+  live: Map<number, Projects.ItemVal> | undefined;
+  /** `live` in the Project's order (position, then id): sorted in memory when next asked after a change. */
+  order: readonly Projects.ItemVal[] | undefined;
 }
 
 const kept = new WeakMap<SqlStorage, Kept>();
@@ -527,7 +538,13 @@ const kept = new WeakMap<SqlStorage, Kept>();
 function keptOf(sql: SqlStorage): Kept {
   const k = kept.get(sql);
   if (k !== undefined) return k;
-  const made: Kept = { fields: undefined, day: undefined, views: undefined };
+  const made: Kept = {
+    fields: undefined,
+    day: undefined,
+    views: undefined,
+    live: undefined,
+    order: undefined,
+  };
   kept.set(sql, made);
   return made;
 }
@@ -574,6 +591,38 @@ const viewsChanged = (sql: SqlStorage): void => {
   const k = kept.get(sql);
   if (k !== undefined) k.views = undefined;
 };
+
+/** Many items' rows or values changed at once: the open items are read again, whole, when next asked. */
+const liveDropped = (sql: SqlStorage): void => {
+  const k = kept.get(sql);
+  if (k === undefined) return;
+  k.live = undefined;
+  k.order = undefined;
+};
+
+/**
+ * One item as it now stands, or undefined when it's gone or archived, into the kept open items (if
+ * they're kept): `change` takes the kept item, if it's there, and gives its new value.
+ */
+function liveChanged(
+  sql: SqlStorage,
+  itemId: number,
+  change: (was: Projects.ItemVal | undefined) => Projects.ItemVal | undefined,
+): void {
+  const live = kept.get(sql)?.live;
+  if (live === undefined) return;
+  const was = live.get(itemId);
+  const now = change(was);
+  if (now === was) return;
+  if (now === undefined) live.delete(itemId);
+  else live.set(itemId, now);
+  const k = keptOf(sql);
+  // Its order changes only when it comes, goes or moves.
+  if (was === undefined || now === undefined || was.position !== now.position)
+    k.order = undefined;
+  else if (k.order !== undefined)
+    k.order = k.order.map((i) => (i.itemId === itemId ? now : i));
+}
 
 /** The Project's storage is gone (deleteAll): nothing of it is kept. */
 const forget = (sql: SqlStorage): void => {
@@ -704,11 +753,12 @@ function writeOptions(
       i + 1,
     ),
   );
-  sql.exec(
+  const cleared = sql.exec(
     "DELETE FROM item_values WHERE field_id = ? AND kind = 'option' AND text NOT IN (SELECT option_id FROM field_options WHERE field_id = ?)",
     fieldId,
     fieldId,
-  );
+  ).rowsWritten;
+  if (cleared > 0) liveDropped(sql);
 }
 
 /**
@@ -759,11 +809,12 @@ function writeIterations(
       it.startDate,
       it.duration,
     );
-  sql.exec(
+  const cleared = sql.exec(
     "DELETE FROM item_values WHERE field_id = ? AND kind = 'iteration' AND text NOT IN (SELECT iteration_id FROM field_iterations WHERE field_id = ?)",
     fieldId,
     fieldId,
-  );
+  ).rowsWritten;
+  if (cleared > 0) liveDropped(sql);
 }
 
 function touchField(sql: SqlStorage, fieldId: number, at: number): void {
@@ -896,31 +947,66 @@ const archivedWhere = (a: Projects.Archived): string =>
       : "archived_at IS NULL";
 
 /**
- * Every item not archived, with its values: two reads of the object's own tables, whatever the count
- * (a view's grid filters, groups and sorts them in the object; projects-grid.ts).
+ * Every item not archived, with its values, in order: a view's grid filters, groups, sorts and sums
+ * them in the object (projects-grid.ts). Read whole once while the object is awake (see Kept), at
+ * open items × (1 + values set) rows, then kept current by the writes; after that, no rows.
  */
 function selectLiveItems(sql: SqlStorage): Projects.ItemVal[] {
-  const rows = sql
-    .exec<ItemRow>(
-      "SELECT " +
-        ITEM_COLUMNS +
-        " FROM items WHERE archived_at IS NULL ORDER BY position, item_id",
-    )
-    .toArray();
-  const byItem = new Map<number, Projects.ItemValue[]>();
-  for (const v of sql
-    .exec<ValueRow>(
-      "SELECT v.item_id, v.field_id, v.kind, v.text, v.number FROM item_values v JOIN items i ON i.item_id = v.item_id WHERE i.archived_at IS NULL",
-    )
-    .toArray()) {
-    const list = byItem.get(v.item_id) ?? [];
-    list.push(valueOf(v));
-    byItem.set(v.item_id, list);
+  const k = keptOf(sql);
+  if (k.live === undefined) {
+    k.live = new Map(readLiveItems(sql).map((i) => [i.itemId, i]));
+    k.order = undefined;
   }
-  return rows.map((r) => ({
-    ...itemOfRow(r),
-    values: byItem.get(r.item_id) ?? [],
-  }));
+  if (k.order === undefined) k.order = [...k.live.values()].sort(inOrder);
+  return [...k.order];
+}
+
+/** The Project's order: position, then id. */
+const inOrder = (a: Projects.ItemVal, b: Projects.ItemVal): number =>
+  a.position === b.position ? a.itemId - b.itemId : a.position - b.position;
+
+/**
+ * The read behind the kept open items: each open item down items_open, in order, with its values on
+ * item_values' key. Rows: 2 an item (its row, and the key's step past its last value) plus 1 a value.
+ * Two reads, items then values, would read each item a third time.
+ */
+function readLiveItems(sql: SqlStorage): Projects.ItemVal[] {
+  const items: Projects.ItemVal[] = [];
+  let at: { row: ItemRow; values: Projects.ItemValue[] } | undefined;
+  const done = (): void => {
+    if (at !== undefined)
+      items.push({ ...itemOfRow(at.row), values: at.values });
+  };
+  for (const r of sql.exec<
+    ItemRow & {
+      field_id: number | null;
+      kind: ValueRow["kind"] | null;
+      text: string | null;
+      number: number | null;
+    }
+  >(
+    "SELECT i.item_id, i.content_type, i.facts, i.position, i.archived_at, i.creator, i.created_at, i.updated_at, " +
+      "v.field_id, v.kind, v.text, v.number " +
+      "FROM items i LEFT JOIN item_values v ON v.item_id = i.item_id " +
+      "WHERE i.archived_at IS NULL ORDER BY i.position, i.item_id",
+  )) {
+    if (at?.row.item_id !== r.item_id) {
+      done();
+      at = { row: r, values: [] };
+    }
+    if (r.field_id !== null && r.kind !== null)
+      at.values.push(
+        valueOf({
+          item_id: r.item_id,
+          field_id: r.field_id,
+          kind: r.kind,
+          text: r.text,
+          number: r.number,
+        }),
+      );
+  }
+  done();
+  return items;
 }
 
 /** A page of items in their order, after the cursor (`<position>:<itemId>`). */
@@ -953,10 +1039,13 @@ function selectItems(
       q.first + 1,
     )
     .toArray();
+  // Kept on the Project's row (migration 0011): counting here would read every item.
   const total =
-    sql
-      .exec<{ n: number }>("SELECT count(*) AS n FROM items WHERE " + where)
-      .toArray()[0]?.n ?? 0;
+    q.archived === "no"
+      ? countOpenItems(sql)
+      : q.archived === "all"
+        ? countItems(sql)
+        : countItems(sql) - countOpenItems(sql);
   return {
     items: itemsOf(sql, rows.slice(0, q.first)),
     total,
@@ -1281,9 +1370,9 @@ function insertItem(
 ): number {
   const facts = c.type === "DraftIssue" ? c.draft : c.facts;
   const [row] = sql
-    .exec<{ item_id: number }>(
+    .exec<{ item_id: number; position: number }>(
       "INSERT INTO items (item_id, content_type, repo_id, number, facts, title, position, creator, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id",
+        "VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id, position",
       itemId,
       c.type,
       c.type === "DraftIssue" ? null : c.facts.repoId,
@@ -1296,7 +1385,40 @@ function insertItem(
     )
     .toArray();
   if (row === undefined) throw new Error("item insert returned no row");
+  const stored: ItemRow = {
+    item_id: row.item_id,
+    content_type: c.type,
+    facts: JSON.stringify(facts),
+    position: row.position,
+    archived_at: null,
+    creator: JSON.stringify(creator),
+    created_at: at,
+    updated_at: at,
+  };
+  liveChanged(sql, row.item_id, () => ({ ...itemOfRow(stored), values: [] }));
   return row.item_id;
+}
+
+/** A kept item as its row reads after an UPDATE of its type, facts and time: as itemOfRow would give it. */
+function restated(
+  was: Projects.ItemVal,
+  type: ItemRow["content_type"],
+  facts: Projects.ContentFacts | Projects.DraftFacts,
+  at: number,
+): Projects.ItemVal {
+  return {
+    ...itemOfRow({
+      item_id: was.itemId,
+      content_type: type,
+      facts: JSON.stringify(facts),
+      position: was.position,
+      archived_at: was.archivedAt,
+      creator: JSON.stringify(was.creator),
+      created_at: was.createdAt,
+      updated_at: at,
+    }),
+    values: was.values,
+  };
 }
 
 /** A draft become its issue (convert): the same item, its place and values kept, now the issue's. */
@@ -1316,6 +1438,9 @@ function convertItem(
     at,
     itemId,
   );
+  liveChanged(sql, itemId, (was) =>
+    was?.content.type === "DraftIssue" ? restated(was, "Issue", f, at) : was,
+  );
 }
 
 /** An issue's or pull request's facts, as told again. */
@@ -1332,6 +1457,11 @@ function setFacts(
     at,
     itemId,
   );
+  liveChanged(sql, itemId, (was) =>
+    was === undefined || was.content.type === "Redacted"
+      ? was
+      : restated(was, was.content.type, f, at),
+  );
 }
 
 function setDraft(
@@ -1347,6 +1477,11 @@ function setDraft(
     at,
     itemId,
   );
+  liveChanged(sql, itemId, (was) =>
+    was?.content.type === "DraftIssue"
+      ? restated(was, "DraftIssue", d, at)
+      : was,
+  );
 }
 
 function setArchived(
@@ -1361,10 +1496,28 @@ function setArchived(
     at,
     itemId,
   );
+  liveChanged(sql, itemId, (was) => {
+    if (archivedAt !== null) return undefined;
+    if (was !== undefined) return { ...was, updatedAt: at };
+    // Back from the archive: its row and values, read by its id (only while the copy is kept).
+    const [back] = itemsOf(
+      sql,
+      sql
+        .exec<ItemRow>(
+          "SELECT " + ITEM_COLUMNS + " FROM items WHERE item_id = ?",
+          itemId,
+        )
+        .toArray(),
+    );
+    return back;
+  });
 }
 
 function touchItem(sql: SqlStorage, itemId: number, at: number): void {
   sql.exec("UPDATE items SET updated_at = ? WHERE item_id = ?", at, itemId);
+  liveChanged(sql, itemId, (was) =>
+    was === undefined ? was : { ...was, updatedAt: at },
+  );
 }
 
 /**
@@ -1413,11 +1566,12 @@ function moveItem(
       "UPDATE items SET position = (SELECT n FROM (SELECT item_id AS id, row_number() OVER (ORDER BY position, item_id) AS n FROM items) WHERE id = items.item_id)",
     );
     ({ lo, hi } = neighbors());
+    liveDropped(sql);
   }
-  sql.exec(
-    "UPDATE items SET position = ? WHERE item_id = ?",
-    (lo + hi) / 2,
-    itemId,
+  const position = (lo + hi) / 2;
+  sql.exec("UPDATE items SET position = ? WHERE item_id = ?", position, itemId);
+  liveChanged(sql, itemId, (was) =>
+    was === undefined ? was : { ...was, position },
   );
 }
 
@@ -1442,6 +1596,7 @@ function deleteItem(sql: SqlStorage, itemId: number): boolean {
       )
       .toArray().length > 0;
   sql.exec("DELETE FROM item_values WHERE item_id = ?", itemId);
+  liveChanged(sql, itemId, () => undefined);
   return gone;
 }
 
@@ -1465,6 +1620,11 @@ function setValue(
       itemId,
       fieldId,
     );
+    liveChanged(sql, itemId, (was) =>
+      was === undefined
+        ? was
+        : { ...was, values: was.values.filter((v) => v.fieldId !== fieldId) },
+    );
     return;
   }
   sql.exec(
@@ -1477,6 +1637,24 @@ function setValue(
     value.kind === "number" ? value.number : null,
     at,
   );
+  const stored = valueOf({
+    item_id: itemId,
+    field_id: fieldId,
+    kind: value.kind,
+    text: value.kind === "number" ? null : value.text,
+    number: value.kind === "number" ? value.number : null,
+  });
+  liveChanged(sql, itemId, (was) => {
+    if (was === undefined) return was;
+    const had = was.values.findIndex((v) => v.fieldId === fieldId);
+    return {
+      ...was,
+      values:
+        had === -1
+          ? [...was.values, stored]
+          : was.values.map((v, i) => (i === had ? stored : v)),
+    };
+  });
 }
 
 // ---- views ----
