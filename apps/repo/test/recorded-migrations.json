@@ -209,6 +209,16 @@
     "objects/1",
     "repo-retention/1",
     "mirror/1",
-    "secret-scanning/1"
+    "secret-scanning/1",
+    "roots-log/1",
+    "objects/2",
+    "refs/19",
+    "pulls/16",
+    "merge-queue/2",
+    "decisions/3",
+    "fork-pull-heads/2",
+    "releases/4",
+    "packs/21",
+    "packs/22"
   ]
 }
