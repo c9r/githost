@@ -538,7 +538,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "internal.ts:60",
     "A CI dispatch token opens /internal/ci/ only.",
-    "apps/engine/src/job-domain.ts:145",
+    "apps/engine/src/job-domain.ts:157",
     "different",
     "Stronger: no /internal/ci door. JobDomain takes only repo's runner.job seal, and a job's runner a door secret derived from RUNNER_SECRET for that job. Its container holds nothing that opens githost: JobEgress adds a claim for that one job to each call it makes to api's /api/runner/ci/jobs routes.",
   ),
