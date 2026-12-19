@@ -26,6 +26,7 @@
 // Interleaving (settle): the one await is that call, between reading the due slots and firing them;
 // each slot is fired from its row as re-read in the second transaction.
 import * as MentionsOps from "../mentions/mentions-ops.ts";
+import * as Inbound from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import { addressed } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -336,6 +337,36 @@ function mayWait(
 }
 
 /**
+ * The newest thing a person, or an agent above this one, addressed to it on a slot's subject, `d`
+ * counted: what may start it again once its session was canceled (auth's wakeCheck). Never an agent
+ * beside or below it, or two that write to each other would undo a person's cancel. Kept beside the
+ * slot's facets, which say neither who nor when.
+ */
+function addressedBy(
+  context: Ctx.Context,
+  d: Inbox.Delivery,
+  reason: string,
+  held: string | null,
+): Inbound.WakeAsked | null {
+  const before = stored(held, askedIn) ?? null;
+  const self = context.entity.accountId;
+  if (!isAgentId(self) || d.actor === null) return before;
+  if (!isReason(reason) || !addressed(reason)) return before;
+  const by = d.actor.accountId;
+  // githost's own bots (a CI job) have ids below zero.
+  if (by <= 0 || by === self) return before;
+  if (
+    isAgentId(by) &&
+    ChainSql.select(context.sql)?.chain.includes(by) !== true
+  )
+    return before;
+  return before !== null && before.at >= d.at ? before : { by, at: d.at };
+}
+
+const askedIn = (v: unknown): Inbound.WakeAsked | undefined =>
+  Inbound.isWakeAsked(v) ? v : undefined;
+
+/**
  * Keep who asks, when it matters. A line already settling with no row has one of the agent's own in
  * it, and anyone may add to that.
  */
@@ -449,6 +480,7 @@ function deliverSlot(
     retiredMentionId: d.retiredMentionId,
     admin: d.admin,
     reach: foldReach(waiting ? (reachOf(row.reach) ?? null) : undefined, next),
+    asked: addressedBy(context, d, reason, row?.asked ?? null),
     firstAt,
     due,
     at: d.at,

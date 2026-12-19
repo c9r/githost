@@ -5098,6 +5098,55 @@ describe("who's asking", () => {
     expect(fake.wakes.some((m) => "from" in m)).toBe(false);
   });
 
+  it("says in a wake what a person or an agent above it last addressed to it, and nothing else", async () => {
+    const asked = (): unknown => {
+      const w = fake.wakes.findLast((m) => m.kind === "wake");
+      return w?.kind === "wake" ? w.asked : "no wake";
+    };
+    const bot = (accountId: number): Inbox.ActorRef => ({
+      accountId,
+      kind: "Bot",
+      ownerId: A.person,
+    });
+    const on = String(REPOS.personRepo) + ":";
+    const beside = A.agent + 7;
+    const name = await gone();
+    fake.roles.set(on + String(beside), "write");
+    // An agent beside it, then its own build: both wake a sleeper, and neither undoes a cancel.
+    await deliver(name, delivery(1, { event: "b1", actor: bot(beside) }));
+    await deliver(
+      name,
+      delivery(2, { event: "c1", reason: "ci_activity", actor: member }),
+    );
+    await settle(name);
+    expect(asked()).toBeUndefined();
+
+    const first = delivery(3, { event: "p1", actor: member });
+    await deliver(name, first);
+    await settle(name, 2 * 60_000);
+    expect(asked()).toEqual({ by: A.member, at: first.at });
+    // What comes later on the same subject, from others, doesn't make that any newer.
+    await deliver(name, {
+      ...delivery(3, { event: "b2", actor: bot(beside) }),
+      at: first.at + 500,
+    });
+    await settle(name, 2 * 60_000);
+    expect(asked()).toEqual({ by: A.member, at: first.at });
+
+    // An agent above it counts.
+    fake.wakes = [];
+    const led = await gone();
+    await chainOf(led, {
+      owner: A.person,
+      chain: [beside, A.person],
+      version: 2,
+    });
+    const told = delivery(1, { event: "l1", actor: bot(beside) });
+    await deliver(led, told);
+    await settle(led);
+    expect(asked()).toEqual({ by: beside, at: told.at });
+  });
+
   describe("with no budget covering the agent", () => {
     const given = (role: Role | null, agent: Role | null = "read"): void => {
       fake.covered = false;
