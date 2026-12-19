@@ -134,9 +134,16 @@ export const goalHref = (g: ReachGoal): string =>
         .map(encodeURIComponent)
         .join("/")}`;
 
-/** The goal's short reference after its title ("atlas#6"); an issue file has none. */
-export const goalRef = (g: ReachGoal): string | null =>
-  g.number !== undefined ? `${g.repo.split("/").at(-1)}#${g.number}` : null;
+/**
+ * The goal's reference after its title, as GitHub writes one: "#6" in the repository being read,
+ * "acme/atlas#6" from any other. An issue file has none.
+ */
+export const goalRef = (g: ReachGoal, hereRepo?: string): string | null =>
+  g.number === undefined
+    ? null
+    : g.repo === hereRepo
+      ? `#${g.number}`
+      : `${g.repo}#${g.number}`;
 
 /** One piece of the state sentence: words, or a link. */
 export type Piece = {
@@ -147,7 +154,7 @@ export type Piece = {
 
 /**
  * The state, said first, as pieces after the agent's name: "is working on this issue.", "is working on
- * ‹title› atlas#6.", "is asleep.", "is stopped. It reads this when ines starts it again. Start it…".
+ * ‹title› #6." (or "acme/atlas#6." from another repository), "is asleep.", "is stopped. It reads this when ines starts it again. Start it…".
  * Then, for one that's working or asleep, when it reads the comment: now (repo's issues-reach.ts).
  */
 export function statePieces(
@@ -167,7 +174,7 @@ export function statePieces(
         p.push({ text: " is working on this issue." });
       else {
         // Its title, then its reference; untitled, the reference or the file's name is the link.
-        const ref = goalRef(r.goal);
+        const ref = goalRef(r.goal, here?.repo);
         const file =
           (r.goal.path ?? "").split("/").at(-1)?.replace(/\.md$/, "") ?? "";
         const label = r.goal.title ?? ref ?? file;
