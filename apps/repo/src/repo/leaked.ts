@@ -98,17 +98,20 @@ async function inFiles(
  * The tokens a refused write held, put on githost-credential-leaked for each holder's Account to end: one
  * message per holder with its hashes (≤ MAX_LEAKS in all), in one sendBatch, and the owner's login read for
  * the words (1 D1 query). A holder hears the repository's name only when it's public or the holder wrote;
- * anyone else, that it was a repository on githost (rev-auth). `what`: "a push", "a commit", "a merge".
+ * anyone else, that it was a repository on githost (rev-auth). A holder whose own agent wrote hears which
+ * one. `what`: "a push", "a commit", "a merge"; `refused`: nothing of it was kept, or it went through.
  * Whether they were sent.
  */
 async function send(
   access: Repo.ContextAccess,
   tokens: readonly TokensFound[],
   what: string,
+  refused: boolean,
 ): Promise<boolean> {
   const { context } = access;
   const repo = context.entity;
-  const writer = subjectOf(access).accountId;
+  const subject = subjectOf(access);
+  const writer = subject.accountId;
   try {
     const owner = (await context.ports.directory.logins([repo.ownerId])).get(
       repo.ownerId,
@@ -120,13 +123,23 @@ async function send(
     const messages = [...byHolder].map(([accountId, hashes]) => {
       const named =
         full !== null && (repo.visibility === "public" || accountId === writer);
+      // Their own agent, by its own name: `sam/scout` is "scout" to sam.
+      const by =
+        subject.kind === "agent" && subject.ownerId === accountId
+          ? (subject.login?.split("/").at(-1) ?? null)
+          : null;
+      const did = by === null ? what : `${what} by ${by}`;
+      const the = what.replace(/^an? /, "the ");
       const body: Inbound.CredentialLeakedMessage = {
         kind: "credential-leaked",
         accountId,
         hashes,
         where: named
-          ? `in ${what} to ${full}`
-          : `in ${what} to a repository on githost`,
+          ? `in ${did} to ${full}`
+          : `in ${did} to a repository on githost`,
+        note: refused
+          ? `githost refused ${the}, so it wasn't published there${by === null ? "" : `, but ${by} had it`}.`
+          : `${the.replace(/^t/, "T")} went through, so it's in that repository.`,
       };
       return { body };
     });
@@ -192,7 +205,7 @@ async function refusal(
   found: Found,
   what: string,
 ): Promise<HttpError> {
-  return refusedFor(found, await send(access, found.tokens, what), what);
+  return refusedFor(found, await send(access, found.tokens, what, true), what);
 }
 
 export { foundIn, inFiles, places, refusal, refusedFor, send, WHAT_ENDS };

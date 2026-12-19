@@ -413,7 +413,18 @@ async function runnerRoutes(
   if (at.name !== "a101" && at.name !== "a1") return undefined;
   const mine = {
     ...record(JSON.parse(at.env.RUNNER)),
-    ...(at.name === "a1" ? { id: "r2", name: "rack" } : {}),
+    ...(at.name === "a1"
+      ? {
+          id: "r2",
+          name: "rack",
+          // Its key turned up in a push: the page says so, and how to end it.
+          keyFound: {
+            at: Date.now() - 3_600_000,
+            where: "in a push by scout to acme/atlas",
+            note: "githost refused the push, so it wasn't published there, but scout had it.",
+          },
+        }
+      : {}),
   };
   // Where agents run asks for the Claude key beside the runners: none given yet, and this
   // instance runs containers, so the page offers to take one.

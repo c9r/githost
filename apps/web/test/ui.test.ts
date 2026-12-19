@@ -4275,7 +4275,12 @@ void describe("server rendering", () => {
     assert.match(one, /120 GB/);
     assert.match(one, /by ada/);
     assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
-    assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
+    // Its key was found in a push: that it still works, and how to end it. ada's laptop says nothing of it.
+    assert.match(
+      await get("/orgs/acceptance/settings/runners/r2"),
+      /The key for rack was in a push by scout to acme\/atlas, and it still works\.[\s\S]*githostd leave[\s\S]*confirm=remove#danger/,
+    );
+    assert.doesNotMatch(one, /The key for/);
     // An agent holds no runners, and signed in by its session it can't manage its tokens: each page
     // says whose they are, a 403 in words, and its settings list neither.
     const asAgent = (path: string, session = RUN_SESSION) =>

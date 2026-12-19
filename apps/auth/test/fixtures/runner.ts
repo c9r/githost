@@ -16,6 +16,7 @@ const runnerView: Runner.View = {
   lastUsedAt: null,
   revokedAt: null,
   revokedBy: null,
+  keyFound: null,
 };
 
 const register = {

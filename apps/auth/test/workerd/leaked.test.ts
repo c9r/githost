@@ -61,6 +61,7 @@ describe("POST /credential/leaked", () => {
     expect(await r.json<unknown>()).toEqual({
       revoked: ["t-personal", "t-session"],
       unknown: 1,
+      computers: [],
     });
     expect(await verifies(token)).toBe(401);
     expect(await verifies(session)).toBe(401);
@@ -88,6 +89,56 @@ describe("POST /credential/leaked", () => {
       await r.body?.cancel();
     }
     expect(await verifies(token)).toBe(200);
+  });
+});
+
+describe("POST /credential/leaked, a computer's key", () => {
+  it("tells its owner it was found and still works, and leaves the computer running", async () => {
+    await makeWorld(CREDENTIAL_FIXTURES.aLeakedHashThatNamesNothingIsCounted);
+    const key = await rawToken("person", "runner", "person");
+    const works = async (): Promise<number> => {
+      const r = await stubOf("person").fetch("https://auth/runner/verify", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + key,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ rid: "test" }),
+      });
+      await r.body?.cancel();
+      return r.status;
+    };
+    const before = await works();
+    const claim = await serviceSeal("repo", "leaked", { for: ACCOUNTS.person });
+    const hash = await credentialHash(key);
+    const r = await leaked(claim, [hash]);
+    expect(await r.json<unknown>()).toEqual({
+      revoked: [],
+      unknown: 0,
+      computers: ["r1"],
+    });
+    expect(await works()).toBe(before);
+    expect(before).toBe(200);
+    const mine = {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    };
+    const text = await (
+      await stubOf("person").fetch("https://auth/notices", mine)
+    ).text();
+    expect(text).toContain(
+      "The key for laptop was pushed to acme/widgets, and it still works.",
+    );
+    expect(text).toContain("/settings/runners/r1");
+    expect(text).not.toContain(key);
+    const runner = await stubOf("person").fetch(
+      "https://auth/runners/r1",
+      mine,
+    );
+    expect(await runner.json<unknown>()).toMatchObject({
+      keyFound: { where: "pushed to acme/widgets", note: null },
+    });
   });
 });
 

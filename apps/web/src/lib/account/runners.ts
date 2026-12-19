@@ -47,6 +47,8 @@ export interface RunnerPage extends Runner {
   readonly allowed: readonly RunnerAllowed[];
   /** Only whoever registered it adds someone, whatever anyone's role: it's their machine. */
   readonly mayAllow: boolean;
+  /** Where its key was last found leaked; it still works. Null: never. */
+  readonly keyFound: AuthRunner.KeyFound | null;
   /** Work a session's end couldn't push, so it's only on this computer: the newest jobs' word. */
   readonly unsaved: readonly Unsaved[];
 }
@@ -233,6 +235,7 @@ export async function loadRunner(
       addedAt: a.addedAt,
     })),
     mayAllow: list.createdBy === s.viewerId,
+    keyFound: row.keyFound,
     unsaved: unsavedWork(
       view.jobs.map((j) => ({
         agent: name(j.agentId),

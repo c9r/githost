@@ -37,7 +37,11 @@ describe("githost-credential-leaked", () => {
       hashes: ["0".repeat(64)],
       where: "in a push to acme/atlas",
     };
-    expect(await leakedOne(env, nothing)).toEqual({ revoked: [], unknown: 1 });
+    expect(await leakedOne(env, nothing)).toEqual({
+      revoked: [],
+      unknown: 1,
+      computers: [],
+    });
     expect(await verifies("admin", token)).toBe(200);
     const message: Inbound.CredentialLeakedMessage = {
       ...nothing,
@@ -47,6 +51,10 @@ describe("githost-credential-leaked", () => {
     expect(first.revoked).toHaveLength(1);
     expect(await verifies("admin", token)).toBe(401);
     // At least once: the same message again ends nothing more.
-    expect(await leakedOne(env, message)).toEqual({ revoked: [], unknown: 1 });
+    expect(await leakedOne(env, message)).toEqual({
+      revoked: [],
+      unknown: 1,
+      computers: [],
+    });
   });
 });

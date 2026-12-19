@@ -350,14 +350,14 @@ async function postLeaked(
       message: "Leaked credentials are ended at the account they belong to",
     });
   const body = LeakedOps.parseLeakedBody(await AccountOps.readJson(request));
-  const { revoked, unknown, grantChanged } = LeakedOps.revokeLeaked(
+  const { revoked, unknown, computers, grantChanged } = LeakedOps.revokeLeaked(
     context,
     body,
     Date.now(),
   );
   if (grantChanged)
     await AgentsOps.deliverGrantChange(access, "The leaked token is revoked");
-  return AccountOps.json({ revoked, unknown });
+  return AccountOps.json({ revoked, unknown, computers });
 }
 
 /**

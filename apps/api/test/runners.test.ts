@@ -18,6 +18,7 @@ const VIEW = {
   lastUsedAt: null,
   revokedAt: null,
   revokedBy: null,
+  keyFound: null,
 };
 
 /** auth's runner routes at an owner, answering VIEW. */

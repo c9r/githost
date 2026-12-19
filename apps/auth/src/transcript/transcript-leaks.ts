@@ -36,6 +36,8 @@ interface TranscriptLeakedMessage {
   readonly accountId: number;
   readonly hashes: readonly string[];
   readonly where: string;
+  /** For a computer's key, which isn't ended: what became of it here. */
+  readonly note?: string;
 }
 
 /** An append's bytes as they're to be stored, and the tail to keep once it's recorded. */
@@ -89,8 +91,8 @@ async function scanAppend(
  * `found` are offsets into what was scanned, whose byte 0 is the transcript's `offset` and whose
  * first `stored` bytes were stored before (a tail): a credential starting there is split. The agent's
  * chain's, whole, are only logged; the agent's own split ones are ended here (no call); anyone else's
- * at their account, one call each for at most MAX_REVOKE_NOW accounts, then a transcript/leaked
- * message each. At most MAX_REVOKE_NOW calls, and 1 to deliver the agent's narrowed grant.
+ * at their account. A computer's key isn't ended, so its owner is told of it, in the chain or not. One
+ * call each for at most MAX_REVOKE_NOW accounts, then a transcript/leaked message each. At most MAX_REVOKE_NOW calls, and 1 to deliver the agent's narrowed grant.
  */
 async function answerLeaks(
   context: Account.Context,
@@ -107,8 +109,21 @@ async function answerLeaks(
   const chain = chainOf(context);
   const own: string[] = [];
   const others = new Map<number, string[]>();
+  const computers = new Map<number, { hashes: Set<string>; split: boolean }>();
   for (const l of found) {
     const split = l.start < where.stored;
+    if (l.token.startsWith("ghn_")) {
+      // A computer is a person's or an organization's, never this agent's.
+      if (l.accountId === self) continue;
+      const of = computers.get(l.accountId) ?? {
+        hashes: new Set(),
+        split: false,
+      };
+      of.hashes.add(await credentialHash(l.token));
+      of.split ||= split;
+      computers.set(l.accountId, of);
+      continue;
+    }
     if (chain.has(l.accountId) && !split) {
       console.log(
         JSON.stringify({
@@ -132,6 +147,7 @@ async function answerLeaks(
       {
         hashes: own.slice(i, i + LeakedOps.MAX_LEAKED_HASHES),
         where: whereFor(chain, self, where.session),
+        note: null,
       },
       now,
     );
@@ -140,14 +156,33 @@ async function answerLeaks(
   // Once however many batches the scan held, so the declared bound holds (rev-auth). Its home hears
   // of the narrowed grant on the stream's own retries if not now.
   if (grantChanged) await StreamOps.deliverNow(context, rid);
+  const told = [
+    ...[...others].map(([accountId, hashes]) => ({
+      accountId,
+      hashes,
+      words: { where: whereFor(chain, accountId, where.session) },
+    })),
+    ...[...computers].map(([accountId, { hashes, split }]) => ({
+      accountId,
+      hashes: [...hashes],
+      words: {
+        where: chain.has(accountId)
+          ? `in a conversation of ${possessive(context.entity.login)}`
+          : whereFor(chain, accountId, where.session),
+        note: split
+          ? "It came in two pieces, and the first was kept before githost could tell what it was."
+          : "It was hidden before it was kept.",
+      },
+    })),
+  ];
   let called = 0;
-  for (const [accountId, hashes] of others)
+  for (const { accountId, hashes, words } of told)
     for (let i = 0; i < hashes.length; i += LeakedOps.MAX_LEAKED_HASHES) {
       const message: TranscriptLeakedMessage = {
         type: "transcript/leaked",
         accountId,
         hashes: hashes.slice(i, i + LeakedOps.MAX_LEAKED_HASHES),
-        where: whereFor(chain, accountId, where.session),
+        ...words,
       };
       if (called < MAX_REVOKE_NOW) {
         called += 1;
@@ -172,6 +207,12 @@ function whereFor(
   return chain.has(accountId)
     ? `in a transcript of one of your agent's sessions (${session})`
     : "in an agent's session transcript on githost";
+}
+
+/** An agent's own name (`sam/scout`: "scout") as whose something is: "scout's", "price-tables'". */
+function possessive(login: string): string {
+  const name = login.slice(login.lastIndexOf("/") + 1);
+  return name.endsWith("s") ? `${name}'` : `${name}'s`;
 }
 
 /** The accounts whose credentials only get redacted here: the agent, its person, its chain. */
@@ -207,7 +248,11 @@ async function endElsewhere(
         }),
       },
       { accountId: message.accountId },
-      { hashes: message.hashes, where: message.where },
+      {
+        hashes: message.hashes,
+        where: message.where,
+        note: message.note ?? null,
+      },
     );
     return true;
   } catch (error) {

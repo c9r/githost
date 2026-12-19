@@ -211,7 +211,8 @@ and end with a version and an account number) where they shouldn't be. It refuse
 ends the live ones itself, except two kinds:
 
 - **A computer's key** (`ghn_`) goes on working, because ending it would cut off every agent on that
-  computer. End it yourself by [taking the computer off githost](agents.md): stop `githostd run`, then
+  computer. Its owner hears at once, in their Inbox, which computer it is and where its key was found.
+  The computer's page says so too, with how to end it. End it by [taking the computer off githost](agents.md): stop `githostd run`, then
   run `githostd leave` there. If you can't get to the computer, remove it on its page under
   **Settings › Where agents run**.
 - **A connected app's one-time code** (`ghc_`) isn't ended: it works once, within a minute of being made.
@@ -250,7 +251,7 @@ connect the app again.
 
 Whoever holds a revoked token hears it in their Inbox: which token (its name, never its text), where it
 was found, and when it was revoked. A private repository is named only to the person who pushed it.
-Anyone else hears it was a repository on githost.
+Anyone else hears it was a repository on githost. If one of your own agents pushed it, you hear which.
 
 Not yet looked through: imports, and a mirror's fetch from its source. A
 token in one of those isn't found yet.

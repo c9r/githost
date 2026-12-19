@@ -29,6 +29,7 @@ function load(
       lastUsedAt: seenAgo === null ? null : NOW - seenAgo,
       revokedAt: null,
       revokedBy: null,
+      keyFound: null,
     },
     live,
   };
@@ -122,12 +123,20 @@ const row: Runner.Row = {
   lastUsedAt: null,
   revokedAt: null,
   revokedBy: null,
+  keyFoundAt: null,
+  keyFoundWhere: null,
+  keyFoundNote: null,
 };
 
 void describe("fromRow and viewOf", () => {
   void it("decodes a row, and shows it without its hash", () => {
     const runner = Runner.fromRow(row);
-    assert.deepEqual(runner, { ...row, kind: "local" });
+    const { keyFoundAt, keyFoundWhere, keyFoundNote, ...rest } = row;
+    assert.deepEqual(
+      [keyFoundAt, keyFoundWhere, keyFoundNote],
+      [null, null, null],
+    );
+    assert.deepEqual(runner, { ...rest, kind: "local", keyFound: null });
     assert.deepEqual(Runner.viewOf(runner), {
       id: "0123456789abcdef",
       name: "laptop",
@@ -138,6 +147,20 @@ void describe("fromRow and viewOf", () => {
       lastUsedAt: null,
       revokedAt: null,
       revokedBy: null,
+      keyFound: null,
+    });
+  });
+
+  void it("says where its key was found, when it was", () => {
+    const found = Runner.fromRow({
+      ...row,
+      keyFoundAt: 7,
+      keyFoundWhere: "in a push to acme/atlas",
+    });
+    assert.deepEqual(Runner.viewOf(found).keyFound, {
+      at: 7,
+      where: "in a push to acme/atlas",
+      note: null,
     });
   });
 

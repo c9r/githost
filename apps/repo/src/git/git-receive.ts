@@ -262,7 +262,7 @@ async function leakedSent(
 ): Promise<boolean> {
   return o.kind !== "received" || o.tokens.length === 0
     ? true
-    : await Leaked.send(access, o.tokens, "a push");
+    : await Leaked.send(access, o.tokens, "a push", o.error !== null);
 }
 
 /** A ref's status when push protection declines its push: GitHub's words, for a githost token. */

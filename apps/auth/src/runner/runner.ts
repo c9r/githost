@@ -61,6 +61,15 @@ function removedRetryMs(attempt: number): number {
 const REVOKED_BY = ["owner", "self"] as const;
 type RunnerRevokedBy = (typeof REVOKED_BY)[number];
 
+/** Where a computer's credential was found: it still works, and its owner ends it. */
+interface RunnerKeyFound {
+  readonly at: number;
+  /** After "was": "in a push by scout to acme/atlas". */
+  readonly where: string;
+  /** What became of what held it, a sentence; null when its finder didn't say. */
+  readonly note: string | null;
+}
+
 /** A runner as its owner sees it. */
 interface RunnerView {
   readonly id: string;
@@ -73,6 +82,8 @@ interface RunnerView {
   readonly revokedAt: number | null;
   /** Who removed it, its owner or itself; null while it isn't removed. */
   readonly revokedBy: RunnerRevokedBy | null;
+  /** Its credential was found leaked, last; null: never. */
+  readonly keyFound: RunnerKeyFound | null;
 }
 
 /** A runner's address: its owner's account and its id (its RunnerQueue is `r<id>`). */
@@ -100,6 +111,8 @@ interface RunnerVal extends RunnerDef {
   readonly revokedAt: number | null;
   /** Who removed it; null while it isn't removed. */
   readonly revokedBy: RunnerRevokedBy | null;
+  /** Its credential was found leaked, last; null: never. */
+  readonly keyFound: RunnerKeyFound | null;
 }
 
 /** The SQL row: its kind as text, checked on the way out. */
@@ -116,6 +129,9 @@ type RunnerRow = {
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
   readonly revokedBy: string | null;
+  readonly keyFoundAt: number | null;
+  readonly keyFoundWhere: string | null;
+  readonly keyFoundNote: string | null;
 };
 
 function isRunnerKind(value: unknown): value is RunnerKind {
@@ -144,6 +160,14 @@ function fromRunnerRow(row: RunnerRow): RunnerVal {
     lastUsedAt: row.lastUsedAt,
     revokedAt: row.revokedAt,
     revokedBy: row.revokedBy,
+    keyFound:
+      row.keyFoundAt === null || row.keyFoundWhere === null
+        ? null
+        : {
+            at: row.keyFoundAt,
+            where: row.keyFoundWhere,
+            note: row.keyFoundNote,
+          },
   };
 }
 
@@ -159,6 +183,7 @@ function viewOfRunner(runner: RunnerVal): RunnerView {
     lastUsedAt: runner.lastUsedAt,
     revokedAt: runner.revokedAt,
     revokedBy: runner.revokedBy,
+    keyFound: runner.keyFound,
   };
 }
 
@@ -376,6 +401,7 @@ export type {
   RunnerLoad as Load,
   RunnerKind as Kind,
   RunnerView as View,
+  RunnerKeyFound as KeyFound,
   RunnerList as List,
   RunnerCreateBody as CreateBody,
   RunnerCreated as Created,

@@ -1,7 +1,7 @@
 ---
 /**
  * One runner in settings: whether it's online and when it last reported, its capacity (changeable),
- * free disk, what githostd says stands on it, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
+ * free disk, its key found leaked and how to end it, what githostd says stands on it, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
  * Danger zone. As GitHub's runner page, with sessions where GitHub has its active job.
  *
  * @example <RunnerView r={runner} here="/settings/runners/3f9c…" list="/settings/runners" confirm={null} />
@@ -51,6 +51,13 @@ const unsaved = r.unsaved.map((u) => `${u.agent} in ${u.repository}`);
     <div><dt>Kind</dt><dd>{r.kind}</dd></div>
     {r.createdAt !== null && <div><dt>Registered</dt><dd><Time at={r.createdAt} />{r.createdBy && <> by {r.createdBy}</>}</dd></div>}
   </dl>
+  {r.keyFound !== null && (
+    <div class="flash flash-danger rv-key">
+      <p><strong>The key for {r.name} was {r.keyFound.where}, and it still works.</strong> Whoever holds it can act as that computer.{r.keyFound.note !== null && ` ${r.keyFound.note}`} <span class="rv-small">Found <Time at={r.keyFound.at} />.</span></p>
+      <p><strong>To end it,</strong> run <code>githostd leave</code> on that computer. It saves your agents’ unpushed work first. If you can’t get to the computer, <a href={`${here}?confirm=remove#danger`}>remove it here</a>: agents running there stop being reachable, and work they hadn’t pushed stays on that computer. Then register it again if you still want it.</p>
+      <p><strong>Afterward, look through your agents,</strong> and at what they’ve done since this computer was added. A session started with the key can go on for up to an hour, and an agent made with it stays until you remove it.</p>
+    </div>
+  )}
   {r.conditions.length > 0 && (
     <div class="flash flash-attention small" role="status">
       <p><strong>githostd on this computer says:</strong></p>
@@ -201,6 +208,7 @@ const unsaved = r.unsaved.map((u) => `${u.agent} in ${u.repository}`);
 </div>
 <style>
   .rv-sum { padding: var(--space-4) var(--card-pad); }
+  .rv-key p + p { margin-top: var(--space-2); }
   .rv-left { display: block; margin-top: var(--space-2); }
   .rv-cap { display: grid; grid-template-columns: 9rem auto; justify-content: start; align-items: end; gap: var(--space-2) var(--space-3); }
   .rv-cap-hint { grid-column: 1 / -1; margin: 0; }

@@ -28,7 +28,11 @@ async function leakedOne(
   return await CredentialClient.postLeaked(
     { AccountDomain: env.AccountDomain, token },
     { accountId: message.accountId },
-    { hashes: [...message.hashes], where: message.where },
+    {
+      hashes: [...message.hashes],
+      where: message.where,
+      note: message.note ?? null,
+    },
   );
 }
 

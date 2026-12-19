@@ -39,6 +39,10 @@ void describe("githost-credential-leaked", () => {
   };
   void it("takes hashes and where words, never a token", () => {
     assert.equal(Inbound.isCredentialLeakedMessage(ok), true);
+    assert.equal(
+      Inbound.isCredentialLeakedMessage({ ...ok, note: "It went through." }),
+      true,
+    );
     for (const bad of [
       { ...ok, hashes: [] },
       {
@@ -49,6 +53,8 @@ void describe("githost-credential-leaked", () => {
       { ...ok, hashes: [hash.toUpperCase()] },
       { ...ok, where: "" },
       { ...ok, where: "x".repeat(Inbound.LEAKED_WHERE + 1) },
+      { ...ok, note: 1 },
+      { ...ok, note: "x".repeat(Inbound.LEAKED_NOTE + 1) },
       { ...ok, accountId: 0 },
       { ...ok, kind: "usage-notice" },
     ])
