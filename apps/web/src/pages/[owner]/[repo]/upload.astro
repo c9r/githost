@@ -24,7 +24,7 @@ import { viewerCan } from "../../../lib/can";
 import { failure } from "../../../lib/collab-forms";
 import { blobPath, comparePath, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
-import { commitOffer, type Folder, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, targetOf, tipOf, uploadFiles } from "../../../lib/repo/file-writes";
+import { commitOffer, type Folder, freshFields, MAX_COMMIT_BYTES, MAX_FILE_BYTES, MAX_UPLOAD_FILES, messageOf, pathOf, postedFields, targetOf, tipOf, uploadFiles } from "../../../lib/repo/file-writes";
 import { repoPage } from "../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
@@ -52,6 +52,20 @@ const folderAt = async (ref: string): Promise<Folder> => {
   }
 };
 const offer = commitOffer(repo.protected, branch);
+/** The files the page's script sent ahead (`[{name, id, size}]`), or undefined when it sent them in the form. */
+const stagedOf = (v: FormDataEntryValue | null): { name: string; size: number; staged: string }[] | undefined => {
+  if (typeof v !== "string" || v === "") return undefined;
+  try {
+    const list: unknown = JSON.parse(v);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((x: unknown) => {
+      const o = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+      return typeof o["name"] === "string" && typeof o["id"] === "string" && typeof o["size"] === "number" ? [{ name: o["name"], size: o["size"], staged: o["id"] }] : [];
+    });
+  } catch {
+    return [];
+  }
+};
 let fields = freshFields(me.name, offer.direct);
 let error: string | null = null;
 /** Files someone changed while the page was open, and for one, who last did and when. */
@@ -60,14 +74,19 @@ if (posted) {
   const form = await Astro.request.formData();
   fields = postedFields(form);
   const opened = form.get("opened");
-  const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.name !== "");
+  // With JavaScript each file went up on its own first (upload/file.ts), and the form names them; without,
+  // the files come in the form, within the 1 MiB one request carries.
+  const sent = stagedOf(form.get("staged"));
+  const files: { name: string; size: number; file?: File; staged?: string }[] =
+    sent ?? form.getAll("files").flatMap((f) => (typeof f !== "string" && f.name !== "" ? [{ name: f.name, size: f.size, file: f }] : []));
   const target = targetOf(fields, branch, offer.direct);
   const placed = files.map((file) => ({ file, at: pathOf(dir, file.name) }));
   const misnamed = placed.flatMap(({ at }) => ("refused" in at ? [at.refused] : []))[0];
   if (files.length === 0) error = "Choose the files to upload.";
   else if (misnamed !== undefined) error = misnamed;
   else if ("refused" in target) error = target.refused;
-  else if (files.reduce((n, f) => n + f.size, 0) > MAX_COMMIT_BYTES) error = "Those come to more than 1 MiB, the most one commit from the page carries. Push larger files with git.";
+  else if (files.length > MAX_UPLOAD_FILES) error = `That's ${files.length} files. One upload commits at most ${MAX_UPLOAD_FILES}: take some off, or push them with git.`;
+  else if (sent === undefined && files.reduce((n, f) => n + f.size, 0) > MAX_COMMIT_BYTES) error = "Those come to more than 1 MiB, the most the page carries without JavaScript. Push larger files with git.";
   else if (typeof opened !== "string" || !/^[0-9a-f]{40}$/.test(opened)) error = "This page lost track of which version of the folder it opened. Commit again to add your files to the folder as it is now.";
   else {
     try {
@@ -75,7 +94,12 @@ if (posted) {
       const inTheWay = files.find((f) => folder.files.get(f.name) === null);
       if (inTheWay !== undefined) error = `There's a folder named ${inTheWay.name} here. Rename your file, then choose it again.`;
       else {
-        const edits = await Promise.all(placed.flatMap(({ file, at }) => ("path" in at ? [file.arrayBuffer().then((b) => ({ path: at.path, content: new Uint8Array(b) }))] : [])));
+        type Sent = { path: string; content: Uint8Array } | { path: string; staged: string };
+        const edits = await Promise.all(
+          placed.flatMap(({ file, at }): Promise<Sent>[] =>
+            !("path" in at) ? [] : file.staged !== undefined ? [Promise.resolve({ path: at.path, staged: file.staged })] : file.file !== undefined ? [file.file.arrayBuffer().then((b) => ({ path: at.path, content: new Uint8Array(b) }))] : [],
+          ),
+        );
         const what = files.length === 1 ? files[0]!.name : `${files.length} files`;
         const done = await uploadFiles(s, found.repoId, target, messageOf(fields, "Add files via upload"), edits, folder);
         const to = target.kind === "branch" ? comparePath(name, branch, target.branch) : treePath(name, branch, dir);
@@ -118,7 +142,7 @@ const parts = dir === "" ? [] : dir.split("/");
     {tip === undefined ? (
       <Flash variant="attention" title="Pick a branch to upload to.">{branch === "" ? "This repository has no branches yet; push one first." : <>“{branch}” isn't a branch. Files are added on a branch: <a href={treePath(name, repo.defaultBranch ?? "")}>open the files on {repo.defaultBranch ?? "the default branch"}</a>.</>}</Flash>
     ) : (
-      <form method="post" enctype="multipart/form-data" class="stack" data-upload data-max={MAX_COMMIT_BYTES}>
+      <form method="post" enctype="multipart/form-data" class="stack" data-upload data-max-file={MAX_FILE_BYTES} data-max-files={MAX_UPLOAD_FILES} data-send={`/${name}/upload/file?${new URLSearchParams({ ref: branch })}`}>
         <div class="up-top" data-up-top>
           {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
           {changed !== undefined && (
@@ -130,7 +154,7 @@ const parts = dir === "" ? [] : dir.split("/");
           )}
           <input type="hidden" name="opened" value={tip} data-taken={JSON.stringify(taken)} />
         </div>
-        <div data-up-lost hidden><Flash variant="danger" title="It didn't go through.">Your files are still chosen below. Check that you're online and signed in, then commit again.</Flash></div>
+        <div data-up-lost hidden><Flash variant="danger" title="It didn't go through."><span data-up-why>Check that you're online and signed in, then commit again.</span> Your files are still chosen below.</Flash></div>
         <div class="up-where">
           <nav class="up-path" aria-label="Where the files go">
             <ol>
@@ -144,11 +168,12 @@ const parts = dir === "" ? [] : dir.split("/");
           <input id="up-files" name="files" type="file" multiple required class="up-input" aria-describedby="up-hint" />
           <Icon name="upload" class="up-icon" />
           <p class="up-say"><label for="up-files"><span class="up-drag">Drag files here to add them to the repository, or </span><span class="up-choose">choose your files</span></label></p>
-          <p class="hint" id="up-hint">Up to 1 MiB in all.</p>
+          <p class="hint" id="up-hint">Up to 25 MiB a file, {MAX_UPLOAD_FILES} files at a time.<noscript> Without JavaScript, up to 1 MiB in all.</noscript></p>
         </div>
         <div class="up-chosen" data-up-chosen hidden>
           <ul class="up-list" aria-label="Files to upload"></ul>
           <p class="up-sum" role="status"></p>
+          <p class="up-sending" data-up-sending role="status" hidden></p>
         </div>
         <template data-up-row>
           <li>
@@ -176,7 +201,16 @@ const parts = dir === "" ? [] : dir.split("/");
   const row = form?.querySelector<HTMLTemplateElement>("[data-up-row]");
   const lost = form?.querySelector<HTMLElement>("[data-up-lost]");
   if (form && input && zone && chosen && list && sum && row && lost) {
-    const max = Number(form.dataset["max"]);
+    const maxFile = Number(form.dataset["maxFile"]);
+    const maxFiles = Number(form.dataset["maxFiles"]);
+    const sendTo = form.dataset["send"] ?? "";
+    const sending = chosen.querySelector<HTMLElement>("[data-up-sending]");
+    const why = lost.querySelector<HTMLElement>("[data-up-why]");
+    const whyAtFirst = why?.textContent ?? "";
+    /** Each file sent ahead of the commit, once: its id for the commit to name. */
+    const sent = new Map<File, { id: string; size: number }>();
+    /** A refusal the page can say as it is. */
+    class Said extends Error {}
     const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
     const files = new Map<string, File>();
     const taken = (): Set<string> => new Set(JSON.parse(form.querySelector<HTMLElement>("[name=opened]")?.dataset["taken"] ?? "[]") as string[]);
@@ -200,11 +234,13 @@ const parts = dir === "" ? [] : dir.split("/");
         return li;
       }));
       const bytes = [...files.values()].reduce((n, f) => n + f.size, 0);
-      const over = bytes > max;
+      const big = [...files.values()].find((f) => f.size > maxFile);
+      const many = files.size > maxFiles;
+      const over = big !== undefined || many;
       chosen.hidden = files.size === 0;
-      sum.textContent = `${files.size} ${files.size === 1 ? "file" : "files"}, ${size(bytes)}${over ? ": more than the 1 MiB one commit from the page carries. Take some off, or push them with git." : ""}`;
+      sum.textContent = `${files.size} ${files.size === 1 ? "file" : "files"}, ${size(bytes)}${big !== undefined ? `: ${big.name} is more than the 25 MiB a file from the page holds. Take it off, or push it with git.` : many ? `: one upload commits at most ${maxFiles}. Take some off, or push them with git.` : ""}`;
       sum.toggleAttribute("data-over", over);
-      input.setCustomValidity(over ? "These come to more than 1 MiB." : "");
+      input.setCustomValidity(big !== undefined ? `${big.name} is more than 25 MiB.` : many ? `That's more than ${maxFiles} files.` : "");
     };
     const take = (): void => {
       for (const f of input.files ?? []) files.set(f.name, f);
@@ -223,7 +259,26 @@ const parts = dir === "" ? [] : dir.split("/");
       if (go) go.disabled = true;
       lost.hidden = true;
       const send = async (): Promise<void> => {
-        const r = await fetch(form.action, { method: "POST", body: new FormData(form) });
+        // Each file goes up on its own first, so one of any size within 25 MiB is stored as it arrives;
+        // the commit then names them. One sent already, by an earlier try, isn't sent again.
+        const all = [...files.values()];
+        for (const [i, f] of all.entries()) {
+          if (sent.has(f)) continue;
+          if (sending) {
+            sending.hidden = false;
+            sending.textContent = `Uploading ${all.length === 1 ? f.name : `${i + 1} of ${all.length}: ${f.name}`}…`;
+          }
+          const up = await fetch(sendTo, { method: "POST", body: f });
+          const said = (await up.json().catch(() => ({}))) as { id?: string; size?: number; message?: string };
+          if (!up.ok || said.id === undefined) throw new Said(`${f.name}: ${said.message ?? "it didn't upload."}`);
+          sent.set(f, { id: said.id, size: said.size ?? f.size });
+        }
+        if (sending) sending.textContent = "Committing…";
+        const body = new FormData(form);
+        body.delete("files");
+        body.set("staged", JSON.stringify(all.map((f) => ({ name: f.name, size: f.size, id: sent.get(f)?.id }))));
+        const r = await fetch(form.action, { method: "POST", body });
+        if (sending) sending.hidden = true;
         if (r.redirected && !new URL(r.url).pathname.startsWith("/signin")) {
           leaving = true;
           location.assign(r.url);
@@ -237,7 +292,9 @@ const parts = dir === "" ? [] : dir.split("/");
         said?.focus();
         if (go) go.disabled = false;
       };
-      send().catch(() => {
+      send().catch((e: unknown) => {
+        if (sending) sending.hidden = true;
+        if (why) why.textContent = e instanceof Said ? e.message : whyAtFirst;
         lost.hidden = false;
         lost.scrollIntoView({ block: "center" });
         if (go) go.disabled = false;
@@ -285,4 +342,5 @@ const parts = dir === "" ? [] : dir.split("/");
   .up-size { white-space: nowrap; }
   .up-sum { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--text-sm); color: var(--fg-muted); }
   .up-sum[data-over] { color: var(--fg-danger); }
+  .up-sending { margin: 0; padding: 0 var(--space-3) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
 </style>
