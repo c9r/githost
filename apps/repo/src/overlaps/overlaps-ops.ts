@@ -663,7 +663,11 @@ function pullMerged(
   context: Repo.Context,
   number: number,
   baseRef: string,
-  merged: { readonly by: Repo.Actor; readonly oid: string; readonly at: number },
+  merged: {
+    readonly by: Repo.Actor;
+    readonly oid: string;
+    readonly at: number;
+  },
 ): void {
   const base = baseRef.startsWith("refs/") ? baseRef : HEADS + baseRef;
   if (base !== HEADS + context.entity.defaultBranch) return;
@@ -686,14 +690,13 @@ function watchedStep(
   const actor = message.actor;
   const agents = [
     ...new Set(
-      recentOf(context)
-        .rows.flatMap((r) =>
-          r.agentId !== null &&
-          ActorRef.actorRef(r.agentId, r.ownerId).kind === "Bot" &&
-          othersWork(r, actor, message.at)
-            ? [r.agentId]
-            : [],
-        ),
+      recentOf(context).rows.flatMap((r) =>
+        r.agentId !== null &&
+        ActorRef.actorRef(r.agentId, r.ownerId).kind === "Bot" &&
+        othersWork(r, actor, message.at)
+          ? [r.agentId]
+          : [],
+      ),
     ),
   ];
   if (agents.length === 0) return;

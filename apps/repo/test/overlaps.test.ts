@@ -1025,7 +1025,10 @@ describe("overlaps: the watch on the files every agent works by", () => {
       recordMerged(guide, E);
       await drainWatched(access);
       expect(
-        notices(access, AGENT3).map((n) => [n.subject.title, n.actor?.accountId]),
+        notices(access, AGENT3).map((n) => [
+          n.subject.title,
+          n.actor?.accountId,
+        ]),
       ).toEqual([["AGENTS.md changed on main (eeeeeee)", PERSON]]);
     });
   });
