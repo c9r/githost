@@ -2481,4 +2481,123 @@ describe("the owner's listing row", () => {
       );
     }
   });
+
+  it("lists an organization's agent's own agents to it when its grant names only some repositories", async () => {
+    const org = env.TenantDomain.getByName("t" + String(A.org));
+    const send = async (
+      method: string,
+      path: string,
+      seal: string,
+      body: unknown = null,
+    ): Promise<Response> =>
+      org.fetch("https://tenant.local" + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + seal,
+          ...(body === null ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      });
+    const ok = async (res: Promise<Response>): Promise<void> => {
+      const r = await res;
+      expect(r.status, await r.text()).toBeLessThan(300);
+    };
+    await ok(send("DELETE", "/", await serviceSeal("delete", null)));
+    await ok(
+      send("POST", "/", await serviceSeal("construct", null), {
+        tenantId: A.org,
+        kind: "Organization",
+        firstOwner: A.person,
+      }),
+    );
+    const team: readonly (readonly [number, readonly number[]])[] = [
+      [AGENT, [A.person]],
+      [CHILD, [AGENT, A.person]],
+      [CHILD + 1, [A.person]],
+    ];
+    for (const [id, chain] of team)
+      await ok(
+        send(
+          "POST",
+          "/replication/deliver",
+          await serviceSeal("replication", null),
+          {
+            stream: { kind: "account", id },
+            events: [
+              {
+                type: "account/created",
+                seq: 1,
+                at: 1,
+                accountId: id,
+                login: "octo-org/a" + String(id),
+                kind: "Bot",
+                ownerId: A.org,
+                name: "",
+              },
+              { type: "account/chain", seq: 2, at: 2, accountId: id, chain },
+            ],
+          },
+        ),
+      );
+    const narrowed = (id: number, chain: number[]) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "agent",
+          id,
+          login: "octo-org/a" + String(id),
+          owner: A.org,
+          chain,
+          token: {
+            id: "t-narrow",
+            scopes: { metadata: "read" },
+            repos: [9001],
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+          credential: { kind: "token", id: "t-narrow", expiresAt: null },
+          session: null,
+          grantVersion: 3,
+        },
+      });
+    await ok(
+      send(
+        "POST",
+        "/replication/deliver",
+        await serviceSeal("replication", null),
+        {
+          stream: { kind: "account", id: AGENT },
+          events: [
+            {
+              type: "account/grant",
+              seq: 3,
+              at: 3,
+              accountId: AGENT,
+              version: 3,
+              grant: null,
+              stopped: null,
+            },
+          ],
+        },
+      ),
+    );
+    const lead = await narrowed(AGENT, [A.person]);
+    const listed = async (query: string): Promise<number | number[]> => {
+      const res = await send("GET", "/agents/listing?" + query, lead);
+      if (!res.ok) return res.status;
+      return (await res.json<Listing.Page>()).agents.map((a) => a.accountId);
+    };
+    // Those it made, and those below it: its own, whatever its grant names.
+    expect(await listed("sort=status&creator=" + String(AGENT))).toEqual([
+      CHILD,
+    ]);
+    expect(await listed("sort=tree&below=" + String(AGENT))).toEqual([CHILD]);
+    // The organization's team, or another agent's, is the people's to read: outside, as before.
+    expect(await listed("sort=status")).toBe(404);
+    expect(await listed("sort=status&creator=" + String(CHILD + 1))).toBe(404);
+    expect(await listed("sort=tree&below=" + String(CHILD))).toBe(404);
+  });
 });
