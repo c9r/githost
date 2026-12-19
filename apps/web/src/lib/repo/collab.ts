@@ -850,8 +850,9 @@ export function eventOf(
       const source = sourceOf(e.source, places);
       return source === undefined ? undefined : { ...base, source };
     }
+    case "head_ref_pushed":
     case "head_ref_force_pushed":
-      return { ...base, commit_id: d.after };
+      return { ...base, commit_id: d.after, before: d.before };
     case "review_requested":
     case "review_request_removed":
       return {
