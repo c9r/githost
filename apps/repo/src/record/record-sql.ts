@@ -980,6 +980,25 @@ function selectNumberedPage(
   };
 }
 
+/** The newest `limit` open numbered issue files, by their titles. */
+function selectOpenNumberedTitles(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  limit: number,
+): { readonly number: number; readonly title: string }[] {
+  return sql
+    .exec<{ readonly number: number; readonly title: string }>(
+      "SELECT n.number, f.title" +
+        NUMBERED_FROM +
+        " WHERE NOT " +
+        NUMBERED_CLOSED +
+        " ORDER BY n.number DESC LIMIT ?",
+      JSON.stringify(by),
+      limit,
+    )
+    .toArray();
+}
+
 /** The first `limit` places in the same list: what its merge with the issues counts by. */
 function selectNumberedPlaces(
   sql: SqlStorage,
@@ -1470,6 +1489,7 @@ export {
   selectNumbered,
   selectNumberedPage,
   selectNumberedPlaces,
+  selectOpenNumberedTitles,
   selectCommentById,
   settleParents,
   countComments,

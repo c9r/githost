@@ -27,6 +27,9 @@ const MAX_ASSIGNEES = 10;
 /** Longest title (the gateway's 1024) and body (GitHub's 65536), in characters. */
 const MAX_TITLE = 1024;
 const MAX_BODY = 65_536;
+/** Possible duplicates: how many open issues, newest first, are looked through, and how many answered. */
+const SIMILAR_READ = 500;
+const SIMILAR_MAX = 5;
 /**
  * GitHub's sub-issue caps: sub-issues under one parent, and levels of nesting (a parent with no parent
  * is level 1). The first keeps a reorder, which renumbers the siblings, bounded; the second, the walk
@@ -895,7 +898,17 @@ interface Subscription {
   readonly at: number;
 }
 
+/** GET /issues/similar: possible duplicates, the most alike first. */
+interface Similar {
+  readonly items: readonly {
+    readonly number: number;
+    readonly title: string;
+    readonly isPull: boolean;
+  }[];
+}
+
 export type {
+  Similar,
   MentionHeard,
   SubscribedBy,
   Subscription,
@@ -983,6 +996,8 @@ export {
   MAX_SUB_ISSUES,
   MAX_TITLE,
   REACTIONS,
+  SIMILAR_MAX,
+  SIMILAR_READ,
   TIMELINE_BYTES,
   parseTimelineCursor,
   TIMELINE_HEAD,
