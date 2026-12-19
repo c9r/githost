@@ -1,7 +1,8 @@
 // The Workers' check (`pnpm check:workers`): builds every Worker's cloudflare.config.ts as cf does,
 // locally and as an instance deploys it, and holds what they produced to config/workers.ts:
 // - each Worker binds exactly the Workers and classes its entry says, and nothing that isn't one;
-// - the call graph has no cycle, so a deploy from the leaves never names a missing Worker;
+// - the call graph has no cycle but through engine → api, the one edge against its order, so a deploy
+//   from the leaves never names a missing Worker but that one (config/workers.ts Edge.against);
 // - every Durable Object class has exactly one defining Worker;
 // - every queue has exactly one consumer, and only the Workers QUEUES names send to it;
 // - every Worker's fetch goes out as the internet's does (global_fetch_strictly_public);
@@ -366,7 +367,7 @@ for (const c of CASES) {
         );
       });
 
-    void it("the call graph has no cycle, and each class has one definer", () => {
+    void it("the call graph has no cycle but engine → api, and each class has one definer", () => {
       const graph = new Map<Role, Set<Role>>();
       const definer = new Map<string, Role>();
       for (const spec of specs) {
@@ -387,6 +388,15 @@ for (const c of CASES) {
       // The pending Workers' edges, from the data, so a cycle through them is still caught.
       for (const w of WORKERS.filter((x) => PENDING.has(x.role)))
         graph.set(w.role, new Set(edgesIn(w, c.mode).map((e) => e.to)));
+      // The one edge against the order (workers.ts Edge.against): engine → api, and no other. The rest
+      // is a DAG, so a deploy from the leaves never names a missing Worker but that one.
+      const against = WORKERS.flatMap((w) =>
+        edgesIn(w, c.mode)
+          .filter((e) => e.against === true)
+          .map((e) => `${w.role} → ${e.to}`),
+      );
+      deepStrictEqual(against, ["engine → api"]);
+      graph.get("engine")?.delete("api");
       strictEqual(cycleIn(graph)?.join(" → "), undefined);
     });
 

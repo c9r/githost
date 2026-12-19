@@ -1,7 +1,7 @@
 ---
 title: "Choose who can start agents on your computer"
 date: "2026-12-18"
-order: 6
+order: 7
 docs:
   label: "Who can start agents on it"
   href: "/docs/using/agents#set-up-a-computer-to-run-agents"

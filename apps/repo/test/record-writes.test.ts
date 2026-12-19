@@ -2295,6 +2295,7 @@ describe("record: a hook's comment on an issue file", () => {
             registration: {
               tree: "f".repeat(40),
               bundle: "e".repeat(40),
+              permissions: null,
               hooks: [
                 {
                   module: "register.ts",
@@ -2353,32 +2354,29 @@ describe("record: a hook's comment on an issue file", () => {
       const files = queued<PushHooksEffects.CommentFileMessage>(
         "pushhooks/comment-file",
       );
-      // The first as whoever landed it, who may; the second as a stranger, who may not.
+      // The first by what register.ts declares; the second by one that leaves contents out.
       const [mine, theirs] = files;
       if (mine === undefined || theirs === undefined)
         throw new Error("two file comments queued");
       await PushHooksEffects.receiveCommentFile(access, mine);
-      await PushHooksEffects.receiveCommentFile(access, {
-        ...theirs,
-        landing: ActsSql.put(sql, actOf(9)),
-      });
+      const declare = (permissions: string | null) =>
+        sql.exec(
+          "UPDATE push_hook_registration SET permissions = ?",
+          permissions,
+        );
+      declare('{"issues":"write"}');
+      await PushHooksEffects.receiveCommentFile(access, theirs);
+      declare(null);
       const loops = queued("pushhooks/event").length;
       const count = () =>
         RecordOps.conversation(access, issue.path, "admin").comments.length;
       const before = count();
-      // An agent's: refused where the credential it landed the file with can't write files.
-      const byAgent = async (scopes: Acts.Credential["scopes"]) => {
-        const act = actOf(AGENT, OWNER);
-        await PushHooksEffects.receiveCommentFile(access, {
-          ...theirs,
-          landing: ActsSql.put(sql, {
-            ...act,
-            credential: { ...act.credential, scopes },
-          }),
-        });
-        return count() - before;
-      };
-      const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
+      // Landed by someone with no access here: the bot's, all the same.
+      await PushHooksEffects.receiveCommentFile(access, {
+        ...theirs,
+        landing: ActsSql.put(sql, actOf(9)),
+      });
+      const after = count();
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
         // As whoever landed it.
@@ -2390,7 +2388,10 @@ describe("record: a hook's comment on an issue file", () => {
         ).comments.map((c) => c.path),
         loops,
         before,
-        agents,
+        after,
+        by: RecordOps.conversation(access, issue.path, "admin").comments.map(
+          (c) => c.added?.author.name,
+        ),
         runs: PushHooksSql.selectRuns(sql, 10, null, true).map((r) => [
           r.hook,
           r.event,
@@ -2409,7 +2410,8 @@ describe("record: a hook's comment on an issue file", () => {
     ]);
     expect(out.landing).toBe(OWNER);
     expect(out.before).toBe(1);
-    expect(out.agents).toEqual([0, 1]);
+    expect(out.after).toBe(2);
+    expect(out.by).toEqual(["githost-mods[bot]", "githost-mods[bot]"]);
     expect(out.comments).toHaveLength(2);
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([

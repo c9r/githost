@@ -27,6 +27,7 @@
 import type * as Issues from "./issues.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
@@ -73,6 +74,12 @@ function outgoing(
   text: string,
   now: number,
 ): void {
+  DefaultChecksOps.written(
+    context,
+    source.number,
+    source.title + "\n" + text,
+    now,
+  );
   const by = { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) };
   for (const r of IssuesRefs.ownRefsOf(text))
     received(

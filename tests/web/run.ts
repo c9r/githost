@@ -2423,8 +2423,9 @@ jobs:
         "no Open an issue box",
       );
       // The default tab sends a message, and the page shows it among what was said to the agent.
+      // Everyone above it is named (the viewer left out), or said as "those above it" past three.
       expect(
-        before.html.includes("Only you, scribe and those above it"),
+        /Only you(?:,| and) scribe\b[^<]* can read this\./.test(before.html),
         "the Message tab doesn't say who can read it",
       );
       const sent = await b.post(page, {
@@ -5628,7 +5629,11 @@ jobs:
       // The page is still open from before that commit: hello.md isn't what it showed.
       r = await b.post(here, form(opened(page.html), { "hello.md": "Old.\n" }));
       expect(
-        r.status === 200 && r.html.includes("Someone changed notes/hello.md"),
+        // Who changed it, linked to the file as it is now (ada's own commit, just before).
+        r.status === 200 &&
+          /> changed <a href="[^"]*notes%2Fhello\.md"[^>]*>notes\/hello\.md<\/a>\s*<time/.test(
+            r.html,
+          ),
         `stale: ${r.status} ${r.location}`,
       );
       expect((await now("notes/hello.md")) === "Hello again.", "written over");
@@ -11464,6 +11469,115 @@ jobs:
   );
 
   await check(
+    "a public repository's Agents page, at its worst: shown to everyone, several agents whose words name this repository's issues and another's, and a pull request an agent got merged; a stranger reads what a member does",
+    async () => {
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const repo = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...ada$, body: { name: "lookout", private: false } },
+      );
+      const R = `/${repo.full_name}`;
+      const A = `/api/v3/repos/${repo.full_name}`;
+      const agents = [];
+      for (const name of ["lookout-a", "lookout-b", "lookout-c"]) {
+        const agent = await api<{ login: string; token: string }>(
+          "POST",
+          "/api/v3/user/agents",
+          { ...ada$, body: { name } },
+        );
+        await api(
+          "PUT",
+          `${A}/collaborators/${encodeURIComponent(agent.login)}`,
+          { ...ada$, body: { permission: "push" } },
+        );
+        agents.push(agent);
+      }
+      const [first, second, third] = agents;
+      if (first === undefined || second === undefined || third === undefined)
+        throw new Error("three agents");
+      // A pull request the first agent got merged: "Done today" names who brought it.
+      const lw = join(tmp, "lookout");
+      const url = `${BASE}/${repo.full_name}.git`.replace(
+        "://",
+        `://ada:${encodeURIComponent(ada.token)}@`,
+      );
+      await git(tmp, "init", "-q", "-b", "main", lw);
+      writeFileSync(join(lw, "README.md"), "# lookout\n");
+      await git(lw, "add", ".");
+      await git(lw, "commit", "-qm", "Lookout begins");
+      await git(lw, "push", "-q", url, "main");
+      await git(lw, "checkout", "-q", "-b", "watch");
+      writeFileSync(join(lw, "watch.txt"), "on watch\n");
+      await git(lw, "add", ".");
+      await git(lw, "commit", "-qm", "Keep watch");
+      await git(lw, "push", "-q", url, "watch");
+      const pr = await api<{ number: number }>("POST", `${A}/pulls`, {
+        auth: `Bearer ${first.token}`,
+        body: { title: "Keep watch", head: "watch", base: "main" },
+      });
+      await api("PUT", `${A}/pulls/${pr.number}/merge`, {
+        ...ada$,
+        body: {},
+      });
+      const issue = await api<{ number: number }>("POST", `${A}/issues`, {
+        ...ada$,
+        body: { title: "Who keeps watch at night" },
+      });
+      // Another public repository showing what agents say, named in the words too: a status
+      // naming one where it's off would be shown to nobody outside.
+      const other = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        {
+          ...ada$,
+          body: { name: "lookout-log", private: false, auto_init: true },
+        },
+      );
+      const note = await api<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${other.full_name}/issues`,
+        { ...ada$, body: { title: "The night's log" } },
+      );
+      for (const r of [A, `/api/v3/repos/${other.full_name}`])
+        await api("PATCH", r, {
+          ...ada$,
+          body: { public_agent_statuses: true },
+        });
+      // Each names this repository's issue and pull request, and another repository's, so the
+      // names and the words' lookups are all asked for.
+      for (const [i, agent] of agents.entries())
+        await api("POST", "/api/v3/user/statuses", {
+          auth: `Bearer ${agent.token}`,
+          body: {
+            text: `Watch ${String(i + 1)} is kept. ${repo.full_name}#${String(pr.number)} is merged; next is ${repo.full_name}#${String(issue.number)}, as ${other.full_name}#${String(note.number)} says.`,
+            issue: `${repo.full_name}#${String(issue.number)}`,
+          },
+        });
+      const page = `${R}/agents`;
+      const member = await b.get(page);
+      expect(member.status === 200, `member: ${member.status}`);
+      for (const agent of agents)
+        expect(
+          member.html.includes(`data-agent="${agent.login}"`),
+          `${agent.login}'s words aren't on the page`,
+        );
+      expect(
+        member.html.includes("Done today") &&
+          member.html.includes("Keep watch"),
+        "what an agent got merged isn't on it",
+      );
+      const stranger = await browser().get(page);
+      expect(stranger.status === 200, `stranger: ${stranger.status}`);
+      expect(
+        stranger.html.includes(`data-agent="${third.login}"`) &&
+          stranger.html.includes("Agents can work in your repository too"),
+        "a stranger doesn't read the same page",
+      );
+    },
+  );
+
+  await check(
     "signed out: a public repository's pages read, with nothing about the viewer or its people; private reads as missing; writes and people sign in; page views are limited per client",
     async () => {
       const asAda = `Bearer ${ada.token}`;
@@ -12397,6 +12511,17 @@ jobs:
       inBudget(`${base}/views/1`, table);
       let v = await audit(`${base}/views/1`, table.html);
       expect(v.length === 0, v.join("\n    "));
+      // Add item from repository: a repository's issues to check, at its most (the repository and them).
+      const adding = await b.get(
+        `${base}/views/1/add?repo=pj-org%2Fsite&state=all`,
+      );
+      expect(
+        adding.status === 200 && shows(adding.html, "Add selected items"),
+        `${base}/views/1/add: ${adding.status}`,
+      );
+      inBudget(`${base}/views/1/add`, adding);
+      v = await audit(`${base}/views/1/add`, adding.html);
+      expect(v.length === 0, v.join("\n    "));
       const boardPath = `${base}/views/${board.number}`;
       const shown = await b.get(boardPath);
       expect(shown.status === 200, `the board: ${shown.status}`);
@@ -13032,6 +13157,10 @@ jobs:
       inBudget(`${home}/views/1`, empty);
       v = await audit(`${home}/views/1`, empty.html);
       expect(v.length === 0, v.join("\n    "));
+      // With no repository named, the page offers the viewer's recent ones.
+      const choose = await b.get(`${home}/views/1/add`);
+      expect(choose.status === 200, `${home}/views/1/add: ${choose.status}`);
+      inBudget(`${home}/views/1/add`, choose);
     },
   );
 
@@ -14265,8 +14394,19 @@ jobs:
       inBudget(`${list}/${zebra}/views/1`, first1);
       v = await audit(`${list}/${zebra}/views/1`, first1.html);
       expect(v.length === 0, v.join("\n    "));
+      // Its Insights too, as GitHub's: the chart, with nothing to change.
+      const charts = await visitor.get(`${list}/${zebra}/insights`);
+      expect(
+        charts.status === 200 &&
+          shows(charts.html, "Items by Status") &&
+          !shows(charts.html, "New chart"),
+        `a public Project's Insights for a visitor: ${charts.status}`,
+      );
+      inBudget(`${list}/${zebra}/insights`, charts);
+      v = await audit(`${list}/${zebra}/insights`, charts.html);
+      expect(v.length === 0, v.join("\n    "));
       // The Project made just before "alpha tasks" is a private one; 9999 is none.
-      for (const end of ["", "/views/1"]) {
+      for (const end of ["", "/views/1", "/insights"]) {
         const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
         const missing = await visitor.get(`${list}/9999${end}`);
         // Only the address asked for may differ: never a number replaced wherever it's written.
@@ -14705,14 +14845,73 @@ jobs:
       const v = await audit(at(then), page.html);
       expect(v.length === 0, v.join("\n    "));
       expect((await row()).includes(">Blocked<"), "the list says Blocked");
-      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
-      for (const bad of [then, "999999", "abc"]) {
+      // Refused: itself, no such number, not a number. Said beside the field, with what was typed
+      // still in it (the page answers the post itself), and a missing one named.
+      for (const [bad, why] of [
+        [then, ""],
+        ["#999999", "There&#39;s no issue #999999 here that you can see."],
+        ["0", ""],
+      ] as const) {
         const no = await mark(then, { side: "blocked_by", issue: bad });
+        const form =
+          no.html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
         expect(
-          (no.location ?? "").includes("failed="),
-          `blocked by ${bad}: ${no.status} ${no.location}`,
+          no.status === 422 &&
+            no.html.includes(`value="${bad}"`) &&
+            form.includes('class="side-err') &&
+            (why === "" ||
+              form.includes(why) ||
+              form.includes(why.replace("&#39;", "'"))),
+          `blocked by ${bad}: ${no.status} ${form.slice(0, 300)}`,
         );
       }
+      // By its title: words that fit one issue mark it; several are offered to choose from, and
+      // choosing marks that one; none is said, beside the field, with the words kept.
+      const third = await open("Index the archive");
+      // Titles are found through the cross-repository index, fed after the write: until it has them.
+      const one = await until(
+        () => mark(third, { side: "blocked_by", issue: "Choose the ind" }),
+        (r) => (r.location ?? "").includes("done="),
+        "the first issue found by its title",
+      );
+      expect(
+        (one.location ?? "").includes("done=") &&
+          (await side(third)).includes("Choose the index"),
+        `by title: ${one.status} ${one.location}`,
+      );
+      const choices = (html: string) =>
+        html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
+      const several = await until(
+        () => mark(then, { side: "blocked_by", issue: "index" }),
+        (r) => choices(r.html).includes(`name="pick" value="${third}"`),
+        "the new issue found by its title",
+      );
+      const offered = choices(several.html);
+      expect(
+        several.status === 422 &&
+          offered.includes(`name="pick" value="${third}"`) &&
+          offered.includes(`name="pick" value="${first}"`) &&
+          !offered.includes(`name="pick" value="${then}"`),
+        `several titles: ${several.status} ${offered.slice(0, 400)}`,
+      );
+      const chosen = await mark(then, {
+        side: "blocked_by",
+        issue: "index",
+        pick: third,
+      });
+      expect(
+        (chosen.location ?? "").includes("done=") &&
+          (await side(then)).includes("Index the archive"),
+        `choosing one: ${chosen.status} ${chosen.location}`,
+      );
+      await mark(then, { side: "blocked_by", issue: third, off: "1" });
+      const none = await mark(then, { side: "blocked_by", issue: "zzqx" });
+      expect(
+        none.status === 422 &&
+          none.html.includes('value="zzqx"') &&
+          /No other issue here has .zzqx. in its title/.test(none.html),
+        `no title: ${none.status}`,
+      );
       const reader = browser();
       await reader.post("/signin", {
         name: AGENT_LOGIN("critic"),

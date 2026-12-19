@@ -24,6 +24,17 @@ const API_ROWS = 50;
  * pushed to this recently. A branch left behind still shows to whoever asks, and on the check.
  */
 const OPEN_MS = 7 * 86_400_000;
+/**
+ * The files every agent works by: changed on the default branch, each agent with open work here hears
+ * of it once (overlaps/watched). githost's own agent file is AGENTS.md; CLAUDE.md stays watched for the
+ * repositories that still keep one, which their agents work by all the same.
+ */
+const WATCHED: readonly string[] = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  ".github/AGENTS.md",
+  "CODEOWNERS",
+];
 
 /** One open branch's row: what it changes against its base, at its measured head. */
 interface OverlapsRow {
@@ -118,4 +129,5 @@ export {
   SWEEP_PAGE,
   API_ROWS,
   OPEN_MS,
+  WATCHED,
 };

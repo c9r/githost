@@ -15,8 +15,10 @@ import type * as Audit from "@githost/lib/audit";
 import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
+import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { declared, rowsOf } from "./rows-of.ts";
 import { testSeal } from "./seal.ts";
 
 const OWNER = 4801;
@@ -1622,16 +1624,27 @@ describe("its items follow their issues", () => {
       after: null,
     });
     // Home's ask: which Projects a few issues are on, in one read; a number on none is left out.
-    expect(
-      await ok(
+    const projectsOf = () =>
+      ok(
         call<{ projects: { projectId: number; numbers: number[] }[] }>(
           repoOf(repo.id),
           owner,
           "GET",
           "/project-items/projects?numbers=" + String(opened.number) + ",9999",
         ),
-      ),
-    ).toEqual({ projects: [{ projectId: p.id, numbers: [opened.number] }] });
+      );
+    expect(await projectsOf()).toEqual({
+      projects: [{ projectId: p.id, numbers: [opened.number] }],
+    });
+    // Within the rows it declares, which don't grow with the Projects an issue is on.
+    const used = await rowsOf(repoOf(repo.id), projectsOf);
+    const most = declared(
+      PROJECT_ITEMS_ROUTES,
+      "GET",
+      "/project-items/projects",
+    );
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBeLessThanOrEqual(most.written);
 
     // Deleting the item ends the membership in the Repo.
     await ok(
@@ -1697,6 +1710,8 @@ describe("its items follow their issues", () => {
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
     const owner = await sealOf(OWNER);
+    // The member reads the organization's Project as its member, whichever tests ran before this one.
+    await join(ORG, MEMBER).catch(() => undefined);
     const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
     const P = projectOf(p.id);
     const repo = await makeRepo(OWNER);

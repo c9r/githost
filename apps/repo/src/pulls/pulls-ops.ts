@@ -34,7 +34,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -947,7 +947,7 @@ function recordMerged(
   if (row.mergedAt !== null)
     conflict("pull request " + String(number) + " is already merged");
   PullsSql.update(access.context.sql, { number, merged });
-  OverlapOps.pullMerged(access, row, merged);
+  OverlapsOps.pullMerged(access.context, number, row.baseRef, merged);
   IssuesSql.update(access.context.sql, {
     number,
     mergedAt: merged.at,

@@ -66,10 +66,14 @@ function postedOpened(form: FormData): OpenedRelease | undefined {
   return { id, draft: text(form, "draft") === "1", was: posted(form, "_was") };
 }
 
+/** A branch as people name it: `main`, not `refs/heads/main`. */
+export const shortTarget = (t: string): string =>
+  t.replace(/^refs\/heads\//, "");
+
 export function fieldsOf(r: Releases.Val, latest: boolean): ReleaseFields {
   return {
     tag: r.tag,
-    target: r.target,
+    target: shortTarget(r.target),
     name: r.name ?? "",
     body: (r.body ?? "").replace(/\r\n?/g, "\n"),
     prerelease: r.prerelease,
@@ -131,7 +135,7 @@ async function saveRelease(
     const { id, was } = opened;
     const patch: Releases.Patch = {
       ...(f.tag !== was.tag ? { tag: f.tag, tagWas: was.tag } : {}),
-      ...(f.target !== was.target && f.target !== ""
+      ...(f.target !== "" && shortTarget(f.target) !== shortTarget(was.target)
         ? { target: f.target, targetWas: was.target }
         : {}),
       ...(f.name !== was.name

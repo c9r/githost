@@ -70,6 +70,11 @@ export interface IssueWrites {
     other: number,
     on: boolean,
   ): Promise<void>;
+  /**
+   * The repository's issues, other than this one, whose titles hold `words` (the last may be the
+   * start of one), most recently updated first: at most `limit`.
+   */
+  issuesTitled(words: string, limit: number): Promise<TitledIssue[]>;
 }
 
 /** A review verdict, as the forms and GitHub name them. */
@@ -354,12 +359,22 @@ export async function issueAction(
       };
     }
     case "dependency": {
-      const raw = formText(form, "issue").trim().replace(/^#/, "");
+      // A choice among titles (`pick`) or what was typed: a number, or words from a title.
+      const pick = formText(form, "pick");
+      const typed = (pick !== "" ? pick : formText(form, "issue")).trim();
       const side =
         formText(form, "side") === "blocking" ? "blocking" : "blocked_by";
-      if (!/^[1-9]\d{0,15}$/.test(raw))
-        throw new ApiError(422, "Name an issue by its number, like #12.");
       const on = formText(form, "off") === "";
+      const raw = /^#?\d+$/.test(typed)
+        ? typed.replace(/^#/, "")
+        : on && typed !== ""
+          ? await titled(w, typed)
+          : "";
+      if (!/^[1-9]\d{0,15}$/.test(raw))
+        throw new ApiError(
+          422,
+          "Name an issue by its number, like #12, or by words from its title.",
+        );
       await w.changeDependency(side, Number(raw), on);
       return {
         done: `${on ? "Marked as" : "No longer"} ${side === "blocking" ? "blocking" : "blocked by"} #${raw}.`,
@@ -704,6 +719,77 @@ export function failure(e: unknown): string {
     return `You aren't allowed to do that here (${e.message}).`;
   if (e.status === 404) return "It isn't there any more, or you can't see it.";
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
+}
+
+/** An issue found by its title, to choose as a relationship. */
+export interface TitledIssue {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+}
+
+/** The most issues offered when a relationship's words match several. */
+export const TITLED_LISTED = 6;
+
+/** Several issues, or none, hold the words typed for a relationship: the person chooses. */
+export class TitleChoice extends ApiError {
+  readonly words: string;
+  readonly found: readonly TitledIssue[];
+  constructor(words: string, found: readonly TitledIssue[]) {
+    super(
+      422,
+      found.length === 0
+        ? `No other issue here has “${words}” in its title.`
+        : `More than one issue here has “${words}” in its title. Choose one:`,
+    );
+    this.words = words;
+    this.found = found;
+  }
+}
+
+/** The one issue whose title holds `words`, as its number; else a TitleChoice to choose from. */
+async function titled(w: IssueWrites, words: string): Promise<string> {
+  const found = await w.issuesTitled(words, TITLED_LISTED);
+  const [only] = found;
+  if (found.length === 1 && only !== undefined) return String(only.number);
+  throw new TitleChoice(words, found);
+}
+
+/** A relationship the issue page refused, to say beside the field it was typed in, with what was typed. */
+export interface RefusedDependency {
+  side: "blocked_by" | "blocking";
+  typed: string;
+  reason: string;
+  /** When words matched several issues: those to choose from. */
+  choices: readonly TitledIssue[];
+}
+
+/**
+ * Whether a failed post was adding a relationship (Sidebar.astro's "Mark as blocked by" or "Mark as
+ * blocking"), and if so what to say beside it: a number that isn't an issue the viewer can see is named.
+ * Null for anything else, which the page reports as usual. A server's own fault isn't the typing's.
+ */
+export function refusedDependency(
+  form: FormData,
+  e: unknown,
+): RefusedDependency | null {
+  if (formText(form, "action") !== "dependency" || formText(form, "off") !== "")
+    return null;
+  // failure() rethrows what isn't a refusal (a 5xx, a bug): that's not the typing's fault.
+  const reason = failure(e);
+  const typed = formText(form, "issue");
+  const n = typed.trim().replace(/^#/, "");
+  return {
+    side: formText(form, "side") === "blocking" ? "blocking" : "blocked_by",
+    typed,
+    choices: e instanceof TitleChoice ? e.found : [],
+    reason:
+      (e instanceof ApiError || e instanceof HttpError) &&
+      e.status === 404 &&
+      /^\d+$/.test(n)
+        ? `There's no issue #${n} here that you can see.`
+        : reason,
+  };
 }
 
 /** The actions whose forms are in the merge box. */
