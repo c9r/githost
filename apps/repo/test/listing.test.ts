@@ -17,10 +17,12 @@ import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type * as Listing from "../src/tenant/listing/listing.ts";
+import * as StatusSql from "../src/tenant/status/status-sql.ts";
 import * as ListingFillOps from "../src/tenant/listing/listing-fill-ops.ts";
 import * as IncidentSql from "../src/tenant/listing/incident-sql.ts";
 import * as ListingOps from "../src/tenant/listing/listing-ops.ts";
 import * as ListingSql from "../src/tenant/listing/listing-sql.ts";
+import * as RetiredSql from "../src/tenant/listing/retired-sql.ts";
 import * as SpendOps from "../src/tenant/listing/spend-ops.ts";
 import * as SpendSql from "../src/tenant/listing/spend-sql.ts";
 import { applyDirectory } from "./directory.ts";
@@ -1302,6 +1304,153 @@ describe("the owner's listing row", () => {
         await personSeal(),
       ),
     ).toEqual({ agents: [], next: null, total: 0 });
+  });
+
+  it("keeps a retired agent's last words among the others', for whoever read them before", async () => {
+    const tell = (id: number, name: string, seq = 1) =>
+      deliver(id, [
+        {
+          type: "account/created",
+          seq,
+          at: seq,
+          accountId: id,
+          login: "mona/" + name,
+          kind: "Bot",
+          ownerId: A.person,
+          name,
+        },
+        {
+          type: "account/chain",
+          seq: seq + 1,
+          at: seq + 1,
+          accountId: id,
+          chain: id === CHILD ? [AGENT, A.person] : [A.person],
+        },
+      ]);
+    const QUIET = CHILD + 1;
+    await tell(AGENT, "lead");
+    await tell(CHILD, "helper");
+    await tell(QUIET, "quiet");
+    const said = await within((sql) => {
+      const say = (agentId: number, text: string, at: number): number => {
+        const { id } = StatusSql.insert(sql, {
+          text,
+          issue: null,
+          at,
+          agentId,
+          creatorId: A.person,
+          session: null,
+        });
+        ListingSql.setStatus(sql, agentId, { id, text, issue: null, at }, at);
+        return id;
+      };
+      say(CHILD, "Reading.", 100);
+      const last = say(CHILD, "Done: it was the cache.", 300);
+      say(AGENT, "Waiting on helper.", 200);
+      return last;
+    });
+    for (const id of [CHILD, QUIET])
+      await deliver(id, [
+        { type: "account/retired", seq: 3, at: 400, accountId: id },
+      ]);
+    const page = async (more = "", seal = personSeal()) =>
+      (
+        await call("GET", "/agents/listing?sort=status" + more, await seal)
+      ).json<Listing.Page>();
+    const words = (p: Listing.Page) =>
+      p.agents.map((a) => [a.login, a.status?.text, a.retiredAt]);
+    // One that said nothing has nothing to keep.
+    expect(words(await page())).toEqual([
+      ["helper", "Done: it was the cache.", 400],
+      ["lead", "Waiting on helper.", null],
+    ]);
+    expect((await page()).agents[0]).toMatchObject({
+      creatorId: AGENT,
+      headId: A.person,
+      depth: 1,
+      created: 0,
+      statusWithheld: false,
+    });
+    // The two ranges page as one.
+    const first = await page("&limit=1");
+    expect(words(first)).toEqual([["helper", "Done: it was the cache.", 400]]);
+    const rest = await page("&limit=1&after=" + String(first.next));
+    expect(words(rest)).toEqual([["lead", "Waiting on helper.", null]]);
+    expect(rest.next).toBeNull();
+    // Its maker's list is the live ones.
+    expect((await page("&creator=" + String(AGENT))).agents).toEqual([]);
+    // Its last words removed, it stands where it spoke before them.
+    await within((sql) => {
+      StatusSql.remove(sql, said, { by: A.person, at: 500 });
+      RetiredSql.place(sql, CHILD);
+    });
+    expect(words(await page())).toEqual([
+      ["lead", "Waiting on helper.", null],
+      ["helper", "Reading.", 400],
+    ]);
+    // What its migration fills in for those retired before it is what's kept as they retire.
+    const kept = await within((raw) => {
+      const all = () => raw.exec("SELECT * FROM agent_retired").toArray();
+      const before = all();
+      raw.exec("DROP TABLE agent_retired");
+      const m = ListingSql.migrations.find(
+        (x) => x.aspect === "listing-retired",
+      );
+      if (m === undefined || !("sql" in m)) throw new Error("no migration");
+      raw.exec(m.sql);
+      return { before, after: all() };
+    });
+    expect(kept.after).toEqual(kept.before);
+    expect(kept.after).toHaveLength(1);
+    await deliver(CHILD, [
+      { type: "account/deleted", seq: 4, at: 600, accountId: CHILD },
+    ]);
+    expect(words(await page())).toEqual([["lead", "Waiting on helper.", null]]);
+  });
+
+  it("reads a page of retired agents in rows that follow the page, and fills in a thousand in a few each", async () => {
+    const first = 2 ** 40 + 30_000;
+    const measured = await within((raw) => {
+      raw.exec(
+        "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < 1000) " +
+          "INSERT INTO accounts (account_id, login, kind, name, owner_id, chain, retired_at) " +
+          "SELECT ? + i, 'mona/old' || i, 'Bot', '', ?, json_array(?), 2 FROM n",
+        first,
+        A.person,
+        A.person,
+      );
+      raw.exec(
+        "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < 3000) " +
+          "INSERT INTO status (at, agent_id, creator_id, text) SELECT i, ? + i % 1000, ?, 'x' FROM n",
+        first,
+        A.person,
+      );
+      raw.exec("DROP TABLE agent_retired");
+      const m = ListingSql.migrations.find(
+        (x) => x.aspect === "listing-retired",
+      );
+      if (m === undefined || !("sql" in m)) throw new Error("no migration");
+      const fill = raw.exec(m.sql);
+      fill.toArray();
+      const meter = metered(raw);
+      const rows = RetiredSql.page(
+        meter.sql,
+        A.person,
+        { at: 2500, id: first },
+        11,
+      );
+      return {
+        shown: rows.length,
+        page: meter.rows(),
+        fill: { read: fill.rowsRead, written: fill.rowsWritten },
+      };
+    });
+    console.log("retired agents: a page, and filling in 1,000", measured);
+    expect(measured.shown).toBe(11);
+    // Each one's place, account and status.
+    expect(measured.page.read).toBeLessThanOrEqual(3 * 12);
+    expect(measured.fill.read).toBeLessThanOrEqual(8_000);
+    expect(measured.fill.written).toBeLessThanOrEqual(3_100);
   });
 
   it("counts only the live agents each made, once the revoked ones held before are taken off", async () => {

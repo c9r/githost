@@ -349,7 +349,8 @@ export async function capOwnAgent(
 /**
  * What a listing page asks, from `?sort=tree|changed|status&below=&creator=&ready_for_you=true`: the
  * tree in path order (or the subtree below an agent, by name), newest change first (or only those ready
- * for their owner), or the live ones by when each last spoke (or only those one agent made).
+ * for their owner), or by when each last spoke, the retired that said something among them (or only the
+ * live ones one agent made).
  */
 export interface ListingAsk {
   readonly sort: "tree" | "changed" | "status" | "incident";
@@ -489,6 +490,8 @@ export function listedShape(
     agent_owner: { login: owner.login, type: owner.type },
     created_at: iso(a.createdAt),
     revoked: a.revokedAt !== null,
+    // For good: it's here for what it last said (status order). Null for a live one.
+    retired_at: iso(a.retiredAt),
     // An organization's agent whose creator left it (as its user says, agentTree).
     stopped: a.creatorLeft
       ? { reason: "creator_left", org: owner.login }

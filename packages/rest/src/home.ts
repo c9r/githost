@@ -330,8 +330,9 @@ export async function homeSpend(deps: Deps, timeZone: string | null) {
 }
 
 /**
- * `GET /user/home/statuses?per_page=&cursor=`: the live agents the person answers for, over every
- * owner, by when each last spoke, newest first; one that never has counts from when it was made.
+ * `GET /user/home/statuses?per_page=&cursor=`: the agents the person answers for, over every owner,
+ * by when each last spoke, newest first; a live one that never has counts from when it was made, and a
+ * retired one is there when it said something.
  * Every owner's list is in the same order, so one cursor resumes them all: a page is the newest of the
  * owners' own pages. Each agent is as GET /user/agents?sort=status answers it, without what it
  * reaches. An owner unread on one page is asked again on the next, from where that page ended. Calls:

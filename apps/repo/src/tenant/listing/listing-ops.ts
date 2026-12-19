@@ -16,6 +16,7 @@ import type * as Tenant from "../tenant.ts";
 import * as Listing from "./listing.ts";
 import * as IncidentSql from "./incident-sql.ts";
 import * as ListingSql from "./listing-sql.ts";
+import * as RetiredSql from "./retired-sql.ts";
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
@@ -162,15 +163,21 @@ function listedOf(
       goal: knows ? row.goal : null,
       goalWithheld: !knows,
       creatorLeft:
-        row.headId !== null && heads.length > 0 && !members.has(row.headId),
+        row.retiredAt === null &&
+        row.headId !== null &&
+        heads.length > 0 &&
+        !members.has(row.headId),
     };
   });
 }
 
-/** GET /agents/listing: a page of rows, one index range of at most `limit` + 1. */
+/**
+ * GET /agents/listing: a page of rows, one index range of at most `limit` + 1. The whole team by when
+ * each last spoke is two, the live and the retired, each in that order already.
+ */
 function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
   TenantAuth.requireInside(access);
-  const { sql } = access.context;
+  const { sql, entity } = access.context;
   const named = (agent: number | string | null) =>
     agent === null
       ? null
@@ -181,7 +188,7 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
   const creator = named(q.creator);
   if (root === undefined || creator === undefined)
     return { agents: [], next: null, total: q.creator === null ? null : 0 };
-  const rows = ListingSql.page(sql, {
+  const live = ListingSql.page(sql, {
     sort: q.sort,
     incident: q.incident,
     below: root === null ? null : root.path,
@@ -190,6 +197,22 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
     after: q.after,
     limit: q.limit,
   });
+  const rows =
+    q.sort === "status" && q.creator === null
+      ? [
+          ...live,
+          ...RetiredSql.page(
+            sql,
+            entity.tenantId,
+            ListingSql.beforeOf(q.after),
+            q.limit + 1,
+          ),
+        ].sort((x, y) =>
+          y.saidAt === x.saidAt
+            ? y.accountId - x.accountId
+            : y.saidAt - x.saidAt,
+        )
+      : live;
   const shown = rows.slice(0, q.limit);
   const last = shown.at(-1);
   return {

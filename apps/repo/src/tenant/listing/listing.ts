@@ -129,6 +129,8 @@ interface ListingRow {
   /** How many live agents it made. */
   readonly created: number;
   readonly revokedAt: number | null;
+  /** When it retired: status order alone lists those, with their last words. Null for a live one. */
+  readonly retiredAt: number | null;
   readonly run: ListingRun;
   /** What its live session is on (`owner/name#12`), or null. */
   readonly goal: string | null;
@@ -149,8 +151,8 @@ interface ListingRow {
 /** GET /agents/listing's question. */
 interface ListingQuery {
   /**
-   * `tree`: path order; `changed`: newest change first; `status`: the live ones, the one that spoke
-   * last first; `incident`: those one incident counts.
+   * `tree`: path order; `changed`: newest change first; `status`: the live ones, and the
+   * retired that said something, the one that spoke last first; `incident`: those one incident counts.
    */
   readonly sort: "tree" | "changed" | "status" | "incident";
   /** The incident whose agents these are: `incident` order only, and required there. */
@@ -159,7 +161,7 @@ interface ListingQuery {
   readonly below: number | string | null;
   /** Only those ready for their owner. Changed order only. */
   readonly ready: boolean;
-  /** Those this agent (by id or name) made itself. Status order only. */
+  /** The live ones this agent (by id or name) made itself. Status order only. */
   readonly creator: number | string | null;
   /** The previous page's `next`. */
   readonly after: string | null;

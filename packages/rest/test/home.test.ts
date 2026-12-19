@@ -23,6 +23,7 @@ const row = (
   headId: MONA,
   created: 0,
   revokedAt: null,
+  retiredAt: null,
   run: { state: "none", since: null, session: null },
   goal: null,
   stop: null,

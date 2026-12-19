@@ -11,6 +11,8 @@ import migration0002 from "../../../migrations/listing/0002-names.sql";
 import incident0001 from "../../../migrations/listing-incident/0001-incidents.sql";
 import spend0001 from "../../../migrations/listing-spend/0001-spend.sql";
 import said0001 from "../../../migrations/listing-said/0001-said.sql";
+import retired0001 from "../../../migrations/listing-retired/0001-retired.sql";
+import * as RetiredSql from "./retired-sql.ts";
 import * as SpendSql from "./spend-sql.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import * as IncidentSql from "./incident-sql.ts";
@@ -28,6 +30,7 @@ const listingMigrations: readonly Migration[] = [
   },
   { aspect: "listing-spend", version: 1, name: "spend", sql: spend0001 },
   { aspect: "listing-said", version: 1, name: "said", sql: said0001 },
+  { aspect: "listing-retired", version: 1, name: "retired", sql: retired0001 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
@@ -129,6 +132,7 @@ function fromRow(r: Row): Listing.Row {
     headId: r.headId,
     created: r.created,
     revokedAt: r.revokedAt,
+    retiredAt: null,
     run: { state, since: r.runSince, session: r.runSession },
     goal: r.goal,
     stop:
@@ -638,7 +642,7 @@ function fill(sql: SqlStorage, ownerId: number, accountId: number): void {
     )
     .toArray()[0];
   if (held === undefined) return;
-  const chain = chainOf(held.chain);
+  const chain = RetiredSql.chainOf(held.chain);
   const last = chain.at(-1);
   sql
     .exec(
@@ -665,19 +669,6 @@ function fill(sql: SqlStorage, ownerId: number, accountId: number): void {
     .toArray();
 }
 
-/** A directory chain, creator first; none when it's missing or unreadable. */
-function chainOf(text: string | null): number[] {
-  if (text === null) return [];
-  try {
-    const chain: unknown = JSON.parse(text);
-    return Array.isArray(chain)
-      ? chain.filter((id): id is number => Number.isSafeInteger(id))
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 /** Every row's count of the live agents it made, once all are in: one pass, about two reads an agent. */
 function recount(sql: SqlStorage): void {
   sql
@@ -688,6 +679,17 @@ function recount(sql: SqlStorage): void {
         "WHERE made.id = agent_listing.account_id AND created <> made.n RETURNING account_id",
     )
     .toArray();
+}
+
+/** Where a page by time starts: the last row before it, `time.accountId`. */
+function beforeOf(after: string | null): {
+  readonly at: number;
+  readonly id: number;
+} {
+  if (after === null)
+    return { at: Number.MAX_SAFE_INTEGER, id: Number.MAX_SAFE_INTEGER };
+  const [at, id] = after.split(".");
+  return { at: Number(at), id: Number(id) };
 }
 
 /**
@@ -744,9 +746,7 @@ function page(
       )
       .toArray()
       .map(fromRow);
-  const [atText, idText] = (q.after ?? "").split(".");
-  const at = q.after === null ? Number.MAX_SAFE_INTEGER : Number(atText);
-  const id = q.after === null ? Number.MAX_SAFE_INTEGER : Number(idText);
+  const { at, id } = beforeOf(q.after);
   if (q.sort === "status")
     return sql
       .exec<Row>(
@@ -783,6 +783,7 @@ function page(
 
 export {
   agentIdsAfter,
+  beforeOf,
   bumpCreated,
   fill,
   fillAfter,
