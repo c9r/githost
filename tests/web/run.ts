@@ -1489,6 +1489,11 @@ jobs:
       ["README: say what the parser handles"],
     ],
     [`/acceptance/atlas/pull/${r1.number}/files`, ["README.md", "quote-aware"]],
+    // Split: pairs with only a new side (lines added with none removed) draw too.
+    [
+      `/acceptance/atlas/pull/${r1.number}/files?diff=split`,
+      ["README.md", "quote-aware", "old beside new", "</html>"],
+    ],
     ["/acceptance/atlas/issues", ["Issues", "No open issues"]],
     ["/acceptance/atlas/issues/new", ["New issue", "Title"]],
     [
@@ -5984,6 +5989,18 @@ jobs:
     "Create a file: from Add file, in a folder typed into its name; a name that's taken keeps the text",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the edit check before may not have made `editing` with PAIR.md. If it
+      // has, this push isn't a fast-forward and is refused, and its branch stands.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+        writeFileSync(join(w, "PAIR.md"), "one\ntwo\n");
+        await git(w, "add", "PAIR.md");
+        await git(w, "commit", "-qm", "A file whose name is taken");
+        await git(w, "push", "-q", remote, "HEAD:refs/heads/editing").catch(
+          () => undefined,
+        );
+      }
       const here = `${R}/edit?ref=editing&new=1`;
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(
@@ -8170,67 +8187,69 @@ jobs:
     },
   );
 
+  // The repository whose launch/ folder is a project with a board: the board's check and the watches' read it.
+  const bw = join(tmp, "brd");
+  let bremote = "";
+  const brd = once(async () => {
+    const { url: burl } = await api<{ url: string }>(
+      "POST",
+      "/acceptance/repos",
+      { body: { name: "brd", writers: ["builder"], readers: [] } },
+    );
+    bremote = burl.replace(
+      "://",
+      `://builder:${encodeURIComponent(builder.token)}@`,
+    );
+    await git(tmp, "init", "-q", "-b", "main", bw);
+    for (const d of [".githost", "launch/issues", "launch/web/issues"])
+      mkdirSync(join(bw, d), { recursive: true });
+    writeFileSync(
+      join(bw, ".githost", "config"),
+      "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+    );
+    writeFileSync(join(bw, "STATUS.md"), "# Status\n\nOne launch.\n");
+    writeFileSync(join(bw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
+    writeFileSync(join(bw, "launch", "web", "STATUS.md"), "# Web\n\nPages.\n");
+    writeFileSync(
+      join(bw, "launch", "issues", "README.md"),
+      "# Launch issues\n\nWhat stands between us and the launch.\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "issues", "tiles.md"),
+      "---\nstate: doing\nrank: 1\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "issues", "copy.md"),
+      "---\nstate: todo\nrank: 2\n---\n# Write the launch copy\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "issues", "old.md"),
+      "---\nstate: done\n---\n# Pick a date\n",
+    );
+    writeFileSync(
+      join(bw, "launch", "web", "issues", "nav.md"),
+      "---\nstate: todo\nrank: 1\nassignees: [builder]\n---\n# Fix the nav\n",
+    );
+    await git(bw, "add", ".");
+    await git(bw, "commit", "-qm", "File four issues");
+    await git(bw, "push", "-q", bremote, "main");
+    // A git push is indexed by the record pass, after the push returns: the board reads
+    // pending until the pass has built the pushed commit. Once it hasn't, every read below
+    // (the page, the project's record) is of that pass: nothing else writes to brd meanwhile.
+    await until(
+      () =>
+        api<{ pending: boolean; status: unknown }>(
+          "GET",
+          "/api/repos/acceptance/brd/record?project=launch",
+        ),
+      (s) => !s.pending && s.status !== null,
+      "the board built from the push",
+    );
+  });
   await check(
     "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and Assigned to you lists yours",
     async () => {
-      const { url: burl } = await api<{ url: string }>(
-        "POST",
-        "/acceptance/repos",
-        { body: { name: "brd", writers: ["builder"], readers: [] } },
-      );
-      const bremote = burl.replace(
-        "://",
-        `://builder:${encodeURIComponent(builder.token)}@`,
-      );
-      const bw = join(tmp, "brd");
-      await git(tmp, "init", "-q", "-b", "main", bw);
-      for (const d of [".githost", "launch/issues", "launch/web/issues"])
-        mkdirSync(join(bw, d), { recursive: true });
-      writeFileSync(
-        join(bw, ".githost", "config"),
-        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
-      );
-      writeFileSync(join(bw, "STATUS.md"), "# Status\n\nOne launch.\n");
-      writeFileSync(join(bw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
-      writeFileSync(
-        join(bw, "launch", "web", "STATUS.md"),
-        "# Web\n\nPages.\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "README.md"),
-        "# Launch issues\n\nWhat stands between us and the launch.\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "tiles.md"),
-        "---\nstate: doing\nrank: 1\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "copy.md"),
-        "---\nstate: todo\nrank: 2\n---\n# Write the launch copy\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "issues", "old.md"),
-        "---\nstate: done\n---\n# Pick a date\n",
-      );
-      writeFileSync(
-        join(bw, "launch", "web", "issues", "nav.md"),
-        "---\nstate: todo\nrank: 1\nassignees: [builder]\n---\n# Fix the nav\n",
-      );
-      await git(bw, "add", ".");
-      await git(bw, "commit", "-qm", "File four issues");
-      await git(bw, "push", "-q", bremote, "main");
-      // A git push is indexed by the record pass, after the push returns: the board reads
-      // pending until the pass has built the pushed commit. Once it hasn't, every read below
-      // (the page, the project's record) is of that pass: nothing else writes to brd meanwhile.
-      await until(
-        () =>
-          api<{ pending: boolean; status: unknown }>(
-            "GET",
-            "/api/repos/acceptance/brd/record?project=launch",
-          ),
-        (s) => !s.pending && s.status !== null,
-        "the board built from the push",
-      );
+      await brd();
       const page = "/acceptance/brd/projects/launch";
       const r = await b.get(page);
       expect(r.status === 200, `the board: ${r.status}`);
@@ -9124,6 +9143,7 @@ jobs:
   await check(
     "Watch: a toggle on a folder, file and project page whose glob comes from the page; Settings › Watching lists it with Unwatch",
     async () => {
+      await brd();
       const folder = "/acceptance/brd/tree?path=launch";
       const pressed = (html: string) =>
         /aria-pressed="(true|false)"[^>]*title="(?:Hear when|Watching)/.exec(
@@ -9217,6 +9237,7 @@ jobs:
           },
         },
       );
+      await brd();
       await api("PUT", "/api/v3/repos/acceptance/brd/subscription", {
         ...as,
         body: { ignored: true },

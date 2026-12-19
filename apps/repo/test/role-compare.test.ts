@@ -309,15 +309,35 @@ function selectSays(
   });
 }
 
+/** The most rows a page read, and for each pair it compared, and every row the pages wrote. */
+const most = { page: 0, perPair: 0, written: 0 };
+
 /** Every page of the comparison, added up. */
 function compared(sql: SqlStorage): Omit<Reach.RoleComparison, "next"> {
   const total = { pairs: 0, roles: 0, reviews: 0, limits: 0 };
   let from: Reach.ComparedTo | null = { agentId: 0, repoId: 0 };
   while (from !== null) {
-    const page: Reach.RoleComparison = RoleCompareOps.comparePage(
-      { sql },
-      from,
-    );
+    const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+    const exec = sql.exec.bind(sql);
+    Object.defineProperty(sql, "exec", {
+      configurable: true,
+      value: (query: string, ...bindings: unknown[]) => {
+        const cursor = exec(query, ...bindings);
+        cursors.push(cursor);
+        return cursor;
+      },
+    });
+    let page: Reach.RoleComparison;
+    try {
+      page = RoleCompareOps.comparePage({ sql }, from);
+    } finally {
+      Reflect.deleteProperty(sql, "exec");
+    }
+    const read = cursors.reduce((n, c) => n + c.rowsRead, 0);
+    most.page = Math.max(most.page, read);
+    if (page.pairs > 0)
+      most.perPair = Math.max(most.perPair, read / page.pairs);
+    most.written += cursors.reduce((n, c) => n + c.rowsWritten, 0);
     total.pairs += page.pairs;
     total.roles += page.roles;
     total.reviews += page.reviews;
@@ -382,12 +402,17 @@ describe("comparing today's roles with the ones agents' own rows would give", ()
     }
     console.log(
       "role compare, made-up Tenants: " +
-        JSON.stringify({ ...totals, wrongShows }),
+        JSON.stringify({ ...totals, wrongShows, most }),
     );
     expect(wrongShows).toBeGreaterThan(20);
     // Nobody's role, review or limits change by the conversion.
     expect(totals.pairs).toBeGreaterThan(1000);
     expect(totals).toMatchObject({ roles: 0, reviews: 0, limits: 0 });
+    // The route's declared rows (tenant-routes.ts) rest on these: 25 pairs a page, under 100 rows each
+    // with the agents' own reads shared among them.
+    expect(most.perPair).toBeLessThanOrEqual(100);
+    expect(most.page).toBeLessThanOrEqual(2500);
+    expect(most.written).toBe(0);
   }, 300_000);
 
   it("answers counts alone to auth's own purpose, a page at a time, and refuses anyone else", async () => {
@@ -402,13 +427,28 @@ describe("comparing today's roles with the ones agents' own rows would give", ()
       stub.fetch("https://tenant/reach/compare" + query, {
         headers: await service(purpose),
       });
-    const answered = await ask("role-compare");
-    expect(answered.status).toBe(200);
-    expect(await answered.json()).toEqual({
-      pairs: AGENTS.length * REPOS.length,
+    const counts = {
       roles: expect.any(Number) as unknown,
       reviews: expect.any(Number) as unknown,
       limits: expect.any(Number) as unknown,
+    };
+    // 35 pairs: a page of 25, and the rest from where it got to.
+    const answered = await ask("role-compare");
+    expect(answered.status).toBe(200);
+    const first = await answered.json<Reach.RoleComparison>();
+    expect(first).toEqual({
+      pairs: 25,
+      ...counts,
+      next: expect.any(Object) as unknown,
+    });
+    const at = first.next ?? { agentId: 0, repoId: 0 };
+    const rest = await ask(
+      "role-compare",
+      "?agentId=" + String(at.agentId) + "&repoId=" + String(at.repoId),
+    );
+    expect(await rest.json()).toEqual({
+      pairs: AGENTS.length * REPOS.length - 25,
+      ...counts,
       next: null,
     });
     const refused = await ask("members");
