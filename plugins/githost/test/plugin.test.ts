@@ -18,6 +18,8 @@ import {
   Meter,
   HELD_ASK_MS,
   PERSON_SAID,
+  CD_GIT_HINT,
+  cdGitRefusal,
   Purse,
   Refused,
   SPENT,
@@ -2658,5 +2660,21 @@ void describe("asking again about the status", () => {
     assert.equal(asks("off", "0123456789abcdef0124"), false);
     assert.equal(asks("half", "0123456789abcdef0124"), true);
     assert.equal(asks("half", "0123456789abcdef0125"), false);
+  });
+});
+
+void describe("a refused cd and git", () => {
+  void test("says why, and how to write it, only on a refusal of a command pairing cd with git", () => {
+    const no = "Permission to use Bash was denied: don't ask mode";
+    assert.equal(
+      cdGitRefusal("cd /work/repo && git status", no),
+      `${no}\n${CD_GIT_HINT}`,
+    );
+    assert.equal(cdGitRefusal("git -C /work/repo status", no), no);
+    assert.equal(cdGitRefusal("cd /work && ls", no), no);
+    assert.equal(cdGitRefusal("cdx gitk", no), no);
+    assert.equal(cdGitRefusal(undefined, no), no);
+    assert.match(CD_GIT_HINT, /git -C <absolute path>/);
+    assert.match(CD_GIT_HINT, /bash <path to the script>/);
   });
 });

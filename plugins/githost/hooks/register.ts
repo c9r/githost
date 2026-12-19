@@ -2453,6 +2453,21 @@ const COMPOSE_MS = 3_000;
 export const besideText = (text: string): string =>
   `The githost plugin, with what piled up while you worked: ${text}`;
 
+/**
+ * What a refused Bash command that changes folder and runs git is told. Claude Code holds such a
+ * command for a person's approval, and where nobody can approve (don't-ask mode, as githost runs
+ * agents) it's refused with no reason the agent can act on, so it retries or gives up.
+ */
+export const CD_GIT_HINT =
+  "githost: Claude Code holds a command that both runs `cd` and runs `git` for a person's approval, since the folder could hold a repository whose hooks git would run, and where nobody can approve, it's refused. Write it without the `cd`: `git -C <absolute path> ...` and absolute paths, or put the steps in a script and run `bash <path to the script>`.";
+
+/** A refusal of a Bash command that pairs `cd` with `git`, with why and how to write it instead. */
+export function cdGitRefusal(command: unknown, deny: string): string {
+  if (typeof command !== "string") return deny;
+  if (!/\bcd\b/.test(command) || !/\bgit\b/.test(command)) return deny;
+  return `${deny}\n${CD_GIT_HINT}`;
+}
+
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
@@ -2674,4 +2689,13 @@ export function register(on: On): void {
 
   // take_delivery and ack_delivery are the plugin's, not the agent's.
   on("tool.offer", { tool: HIDDEN }, async () => ({ isOffered: false }));
+
+  // A refused command that pairs `cd` with `git` says why, and how to write it so it runs. Every
+  // other call, and any that wasn't refused, passes as it came.
+  on("tool.call", { tool: "Bash" }, async (_$, e, next) => {
+    const done = await next(e);
+    if (!isObj(done) || typeof done.deny !== "string") return done;
+    const deny = cdGitRefusal(isObj(e) ? e.command : undefined, done.deny);
+    return deny === done.deny ? done : { ...done, deny };
+  });
 }
