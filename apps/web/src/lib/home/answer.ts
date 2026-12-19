@@ -2,10 +2,12 @@
 // the agents the viewer answers for and what they spent (@githost/rest/home). No reads, so tests run
 // it as it is.
 //
-// It says only what those reads know. They don't know whether a branch's checks pass, so it never
-// says all is well; a read that failed is said, and never read as nothing wrong.
+// It says only what those reads know. A default branch failing in a repository the work is in
+// (./failing.ts) comes first. Those it didn't read may fail too, so it never says all is well; a read
+// that failed is said, and never read as nothing wrong.
 
 import type { Spend, Stops } from "@githost/rest/home";
+import { failingTitle, type Failing } from "./failing.ts";
 
 export type Incident = Stops["incidents"][number];
 
@@ -216,10 +218,13 @@ export function answerOf(i: {
   readonly stops: Stops | Failed;
   readonly spend: Spend | Failed;
   readonly troubles: readonly Trouble[];
+  /** The repositories the work is in whose default branch is failing, the longest first. */
+  readonly failing?: readonly Failing[] | undefined;
   /** Whether the viewer answers for any agent. */
   readonly anyAgents: boolean;
 }): Answer {
   const { stops, spend, troubles, anyAgents } = i;
+  const failing = i.failing ?? [];
   const usual = spend === null ? null : usualOf(spend);
   const costly = usual?.high === true ? timesWords(usual.times) : null;
   if (stops === null)
@@ -235,16 +240,25 @@ export function answerOf(i: {
     unread.length === 0
       ? ""
       : `${listWords(unread)} agents couldn’t be read just now.`;
-  if (troubles.length > 0) {
-    const named = troubles.slice(0, NAMED).map((t) => t.title);
+  if (troubles.length > 0 || failing.length > 0) {
+    // A failing branch first: it holds up everyone's work in that repository, as GitHub's red ✗ does.
+    const branches = failing.slice(0, NAMED).map(failingTitle);
+    const stopped = troubles
+      .slice(0, NAMED - branches.length)
+      .map((t) => t.title);
+    const named = [...branches, ...stopped];
     // Two stops that name one agent after another ("fixer stopped: …") read as sentences, not clauses.
-    const past = stops.incidents_count - named.length;
+    const past = stops.incidents_count - stopped.length;
+    const red = failing.length - branches.length;
     const lead = named.some((t) => t.includes(":"))
       ? `${named.join(". ")}.`
       : `${named.map((t, k) => (k === 0 ? t : low(t))).join(", and ")}.`;
     return {
       lead: costly === null ? lead : `${lead} Spend is ${costly}.`,
       rest: [
+        red > 0
+          ? `${red === 1 ? "One other branch is" : `${String(red)} other branches are`} failing too.`
+          : "",
         past > 0
           ? `${past === 1 ? "One other thing has" : `${String(past)} other things have`} stopped agents too.`
           : "",

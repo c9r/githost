@@ -4,7 +4,7 @@
 // the agents they answer for and what those spent. Under it: what's gone wrong, one entry a cause,
 // with what the agents do next and the one thing a person could; what comes first, from the Projects
 // their agents' issues are on; what's ready for them, lib/ready-list.ts's one list, a few and then Show all, never counted; what it costs; and what each
-// agent they answer for said since. /agents keeps every agent's words, newest first (projects/design/home-feed/).
+// agent they answer for said since. A repository the work is in whose default branch fails is among what's gone wrong. /agents keeps every agent's words, newest first (projects/design/home-feed/).
 // Each part says why it's empty, and says so when it couldn't read (githost#135): the opening line too.
 // Opening the page moves nothing: "I'm caught up" at its foot does.
 import Blankslate from "../components/Blankslate.astro";
@@ -110,7 +110,9 @@ const back = "/";
 // or a stranger's, has neither: then it's the page's name.
 const totals = home.totals === UNREAD ? null : home.totals;
 const troubles = totals === null ? [] : troublesOf(totals.stops, me?.name ?? null);
-const answer = home.totals === null ? null : answerOf({ stops: totals?.stops ?? null, spend: totals?.spend ?? null, troubles, anyAgents });
+/** The repositories the work is in whose default branch is failing (lib/home/failing.ts). */
+const failing = home.failing === UNREAD ? [] : home.failing;
+const answer = home.totals === null ? null : answerOf({ stops: totals?.stops ?? null, spend: totals?.spend ?? null, troubles, failing, anyAgents });
 /** What one agent last said, for the entry about it: what it was on when it stopped. */
 const saidBy = new Map(agentRows.flatMap((r) => (r.said === null ? [] : [[r.login, r.said.text] as const])));
 /** Owners past the last one Home reads: their agents are on their own pages, so this says which. */
@@ -132,6 +134,7 @@ const filling = totals?.stops.filling ?? [];
     )}
     {!firstRun && home.totals === UNREAD && <CouldntRead what="what has stopped, or what your agents spent" />}
     {!firstRun && !seenRead && <CouldntRead what="when you last looked" />}
+    {!firstRun && home.failing === UNREAD && <CouldntRead what="whether your repositories’ default branches pass" />}
     {past.length > 0 && <p class="hint ink-links">Not counted here: {past.map((o, i) => <>{i > 0 && ", "}<a href={`/agents/tree?org=${encodeURIComponent(o)}`}>{o}’s agents</a></>)}.</p>}
     {filling.length > 0 && <p class="hint">Still adding up {filling.join(", ")}’s agents, so there may be more here soon.</p>}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
@@ -158,7 +161,7 @@ const filling = totals?.stops.filling ?? [];
     </section>
   ) : (
     <>
-      {troubles.length > 0 && <Troubles troubles={troubles} more={(totals?.stops.incidents_count ?? 0) - troubles.length} said={saidBy} />}
+      {troubles.length + failing.length > 0 && <Troubles troubles={troubles} failing={failing} more={(totals?.stops.incidents_count ?? 0) - troubles.length} said={saidBy} />}
 
       <div class="hm-cols">
       <div class="hm-col">
