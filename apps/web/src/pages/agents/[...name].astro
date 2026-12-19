@@ -850,7 +850,8 @@ const haltRunner = live === undefined ? null : (() => {
   /* Nothing to show: one quiet line, not a box. */
   .pf-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   /* Beside a sheet, every line of text shares one left edge: the sheet's own text's. */
-  .pf > .pf-quiet, .sheet ~ .pf-quiet, .sheet ~ .pf-links, .pf-rest > summary { padding-inline: var(--head-inset); }
+  /* With a sheet or without one (a section with nothing in it), so the page keeps one edge throughout. */
+  .pf > .pf-quiet, .pf-sec > .pf-head, .pf-sec > .pf-quiet, .pf-sec > .pf-links, .pf-rest > summary { padding-inline: var(--head-inset); }
   .pf-rest > summary { width: max-content; padding-block: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); cursor: pointer; }
   .pf-links { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-links a { color: var(--fg-muted); }
