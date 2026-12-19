@@ -432,11 +432,11 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   its own state). Items in fenced code don't count. The parent's blob is
   compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
   there's no such unticked item.
-  A database issue's checklist is promoted the same way, by its number, with MCP's `promote`
-  (`subject: "issue:<n>"`): a new issue, and the item in the parent's body made a plain line naming
-  it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The parent
-  shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
-  pull request. A number that names an issue file promotes that file's item.
+  MCP's `promote` takes the issue's number. A number an issue file holds promotes that file's item,
+  as above. A database issue's item becomes a new issue, and the item in the parent's body a plain
+  line naming it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up.
+  The parent shows on the new issue's timeline, and its body's prior text is kept as an edit's is.
+  422 on a pull request.
 
 ### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
 

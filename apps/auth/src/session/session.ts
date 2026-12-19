@@ -64,6 +64,24 @@ type SessionGoal =
     }
   | { readonly text: string };
 
+/** The most kinds of thing a rest says it's waiting on (review, check, merge, mention, call, wake…). */
+const MAX_REST_ON = 16;
+
+/**
+ * A session's rest with its goal unmet: `waiting` on `on`; `idle`, nothing pending; or `stalled`,
+ * nothing pending and a nudge got nothing done.
+ */
+interface SessionRest {
+  readonly as: "waiting" | "idle" | "stalled";
+  readonly on: readonly string[];
+  /** People are all it waits for. */
+  readonly personOnly: boolean;
+  readonly at: number;
+  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  readonly wakeAt: number | null;
+  readonly wakeMessage: number | null;
+}
+
 /**
  * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
  * `$.start`, as its run and what set it off. Its words are the session's message.
@@ -337,6 +355,11 @@ interface SessionReach {
   readonly exhausted: boolean;
   /** The viewer is its person owner or in its chain: they may start and fund it. */
   readonly manage: boolean;
+  /**
+   * The viewer may read its sessions, so how it stands is theirs to know from any repository. Where
+   * false, a front shows it only on a repository the agent works in.
+   */
+  readonly sees: boolean;
 }
 
 /**
@@ -1181,9 +1204,14 @@ export type {
   TranscriptWholeState,
 };
 
-export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
+export type {
+  SessionRest as Rest,
+  SessionFailed as Failed,
+  SessionFailedWhy as FailedWhy,
+};
 export { MAX_FAILED_DETAIL, failedOf, refusalOf, waitsOnBudget, wordsOf };
 export {
+  MAX_REST_ON,
   NO_SESSION,
   compactOfRow,
   fromSessionRow as fromRow,

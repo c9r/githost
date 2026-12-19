@@ -100,7 +100,11 @@ void test("sign-in failing after an upload rolls back what went up, the last fir
         ),
       rollBack: (uploaded) => {
         back.push(...uploaded.map((d) => d.worker).reverse());
-        return Promise.resolve(uploaded.map((d) => `${d.worker}: back`));
+        return Promise.resolve({
+          lines: uploaded.map((d) => `${d.worker}: back`),
+          wentBack: ["b"],
+          stayed: ["a"],
+        });
       },
     },
   );
@@ -113,5 +117,8 @@ void test("sign-in failing after an upload rolls back what went up, the last fir
   );
   assert.match(stopped.message, /Never uploaded: c\./);
   assert.equal(stopped.rolledBack, true);
-  assert.match(stopped.why, /after b's upload/);
+  assert.match(
+    stopped.why,
+    /^NOT rolled back, still on this deploy: a\. .*after b's upload .*, so b went back\.$/,
+  );
 });

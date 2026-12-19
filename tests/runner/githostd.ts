@@ -578,7 +578,7 @@ async function main(): Promise<void> {
     async () => {
       const r = await call(
         "POST",
-        `${sessionsPath}/${session}/stop`,
+        `${sessionsPath}/${session}/cancel`,
         person.token,
       );
       must(r.status === 202, `stop → ${r.status} ${r.text}`);
@@ -739,7 +739,7 @@ async function main(): Promise<void> {
       // Stop it again: a second ended branch.
       const st = await call(
         "POST",
-        `${sessionsPath}/${s2.id}/stop`,
+        `${sessionsPath}/${s2.id}/cancel`,
         person.token,
       );
       must(st.status === 202, `stop → ${st.status} ${st.text}`);

@@ -3,9 +3,9 @@
 // off for 73 minutes because a one-line fix could only go out with a full deploy of main).
 //
 // --ref runs the deploy from a worktree of that commit, with the same flags: the commit's own script,
-// Workers and resources deploy it, as they would from a checkout of it. Before that, from here:
-//   - the commit must contain the rollback floor (config/rollback-floor.ts), by git ancestry;
-//   - its own script must take --ref's hand-over (REF_ENV), or it would deploy something else.
+// Workers and resources deploy it, as they would from a checkout of it. Before that, from here,
+// the commit must contain the rollback floor (config/rollback-floor.ts), by git ancestry. The floor has
+// --ref itself, so the commit's own script takes the hand-over (REF_ENV).
 // The worktree is kept under .cloudflare/selfhost-ref/<commit>, so running the same command again
 // (or --resume) reuses it.
 //
@@ -298,24 +298,6 @@ export function recordVersion(
     .join("_")
     .slice(0, 64)
     .replace(/[._-]+$/, "");
-}
-
-/**
- * Does `sha`'s own script take --ref's hand-over (it reads REF_ENV)? An older one would deploy without
- * --only's scoping and say nothing of the ref, so it isn't handed anything.
- */
-export function takesHandOver(git: Git, sha: string): boolean {
-  return (
-    git([
-      "grep",
-      "-q",
-      "-F",
-      "process.env[REF_ENV]",
-      sha,
-      "--",
-      "scripts/selfhost-system.ts",
-    ]).code === 0
-  );
 }
 
 /**

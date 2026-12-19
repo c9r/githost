@@ -498,7 +498,7 @@ describe("a schedule acts only for those who can push here now", () => {
     });
   });
 
-  it("doesn't run or write once the lander's standing changes", async () => {
+  it("doesn't run or write once the lander is stopped, and says so", async () => {
     await withCollab(async (access0) => {
       const { access, leaf } = standingWorld(access0, {
         role: "write",
@@ -514,9 +514,11 @@ describe("a schedule acts only for those who can push here now", () => {
       expect(leaf).toHaveLength(0);
       const [run] = PushHooksSql.selectRuns(changed.context.sql, 1, null, true);
       expect(run?.outcome).toBe("skipped");
+      // Why, and what undoes it: unsuspending the lander, not landing the file again.
       expect(run?.message).toContain(
-        "ann/bot, who landed register.ts, can no longer push here",
+        "ann/bot, who landed register.ts, is stopped (ann stopped them at ",
       );
+      expect(run?.message).toContain("it runs again once they're unsuspended");
       expect(wrote(changed)).toEqual([]);
 
       // Nor is anything it said before written as it now: its comments are refused.
