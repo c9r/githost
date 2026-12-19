@@ -1010,7 +1010,7 @@ describe("a push refused or failed once git has sent it: told in its report, sin
     expect(await plain.text()).toBe(why + "\n");
   });
 
-  it("a receive that fails: a 503 says to push again; a 500 says to fetch and see whether it landed", async () => {
+  it("a receive that fails: a 503 says to push again; a 500 says to fetch and see whether it arrived", async () => {
     const failing = (status: number, message: string) =>
       world({
         receive: async (_c, _h, pack) => {
@@ -1030,7 +1030,7 @@ describe("a push refused or failed once git has sent it: told in its report, sin
     const broke = await serveGit(push(REPORTS), failing(500, "boom").deps, "r");
     expect(broke.status).toBe(200);
     expect(await broke.text()).toContain(
-      "unpack githost couldn't finish the push (internal error); fetch to see whether it landed, then push again\n",
+      "unpack githost couldn't finish the push (internal error); fetch to see whether it arrived, then push again\n",
     );
   });
 

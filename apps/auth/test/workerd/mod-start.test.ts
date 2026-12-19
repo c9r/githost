@@ -173,7 +173,7 @@ describe("a mod's start", () => {
     );
     const why = (login: string): string =>
       login +
-      ", who landed the mod, couldn't start mona/scout by hand, and a mod starts only an agent that whoever landed it could";
+      ", who put the mod in place, couldn't start mona/scout by hand, and a mod starts only an agent that whoever put it in place could";
     expect(await answers()).toEqual([
       { key: "r977.5", session: null, why: why("octo") },
       { key: "r977.6", session: null, why: why("admin") },

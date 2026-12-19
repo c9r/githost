@@ -1105,6 +1105,13 @@ export function renderSpent(b: Budget, now = Date.now()): string {
 const LOWERED_RECENT_MS = 600_000;
 
 /**
+ * The longest a held session goes before it asks githost again. Every held session asks, so with an
+ * outage or a rate limit, asking each second would help keep githost down. A person who's there waits
+ * for none of this: their next prompt asks at once.
+ */
+export const HELD_ASK_MS = 30_000;
+
+/**
  * Said once as the end nears, while there's still enough left to push. Never "stop" or "end your
  * turn": agents do as it says, and stopped with a third of their budget left (sh-sysdog's run 3).
  */
@@ -1151,6 +1158,10 @@ export class Purse {
   private said = false;
   /** A request was held because githost had never said what's left. */
   waiting = false;
+  /** While held: the asks githost hasn't answered, and when the next may go. */
+  private asks = 0;
+  private askAt = 0;
+  private asking = false;
 
   readonly meter: Meter;
   private readonly say: (text: string) => void;
@@ -1188,7 +1199,29 @@ export class Purse {
     this.budget = budget;
     if (!this.waiting) return;
     this.waiting = false;
+    this.asks = 0;
+    this.askAt = 0;
     this.say("githost answers again: go on from where you stopped.");
+  }
+
+  /**
+   * Each second: a held session asks githost again, at once and then after twice as long each time,
+   * up to HELD_ASK_MS. Each wait is cut by up to half at random, so sessions held together don't all
+   * ask together. `known` reads the session, which a report needs.
+   */
+  async askAgain(known: () => Promise<void>): Promise<void> {
+    if (!this.waiting || this.asking || this.now() < this.askAt) return;
+    // The next ask's time is set first: an answer (hear) clears it.
+    this.asks++;
+    const wait = Math.min(HELD_ASK_MS, 1000 * 2 ** this.asks);
+    this.askAt = this.now() + wait * (1 - Math.random() / 2);
+    this.asking = true;
+    try {
+      await known();
+      await this.meter.flush();
+    } finally {
+      this.asking = false;
+    }
   }
 
   /**
@@ -1771,6 +1804,10 @@ function mergedLine(old: Line, now: Line): Line {
  * githost keeps each delivery leased for two minutes, longer than anything waits here, and offers it
  * again if it's never acknowledged: a plugin that dies loses nothing.
  */
+/** Said once in a person's own session, which the plugin doesn't deliver to yet. */
+export const PERSON_SAID =
+  "githost's plugin is for agents for now. Messages to you are on githost, in your Notifications.";
+
 export class Courier {
   /** Delivered ids whose ack hasn't reached githost yet, with the tries so far. */
   readonly unacked = new Map<string, number>();
@@ -1778,6 +1815,12 @@ export class Courier {
   session: Session | null | undefined;
   /** Whether githost says this is an agent's session, started by a runner or not; false until it does. */
   isAgent = false;
+  /**
+   * A person's own session: githost said the account isn't an agent, or offers this connection none of
+   * the plugin's tools, as when they signed in as themselves. Nothing is taken or acknowledged for
+   * them, so what's addressed to them stays unread on githost, and githost isn't asked again.
+   */
+  forPerson = false;
   /** Drop machinery (GITHOST_MACHINERY, "drop" unless it says "keep"). */
   dropMachinery = true;
   /** What waits for the session, by thread. */
@@ -1815,7 +1858,7 @@ export class Courier {
 
   /** One tick of the loop: settle owed acks, then one long-poll and what it brings. */
   async tick(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.forPerson) return;
     if (this.skip > 0) {
       this.skip--;
       return;
@@ -1829,6 +1872,10 @@ export class Courier {
       // or nothing it uses would be reported.
       if ((!this.begun || this.session === undefined) && !(await this.begin()))
         return;
+      // Nothing is taken until githost has said whose session this is: a failed read could be a
+      // person's. Thrown, so the loop backs off as for any failure.
+      if (this.session === undefined)
+        throw new Error("the session hasn't been read yet");
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
@@ -1868,6 +1915,8 @@ export class Courier {
    */
   async begin(): Promise<boolean> {
     await this.readSession();
+    // A person's own session: nothing to begin.
+    if (this.forPerson) return false;
     this.begun = await this.sayGoal();
     return this.begun;
   }
@@ -1885,6 +1934,7 @@ export class Courier {
     try {
       const answer = await this.port.session();
       if (isObj(answer)) this.isAgent = answer.agent === true;
+      if (isObj(answer) && answer.agent === false) return this.person();
       const s = parseSession(answer);
       if (s === undefined)
         this.warn(
@@ -1893,8 +1943,10 @@ export class Courier {
         );
       else this.session = s;
     } catch (err) {
-      // A githost without the tool, or not reachable now: deliveries still
-      // go, with the session as last read (each delivery reads it again).
+      // Signed in as a person, the connection has none of the plugin's tools.
+      if (/unknown tool/i.test(String(err))) return this.person();
+      // Not reachable now: deliveries still go, with the session as last read
+      // (each delivery reads it again).
       if (err instanceof Refused)
         this.warn("session", `can't read the session: ${err.message}`);
     }
@@ -2045,7 +2097,14 @@ export class Courier {
 
   /** What githost kept for a turn that's starting, into the pile. Late or failed, it's kept for the next. */
   private async takeKept(): Promise<void> {
-    if (!this.out && this.begun && !this.goalRefused && this.failures === 0)
+    if (
+      !this.out &&
+      !this.forPerson &&
+      this.session !== undefined &&
+      this.begun &&
+      !this.goalRefused &&
+      this.failures === 0
+    )
       try {
         const d = parseDelivery(await this.port.beside());
         if (d !== undefined && d !== null) {
@@ -2103,6 +2162,14 @@ export class Courier {
         return;
       }
     }
+  }
+
+  /** A person's own session: said once, and nothing more is asked of githost for it. */
+  private person(): void {
+    this.forPerson = true;
+    this.session = null;
+    this.inbox.clear();
+    this.warn("person", PERSON_SAID);
   }
 
   /** Says a problem once per kind, in the session's log, never to the model. */
@@ -2385,6 +2452,21 @@ const COMPOSE_MS = 3_000;
 export const besideText = (text: string): string =>
   `The githost plugin, with what piled up while you worked: ${text}`;
 
+/**
+ * What a refused Bash command that changes folder and runs git is told. Claude Code holds such a
+ * command for a person's approval, and where nobody can approve (don't-ask mode, as githost runs
+ * agents) it's refused with no reason the agent can act on, so it retries or gives up.
+ */
+export const CD_GIT_HINT =
+  "githost: Claude Code holds a command that both runs `cd` and runs `git` for a person's approval, since the folder could hold a repository whose hooks git would run, and where nobody can approve, it's refused. Write it without the `cd`: `git -C <absolute path> ...` and absolute paths, or put the steps in a script and run `bash <path to the script>`.";
+
+/** A refusal of a Bash command that pairs `cd` with `git`, with why and how to write it instead. */
+export function cdGitRefusal(command: unknown, deny: string): string {
+  if (typeof command !== "string") return deny;
+  if (!/\bcd\b/.test(command) || !/\bgit\b/.test(command)) return deny;
+  return `${deny}\n${CD_GIT_HINT}`;
+}
+
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
@@ -2446,8 +2528,7 @@ export function register(on: On): void {
       c.dropMachinery = (await $.env.get("GITHOST_MACHINERY")) !== "keep";
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
-        if (purse?.waiting === true)
-          void c.known().then(() => purse?.meter.flush());
+        void purse?.askAgain(() => c.known()).catch(() => undefined);
         // Apart from the long-poll, which may be waiting: what has piled up a minute goes in.
         void c.due().catch(() => undefined);
         return c.tick();
@@ -2607,4 +2688,13 @@ export function register(on: On): void {
 
   // take_delivery and ack_delivery are the plugin's, not the agent's.
   on("tool.offer", { tool: HIDDEN }, async () => ({ isOffered: false }));
+
+  // A refused command that pairs `cd` with `git` says why, and how to write it so it runs. Every
+  // other call, and any that wasn't refused, passes as it came.
+  on("tool.call", { tool: "Bash" }, async (_$, e, next) => {
+    const done = await next(e);
+    if (!isObj(done) || typeof done.deny !== "string") return done;
+    const deny = cdGitRefusal(isObj(e) ? e.command : undefined, done.deny);
+    return deny === done.deny ? done : { ...done, deny };
+  });
 }

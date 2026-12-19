@@ -293,7 +293,7 @@ const projectView: Tool = {
   name: "project_view",
   title: "A Project's view",
   description:
-    "Read a Project: its fields (with each single select's options and each iteration), its views, and a page of one view's items in that view's order with its filter applied, each with its values by field name. `view` is a view's number (the first view when absent); `after` pages (the `next` of the page before). An item's `item` is what project_set_item takes.",
+    "Read a Project: its fields (with each single select's options and each iteration), its views, and a page of one view's items in that view's order with its filter applied, each with its values by field name. Archived items are in no view: project_archived lists them. `view` is a view's number (the first view when absent); `after` pages (the `next` of the page before). An item's `item` is what project_set_item takes.",
   inputSchema: object(
     {
       owner: S.owner,
@@ -383,6 +383,62 @@ const projectView: Tool = {
         " of " +
         String(got.page.total) +
         " items" +
+        (got.page.after === null ? "." : "; more with after."),
+    );
+  },
+};
+
+// ---- project_archived ----
+
+const projectArchived: Tool = {
+  name: "project_archived",
+  title: "A Project's archived items",
+  description:
+    "The items archived on a Project, the latest archived first, each with its values by field name; project_set_item with `archived: false` brings one back to its views. `query` matches words of their titles; `after` pages (the `next` of the page before). Without `query`, `total` counts every archived item, those in repositories you can't read too (shown as redacted); with it, only those you can read that match.",
+  inputSchema: object(
+    {
+      owner: S.owner,
+      number: S.number,
+      query: { type: "string", description: "Words their titles hold." },
+      after: {
+        type: "string",
+        description: "The next page: the `next` of the one before.",
+      },
+      limit: { type: "integer", minimum: 1, maximum: MAX_ITEMS },
+    },
+    ["owner", "number"],
+  ),
+  annotations: { title: "A Project's archived items", ...READ },
+  purpose: PROJECTS_PURPOSE,
+  // The directory (1), the page of archived items (1).
+  bound: 2,
+  write: false,
+  async handler(a, ctx) {
+    const limit = int(a, "limit", 1, MAX_ITEMS);
+    if (typeof limit === "string") return badArguments(limit);
+    const found = await located(ctx, a);
+    if (isResult(found)) return found;
+    const got = await ctx.call("repo", (token) =>
+      ProjectsClient.archive(access(ctx, token), found.id, {
+        query: str(a, "query") ?? "",
+        first: limit ?? 30,
+        after: str(a, "after"),
+      }),
+    );
+    const p = got.project;
+    return toolResult(
+      false,
+      {
+        project: { owner: p.ownerLogin, number: p.number, title: p.title },
+        items: got.page.rows.map((i) => itemBrief(got.fields, i)),
+        total: got.page.total,
+        next: got.page.after,
+        url: projectPage(ctx, p) + "/archive",
+      },
+      p.title +
+        ": " +
+        String(got.page.total) +
+        " archived" +
         (got.page.after === null ? "." : "; more with after."),
     );
   },
@@ -545,7 +601,13 @@ const projectSetItem: Tool = {
     return toolResult(
       false,
       { item: itemBrief(now.fields, now.item) },
-      "Item " + String(itemId) + " set.",
+      "Item " +
+        String(itemId) +
+        (archived === true
+          ? " archived: it's out of the Project's views until project_set_item with archived false brings it back."
+          : archived === false
+            ? " is in the Project's views again."
+            : " set."),
     );
   },
 };
@@ -827,6 +889,7 @@ const projectSaveView: Tool = {
 
 export {
   projectAddField,
+  projectArchived,
   projectAddItem,
   projectSaveView,
   projectSetItem,
