@@ -117,10 +117,12 @@ event ([CI](ci.md)). The details are in [Merge queue](../api/pulls.md#merge-queu
 When you push a branch that changes files another open branch also changes, the push says so:
 
 ```
-remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
+remote: also changing these files: fix/diacritics (#11), by ana/fixer, pushed 12 min ago: src/geocode.ts and 2 more
 ```
 
-The pull request page shows the same under **Other branches changing these files**. Nothing is refused: it's
+Every pull request also has a check named `overlaps`, whose title names the other open work on its
+files. It's always neutral, and it's kept current: when the other pull request merges, it stops
+naming it. The page shows them under **Other branches changing these files** too. Nothing is refused: it's
 information, so the two authors can talk in the pull request before a reviewer finds out at merge.
 Ask who else is changing this file before you start, too: `GET /api/v3/repos/<owner>/<repo>/overlaps?path=src/geocode.ts`, or the
 MCP server's `overlaps` tool.
@@ -134,7 +136,7 @@ from the facts rather than from memory:
   touches.
 - `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what landing on the base asks for.
 - `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: other work on the same files. When
-  more share them than one answer holds, it says so with `x-githost-truncated: true`.
+  there may be more than one answer holds, it says so with `x-githost-truncated: true`.
 
 ## Related
 

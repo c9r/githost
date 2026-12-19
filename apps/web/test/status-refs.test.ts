@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  shortRef,
   partsBetween,
   statusLinks,
   statusParts,
@@ -127,4 +128,12 @@ void test("a status drawn in two parts keeps every word and every link, once", (
     { text: "geo/atlas#12", href: "/geo/atlas/issues/12" },
     { text: ", as asked." },
   ]);
+});
+
+void test("a repository's own page shortens its own references, and no other's", () => {
+  assert.equal(shortRef("ada/maps#12", "Ada/Maps"), "#12");
+  assert.equal(shortRef("ada/maps-old#12", "ada/maps"), "ada/maps-old#12");
+  assert.equal(shortRef("bo/tiles#3", "ada/maps"), "bo/tiles#3");
+  assert.equal(shortRef("#12", "ada/maps"), "#12");
+  assert.equal(shortRef("ada/maps#12", undefined), "ada/maps#12");
 });

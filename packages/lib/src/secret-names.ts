@@ -145,11 +145,15 @@ const MODEL_LOGIN_HEADERS: Readonly<
 };
 
 /**
- * A new secret of a person's own, as access.md §5 says it starts: the model login used by all their agents and
- * held back to Anthropic's API; anything else used by none of their agents until they choose which. Whoever
- * sets it may say otherwise in the same PUT. The Remote Control login isn't chosen here at all (LOGIN_NAME).
+ * How a new Codespaces secret starts (access.md §5). At every level the model login is held back to Anthropic's
+ * API, so agents use it and never see it. A person's own says which of their agents use it: the model login all of
+ * them, anything else none until they choose. Whoever sets it may say otherwise in the same PUT. The Remote
+ * Control login isn't chosen here at all (LOGIN_NAME).
  */
-function personDefaults(name: string): {
+function newSecretDefaults(
+  name: string,
+  personal: boolean,
+): {
   readonly agents: "all" | "selected";
   readonly place: KeyPlace.Place | null;
 } {
@@ -164,7 +168,10 @@ function personDefaults(name: string): {
           calls: knownKeyFor("api.anthropic.com")?.where.calls ?? null,
         },
       }
-    : { agents: name === LOGIN_NAME ? "all" : "selected", place: null };
+    : {
+        agents: !personal || name === LOGIN_NAME ? "all" : "selected",
+        place: null,
+      };
 }
 
 /**
@@ -189,7 +196,7 @@ export {
   SUBSCRIPTION_NAMES,
   heldBackHeaders,
   nameAt,
-  personDefaults,
+  newSecretDefaults,
   refusedInMachine,
   secretName,
   siteAdminOnly,

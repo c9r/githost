@@ -3,7 +3,7 @@
 // check is the tool's (contents:read). Three subrequests: the directory batch that resolves the
 // repository, the overlaps, and one batch naming the agents and owners they list.
 import { namedByIds } from "@githost/directory/read";
-import * as OverlapClient from "@githost/repo/overlap-client";
+import * as OverlapsClient from "@githost/repo/overlaps-client";
 import {
   COLLAB_PURPOSE,
   S,
@@ -27,7 +27,7 @@ const overlaps: Tool = {
   name: "overlaps",
   title: "Overlaps",
   description:
-    "Who else is changing the same files: other branches and pull requests that share paths with `ref`, or every active branch changing `path`. Newest push first, at most 50 (`truncated` when there were more).",
+    "Who else is changing the same files: other open branches and pull requests that share paths with `ref`, or every one changing `path`, each measured against its own base. Ask before starting work. Newest push first, at most 50, from the 100 most recently pushed open branches (`truncated` when there may be more). A pull request's `overlaps` check compares every open branch.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -57,8 +57,8 @@ const overlaps: Tool = {
     const repoId = names.repo.id;
     const page = await ctx.call("repo", (token) =>
       ref !== undefined
-        ? OverlapClient.overlapsOfRef(collab(ctx, token), repoId, ref, path)
-        : OverlapClient.overlapsOnPath(collab(ctx, token), repoId, path ?? ""),
+        ? OverlapsClient.overlapsOfRef(collab(ctx, token), repoId, ref, path)
+        : OverlapsClient.overlapsOnPath(collab(ctx, token), repoId, path ?? ""),
     );
     const ids = page.hits.flatMap((h) =>
       [h.agentId, h.ownerId].filter((id): id is number => id !== null),
@@ -74,6 +74,11 @@ const overlaps: Tool = {
         pushed_at: iso(h.pushedAt),
       })),
       truncated: page.more,
+      ...(page.older
+        ? {
+            note: "Compared with the 100 most recently pushed open branches. There are older ones: a pull request's overlaps check compares every one.",
+          }
+        : {}),
     });
   },
 };

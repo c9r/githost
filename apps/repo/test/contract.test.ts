@@ -15,7 +15,7 @@ import { RELEASES_FIXTURES } from "./fixtures/releases.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
 import { FORKS_FIXTURES, FORKS_SERVICE_FIXTURES } from "./fixtures/forks.ts";
-import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
+import { OVERLAPS_FIXTURES } from "./fixtures/overlaps.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { READS_FIXTURES } from "./fixtures/reads.ts";
@@ -36,7 +36,7 @@ const OBJECT_FIXTURES: Readonly<
     ...Object.values(COMMITS_FIXTURES),
     ...Object.values(RELEASES_FIXTURES),
     ...Object.values(WATCHES_FIXTURES),
-    ...Object.values(OVERLAP_FIXTURES),
+    ...Object.values(OVERLAPS_FIXTURES),
     ...Object.values(FORKS_FIXTURES),
   ],
   TenantDomain: Object.values(TENANT_FIXTURES),
