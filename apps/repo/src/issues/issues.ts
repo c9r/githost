@@ -148,6 +148,8 @@ interface IssueFile {
   readonly column: string | null;
   /** `body` is the start of a longer text: the file has the rest. */
   readonly truncated: boolean;
+  /** The commit the file was read at, the last to change it; absent where the index has none. */
+  readonly commit?: string | undefined;
 }
 
 /**

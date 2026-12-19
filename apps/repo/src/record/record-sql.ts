@@ -800,6 +800,8 @@ type NumberedRow = {
   readonly oid: string | null;
   readonly added_at: number | null;
   readonly added_by: string | null;
+  /** The commit that last changed it. */
+  readonly changed_sha: string | null;
   readonly changed_at: number | null;
   readonly changed_by: string | null;
   /** 1 when its state is its own project's schema's closed value. */
@@ -850,7 +852,7 @@ const NUMBERED_FROM =
   " JOIN record_files f ON f.kind = 'issue' AND f.project = s.project" +
   " JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
 const NUMBERED =
-  "SELECT n.number, f.path, f.project, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_at, f.changed_by, " +
+  "SELECT n.number, f.path, f.project, f.branch, f.title, f.front, f.body, f.body_truncated, f.oid, f.added_at, f.added_by, f.changed_sha, f.changed_at, f.changed_by, " +
   NUMBERED_CLOSED +
   " AS is_closed, " +
   NUMBERED_COMMENTS +

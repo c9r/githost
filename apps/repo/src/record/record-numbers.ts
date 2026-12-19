@@ -24,6 +24,7 @@ import * as Issues from "../issues/issues.ts";
 import { rank } from "../repo/actions.ts";
 import { allows, can, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as IssueRows from "./issue-rows.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -68,30 +69,11 @@ function fileAt(sql: SqlStorage, number: number): Numbered | undefined {
 
 // ---- as the issues aspect's values ----
 
-/** Front matter's list of names, each once: `labels: bug` and `labels: [bug]` alike. */
-function labelNames(front: Record_.Front): string[] {
-  const v = front["labels"];
-  const list = v === undefined ? [] : typeof v === "string" ? [v] : v;
-  return [...new Set(list.map((l) => l.trim()).filter((l) => l !== ""))];
-}
-
-/** A file's text without its title's heading, which is the issue's `title`. */
-const withoutHeading = (body: string): string =>
-  body.replace(/^\s*#[ \t]+[^\n]*\n?/, "").trim();
-
-/** How each of `projects`' own schemas says an issue file is closed. */
-function closedBy(
+/** Issue file `path` as a numbered row; undefined when it isn't one (any more). */
+const numberedRow = (
   sql: SqlStorage,
-  projects: readonly string[],
-): RecordSql.ClosedBy[] {
-  const folder = RecordOps.issuesFolderOf(sql);
-  return projects.map((project) => {
-    const { state } = RecordOps.issueKeysOf(sql, project, folder);
-    // JSON paths have no escape for a quote: no schema's key holds one that a file could match.
-    const key = state.key.replaceAll('"', "");
-    return { project, key, path: `$."${key}"`, closed: state.closed };
-  });
-}
+  path: string,
+): RecordSql.NumberedRow | undefined => IssueRows.numberedRow(sql, path);
 
 function projectOf(sql: SqlStorage, path: string): string {
   return (
@@ -99,160 +81,48 @@ function projectOf(sql: SqlStorage, path: string): string {
   );
 }
 
-/** Issue file `path` as a numbered row; undefined when it isn't one (any more). */
-function numberedRow(
-  sql: SqlStorage,
-  path: string,
-): RecordSql.NumberedRow | undefined {
-  const project = RecordSql.selectFileRow(sql, "record_files", path)?.project;
-  const [by] = project === undefined ? [] : closedBy(sql, [project]);
-  return by === undefined ? undefined : RecordSql.selectNumbered(sql, by, path);
-}
-
 function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
-  const [by] = closedBy(sql, [projectOf(sql, path)]);
+  const [by] = IssueRows.closedBy(sql, [projectOf(sql, path)]);
   return (
     (by === undefined ? undefined : RecordSql.selectNumbered(sql, by, path)) ??
     gone("issue")
   );
 }
 
-const whoOf = (json: string | null): Record_.Who | null =>
-  json === null ? null : (JSON.parse(json) as Record_.Who);
-
-/** Whom a file's row credits (its pusher, record-credit.ts), as the issue's actor; nobody when none. */
-const actorOf = (who: Record_.Who | null): Repo.Actor => ({
-  accountId: who?.accountId ?? Issues.NOBODY,
-  ownerId: who?.accountId == null ? null : (who.ownerId ?? null),
-});
-
-/** The file's facts about who it's credited to: the name, and the author line where it's only a claim. */
-const creditOf = (
-  who: Record_.Who | null,
-): Pick<Issues.File, "author" | "claimed"> => ({
-  author: who?.name ?? null,
-  ...(who?.claimed === undefined ? {} : { claimed: who.claimed.name }),
-});
-
 /**
- * Rows as issues. The names their front matter assigns are looked up together; those with no
- * account, or past the lookup's bound, stay in `file.assignees` alone. 0 to 2 subrequests.
+ * Rows as issues, read from the files: for the reads before a pass has derived their rows
+ * (issue-rows.ts), and for a file no row holds. The names their front matter assigns are looked up
+ * together; those with no account, or past the lookup's bound, stay in `file.assignees` alone. 0 to
+ * 2 subrequests.
  */
 async function issuesOf(
   context: Repo.Context,
   rows: readonly RecordSql.NumberedRow[],
 ): Promise<Issues.Val[]> {
   const { sql, entity } = context;
-  const read = rows.map((r) => {
-    const front = RecordSql.frontOf(r.front);
-    return { r, front, assignees: RecordOps.assigneesOf(front) };
-  });
   const people = await RecordPeople.people(
     context,
     [],
-    read.flatMap((x) => x.assignees),
+    rows.flatMap((r) => RecordOps.assigneesOf(RecordSql.frontOf(r.front))),
   );
-  // Who closed each closed one, and when: the last change its history has that set its state to
-  // its schema's closed value (an issue file has no close of its own to read).
-  const folder = RecordOps.issuesFolderOf(sql);
-  const keys = new Map<string, Record_.IssueKeys>();
-  const keysOf = (project: string) => {
-    const k = keys.get(project) ?? RecordOps.issueKeysOf(sql, project, folder);
-    keys.set(project, k);
-    return k;
-  };
-  // Its board column: its front matter's state, as written (a list's first).
-  const columnOf = (front: Record_.Front, project: string) => {
-    const v = front[keysOf(project).state.key];
-    const first: unknown = Array.isArray(v) ? v[0] : v;
-    return typeof first === "string" && first !== "" ? first : null;
-  };
-  const closing = (path: string, project: string) => {
-    const k = keysOf(project);
-    const to = k.state.closed;
-    return (
-      RecordSql.selectHistory(sql, path)
-        .reverse()
-        .find((e) => {
-          const v = e.changed[k.state.key]?.new;
-          const first: unknown = Array.isArray(v) ? v[0] : v;
-          return (
-            typeof first === "string" &&
-            (first === to || first.toLowerCase() === "closed")
-          );
-        }) ?? null
-    );
-  };
-  return read.map(({ r, front, assignees }) => {
-    const author = whoOf(r.added_by);
-    const closed = r.is_closed !== 0;
-    // Before a pass reads the close into its history (a close githost noted just now), its last
-    // change is the close.
-    const shut = !closed
-      ? null
-      : (closing(r.path, r.project) ??
-        (r.changed_at === null
-          ? null
-          : { at: r.changed_at, author: whoOf(r.changed_by) }));
-    return {
-      repoId: entity.repoId,
-      number: r.number,
-      title: r.title,
-      body: withoutHeading(r.body),
-      author: actorOf(author),
-      isPull: false,
-      authorRelation: "collaborator",
-      state: closed ? "closed" : "open",
-      stateReason: closed ? "completed" : null,
-      locked: false,
-      lockReason: null,
-      labels: labelNames(front).map(
-        (name) =>
-          // The repository's label of that name, for its color; a file's own has the default one.
-          IssuesSql.selectLabelByName(sql, entity.repoId, name) ?? {
-            repoId: entity.repoId,
-            labelId: 0,
-            name,
-            color: "ededed",
-            description: null,
-            isDefault: false,
-          },
-      ),
-      assignees: [
-        ...new Set(assignees.flatMap((n) => people.account(n) ?? [])),
-      ],
-      milestone: null,
-      comments: r.comment_count,
-      reactions: IssuesSql.noReactions(),
-      createdAt: r.added_at ?? r.changed_at ?? 0,
-      updatedAt: r.active_at,
-      closedAt: shut?.at ?? null,
-      closedBy: shut === null ? null : actorOf(shut.author),
-      mergedAt: null,
-      // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
-      parent: null,
-      parentElsewhere: null,
-      subIssues: { total: 0, completed: 0 },
-      dependencies: Issues.NO_DEPENDENCIES,
-      type: null,
-      version: r.oid ?? "0",
-      file: {
-        path: r.path,
-        branch: r.branch,
-        ...creditOf(author),
-        assignees,
-        column: columnOf(front, r.project),
-        truncated: r.body_truncated !== 0,
-      },
-    };
-  });
+  return IssueRows.valsOf(sql, entity.repoId, rows, people.account);
 }
 
+/** Issue file `path`: its row once a pass has derived it (issue-rows.ts), else read from the file. */
 async function issueAt(
   context: Repo.Context,
   path: string,
 ): Promise<Issues.Val> {
-  const [issue] = await issuesOf(context, [rowAt(context.sql, path)]);
+  const { sql, entity } = context;
+  const number = IssueRows.derivedOnce(sql)
+    ? IssuesSql.selectFileNumber(sql, path)
+    : undefined;
+  const row =
+    number === undefined
+      ? undefined
+      : IssuesSql.selectIssue(sql, entity.repoId, number);
+  if (row?.file !== undefined) return row;
+  const [issue] = await issuesOf(context, [rowAt(sql, path)]);
   return issue ?? gone("issue");
 }
 
@@ -274,14 +144,14 @@ function commentOf(
   number: number,
   r: RecordSql.ListedRow,
 ): Issues.CommentVal {
-  const author = whoOf(r.added_by);
+  const author = IssueRows.whoOf(r.added_by);
   const reach = IssuesReach.marksOf(r.comment_reach);
   const edited = r.added_sha !== r.changed_sha ? r.changed_at : null;
   return {
     repoId,
     commentId: r.comment_id ?? 0,
     issue: number,
-    author: actorOf(author),
+    author: IssueRows.actorOf(author),
     body: r.body.trim(),
     authorRelation: "collaborator",
     reactions: IssuesSql.noReactions(),
@@ -292,7 +162,7 @@ function commentOf(
     file: {
       path: r.path,
       branch: r.branch,
-      ...creditOf(author),
+      ...IssueRows.creditOf(author),
       assignees: [],
       column: null,
       truncated: r.body_truncated !== 0,
@@ -994,7 +864,7 @@ async function changeOnce(
       assignees = how === "set" ? named : [...others, ...named];
     }
   }
-  const labels = c.labels?.(labelNames(front));
+  const labels = c.labels?.(IssueRows.labelNames(front));
   if (state !== undefined || assignees !== undefined || labels !== undefined)
     await RecordWrites.editIssue(
       access,
@@ -1224,6 +1094,9 @@ async function list(
 ): Promise<Issues.List<Issues.Val>> {
   const { context } = access;
   const { sql, entity } = context;
+  // Issue files are issue rows once a pass has derived them (issue-rows.ts): one list.
+  if (IssueRows.derivedOnce(sql))
+    return IssuesSql.list(sql, entity.repoId, asked, limit, skip);
   const reads =
     (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
     true;
@@ -1231,7 +1104,7 @@ async function list(
   // Read together, with no await between, so one page is one moment of both.
   if (first === null)
     return IssuesSql.list(sql, entity.repoId, asked, limit, skip);
-  const by = closedBy(sql, RecordSql.selectIssueProjects(sql));
+  const by = IssueRows.closedBy(sql, RecordSql.selectIssueProjects(sql));
   const after = skip === 0 ? null : placeAfter(sql, by, asked, first, skip);
   const q =
     after === null
@@ -1288,7 +1161,7 @@ async function similar(
     ? RecordSql.selectNewestFiles(sql, Issues.SIMILAR_AMONG)
     : [];
   const by = new Map(
-    closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map((b) => [
+    IssueRows.closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map((b) => [
       b.project,
       b,
     ]),

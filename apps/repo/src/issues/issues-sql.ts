@@ -27,6 +27,7 @@ import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
 import migration0021 from "../../migrations/issues/0021-mention-words.sql";
+import migration0022 from "../../migrations/issues/0022-files.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
 import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
 import links0001 from "../../migrations/issue-links/0001-elsewhere.sql";
@@ -82,6 +83,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
   { aspect: "issues", version: 21, name: "mention-words", sql: migration0021 },
+  { aspect: "issues", version: 22, name: "files", sql: migration0022 },
   // Columns of issues: an aspect of its own, after the table it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
   {
@@ -138,6 +140,9 @@ type IssueRow = {
   readonly typeId: number | null;
   /** Where it was imported from, as JSON (migration 17); null for an issue not imported. */
   readonly imported: string | null;
+  /** An issue file's row (migration 22): its blob as last read, and the file's own facts as JSON (Issues.File); null for any other issue. */
+  readonly fileOid: string | null;
+  readonly file: string | null;
 };
 
 const ISSUE_COLUMNS =
@@ -151,7 +156,7 @@ const ISSUE_COLUMNS =
   "i.comments, i.parent, i.sub_total AS subTotal, i.sub_closed AS subClosed, " +
   "i.blocked_by_open AS blockedByOpen, i.blocked_by_total AS blockedByTotal, " +
   "i.blocking_open AS blockingOpen, i.blocking_total AS blockingTotal, " +
-  "i.type_id AS typeId, " +
+  "i.type_id AS typeId, i.file_oid AS fileOid, i.file, " +
   // A parent in another repository (migrations/issue-links): one seek on its key.
   "(SELECT json_array(e.repo_id, e.parent) FROM issue_parents_elsewhere e WHERE e.number = i.number) AS parentElsewhere, " +
   "(SELECT json_object('path', m.path, 'sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
@@ -878,8 +883,10 @@ function fromIssueRow(
     // A type no longer held (deleted from the organization) names nothing.
     type:
       row.typeId === null ? null : (selectHeldType(sql, row.typeId) ?? null),
-    version: String(row.version),
+    // An issue file's version is its blob: an edit is a commit made against it.
+    version: row.fileOid ?? String(row.version),
     ...importedField(row.imported),
+    ...(row.file === null ? {} : { file: JSON.parse(row.file) as Issues.File }),
   };
 }
 

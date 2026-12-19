@@ -46,6 +46,7 @@ import {
   settingWarnings,
   transcriptDaysOf,
 } from "./record-config.ts";
+import * as IssueRows from "./issue-rows.ts";
 import * as RecordEvents from "./record-events.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordCredit from "./record-credit.ts";
@@ -97,8 +98,14 @@ function armOwed(sql: SqlStorage): void {
     return;
   const indexed = RecordSql.metaGet(sql, "issues_from") !== undefined;
   const owed = indexed
-    ? // Files with no author yet in a repository no one pushes to: the passes that seek them.
-      seeking(sql) && RecordSql.metaGet(sql, "armed") === undefined
+    ? // Files with no author yet in a repository no one pushes to: the passes that seek them. Or
+      // issue files whose rows were never derived (issue-rows.ts): the pass that derives them.
+      (seeking(sql) ||
+        (!IssueRows.derivedOnce(sql) &&
+          sql
+            .exec("SELECT 1 FROM record_files WHERE kind = 'issue' LIMIT 1")
+            .toArray().length > 0)) &&
+      RecordSql.metaGet(sql, "armed") === undefined
     : sql.exec("SELECT 1 FROM record_files LIMIT 1").toArray().length > 0;
   if (!owed) return;
   const now = Date.now();
@@ -1459,6 +1466,7 @@ function applyIssues(
   if (i === null) {
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
+    IssueRows.clear(sql);
     return;
   }
   if (i.mode === "diff") {
@@ -1481,6 +1489,10 @@ function applyIssues(
       RecordSql.metaGet(sql, "issues_from") ?? null,
     );
     assignedByOf(sql, i.files, moved);
+    // The issues of comments the diff deletes, read before their rows go: their counts change.
+    const uncommented = i.files.flatMap((f) =>
+      "deleted" in f ? (priorOf(sql, f.path)?.issue ?? []) : [],
+    );
     // Read-your-writes across a diff that's behind: githost's own commit (record-writes note) may
     // have moved the branch past the tip this diff read, its row already in. Where that row differs
     // from what the diff read, it's newer: it stays, and stays noted, for the pass that reaches the
@@ -1530,6 +1542,25 @@ function applyIssues(
         comments: e.comments,
         created: e.created,
       });
+    // Issue files' rows (issue-rows.ts), after the history that says who closed each: the issues
+    // the diff changed, moved or deleted, and those whose comments it changed (their counts).
+    IssueRows.derive(
+      sql,
+      context.entity.repoId,
+      [
+        ...uncommented,
+        ...i.files.flatMap((f) => {
+          const issue =
+            !("deleted" in f) && f.kind === "comment"
+              ? (RecordSql.selectFileRow(sql, "record_files", f.path)?.issue ??
+                null)
+              : null;
+          return issue === null ? [f.path] : [f.path, issue];
+        }),
+      ],
+      people.account,
+      now,
+    );
     for (const [path, t] of tells) {
       const number = IssuesSql.selectFileNumber(sql, path) ?? null;
       const title =
@@ -1636,6 +1667,8 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  // A new index: every issue file's row read from it again (issue-rows.ts).
+  IssueRows.deriveAll(sql, context.entity.repoId, people.account, now);
   // A new index: its files without an author are sought again, from the start.
   for (const k of ["seek_idle", "seek_found", "seek_after"] as const)
     RecordSql.metaSet(sql, k, undefined);
@@ -1791,7 +1824,15 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       : await RecordPeople.people(
           context,
           emailsOf(raw),
-          raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
+          raw.githost === true
+            ? [
+                ...namesOf(sql, raw.issues, next, schemaOf),
+                // Every issue file's assignees, when this pass derives every row (issue-rows.ts).
+                ...(!IssueRows.derivedOnce(sql) || !("from" in ask)
+                  ? IssueRows.assignedNames(sql)
+                  : []),
+              ]
+            : [],
           false,
         );
   const who = people.who;
@@ -1845,6 +1886,13 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       now,
       "config" in raw ? undefined : next,
     );
+    // Rows never derived from this index (stored before issue files were issues): all of them, once
+    // it's whole. A rebuild under way derives them at its swap.
+    if (
+      !IssueRows.derivedOnce(sql) &&
+      RecordSql.metaGet(sql, "issues_cursor") === undefined
+    )
+      IssueRows.deriveAll(sql, context.entity.repoId, people.account, now);
     // Every rebuild reads one set of tips to its last page (pinned), so pushes meanwhile neither
     // restart it nor go untold: the pass after it diffs from the pinned tip to the branch's.
     const building = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
