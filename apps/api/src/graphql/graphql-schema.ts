@@ -39,6 +39,8 @@ type Mutation {
   enqueuePullRequest(input: EnqueuePullRequestInput!): EnqueuePullRequestPayload
   dequeuePullRequest(input: DequeuePullRequestInput!): DequeuePullRequestPayload
   updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
+  addBlockedBy(input: AddBlockedByInput!): AddBlockedByPayload
+  removeBlockedBy(input: RemoveBlockedByInput!): RemoveBlockedByPayload
   updateIssueIssueType(input: UpdateIssueIssueTypeInput!): UpdateIssueIssueTypePayload
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
@@ -300,6 +302,9 @@ union Assignee = User | Bot | Organization
 type AssigneeConnection { nodes: [Assignee], totalCount: Int!, pageInfo: PageInfo! }
 
 type IssueType implements Node { id: ID!, name: String!, description: String, color: String!, isEnabled: Boolean! }
+type IssueDependenciesSummary { blockedBy: Int!, blocking: Int!, totalBlockedBy: Int!, totalBlocking: Int! }
+enum IssueDependencyOrderField { CREATED_AT DEPENDENCY_ADDED_AT }
+input IssueDependencyOrder { direction: OrderDirection!, field: IssueDependencyOrderField! }
 type SubIssuesSummary { total: Int!, completed: Int!, percentCompleted: Int! }
 
 # ---- Projects (GitHub's Projects v2: docs.github.com/graphql, ProjectV2 and its parts) ----
@@ -552,8 +557,9 @@ type Issue implements Node & UniformResourceLocatable {
   parent: Issue
   subIssues(first: Int, after: String, last: Int, before: String): IssueConnection!
   subIssuesSummary: SubIssuesSummary!
-  blockedBy(first: Int, after: String, last: Int, before: String): IssueConnection!
-  blocking(first: Int, after: String, last: Int, before: String): IssueConnection!
+  blockedBy(first: Int, after: String, last: Int, before: String, orderBy: IssueDependencyOrder = {field: DEPENDENCY_ADDED_AT, direction: DESC}): IssueConnection!
+  blocking(first: Int, after: String, last: Int, before: String, orderBy: IssueDependencyOrder = {field: DEPENDENCY_ADDED_AT, direction: DESC}): IssueConnection!
+  issueDependenciesSummary: IssueDependenciesSummary!
   projectItems(first: Int, after: String, last: Int, before: String, includeArchived: Boolean = true): ProjectV2ItemConnection!
   viewerDidAuthor: Boolean!
 }
@@ -768,6 +774,10 @@ input UpdateIssueInput {
   clientMutationId: String
 }
 type UpdateIssuePayload { clientMutationId: String, issue: Issue }
+input AddBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
+type AddBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
+input RemoveBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
+type RemoveBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
 input UpdateIssueIssueTypeInput { issueId: ID!, issueTypeId: ID, clientMutationId: String }
 type UpdateIssueIssueTypePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }

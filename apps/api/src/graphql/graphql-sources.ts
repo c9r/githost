@@ -47,6 +47,16 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     1,
     "Repo GET /issues/:n/family: its parent and sub-issues (at most 100), each's number, title and state",
   ),
+  S(
+    "issueDependencies",
+    1,
+    "Repo GET /issues/:n/dependencies: what blocks an issue and what it blocks (at most 50 each), each's number, title and state",
+  ),
+  S(
+    "changeBlockedBy",
+    2,
+    "Repo POST or DELETE /issues/:n/dependencies/blocked_by, names",
+  ),
   S("commentsLast", 2, "Repo GET /issues/:n/comments?last=, names"),
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
@@ -199,6 +209,7 @@ const SOURCE: ReadonlyMap<string, GraphqlSource> = new Map(
 const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["issue", "issue"],
   ["family", "issueFamily"],
+  ["dependencies", "issueDependencies"],
   ["pullBase", "pull"],
   ["pull", "pull"],
   ["mergeQueue", "mergeQueue"],
@@ -244,8 +255,9 @@ const PROJECT_WHOLE: readonly string[] = [
 
 /** The level a field needs from its object (absent: free with the object). */
 const NEEDS: ReadonlyMap<string, string> = new Map([
-  ...fields("Issue", SHARED + " stateReason comments issueType", "issue"),
+  ...fields("Issue", SHARED + " stateReason comments issueType issueDependenciesSummary", "issue"),
   ...fields("Issue", "parent subIssues subIssuesSummary", "family"),
+  ...fields("Issue", "blockedBy blocking", "dependencies"),
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
     "PullRequest",
@@ -294,15 +306,17 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   // A parent and sub-issues come as links show them (issueFamily): number, title and state.
   ["Issue.parent", ["issueHead"]],
   ["Issue.subIssues", ["issueHead"]],
-  // Always empty here (githost has no issue dependencies): nothing to load.
-  ["Issue.blockedBy", ["issue"]],
-  ["Issue.blocking", ["issue"]],
+  // So do the issues at the other end of its dependencies (issueDependencies).
+  ["Issue.blockedBy", ["issueHead"]],
+  ["Issue.blocking", ["issueHead"]],
   ["PullRequest.commits", ["prHead"]],
   ["CreateIssuePayload.issue", ["issue"]],
   ["CloseIssuePayload.issue", ["issue"]],
   ["ReopenIssuePayload.issue", ["issue"]],
   ["UpdateIssuePayload.issue", ["issue"]],
   ["UpdateIssueIssueTypePayload.issue", ["issue"]],
+  ["AddBlockedByPayload.issue", ["issue"]],
+  ["RemoveBlockedByPayload.issue", ["issue"]],
   ["AddLabelsToLabelablePayload.labelable", ["issue"]],
   ["RemoveLabelsFromLabelablePayload.labelable", ["issue"]],
   ["ReplaceActorsForAssignablePayload.assignable", ["issue"]],
@@ -359,6 +373,8 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.closePullRequest", "closePullRequest"],
   ["Mutation.updateIssue", "updateIssue"],
   ["Mutation.updateIssueIssueType", "updateIssue"],
+  ["Mutation.addBlockedBy", "changeBlockedBy"],
+  ["Mutation.removeBlockedBy", "changeBlockedBy"],
   ["Mutation.updateIssueComment", "updateIssueComment"],
   ["Mutation.deleteIssueComment", "deleteIssueComment"],
   ["Mutation.addLabelsToLabelable", "addLabelsToLabelable"],

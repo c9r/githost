@@ -195,6 +195,22 @@ function graphqlRepo(s: Sent): Answer | undefined {
     };
     return { status: 200, body: family };
   }
+  if (s.method === "GET" && /^\/issues\/\d+\/dependencies$/.test(path)) {
+    const link = (number: number, state: "open" | "closed", at: number) => ({
+      repoId: 1,
+      number,
+      title: "Blocker " + String(number),
+      state,
+      stateReason: state === "closed" ? ("completed" as const) : null,
+      createdAt: 1000 - at,
+      addedAt: at,
+    });
+    const found: Issues.Dependencies = {
+      blockedBy: [link(8, "open", 20), link(9, "closed", 10)],
+      blocking: [],
+    };
+    return { status: 200, body: found };
+  }
   // A page, or with `q` the picker and its total.
   const picker = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
   if (s.method === "GET" && path === "/labels")
@@ -386,6 +402,7 @@ const ITEM: Projects.ItemVal = {
       milestone: null,
       parent: null,
       subIssues: { total: 0, completed: 0 },
+      dependencies: { blockedBy: 0, blocking: 0, totalBlockedBy: 0, totalBlocking: 0 },
       createdAt: 1,
       updatedAt: 1,
       closedAt: null,
@@ -1720,6 +1737,41 @@ describe("who a write @mentions", () => {
         ? comments.map((c: unknown) => fieldOf(c, "mentions"))
         : comments,
     ).toEqual([[101], undefined, [AGENT_W]]);
+  });
+});
+
+describe("issue dependencies", () => {
+  it("answers what blocks an issue from one read, latest linked first or as orderBy says", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      '{ repository(owner: "acceptance", name: "pin") { issue(number: 1) { blockedBy(first: 1) { totalCount nodes { number title state } } byAge: blockedBy(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number } } blocking(first: 10) { totalCount } issueDependenciesSummary { blockedBy blocking totalBlockedBy totalBlocking } } } }',
+    );
+    bounded(r);
+    expect(answerOf(r)).toEqual({
+      data: {
+        repository: {
+          issue: {
+            blockedBy: {
+              totalCount: 2,
+              nodes: [{ number: 8, title: "Blocker 8", state: "OPEN" }],
+            },
+            byAge: { nodes: [{ number: 9 }, { number: 8 }] },
+            blocking: { totalCount: 0 },
+            issueDependenciesSummary: {
+              blockedBy: 0,
+              blocking: 0,
+              totalBlockedBy: 0,
+              totalBlocking: 0,
+            },
+          },
+        },
+      },
+      errors: [],
+    });
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path.endsWith("/dependencies")),
+    ).toHaveLength(1);
   });
 });
 

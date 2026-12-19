@@ -84,58 +84,72 @@ function linked(
   IssuesSql.touchIssue(sql, blocking.number, now);
 }
 
-/** POST /issues/:n/dependencies/blocked_by: `by` blocks `number`. The blocked issue after. */
-function addBlockedBy(
+/** Link `by` to the blocked issue; nothing when it already blocks it. */
+function link(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   number: number,
   by: number,
   now: number,
-): Issues.Val {
-  mayChange(acting);
-  const { context } = access;
-  const { sql } = context;
-  return context.storage.transactionSync(() => {
-    const blocked = issueRow(access, number);
-    const blocking = issueRow(access, by);
-    if (blocked.number === blocking.number) invalid("an issue can't block itself");
-    if (IssuesSql.hasDependency(sql, number, by))
-      return IssuesOps.mustIssue(access, number);
-    const most = String(Issues.MAX_DEPENDENCIES);
-    if (blocked.blockedByTotal >= Issues.MAX_DEPENDENCIES)
-      invalid(
-        "#" + String(number) + " is blocked by " + most + " issues, the most one can be",
-      );
-    if (blocking.blockingTotal >= Issues.MAX_DEPENDENCIES)
-      invalid("#" + String(by) + " blocks " + most + " issues, the most one can");
-    IssuesSql.insertDependency(sql, number, by, now);
-    linked(access, acting, blocked, blocking, "added", now);
-    return IssuesOps.mustIssue(access, number);
-  });
+): void {
+  const { sql } = access.context;
+  // Read each time: the link before this one moved its counts.
+  const blocked = issueRow(access, number);
+  const blocking = issueRow(access, by);
+  if (blocked.number === blocking.number)
+    invalid("an issue can't block itself");
+  if (IssuesSql.hasDependency(sql, number, by)) return;
+  const most = String(Issues.MAX_DEPENDENCIES);
+  if (blocked.blockedByTotal >= Issues.MAX_DEPENDENCIES)
+    invalid(
+      "#" +
+        String(number) +
+        " is blocked by " +
+        most +
+        " issues, the most one can be",
+    );
+  if (blocking.blockingTotal >= Issues.MAX_DEPENDENCIES)
+    invalid("#" + String(by) + " blocks " + most + " issues, the most one can");
+  IssuesSql.insertDependency(sql, number, by, now);
+  linked(access, acting, blocked, blocking, "added", now);
 }
 
-/** DELETE /issues/:n/dependencies/blocked_by/:m: `by` no longer blocks `number`. The issue after. */
-function removeBlockedBy(
+/** Take `by` off the blocked issue: 404 when it doesn't block it. */
+function unlink(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   number: number,
   by: number,
   now: number,
+): void {
+  const { sql } = access.context;
+  const blocked = issueRow(access, number);
+  const blocking = issueRow(access, by);
+  if (!IssuesSql.hasDependency(sql, number, by))
+    IssuesOps.notFound("#" + String(by) + " doesn't block #" + String(number));
+  IssuesSql.deleteDependency(sql, number, by);
+  linked(access, acting, blocked, blocking, "removed", now);
+}
+
+/**
+ * What blocks `number`, changed: those in `remove` taken off, then those in `add` put on, all or
+ * none. The issue after. GitHub's POST and DELETE change one; PUT, githost's own, changes several in
+ * one call, for the pages and MCP.
+ */
+function changeBlockedBy(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  change: Issues.BlockedByChange,
+  now: number,
 ): Issues.Val {
   mayChange(acting);
-  const { context } = access;
-  const { sql } = context;
-  return context.storage.transactionSync(() => {
-    const blocked = issueRow(access, number);
-    const blocking = issueRow(access, by);
-    if (!IssuesSql.hasDependency(sql, number, by))
-      IssuesOps.notFound(
-        "#" + String(by) + " doesn't block #" + String(number),
-      );
-    IssuesSql.deleteDependency(sql, number, by);
-    linked(access, acting, blocked, blocking, "removed", now);
+  return access.context.storage.transactionSync(() => {
+    issueRow(access, number);
+    for (const by of change.remove) unlink(access, acting, number, by, now);
+    for (const by of change.add) link(access, acting, number, by, now);
     return IssuesOps.mustIssue(access, number);
   });
 }
 
-export { addBlockedBy, removeBlockedBy };
+export { changeBlockedBy };

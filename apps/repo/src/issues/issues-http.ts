@@ -33,6 +33,7 @@ import { ISSUES_ROUTES } from "./issues-routes.ts";
 import * as IssuesSql from "./issues-sql.ts";
 import * as IssuesSubs from "./issues-subs.ts";
 import * as IssuesTypes from "./issues-types.ts";
+import * as IssuesDeps from "./issues-deps.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
@@ -329,6 +330,18 @@ async function routeFile(
     case "GET /issues/:number(\\d+)/sub_issues":
       await RecordNumbers.read(access, f);
       return json({ items: [], next: null });
+    // Nor dependencies: those are numbered issues'.
+    case "GET /issues/:number(\\d+)/dependencies":
+      await RecordNumbers.read(access, f);
+      return json({ blockedBy: [], blocking: [] } satisfies Issues.Dependencies);
+    case "GET /issues/:number(\\d+)/dependencies/blocked_by":
+    case "GET /issues/:number(\\d+)/dependencies/blocking":
+      await RecordNumbers.read(access, f);
+      return json({ items: [], next: null });
+    case "POST /issues/:number(\\d+)/dependencies/blocked_by":
+    case "PUT /issues/:number(\\d+)/dependencies/blocked_by":
+    case "DELETE /issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)":
+      return RecordNumbers.notOfAFile(f, "it has no dependencies");
     case "GET /issues/:number(\\d+)/family":
       await RecordNumbers.read(access, f);
       return json({ parent: null, subIssues: [] } satisfies Issues.Family);
@@ -761,6 +774,64 @@ async function routeIssues(
         items: items.slice(0, limit),
         next: items.length > limit ? String(skip + limit) : null,
       });
+    }
+    case "GET /issues/:number(\\d+)/dependencies": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      IssuesOps.mustIssue(access, number());
+      return json(IssuesSql.selectDependencies(sql, repoId, number()));
+    }
+    case "GET /issues/:number(\\d+)/dependencies/blocked_by":
+    case "GET /issues/:number(\\d+)/dependencies/blocking": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      await IssuesTypes.freshTypes(access, now);
+      IssuesOps.mustIssue(access, number());
+      const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
+      const skip = skipParam(url);
+      const items = IssuesSql.selectDependencyIssues(
+        sql,
+        repoId,
+        number(),
+        route.path.endsWith("blocking") ? "blocking" : "blocked_by",
+        limit + 1,
+        skip,
+      );
+      return json({
+        items: items.slice(0, limit),
+        next: items.length > limit ? String(skip + limit) : null,
+      });
+    }
+    case "POST /issues/:number(\\d+)/dependencies/blocked_by": {
+      const by = Parse.parseBlockedBy(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesDeps.changeBlockedBy(
+          access,
+          acting,
+          number(),
+          { add: [by], remove: [] },
+          now,
+        ),
+        201,
+      );
+    }
+    case "DELETE /issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)": {
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesDeps.changeBlockedBy(
+          access,
+          acting,
+          number(),
+          { add: [], remove: [Parse.numberParam(params, "by")] },
+          now,
+        ),
+      );
+    }
+    case "PUT /issues/:number(\\d+)/dependencies/blocked_by": {
+      const change = Parse.parseBlockedByChange(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesDeps.changeBlockedBy(access, acting, number(), change, now),
+      );
     }
     case "GET /issues/:number(\\d+)/family": {
       await can(access, issueAction("issues:read", "pulls:read"));

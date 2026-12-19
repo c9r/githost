@@ -1104,9 +1104,11 @@ function selectDependencies(
         readonly title: string;
         readonly state: string;
         readonly stateReason: string | null;
+        readonly createdAt: number;
         readonly addedAt: number;
       }>(
-        "SELECT i.number, i.title, i.state, i.state_reason AS stateReason, d.added_at AS addedAt " +
+        "SELECT i.number, i.title, i.state, i.state_reason AS stateReason, " +
+          "i.created_at AS createdAt, d.added_at AS addedAt " +
           "FROM issue_dependencies d JOIN issues i ON i.number = d." +
           other +
           " WHERE d." +
@@ -1121,6 +1123,7 @@ function selectDependencies(
         title: r.title,
         state: oneOf(STATES, r.state, "open"),
         stateReason: orNull(STATE_REASONS, r.stateReason),
+        createdAt: r.createdAt,
         addedAt: r.addedAt,
       }));
   return {

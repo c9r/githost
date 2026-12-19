@@ -1472,6 +1472,30 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/issues/1/sub_issues/priority",
     { sub_issue_id: 2, before_id: 3 },
   ],
+  [
+    "GET",
+    R_ + "/issues/:number/dependencies/blocked_by",
+    PIN_ + "/issues/1/dependencies/blocked_by",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/dependencies/blocking",
+    PIN_ + "/issues/1/dependencies/blocking",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/dependencies/blocked_by",
+    PIN_ + "/issues/1/dependencies/blocked_by",
+    { issue_id: 2 },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/dependencies/blocked_by/:issue_id",
+    PIN_ + "/issues/1/dependencies/blocked_by/2",
+    undefined,
+  ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
   [
     "POST",
@@ -4937,6 +4961,14 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.removeSubIssue,
       "PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority":
         3 + Issues.BOUNDS.reprioritizeSubIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by":
+        3 + Issues.BOUNDS.listDependencies,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking":
+        3 + Issues.BOUNDS.listDependencies,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by":
+        3 + Issues.BOUNDS.addBlockedBy,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by/:issue_id":
+        3 + Issues.BOUNDS.removeBlockedBy,
       "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
         3 + Issues.BOUNDS.getParent,
       "POST /api/v3/repos/:owner/:repo/issues/import":

@@ -1088,6 +1088,7 @@ async function factsOf(
     parentTitle: extras.parentTitle,
     draft: extras.draft,
     subIssues: issue.subIssues,
+    ...(issue.dependencies.blockedBy > 0 ? { blocked: true } : {}),
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
     closedAt: issue.closedAt,

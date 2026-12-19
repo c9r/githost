@@ -387,6 +387,93 @@ async function moveSubIssue(
   ).json<Issues.Val>();
 }
 
+// dependencies
+
+/** `GET /issues/:n/dependencies`: what blocks it and what it blocks, as links show them. */
+async function getDependencies(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+): Promise<Issues.Dependencies> {
+  return (
+    await callRepo(access, repoId, "GET", issuePath(number) + "/dependencies")
+  ).json<Issues.Dependencies>();
+}
+
+/** `GET /issues/:n/dependencies/blocked_by` or `/blocking`: those issues, `limit` of them past `skip`. */
+async function listDependencies(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  side: "blocked_by" | "blocking",
+  page: {
+    readonly limit?: number | undefined;
+    readonly skip?: number | undefined;
+  } = {},
+): Promise<Repo.Page<Issues.Val>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) + "/dependencies/" + side + pageQuery(page),
+    )
+  ).json<Repo.Page<Issues.Val>>();
+}
+
+/** `POST /issues/:n/dependencies/blocked_by`: `by` blocks it. The blocked issue after. */
+async function addBlockedBy(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  by: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      issuePath(number) + "/dependencies/blocked_by",
+      { issue_id: by },
+    )
+  ).json<Issues.Val>();
+}
+
+/** `DELETE /issues/:n/dependencies/blocked_by/:m`: `by` no longer blocks it. The issue after. */
+async function removeBlockedBy(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  by: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      issuePath(number) + "/dependencies/blocked_by/" + String(by),
+    )
+  ).json<Issues.Val>();
+}
+
+/** `PUT /issues/:n/dependencies/blocked_by`: several taken off and put on, all or none. The issue after. */
+async function changeBlockedBy(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  change: Issues.BlockedByChange,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      issuePath(number) + "/dependencies/blocked_by",
+      change,
+    )
+  ).json<Issues.Val>();
+}
+
 // comments
 
 /** `GET /issues/:n/comments`. */
@@ -835,6 +922,11 @@ export {
   addSubIssue,
   removeSubIssue,
   moveSubIssue,
+  getDependencies,
+  listDependencies,
+  addBlockedBy,
+  removeBlockedBy,
+  changeBlockedBy,
   listComments,
   listLastComments,
   commentOn,

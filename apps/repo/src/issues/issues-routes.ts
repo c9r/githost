@@ -266,6 +266,60 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/:number(\\d+)/dependencies",
+    accepts: read,
+    subrequests: 3,
+    summary:
+      "What blocks the issue and what it blocks, the latest linked first, each as a link shows it (Issues.Dependencies), at most Issues.MAX_DEPENDENCIES each way: GraphQL's blockedBy and blocking in one read. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues that block it, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocking",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues it blocks, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{issue_id}: that issue blocks this one (triage), this one after (201). Both are this repository's issues, never a pull request or an issue file, nor one issue twice; at most Issues.MAX_DEPENDENCIES each way. 422 otherwise.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{add?, remove?}, lists of issue numbers: those taken off and those put on as what blocks this one (triage), all or none, this one after. POST and DELETE's rules.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "That issue no longer blocks this one (triage), this one after. 404 if it doesn't block it.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/:number(\\d+)/family",
     accepts: read,
     subrequests: 3,

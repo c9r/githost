@@ -245,7 +245,14 @@ interface IssueFamily {
 /** One end of a dependency, as the other shows it: the issue, its repository, and when it was linked. */
 interface IssueDependency extends IssueHead {
   readonly repoId: number;
+  readonly createdAt: Repo.Millis;
   readonly addedAt: Repo.Millis;
+}
+
+/** PUT /issues/:n/dependencies/blocked_by: the issues to take off and put on, at most MAX_DEPENDENCIES each. */
+interface BlockedByChange {
+  readonly add: readonly number[];
+  readonly remove: readonly number[];
 }
 
 /** GET /issues/:n/dependencies: what blocks it and what it blocks, the latest linked first. */
@@ -984,6 +991,7 @@ export type {
   IssueDependencyCounts as DependencyCounts,
   IssueDependency as Dependency,
   IssueDependencies as Dependencies,
+  BlockedByChange,
   IssueTypeVal as TypeVal,
   IssueTypeRef as TypeRef,
   IssueHead as Head,

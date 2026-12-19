@@ -155,6 +155,7 @@ class GraphqlData {
     Named<Repo.Page<Issues.CommentVal>>
   >();
   private readonly families = new Memo<Issues.Family>();
+  private readonly dependencyLists = new Memo<Issues.Dependencies>();
   private readonly commentTails = new Memo<
     Named<readonly Issues.CommentVal[]>
   >();
@@ -386,6 +387,28 @@ class GraphqlData {
       async () =>
         await IssuesClient.getFamily(this.deps.collab, r.dir.id, number),
     );
+  }
+
+  /** `issueDependencies` source: what blocks an issue and what it blocks, as links show them (1). */
+  dependencies(r: GraphqlRepo, number: number): Promise<Issues.Dependencies> {
+    return this.dependencyLists.once(
+      "dependencies " + r.dir.id + " " + number,
+      async () =>
+        await IssuesClient.getDependencies(this.deps.collab, r.dir.id, number),
+    );
+  }
+
+  /** `changeBlockedBy`: the Repo's POST or DELETE …/dependencies/blocked_by (1) and its names (1). */
+  async changeBlockedBy(
+    r: GraphqlRepo,
+    number: number,
+    by: number,
+    how: "add" | "remove",
+  ): Promise<Named<Issues.Val>> {
+    const change =
+      how === "add" ? IssuesClient.addBlockedBy : IssuesClient.removeBlockedBy;
+    const v = await failing(change(this.deps.collab, r.dir.id, number, by));
+    return await failing(this.named(v, [], issueIds(v)));
   }
 
   /** `comments` source: a page of a conversation's comments, oldest first (1), and its names (1). */

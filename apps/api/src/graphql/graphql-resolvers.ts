@@ -1208,6 +1208,21 @@ function headNode(
   return new IssueNode(ctx, scope, head.number, undefined, head);
 }
 
+/** GitHub's IssueDependencyOrder, which blockedBy and blocking take. */
+interface DependencyOrder {
+  readonly orderBy?:
+    | {
+        readonly field: "CREATED_AT" | "DEPENDENCY_ADDED_AT";
+        readonly direction: "ASC" | "DESC";
+      }
+    | null
+    | undefined;
+}
+const LATEST_LINKED = {
+  field: "DEPENDENCY_ADDED_AT",
+  direction: "DESC",
+} as const;
+
 class IssueNode extends Conversation {
   readonly __typename = "Issue";
   protected readonly kind = "Issue";
@@ -1290,11 +1305,40 @@ class IssueNode extends Conversation {
       percentCompleted: total === 0 ? 0 : Math.floor((completed * 100) / total),
     };
   }
-  blockedBy(): Connection<never> {
-    return emptyConnection();
+  /** What blocks it, as links show them: all of them in the one dependencies read, at most 50. */
+  async blockedBy(
+    a: PageArgs & DependencyOrder,
+  ): Promise<Connection<IssueNode>> {
+    return this.linked(a, (await this.dependencies()).blockedBy);
   }
-  blocking(): Connection<never> {
-    return emptyConnection();
+  /** What it blocks, the same way. */
+  async blocking(a: PageArgs & DependencyOrder): Promise<Connection<IssueNode>> {
+    return this.linked(a, (await this.dependencies()).blocking);
+  }
+  async issueDependenciesSummary(): Promise<Issues.DependencyCounts> {
+    return (await this.shared()).value.dependencies;
+  }
+  private dependencies(): Promise<Issues.Dependencies> {
+    return this.ctx.data.dependencies(this.scope, this.number);
+  }
+  private linked(
+    a: PageArgs & DependencyOrder,
+    found: readonly Issues.Dependency[],
+  ): Connection<IssueNode> {
+    const { field, direction } = a.orderBy ?? LATEST_LINKED;
+    const at = (d: Issues.Dependency): number =>
+      field === "CREATED_AT" ? d.createdAt : d.addedAt;
+    const items = [...found].sort(
+      (x, y) =>
+        (at(x) - at(y) || x.number - y.number) * (direction === "ASC" ? 1 : -1),
+    );
+    return pageConnection(
+      { items, next: null },
+      cursorAfter(a.after),
+      wanted(a),
+      items.length,
+      (d) => headNode(this.ctx, this.scope, d),
+    );
   }
 }
 
@@ -2251,6 +2295,36 @@ function conversationOf(
     : new IssueNode(ctx, scope, n, undefined);
 }
 
+interface BlockedByInput {
+  readonly issueId: string;
+  readonly blockingIssueId: string;
+}
+
+/** addBlockedBy and removeBlockedBy: one write on the blocked issue; both are one repository's. */
+async function changeBlockedBy(
+  ctx: GraphqlContext,
+  i: BlockedByInput,
+  how: "add" | "remove",
+) {
+  const s = conversationOf(ctx, i.issueId, ["Issue"]);
+  const by = conversationOf(ctx, i.blockingIssueId, ["Issue"]);
+  if (by.scope.dir.id !== s.scope.dir.id)
+    throw new GqlFail(
+      "UNPROCESSABLE",
+      "githost keeps dependencies between issues of one repository only, so far",
+    );
+  const j = await ctx.data
+    .changeBlockedBy(s.scope, s.number, by.number, how)
+    .catch(
+      mutationFail(how === "add" ? "add the dependency" : "remove the dependency"),
+    );
+  return {
+    clientMutationId: mutationId(i),
+    issue: new IssueNode(ctx, s.scope, s.number, j),
+    blockingIssue: new IssueNode(ctx, by.scope, by.number, undefined),
+  };
+}
+
 /** The pull request an id names. */
 function pullOf(ctx: GraphqlContext, id: string): PullRequestNode {
   const { scope, key } = scopeOfNode(ctx, id, ["PullRequest"]);
@@ -2790,6 +2864,14 @@ const rootValue = {
       clientMutationId: mutationId(i),
       issue: new IssueNode(ctx, s.scope, s.number, j),
     };
+  },
+  /** GitHub's addBlockedBy: `blockingIssueId` blocks `issueId`. */
+  addBlockedBy({ input }: Input<BlockedByInput>, ctx: GraphqlContext) {
+    return changeBlockedBy(ctx, input, "add");
+  },
+  /** GitHub's removeBlockedBy: it no longer does. */
+  removeBlockedBy({ input }: Input<BlockedByInput>, ctx: GraphqlContext) {
+    return changeBlockedBy(ctx, input, "remove");
   },
   /** GitHub's updateIssueIssueType: the type set, or taken off with a null id; one PATCH. */
   async updateIssueIssueType(

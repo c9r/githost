@@ -4426,6 +4426,30 @@ function fakeIssues(s: Sent): Answer | undefined {
         subIssues: { total: 1, completed: 0 },
       } satisfies Issues.Val,
     };
+  if (
+    s.method === "GET" &&
+    /^\/issues\/\d+\/dependencies\/(blocked_by|blocking)(\?|$)/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: {
+        items: [{ ...issue, number: 2 }],
+        next: null,
+      } satisfies Repo.Page<Issues.Val>,
+    };
+  if (/^\/issues\/\d+\/dependencies\/blocked_by(\/\d+)?$/.test(s.path))
+    return {
+      status: s.method === "POST" ? 201 : 200,
+      body: {
+        ...issue,
+        dependencies: {
+          blockedBy: 1,
+          blocking: 0,
+          totalBlockedBy: 2,
+          totalBlocking: 0,
+        },
+      } satisfies Issues.Val,
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return {

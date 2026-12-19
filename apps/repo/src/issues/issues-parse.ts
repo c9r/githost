@@ -429,6 +429,29 @@ function parseSubIssueId(body: unknown): number {
   return id(record(body)["sub_issue_id"], "sub_issue_id");
 }
 
+/** POST /issues/:n/dependencies/blocked_by: {issue_id}, the issue that blocks it. */
+function parseBlockedBy(body: unknown): number {
+  return id(record(body)["issue_id"], "issue_id");
+}
+
+/** PUT /issues/:n/dependencies/blocked_by: {add?, remove?}, issue numbers, each once. */
+function parseBlockedByChange(body: unknown): Issues.BlockedByChange {
+  const b = record(body);
+  const numbers = (key: "add" | "remove"): number[] => {
+    const v = b[key];
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > Issues.MAX_DEPENDENCIES)
+      return contract(
+        key +
+          " must be a list of at most " +
+          String(Issues.MAX_DEPENDENCIES) +
+          " issue numbers",
+      );
+    return [...new Set(v.map((n: unknown) => id(n, key)))];
+  };
+  return { add: numbers("add"), remove: numbers("remove") };
+}
+
 /** PATCH /issues/:n/sub_issues/priority: {sub_issue_id, after_id | before_id}, exactly one of the two. */
 function parseSubIssueMove(body: unknown): Issues.SubIssueMove {
   const b = record(body);
@@ -604,6 +627,8 @@ export {
   parseSubIssueAdd,
   parseSubIssueId,
   parseSubIssueMove,
+  parseBlockedBy,
+  parseBlockedByChange,
   parseReaction,
   reactionParam,
   parseLabelSave,
