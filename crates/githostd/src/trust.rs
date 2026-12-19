@@ -72,6 +72,34 @@ fn trust_with(file: &Path, root: &Path, before_rename: impl FnMut()) -> Result<O
     )
 }
 
+/// Take back `trust` for `root` and every folder inside it (each session's launch trusts its own
+/// folder too): remove `hasTrustDialogAccepted` from those entries in `file`, and nothing else.
+/// Claude Code keeps more of its own in them, and folders outside `root` are the person's.
+/// `Already` when there's nothing to take back, the file included.
+pub fn untrust(file: &Path, root: &Path) -> Result<Outcome, String> {
+    if !file.exists() {
+        return Ok(Outcome::Already);
+    }
+    let within = |key: &str| Path::new(key).starts_with(root);
+    merge_with(
+        file,
+        |v| {
+            let mut changed = false;
+            if let Some(projects) = v["projects"].as_object_mut() {
+                for (key, p) in projects.iter_mut() {
+                    if within(key)
+                        && let Some(p) = p.as_object_mut()
+                    {
+                        changed |= p.remove("hasTrustDialogAccepted").is_some();
+                    }
+                }
+            }
+            Ok(changed)
+        },
+        || {},
+    )
+}
+
 /// The one-time "Enable Remote Control? (y/n)" answered yes, as a person answers it once at a
 /// terminal: `remoteDialogSeen` in the state file. A session `claude --bg` starts has no terminal
 /// to ask at, so it can't be asked there. Only for a session the owner opted in to Remote Control.
@@ -198,6 +226,50 @@ mod tests {
         std::fs::write(&f, "not json").unwrap();
         assert!(trust(&f, &d.join("other")).is_err());
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn untrust_takes_back_only_its_own_key_inside_the_root() {
+        let d = std::env::temp_dir().join(format!("githostd-untrust-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join(".claude.json");
+        let root = d.join("agents");
+        assert!(
+            matches!(untrust(&f, &root).unwrap(), Outcome::Already),
+            "no file: nothing to take back, nothing written"
+        );
+        assert!(!f.exists());
+        std::fs::write(&f, r#"{"numStartups": 3, "projects": {}}"#).unwrap();
+        trust(&f, &root).unwrap();
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        v["projects"][root.display().to_string()]["allowedTools"] = json!(["x"]);
+        std::fs::write(&f, serde_json::to_vec(&v).unwrap()).unwrap();
+        let agent = root.join("someone");
+        let beside = d.join("agents-of-mine");
+        trust(&f, &agent).unwrap();
+        trust(&f, &beside).unwrap();
+        assert!(matches!(
+            untrust(&f, &root).unwrap(),
+            Outcome::Trusted { .. }
+        ));
+        assert!(!trusted(&f, &root));
+        assert!(
+            !trusted(&f, &agent),
+            "an agent's own folder, inside: taken back"
+        );
+        assert!(
+            trusted(&f, &beside),
+            "a folder beside it, outside: the person's"
+        );
+        let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(v["numStartups"], 3);
+        assert_eq!(
+            v["projects"][root.display().to_string()],
+            json!({"allowedTools": ["x"]}),
+            "Claude Code's own keys stay"
+        );
+        assert!(matches!(untrust(&f, &root).unwrap(), Outcome::Already));
         let _ = std::fs::remove_dir_all(&d);
     }
 

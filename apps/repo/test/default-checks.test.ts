@@ -9,6 +9,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import { actOf } from "./fixtures/acts.ts";
 import {
   AGENT,
@@ -74,11 +75,9 @@ const check = (
   );
 };
 
-/** Every value the Tenant is sent, in order. */
+/** Every value the Tenant is yet to be sent, in order. */
 const sent = (access: Repo.ContextAccess): DefaultChecks.Val[] =>
-  access.context.sql
-    .exec<{ event: string }>("SELECT event FROM replication_out ORDER BY seq")
-    .toArray()
+  ReplicationOps.pending(access.context)
     .map(
       (r) => JSON.parse(r.event) as { type: string; checks: DefaultChecks.Val },
     )
