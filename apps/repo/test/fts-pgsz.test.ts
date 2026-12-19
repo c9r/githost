@@ -1,6 +1,7 @@
 // FTS5 page size (architect's rule 1): reviews_fts and involved_fts at pgsz 64000 (reviews/0011,
 // involved/0004). An index's writes as their aspects make them, one row a statement, measured in
-// rows written at SQLite's default page size and at 64000, on tables made as the migrations make
+// rows changed (SQLite's total_changes(), which sees FTS5's shadow tables, as a cursor's
+// rowsWritten doesn't) at SQLite's default page size and at 64000, on tables made as the migrations make
 // them. Prints both; holds that the larger page writes fewer rows, and that the migrations set it.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -21,7 +22,7 @@ const WORDS =
 const words = (seed: number, n: number): string =>
   Array.from({ length: n }, (_, i) => WORDS[(seed * 31 + i * 7) % WORDS.length] + String((seed + i) % 97)).join(" ");
 
-/** Rows written by `writes` statements into `table`, made by `create` and, when given, `pgsz`. */
+/** Rows changed by the writes into `table`, its shadow tables too, made by `create` and `pgsz`. */
 function measure(
   sql: SqlStorage,
   table: string,
@@ -32,14 +33,16 @@ function measure(
   sql.exec("DROP TABLE IF EXISTS " + table);
   sql.exec(create);
   if (pgsz !== undefined) sql.exec(pgsz);
-  let written = 0;
+  const changes = (): number =>
+    sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+  const start = changes();
   for (let i = 1; i <= N; i++) {
     // As the aspects write: the old entry out, the new one in (reviews-sql, involved-sql).
-    written += sql.exec("DELETE FROM " + table + " WHERE rowid = ?", i).rowsWritten;
+    sql.exec("DELETE FROM " + table + " WHERE rowid = ?", i);
     const [statement, ...values] = insert(i);
-    written += sql.exec(statement, ...values).rowsWritten;
+    sql.exec(statement, ...values);
   }
-  sql.exec("DROP TABLE " + table);
+  const written = changes() - start;
   return written;
 }
 
