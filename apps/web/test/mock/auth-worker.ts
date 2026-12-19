@@ -430,7 +430,6 @@ function agents(): {
             stop: {
               at: Date.UTC(2026, 11, 16, 9),
               by: "ada",
-              rank: "owner",
               why: "the ledger moved to books",
             },
             creatorId: AGENT + 1,
