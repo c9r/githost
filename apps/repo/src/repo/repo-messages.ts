@@ -26,7 +26,6 @@ import * as ObjectsActor from "../objects/objects-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
-import * as OverlapActor from "../overlap/overlap-actor.ts";
 import * as OverlapsActor from "../overlaps/overlaps-actor.ts";
 import * as ForksActor from "../forks/forks-actor.ts";
 import * as WikiActor from "../wiki/wiki-actor.ts";
@@ -62,7 +61,6 @@ type RepoDomainMessage =
   | ProtectionActor.Message
   | ReleasesActor.Message
   | WatchesActor.Message
-  | OverlapActor.Message
   | OverlapsActor.Message
   | ProvenanceActor.Message
   | CiActor.Message
@@ -134,8 +132,6 @@ async function receiveRepoDomainMessage(
       );
     case "watches":
       return WatchesActor.receive(access, message as WatchesActor.Message);
-    case "overlap":
-      return OverlapActor.receive(access, message as OverlapActor.Message);
     case "overlaps":
       return OverlapsActor.receive(access, message as OverlapsActor.Message);
     case "ci":
@@ -185,7 +181,6 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ProtectionActor.policies,
   ...ReleasesActor.policies,
   ...WatchesActor.policies,
-  ...OverlapActor.policies,
   ...OverlapsActor.policies,
   ...ProvenanceActor.policies,
   ...CiActor.policies,
