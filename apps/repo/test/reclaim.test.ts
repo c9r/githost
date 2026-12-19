@@ -1691,8 +1691,11 @@ describe("reclaim", () => {
         },
       },
     };
-    expect((await post(9219, req.job_id, report)).status).toBe(200);
     await inRepo(9219, async (c) => {
+      // Recorded as POST /packs/jobs/:job_id does, and its swap taken off the queue with no await
+      // between: the object's own alarm may be draining now, and would run a swap due at once.
+      expect(JobsOps.recordReport(c, req.job_id, report)).toBe("reported");
+      c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/swap'");
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("reported");
       expect(PacksSql.selectJobRunning(c.sql)).toBe(true);
       // Nine packs: a repack is due. It, and another reclaim step, wait for the swap.

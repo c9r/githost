@@ -76,8 +76,9 @@ its owners see:
   Teams and direct access add to it, and never take it away.
 
 An organization always keeps an owner who can act: the last one can't leave or be made a member until
-there's another. If every owner's account is revoked, whoever administers your githost can
-[name a new one](../api/accounts.md#organizations-with-no-owner).
+there's another. If every owner's account is revoked, whoever administers your githost can name a new
+one, under **Settings › Organizations with no owner** or
+[from the API](../api/accounts.md#organizations-with-no-owner).
 
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 

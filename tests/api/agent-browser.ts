@@ -60,6 +60,32 @@ export async function run(t: Helpers): Promise<void> {
     );
 
   await check(
+    "a person's fine-grained token gets no link: the API refuses it before auth is asked, and auth would too",
+    async () => {
+      const person = await mk("ab-narrow", "user");
+      const narrow = await ok<{ token: string }>(
+        "POST",
+        "/api/v3/user/tokens",
+        {
+          auth: `Bearer ${person.session ?? person.token}`,
+          body: {
+            name: "narrow",
+            permissions: { contents: "read", metadata: "read" },
+            repositories: "all",
+          },
+        },
+      );
+      const refused = await link(narrow.token);
+      eq(refused.status, 403, `a person's fine-grained link: ${refused.text}`);
+      // The API's own words: auth's ("Only a person's own full personal token…") would mean it was asked.
+      expect(
+        refused.text.includes("fine-grained tokens can't change accounts"),
+        `refused past the API: ${refused.text}`,
+      );
+    },
+  );
+
+  await check(
     "an agent's own link: one browser, once, the agent on every page; a fine-grained token's repositories narrow its pages as they narrow the API",
     async () => {
       const person = await mk("ab-person", "user");
@@ -77,13 +103,26 @@ export async function run(t: Helpers): Promise<void> {
           ...as(person.token),
           body: {
             name: `ab-agent-${R}`,
+            // A repository's Overview reads its issues and pull requests too, and refuses whole without them.
             grant: {
-              permissions: { contents: "read", metadata: "read" },
+              permissions: {
+                contents: "read",
+                metadata: "read",
+                issues: "read",
+                pull_requests: "read",
+              },
               repositories: "all",
             },
           },
         },
       );
+      // An agent its person made holds only the roles it's given (docs/api/accounts.md): a reader of both.
+      for (const name of [inside, outside])
+        await ok(
+          "PUT",
+          `/api/v3/repos/${person.name}/${name}/collaborators/${encodeURIComponent(agent.login)}`,
+          { ...as(person.token), body: { permission: "pull" } },
+        );
       const narrow = await ok<{ token: string }>(
         "POST",
         `/api/v3/users/${encodeURIComponent(agent.login)}/tokens`,
@@ -92,7 +131,12 @@ export async function run(t: Helpers): Promise<void> {
           auth: `Bearer ${person.session ?? person.token}`,
           body: {
             name: "one repository",
-            permissions: { contents: "read", metadata: "read" },
+            permissions: {
+              contents: "read",
+              metadata: "read",
+              issues: "read",
+              pull_requests: "read",
+            },
             repositories: [`${person.name}/${inside}`],
             expires_at: null,
           },

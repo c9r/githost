@@ -231,6 +231,30 @@ pub fn run_as(exe: PathBuf, name: &OsStr, cwd: &Path, path: &OsStr) -> PathBuf {
         .unwrap_or(exe)
 }
 
+/// The lock one githostd holds on its home while it works there (`run`, `leave`): `<home>/githostd.lock`.
+/// The system lets go of it when the process ends, however it ends, so a crash leaves nothing held.
+pub struct HomeLock(#[allow(dead_code)] std::fs::File);
+
+/// Take the home's lock, or `Ok(None)` when another process holds it (a `githostd run` there).
+pub fn lock_home(home: &Path) -> std::io::Result<Option<HomeLock>> {
+    use std::os::fd::AsRawFd;
+    std::fs::create_dir_all(home)?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join("githostd.lock"))?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(Some(HomeLock(f)));
+    }
+    let e = std::io::Error::last_os_error();
+    if e.raw_os_error() == Some(libc::EWOULDBLOCK) {
+        Ok(None)
+    } else {
+        Err(e)
+    }
+}
+
 /// Write a file readable only by this user, atomically.
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
