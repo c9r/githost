@@ -442,6 +442,39 @@ table.code tr.hunk td {
   /* An added file has no old lines: its empty old-number column gives its width to the code. */
   .file .body table.code.only-new :is(td.ln:first-child, th:first-child) { display: none; }
 }
+/* Split (githost/githost#294): old beside new, each row a pair (lib/diff.ts splitRows). Each side's
+   cells carry its change, so the colors and markers are per cell, not per row; a side with nothing
+   (`none`) is quiet. Both halves wrap their code as a unified row does. */
+table.code.split { table-layout: fixed; }
+table.code.split col.ln { width: 3.5rem; }
+table.code.split col.mk { width: 1.5rem; }
+table.code.split td.add { background: var(--diff-add-bg); }
+table.code.split td.del { background: var(--diff-del-bg); }
+table.code.split td.none { background: var(--bg-subtle); }
+table.code.split td.mk.add:empty::before { content: "+"; content: "+" / "added"; }
+table.code.split td.mk.del:empty::before { content: "−"; content: "−" / "removed"; }
+table.code.split td.ln { min-width: 0; }
+table.code.split td.ln.r { border-left: 1px solid var(--border-muted); }
+.file .body table.code.split tr.pair > td.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
+  text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
+}
+/* On phones there's no room for two halves: each pair stacks, the old line over the new, an unchanged
+   line once, and a side with nothing not at all, so it reads as the unified view does. */
+@media (max-width: 39.99rem) {
+  .file .body table.code.split,
+  .file .body table.code.split tbody { display: block; }
+  .file .body table.code.split colgroup { display: none; }
+  .file .body table.code.split tr.pair { display: grid; grid-template-columns: 2.5rem 1.25rem minmax(0, 1fr); }
+  .file .body table.code.split tr:not(.pair) { display: block; }
+  .file .body table.code.split tr:not(.pair) > td { display: block; }
+  .file .body table.code.split tr.pair > td { display: block; }
+  .file .body table.code.split tr.pair.same > td.r,
+  .file .body table.code.split tr.pair > td.none { display: none; }
+  .file .body table.code.split td.ln.r { border-left: 0; }
+}
 /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs), on file, blame
    and diff tables with class "hl". */
 :is(.hl, .markdown pre) .t-c { color: var(--syntax-comment); }

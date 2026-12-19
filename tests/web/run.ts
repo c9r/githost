@@ -1607,7 +1607,7 @@ jobs:
     },
   );
   await check(
-    "Hide whitespace: a reader's choice posts, is remembered and comes back in the address",
+    "Hide whitespace and Split: a reader's choices post, are remembered and come back in the address",
     async () => {
       const path = "/acceptance/atlas/compare?base=main&head=web-hl";
       const shown = await b.get(path);
@@ -1640,6 +1640,29 @@ jobs:
           off.location === path &&
           (off.setCookie ?? "").includes("githost_diff_w=0"),
         `unticked: ${off.status} ${off.location} ${off.setCookie}`,
+      );
+      // Split: old beside new, chosen and remembered the same way, and unified is the plain address again.
+      const split = await b.post("/-/diff-view", { back: path, diff: "split" });
+      expect(
+        split.status === 303 &&
+          split.location === `${path}&diff=split` &&
+          (split.setCookie ?? "").includes("githost_diff_split=1"),
+        `split: ${split.status} ${split.location} ${split.setCookie}`,
+      );
+      const beside = await b.get(`${path}&diff=split`);
+      expect(
+        beside.status === 200 &&
+          /<table class="code split/.test(beside.html) &&
+          beside.html.includes("old beside new"),
+        `with ?diff=split the diff is old beside new: ${beside.status}`,
+      );
+      const unified = await b.post("/-/diff-view", {
+        back: `${path}&diff=split`,
+        diff: "unified",
+      });
+      expect(
+        unified.status === 303 && unified.location === path,
+        `unified: ${unified.status} ${unified.location}`,
       );
       // Somewhere else to go back to is refused: it comes back to the front page.
       const away = await b.post("/-/diff-view", {
