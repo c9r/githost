@@ -32,6 +32,44 @@ export async function claimProject(
   return made;
 }
 
+/**
+ * A restored Project's row, under the number it had: private, and closed to nobody's list until its
+ * object says the rest (setProject). The owner's numbers go on from past it. Undefined, and nothing
+ * made, when the owner has a Project by that number already. One subrequest.
+ */
+export async function claimProjectNumber(
+  w: Writer,
+  c: {
+    readonly ownerId: number;
+    readonly number: number;
+    readonly title: string;
+    readonly createdAt: number;
+  },
+): Promise<{ readonly id: number } | undefined> {
+  const [, [made]] = await write(w, [
+    statement<{ last: number }[]>({
+      sql:
+        "INSERT INTO project_numbers (owner_id, last) VALUES (?, ?) " +
+        "ON CONFLICT (owner_id) DO UPDATE SET last = max(last, excluded.last) RETURNING last",
+      params: [c.ownerId, c.number],
+    }),
+    statement<{ id: number }[]>({
+      sql:
+        "INSERT INTO projects (owner_id, number, title, title_lc, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, number) DO NOTHING RETURNING id",
+      params: [
+        c.ownerId,
+        c.number,
+        c.title,
+        c.title.toLowerCase(),
+        c.createdAt,
+        c.createdAt,
+      ],
+    }),
+  ] as const);
+  return made;
+}
+
 /** What the index shows of a Project, as its object last wrote it. */
 export interface ProjectFacts {
   readonly title: string;
