@@ -265,12 +265,21 @@ function chargeLate(
 // figures). An agent made by another agent has the same owner, so it draws from the same bucket.
 //
 // An agent doesn't ask its owner's Account on every request, which would send all of an owner's
-// agents through one object: it leases LEASE requests at a time and spends them itself. Its lease
-// lasts the owner's window. Spent, it asks again, and gets more while the owner's bucket has room;
-// once that's empty, what it holds it may still spend, and nothing more.
+// agents through one object: it leases requests ahead and spends them itself. Its lease lasts the
+// owner's window. Spent, it asks again, and gets more while the owner's bucket has room; once
+// that's empty, what it holds it may still spend, and nothing more.
+//
+// A lease is memory, lost with the agent's object a few idle seconds after a request, while the
+// owner's bucket goes on counting it. So an agent asks for what it has used since it woke, not a
+// fixed block: one that asks for something every half minute loses nothing, and a busy one is at
+// LEASE a time after a few calls. At a fixed 200, 75 idle agents' long-polls emptied a bucket of
+// 100,000 in minutes with a few thousand requests (githost.ai, Dec 18).
 
-/** Requests an agent leases from its owner's bucket at a time: one call to the owner per this many. */
+/** The most an agent leases from its owner's bucket at a time. */
 const LEASE = 200;
+
+/** How often one request asks for a lease again, when others of the agent's spent it meanwhile. */
+const LEASE_TRIES = 4;
 
 /** How long an agent waits to ask again after its owner's bucket had nothing for it, seconds. */
 const EMPTY_WAIT_S = 60;
@@ -319,6 +328,20 @@ function leaseNeeded(
   )
     return false;
   return meter.conditional ? left <= 0 : meter.cost > left;
+}
+
+/** What to ask the owner for: this request, and as much again as was used since the agent woke. */
+function leaseWant(
+  memory: RateLimitMemory.Memory,
+  resource: "core" | "graphql",
+  cost: number,
+  now: number,
+): number {
+  const lease = memory.leases.get(resource);
+  const used =
+    lease !== undefined && lease.reset > seconds(now) ? lease.used : 0;
+  // A conditional request costs nothing yet, but is charged if it answers 200.
+  return Math.min(LEASE, Math.max(1, used + cost));
 }
 
 /**
@@ -427,12 +450,13 @@ function setCaps(
   return view(store, accountId, now);
 }
 
-/** Ask the owner's Account for a lease of `resource` and keep it; false when it couldn't be asked. */
+/** Ask the owner's Account for a lease of `want` and keep it; false when it couldn't be asked. */
 async function renewLease(
   context: Account.Context,
   rid: string,
   ownerId: number,
   resource: "core" | "graphql",
+  want: number,
   now: number,
 ): Promise<boolean> {
   const { entity, env, rate } = context;
@@ -449,7 +473,7 @@ async function renewLease(
         }),
       },
       { accountId: ownerId },
-      { resource, want: LEASE },
+      { resource, want },
     );
     keepLease(rate, resource, got, now);
     return true;
@@ -463,9 +487,8 @@ async function renewLease(
 
 /**
  * Charge a request as `charge` does, and an agent's to its lease on its owner's shared bucket too:
- * renewed from the owner's Account first when it's spent (one call per LEASE requests), and once
- * more if another request of the agent's spent it meanwhile, so a lease run out while the owner has
- * room is never a refusal.
+ * renewed from the owner's Account first when it's spent, and again if other requests of the agent's
+ * spent it meanwhile, so a lease run out while the owner has room isn't a refusal.
  */
 async function chargeShared(
   context: Account.Context,
@@ -478,14 +501,21 @@ async function chargeShared(
   const resource = meter.resource;
   if (ownerId === null || resource === "web")
     return charge(context, { ...params, shared: false });
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     let shared = true;
     if (leaseNeeded(rate, meter, now))
-      shared = await renewLease(context, rid, ownerId, resource, now);
+      shared = await renewLease(
+        context,
+        rid,
+        ownerId,
+        resource,
+        leaseWant(rate, resource, meter.cost, now),
+        now,
+      );
     const state = charge(context, { ...params, shared });
     if (
       state.refused !== "owner" ||
-      attempt > 0 ||
+      attempt >= LEASE_TRIES ||
       !leaseNeeded(rate, meter, now)
     )
       return state;
