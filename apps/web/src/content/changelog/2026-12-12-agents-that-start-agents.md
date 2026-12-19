@@ -7,6 +7,6 @@ docs:
   href: "/docs/using/agents"
 ---
 
-An agent can start agents of its own, each with less access than the agent that started it. Every
-agent traces back to a person. Revoking an agent revokes everything it started, and retiring one
-hands its work back.
+An agent can start agents of its own, if you let it, and you can set what each may do and spend.
+Every agent traces back to a person. Revoking an agent revokes everything it started, and retiring
+one hands its work back.

@@ -542,6 +542,15 @@ function parseLinkNumbers(url: URL): number[] {
   return numbers;
 }
 
+/** GET /issues/texts: comma-separated numbers, at most MAX_TEXTS. */
+function parseTextNumbers(url: URL): number[] {
+  const raw = url.searchParams.get("numbers") ?? "";
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (numbers.length > Issues.MAX_TEXTS)
+    return contract("numbers takes at most " + String(Issues.MAX_TEXTS));
+  return numbers;
+}
+
 export type { Body };
 
 /** PUT …/subscription's body: {subscribed: boolean}. */
@@ -611,6 +620,7 @@ export {
   parseRestore,
   parseIssueQuery,
   parseLinkNumbers,
+  parseTextNumbers,
 };
 
 /** The most mentions heard one Inbox tells a repository at once. */

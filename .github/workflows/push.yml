@@ -62,6 +62,7 @@ jobs:
           pnpm typecheck & types=$!
           pnpm lint & lint=$!
           failed=0
+          node scripts/gate.ts --preflight || failed=1
           node scripts/affected.ts || failed=1
           wait $types || failed=1
           wait $lint || failed=1

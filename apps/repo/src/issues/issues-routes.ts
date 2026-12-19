@@ -492,6 +492,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/texts",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "The text of each of `numbers` (comma-separated, at most 100) that's an issue or pull request here: Issues.Texts, for a Project's items, which keep no copy of it. Judged as reading each is, issues by issues:read (1) and pull requests by pulls:read (1); one the caller may not read is left out.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/versions",
     accepts: [principal, COLLAB],
     subrequests: 1,
