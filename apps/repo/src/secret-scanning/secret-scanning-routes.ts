@@ -19,7 +19,8 @@ const SECRET_SCANNING_ROUTES: readonly Route[] = [
     accepts: [principal, COLLAB],
     subrequests: 0,
     summary:
-      "{reason: false_positive | used_in_tests | will_fix_later, placeholder_id}: the pusher whose push named the placeholder takes its bypass, so that token doesn't refuse their pushes here for 3 hours, audited. {reason, expire_at, token_type}, as GitHub's; 404 for anyone else, an unknown placeholder, or push protection off; 422 a bad reason.",
+      "{reason: false_positive | used_in_tests | will_fix_later, placeholder_id}: the pusher whose push named the placeholder takes its bypass, so that token doesn't refuse their pushes here for 3 hours, audited. {reason, expire_at, token_type}, as GitHub's; 404 for anyone else, an unknown placeholder, or push protection off; 422 a bad reason. Rows: the repository and the placeholder read; the placeholder updated (with its two index entries), and the audit entry, its act and its copy queued. The round doesn't reach it, so these are a first guess to correct.",
+    rows: { read: 20, written: 20 },
   },
   {
     aspect: "secret-scanning",
@@ -28,7 +29,8 @@ const SECRET_SCANNING_ROUTES: readonly Route[] = [
     accepts: [principal, COLLAB],
     subrequests: 0,
     summary:
-      "One placeholder, to its pusher alone (the unblock page): {placeholder_id, token_type, token_type_display_name, commit, path, line, reason, expire_at}. 404 for anyone else.",
+      "One placeholder, to its pusher alone (the unblock page): {placeholder_id, token_type, token_type_display_name, commit, path, line, reason, expire_at}. 404 for anyone else. Rows: the repository and the placeholder, by key; nothing written.",
+    rows: { read: 10, written: 0 },
   },
 ];
 
