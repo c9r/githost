@@ -335,7 +335,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
           </fieldset>
           {orgs.length > 0 && <div class="token-ends token-ends-org token-fine" role="status">{DAYS.map((d) => <p data-days={String(d)}>The agents it makes stay. Tokens it gives them end on <Time at={endAfter(d)} format="long" />, when it does.</p>)}</div>}
           <div class="set-foot">
-            <p class="set-foot-note">Never more than {whose === "your account" ? "you" : whose} may do.</p>
+            <p class="set-foot-note">It can’t do more than {whose === "your account" ? "you" : whose} can.</p>
             <Button href={here}>Cancel</Button>
             <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
           </div>

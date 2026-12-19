@@ -263,6 +263,17 @@ async function addItem(
   ).json<Projects.FramedItem>();
 }
 
+/** POST /items/batch: up to MAX_BATCH_ADD of one repository's issues and pull requests at once. */
+async function addItems(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  add: Projects.ItemsAdd,
+): Promise<Projects.FramedItemsAdded> {
+  return (
+    await callProject(access, projectId, "POST", "/items/batch", add)
+  ).json<Projects.FramedItemsAdded>();
+}
+
 async function addDraft(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -777,6 +788,7 @@ export {
   patchChart,
   deleteChart,
   addItem,
+  addItems,
   changed,
   createField,
   createProject as create,

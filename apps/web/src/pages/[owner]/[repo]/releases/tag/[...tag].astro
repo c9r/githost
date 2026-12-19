@@ -4,8 +4,12 @@
  * rendered by /code's markdown, the uploaded assets with sizes (downloads at web's
  * releases/download route), the source archives, and the tag's commit. On repo's releases client
  * (lib/repo/releases.ts). Subrequests, at most: the repository (2), the release (1), then together
- * its author (1), its notes (3) and the tag's commit (1): 8.
+ * its author (1), its notes (3) and the tag's commit (1): 8. A writer edits it, or deletes it behind
+ * `?confirm=delete`: a post is 1, and is done unless it's refused: 9.
  */
+import Button from "../../../../../components/Button.astro";
+import Confirm from "../../../../../components/Confirm.astro";
+import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Label from "../../../../../components/Label.astro";
 import Oid from "../../../../../components/Oid.astro";
@@ -14,8 +18,10 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { nested } from "../../../../../lib/nest";
-import { archivePath, bytes, commitPath, releasesPath, repoParam, subject, treePath } from "../../../../../lib/format";
-import { load } from "../../../../../lib/page";
+import { archivePath, bytes, commitPath, editReleasePath, releasePath, releasesPath, repoParam, subject, treePath } from "../../../../../lib/format";
+import { viewerCan } from "../../../../../lib/can";
+import { flash, load } from "../../../../../lib/page";
+import { deleteRelease } from "../../../../../lib/repo/release-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { readRelease } from "../../../../../lib/repo/releases";
 
@@ -23,10 +29,23 @@ const name = repoParam(Astro.params);
 const tag = Astro.params.tag ?? "";
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
+const writer = viewerCan(found.detail, "contents:write");
+let failed: string | undefined;
+if (Astro.request.method === "POST") {
+  if (Astro.locals.me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+  if (!writer) return Astro.rewrite("/404");
+  const id = Number((await Astro.request.formData()).get("id"));
+  if (!Number.isSafeInteger(id) || id <= 0) return new Response("Which release to delete is missing.", { status: 400 });
+  failed = await deleteRelease(Astro.locals.services, found.repoId, id);
+  if (failed === undefined) return Astro.redirect(`${releasesPath(name)}?${new URLSearchParams({ done: `Deleted the release ${tag}.` })}`, 303);
+}
 const data = await load(Astro, () => readRelease(Astro.locals.services, found, tag));
 if (data instanceof Response) return data;
 const { release: r, commit } = data;
 const title = r.name || r.tag;
+const here = releasePath(name, r.tag);
+const note = failed === undefined ? flash(Astro.url) : { kind: "bad" as const, text: failed };
+const deleting = writer && Astro.url.searchParams.get("confirm") === "delete";
 ---
 <Layout title={`${title} · Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
   <p class="small"><a href={releasesPath(name)}>← Releases</a></p>
@@ -41,8 +60,21 @@ const title = r.name || r.tag;
         {commit && <span><Icon name="git-commit" /> <Oid oid={commit.oid} href={commitPath(name, commit.oid)} /> <span class="muted">{subject(commit.message)}</span></span>}
       </span>
     </Fragment>
+    {writer && (
+      <div slot="actions" class="btn-group">
+        <Button size="sm" icon="pencil" href={editReleasePath(name, r.tag)}>Edit</Button>
+        <Button size="sm" variant="outline-danger" icon="trash" href={`${here}?confirm=delete#delete`}>Delete</Button>
+      </div>
+    )}
   </PageHeader>
   <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not deleted." })} focus>{note.text}</Flash>}
+    {deleting && (
+      <Confirm id="delete" title={`Delete ${r.draft ? "this draft" : `the release ${title}`}?`} action={here} value="delete" confirm={r.draft ? "Delete draft" : "Delete release"} cancel={here} level={2}>
+        Its notes{r.assets.length > 0 && ` and ${r.assets.length === 1 ? "its uploaded file" : `its ${r.assets.length} uploaded files`}`} go for good. {commit ? <>The tag <span class="ref"><span class="ref-t">{r.tag}</span></span> and its commit stay.</> : "No tag was made for it."}
+        <input slot="fields" type="hidden" name="id" value={r.id} />
+      </Confirm>
+    )}
     <section class="panel" aria-label="Release notes">
       {r.bodyHtml !== undefined ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.bodyHtml)} /> : r.body ? <p class="panel-pad rel-body rel-text">{r.body}</p> : <p class="panel-pad muted">No release notes.</p>}
     </section>

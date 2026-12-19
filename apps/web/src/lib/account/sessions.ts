@@ -1,6 +1,7 @@
 // An agent's sessions, read on its Account (auth's session and budget clients) with the viewer's
 // seal: the agent pages (/agents/<name>, its sessions) and their live tail (/-/read/transcript).
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
+import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Budget from "@githost/auth/budget";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as Ending from "@githost/auth/ending";
@@ -235,6 +236,10 @@ export function sessionFrom(
           },
     usage: usageOf(d.usage),
     resumes: d.resumes,
+    model: d.model,
+    effort: d.effort,
+    modelFrom: d.modelFrom,
+    effortFrom: d.effortFrom,
     remoteControl: d.remoteControl,
     remoteControlUrl: remoteControlUrlOf(d.remoteControlUrl),
     resumed: d.resumed,
@@ -272,7 +277,10 @@ export interface SessionPage {
   readonly resumedFrom: AgentSession | undefined;
   /** The agent's budget, while this is its live session; null otherwise or with none. */
   readonly budget: WebBudget | null;
-  readonly transcript: TranscriptChunk;
+  /** Null where the viewer may see the session and not what's said in it. */
+  readonly transcript: TranscriptChunk | null;
+  /** With no transcript: the agent answers to the viewer, and only since the conversation began. */
+  readonly answersSince: boolean;
   readonly runners: readonly Runner[];
   readonly events: readonly GitEvent[];
 }
@@ -282,7 +290,8 @@ export interface SessionPage {
  * (HttpError) for an agent or session the viewer can't see.
  *
  * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
- * the transcript 1, names 1, runners 1, the agent's activity 4: 12 at most.
+ * the transcript 1, names 1, runners 1, the agent's activity 4, and where its transcript isn't the
+ * viewer's to read, the agent's tree 1: 13 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -314,7 +323,12 @@ export async function sessionPage(
             BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
           ).then((b) => b.state)
         : Promise.resolve(null),
-      transcriptPage(s, agent.id, id, from),
+      transcriptPage(s, agent.id, id, from).catch(
+        (e: unknown): TranscriptChunk | null => {
+          if (e instanceof HttpError && e.status === 404) return null;
+          throw e;
+        },
+      ),
       listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
         (e: unknown): Runner[] => {
           // Another owner's runners aren't the viewer's to list: the page names the runner by id.
@@ -326,6 +340,15 @@ export async function sessionPage(
       agentActivity(s, agent, null, ACTS_SHOWN),
     ],
   );
+  const viewer = s.viewerId;
+  const answersSince =
+    transcript === null &&
+    viewer !== null &&
+    (
+      await unlessGone(
+        onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
+      )
+    )?.chain.includes(viewer) === true;
   const followed = d.resumes === d.renews ? older : resumed;
   const ids = [
     ...[d, older, followed].flatMap((x) =>
@@ -365,6 +388,7 @@ export async function sessionPage(
         : sessionFrom(followed, agent.login, who),
     budget: budget === null ? null : budgetFrom(budget),
     transcript,
+    answersSince,
     runners,
     events: feed.events,
   };

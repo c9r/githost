@@ -92,6 +92,8 @@ const TENANT_TABLES: OwnerTables = {
     repo_counts: "derived: how many repositories there are",
     archived_backfill: "work in flight: a backfill's place",
     accounts: "a copy of the directory's: made again with the accounts",
+    account_chain_since:
+      "since when each account above an agent reads its messages: none of those messages is restored, and whoever the agent is made under again reads what's said from then",
     logins: "a copy of the directory's logins for its members",
     member_logins_state: "when those are next read again",
     reviews:

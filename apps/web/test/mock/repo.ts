@@ -138,10 +138,13 @@ const refs = [
   { name: "refs/tags/v0.1", oid: oid(0x9f), peeled: null },
 ];
 
-/** Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. */
+/**
+ * Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. The
+ * first has a commit of its own, so there's something in it to propose; the rest are where main is.
+ */
 const topics = Array.from({ length: 100 }, (_, i) => ({
   name: `refs/heads/topic/${String(i).padStart(3, "0")}`,
-  oid: oid(0xa0),
+  oid: oid(i === 0 ? 0xa4 : 0xa0),
   peeled: null,
 }));
 
@@ -337,7 +340,15 @@ function code(action: string, p: Record<string, unknown>): Response {
           deletions: 0,
           binary: false,
         };
-        const alone = text(p.path) === big.path;
+        // One whose lines arrive but are more than a page opens with: folded, its lines left out.
+        const long = {
+          ...big,
+          path: "data/long.txt",
+          additions: 300,
+          patch: `@@ -0,0 +1,300 @@\n${Array.from({ length: 300 }, (_, i) => `+long row ${String(i + 1)}\n`).join("")}`,
+          omitted: null,
+        };
+        const alone = text(p.path) === big.path || text(p.path) === long.path;
         return answered({
           base: oid(0xa0),
           head: oid(0xa1),
@@ -353,8 +364,16 @@ function code(action: string, p: Record<string, unknown>): Response {
           perPage: 250,
           commits: commits.slice(0, 2).reverse(),
           files: alone
-            ? [{ ...big, patch: "@@ -0,0 +1,1 @@\n+id,name\n", omitted: null }]
-            : [...pullDiff, { ...big, patch: null, omitted: "budget" }],
+            ? text(p.path) === long.path
+              ? [long]
+              : [
+                  {
+                    ...big,
+                    patch: "@@ -0,0 +1,1 @@\n+id,name\n",
+                    omitted: null,
+                  },
+                ]
+            : [...pullDiff, long, { ...big, patch: null, omitted: "budget" }],
           filesTruncated: !alone,
           totalFiles: alone ? 1 : 3000,
           totalFilesCapped: !alone,
@@ -977,6 +996,8 @@ const reviewEntries = [
     title: "Stream large files",
     authorId: 2 ** 40 + 1,
     involved: [101],
+    // builder-1 asks ada a question in it: Home's Ready for you lists it as mentioning her.
+    mentions: [101],
     updatedAt: now - 4 * H,
     comments: 0,
     role: "admin",
@@ -1310,9 +1331,17 @@ export default {
         .toLowerCase()
         .split(/\s+/)
         .filter((w) => w !== "");
+      // review-requested: and mentions: (reviews-narrow.ts): the entries that name the account.
+      const requestedId = url.searchParams.get("requestedId");
+      const mentionedId = url.searchParams.get("mentionedId");
+      const names = (list: unknown, id: string | null) =>
+        id === null ||
+        (Array.isArray(list) && list.some((x) => String(x) === id));
       return json({
         reviews: reviewEntries.filter(
           (e) =>
+            names("requested" in e ? e.requested : [], requestedId) &&
+            names("mentions" in e ? e.mentions : [], mentionedId) &&
             (kind === null || kind === "" || e.kind === kind) &&
             (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
             words.every((w) => e.title.toLowerCase().includes(w)) &&
@@ -1490,11 +1519,28 @@ const label = (labelId: number, name: string, color: string) => ({
 });
 const BUG = label(1, "bug", "d73a4a");
 const DOCS = label(2, "docs", "0075ca");
+/** One end of issue 5's dependencies, as the Repo links it. */
+const dependency = (
+  number: number,
+  title: string,
+  state: "open" | "closed",
+  stateReason: "completed" | "not_planned" | null,
+) => ({
+  repoId: 7,
+  number,
+  title,
+  state,
+  stateReason,
+  createdAt: now - 48 * H,
+  addedAt: now - H,
+});
 const issue = (
   number: number,
   title: string,
   author: number,
   o: {
+    /** How many open issues block it. */
+    blockedBy?: number | undefined;
     state?: "open" | "closed" | undefined;
     labels?: unknown[] | undefined;
     assignees?: number[] | undefined;
@@ -1523,9 +1569,9 @@ const issue = (
   parent: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
-    blockedBy: 0,
+    blockedBy: o.blockedBy ?? 0,
     blocking: 0,
-    totalBlockedBy: 0,
+    totalBlockedBy: o.blockedBy ?? 0,
     totalBlocking: 0,
   },
   type: null,
@@ -1633,6 +1679,7 @@ const pulls = [
 
 const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
+    blockedBy: 1,
     labels: [BUG],
     assignees: [BUILDER],
     comments: 1,
@@ -2278,7 +2325,7 @@ function atlasLog() {
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
-    update(s + 6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
+    update(s + 6, "refs/heads/topic/000", zero, oid(0xa4), ADA, "push", t - H),
     update(
       s + 5,
       "refs/reviews/3",
@@ -3025,7 +3072,7 @@ export class RepoDomain {
         {
           type: "conflict",
           message:
-            "other pushes to main kept landing first, so nothing was committed; try again",
+            "other pushes to main kept arriving first, so nothing was committed; try again",
         },
         409,
       );
@@ -3102,7 +3149,13 @@ export class RepoDomain {
         kind: string,
         title: string,
         body: string,
-        added: ReturnType<typeof by>,
+        added: Omit<ReturnType<typeof by>, "author"> & {
+          author: {
+            accountId: number;
+            name: string;
+            claimed?: { accountId: number | null; name: string };
+          };
+        },
         blob: string,
       ) => ({
         path,
@@ -3138,7 +3191,25 @@ export class RepoDomain {
           "issue",
           roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
-          by(ADA, "Ada", now - 4 * H),
+          roadmap
+            ? {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada pushed it; its commit names someone else.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Lin Q." },
+                },
+              }
+            : {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada's own login, which its page doesn't say again as a claim.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Ada" },
+                },
+              },
           oid(0xc1),
         ),
         decision: null,
@@ -3151,9 +3222,22 @@ export class RepoDomain {
             by(BUILDER, "Builder One", now - 2 * H),
             oid(0xc2),
           ),
+          // A CI job pushed this one.
+          ...(roadmap
+            ? [
+                file(
+                  "issues/roadmap/1.md",
+                  "comment",
+                  "",
+                  "The nightly build passed.",
+                  by(-1, "github-actions[bot]", now - H),
+                  oid(0xc3),
+                ),
+              ]
+            : []),
         ],
         commentsMore: false,
-        commentsTotal: 1,
+        commentsTotal: roadmap ? 2 : 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -3596,6 +3680,14 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        // Blocked by one open issue and one done; blocks another, closed as not planned.
+        dependencies: {
+          blockedBy: [
+            dependency(8, "Decide what an empty row is", "open", null),
+            dependency(2, "Read a file as a stream", "closed", "completed"),
+          ],
+          blocking: [dependency(9, "Publish 1.0", "closed", "not_planned")],
+        },
         types: [
           {
             typeId: 1,
@@ -3728,6 +3820,10 @@ export class RepoDomain {
                 path,
                 branch: null,
                 author: null,
+                // One's commit names someone other than Ada, who pushed it.
+                ...(card.text.includes("title: Backslash escapes")
+                  ? { claimed: "Lin Q." }
+                  : {}),
                 assignees: [],
                 column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
                 truncated: false,
@@ -4275,9 +4371,24 @@ const SPOKEN: readonly Listing.Listed[] = [
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
-  (method: string, url: URL, body: unknown) => Response | undefined
+  (
+    method: string,
+    url: URL,
+    body: unknown,
+    /** Whether the caller is builder-1 (its seal), not a person: a Tenant answers its owners only what's theirs. */
+    agent: boolean,
+  ) => Response | undefined
 > = {
-  t1: (method, url, body) => {
+  t1: (method, url, body, agent) => {
+    // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
+    // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
+    if (method === "GET" && url.pathname === "/statuses/latest" && !agent)
+      return json({
+        agents: [
+          { agentId: SCOUT, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
+      });
     // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
     const members = [
       { accountId: 101, role: "owner", state: "active" },
@@ -4761,7 +4872,7 @@ const TENANTS: Record<
       });
     return undefined;
   },
-  t101: (method, url) => {
+  t101: (method, url, _body, agent) => {
     // Her agents as they started one another (/agents/tree), or those below one.
     if (
       method === "GET" &&
@@ -4844,6 +4955,20 @@ const TENANTS: Record<
           },
         ],
         cursor: null,
+      });
+    // ada's agents' newest words (Home, Standing): builder-1 has said nothing yet.
+    // Every agent's words are ada's alone (status-ops readsAll): her agent asking is refused.
+    if (
+      method === "GET" &&
+      url.pathname === "/statuses/latest" &&
+      url.searchParams.get("creatorId") === null &&
+      !agent
+    )
+      return json({
+        agents: [
+          { agentId: BUILDER, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
@@ -5169,6 +5294,44 @@ const FAILING = new Map<string, number>();
  * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
  * Tenant refuses a stranger its membership.
  */
+/**
+ * `GET /agents/home?at=`: what stopped an owner's agents and what they spent (Home's totals). The org
+ * has two agents on scout's spent budget; ada's own spent three times what they usually do today.
+ */
+function agentsHome(url: URL, org: boolean): Response {
+  const at = (url.searchParams.get("at") ?? "").split(",").map(Number);
+  const days = at
+    .slice(1)
+    .map((_, i, all) => (i === all.length - 1 ? 6_300_000 : 2_000_000));
+  return json({
+    incidents: {
+      incidents: org
+        ? [
+            {
+              cause: "budget",
+              about: `account:${String(SCOUT)}`,
+              since: Date.now() - 3 * 3_600_000,
+              until: null,
+              agents: 2,
+              login: "acceptance/scout",
+            },
+          ]
+        : [],
+      total: org ? { incidents: 1, agents: 2 } : { incidents: 0, agents: 0 },
+      filling: false,
+    },
+    spend: {
+      days: org ? days.map(() => 0) : days,
+      lastHour: 0,
+      left: org ? 0 : 12_500_000,
+      unlimited: 0,
+      since: Date.now() - 20 * 86_400_000,
+      leads: [],
+      filling: false,
+    },
+  });
+}
+
 export class TenantDomain {
   readonly name: string;
   constructor(state: { id: { name?: string } }) {
@@ -5205,6 +5368,13 @@ export class TenantDomain {
         },
         failing,
       );
+    if (
+      request.method === "GET" &&
+      url.pathname === "/agents/home" &&
+      request.headers.get("authorization") !== null &&
+      (this.name === "t1" || this.name === "t101")
+    )
+      return agentsHome(url, this.name === "t1");
     // A stranger lists an owner's public repositories, and nothing else.
     if (request.headers.get("authorization") === null) {
       if (this.name === "t102" && url.pathname === "/directory/repos")
@@ -5237,7 +5407,9 @@ export class TenantDomain {
       request.method === "POST" || request.method === "PUT"
         ? await request.json().catch(() => null)
         : null;
-    const answer = TENANTS[this.name]?.(request.method, url, body);
+    const agent =
+      request.headers.get("authorization") === "Bearer v2.seal.builder-1";
+    const answer = TENANTS[this.name]?.(request.method, url, body, agent);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }

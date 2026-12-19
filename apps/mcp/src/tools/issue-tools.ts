@@ -98,6 +98,8 @@ const fileView = (
         file: file.path,
         ...(file.branch === null ? {} : { branch: file.branch }),
         ...(file.truncated ? { truncated: true } : {}),
+        // `author` is who pushed it; this is whom its commit names instead, which anyone can write.
+        ...(file.claimed === undefined ? {} : { claimed_author: file.claimed }),
       };
 
 function issueView(

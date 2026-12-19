@@ -111,7 +111,7 @@ export function lookOf(path: string): FileLook {
   return "text";
 }
 
-/** Whether a file changed so recently that it's still being written: within the last 30 seconds. */
+/** Whether a log changed so recently that it's still being written: within the last 30 seconds. */
 export function live(mtime: number, now: number): boolean {
   return now - mtime < 30_000;
 }
