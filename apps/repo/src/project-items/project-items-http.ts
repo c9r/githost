@@ -246,7 +246,14 @@ async function routeProjectItems(
         storage.transactionSync((): Projects.JoinAnswer => {
           const issue = IssuesOps.mustIssue(access, number());
           ProjectItemsSql.join(sql, number(), m, now);
-          return { issue, extras: ProjectItemsOps.extrasOf(sql, issue) };
+          return {
+            issue,
+            extras: ProjectItemsOps.extrasOf(
+              sql,
+              access.context.entity.repoId,
+              issue,
+            ),
+          };
         }),
       );
     }
@@ -322,7 +329,11 @@ async function routeProjectItems(
               {
                 itemId: x.itemId,
                 issue,
-                extras: ProjectItemsOps.extrasOf(sql, issue),
+                extras: ProjectItemsOps.extrasOf(
+                  sql,
+                  access.context.entity.repoId,
+                  issue,
+                ),
               },
             ];
           });

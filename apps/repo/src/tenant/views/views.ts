@@ -113,7 +113,7 @@ interface Source {
   /** What the source answered last; null before anything, so a read asks it. */
   readonly sig: string | null;
   readonly epoch: number;
-  /** The home account's role in the source org, as its latest `source` item said (null: none known). */
+  /** The home account's member role in the source org, as its latest `source` item said; null: it isn't a member, only granted a repository there. */
   readonly role: Reach.MemberRole | null;
 }
 

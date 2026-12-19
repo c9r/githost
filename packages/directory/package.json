@@ -6,6 +6,7 @@
     "./accounts": "./src/accounts.ts",
     "./d1": "./src/d1.ts",
     "./facts": "./src/facts.ts",
+    "./org-owners": "./src/org-owners.ts",
     "./people": "./src/people.ts",
     "./project-reads": "./src/project-reads.ts",
     "./projects": "./src/projects.ts",

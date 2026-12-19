@@ -196,8 +196,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     creator_owner_id: "account",
   },
 
-  // Protection: the protected patterns and their rules. Read in rowid order, so rowids matter.
+  // Protection: the protected patterns and their rules, each with its number here (its ruleset id
+  // with the repository's), read in that order; protection_numbers the next number, never reused.
   protection: { updated_by: "account" },
+  protection_numbers: {},
 
   // Push hooks: the registration judges every update, so a restore without it would let pushes past
   // the hooks until the next .githost/ push re-registered them. Its code travels with it. The runs

@@ -1,0 +1,77 @@
+---
+/**
+ * A table heading with its menu, GitHub's: Sort ascending and descending, Move left and right, Hide
+ * field. Each is a link to the view with that change (lib/projects/view-href.ts), unsaved until Save,
+ * so anyone who reads the view can arrange it for themselves and nothing needs JavaScript. A sorted
+ * column carries an arrow beside its name; choosing that sort again puts back the Project's own order.
+ *
+ * The title keeps its place, first and always shown: it only sorts. To someone who may change the
+ * Project, a field of its own (not a built-in one) also links to its Field settings, and to deleting
+ * it there, asked first, where it can go (lib/projects/project-fields.ts).
+ *
+ * @example <HeadingMenu name="Status" sorted="asc" sortHref={sortHref} left={href} right={href} hide={href} settings={href} />
+ */
+import type { SortDirection } from "@githost/repo/projects";
+import Icon from "../Icon.astro";
+import Menu from "../Menu.astro";
+
+interface Props {
+  name: string;
+  /** How the rows are sorted by it now; undefined when they aren't. */
+  sorted: SortDirection | undefined;
+  /** The view sorted by it this way; undefined: in the Project's own order. */
+  sortHref: (direction: SortDirection | undefined) => string;
+  /** The view with it moved one place, or hidden; undefined where it can't be. */
+  left: string | undefined;
+  right: string | undefined;
+  hide: string | undefined;
+  /** The field's own settings page; undefined for a built-in field, or a reader. */
+  settings?: string | undefined;
+  /** Whether it can be deleted there (Status can't, as on its page: FieldSettings). */
+  deletable?: boolean;
+}
+const { name, sorted, sortHref, left, right, hide, settings, deletable = false } = Astro.props;
+const sorts = [
+  { direction: "asc", label: "Sort ascending", icon: "sort-asc" },
+  { direction: "desc", label: "Sort descending", icon: "sort-desc" },
+] as const;
+---
+<Menu label={`${name}${sorted === undefined ? "" : sorted === "asc" ? ", sorted ascending" : ", sorted descending"}: column menu`} class="hm" summaryClass="btn btn-sm btn-invisible hm-b">
+  <Fragment slot="summary">
+    <span class="hm-name">{name}</span>
+    {sorted !== undefined && <Icon name={sorted === "asc" ? "arrow-up" : "arrow-down"} />}
+    <Icon name="triangle-down" class="hm-caret" />
+  </Fragment>
+  <ul class="menu-list">
+    {sorts.map((s) => {
+      const on = s.direction === sorted;
+      return <li><a href={sortHref(on ? undefined : s.direction)} aria-current={on ? "true" : undefined}><Icon name={s.icon} />{s.label}{on && <Icon name="check" class="hm-check" />}</a></li>;
+    })}
+    {(left !== undefined || right !== undefined) && <li class="hm-sep" role="separator"></li>}
+    {left !== undefined && <li><a href={left}><Icon name="arrow-left" />Move left</a></li>}
+    {right !== undefined && <li><a href={right}><Icon name="arrow-right" />Move right</a></li>}
+    {hide !== undefined && (
+      <>
+        <li class="hm-sep" role="separator"></li>
+        <li><a href={hide}><Icon name="eye-closed" />Hide field</a></li>
+      </>
+    )}
+    {settings !== undefined && (
+      <>
+        <li class="hm-sep" role="separator"></li>
+        <li><a href={settings}><Icon name="gear" />Field settings</a></li>
+        {deletable && <li><a href={`${settings}?confirm=delete#delete`} class="hm-danger"><Icon name="trash" />Delete field…</a></li>}
+      </>
+    )}
+  </ul>
+</Menu>
+<style>
+  /* The name starts where its cells' values do; its hover reaches past it. */
+  :global(.btn.hm-b) { gap: var(--space-1); margin-inline: calc(-1 * var(--space-2)); padding-inline: var(--space-2); color: inherit; font-weight: inherit; white-space: nowrap; }
+  :global(.hm-b .hm-caret) { color: var(--fg-subtle); }
+  :global(.hm-b:hover .hm-caret) { color: var(--fg-default); }
+  .hm-sep { height: 1px; margin: var(--space-1) 0; background: var(--border-muted); list-style: none; }
+  :global(.hm .hm-check) { margin-inline-start: auto; }
+  .hm-danger { color: var(--fg-danger); }
+  @media (pointer: coarse) { :global(.btn.hm-b) { min-height: 44px; } }
+</style>

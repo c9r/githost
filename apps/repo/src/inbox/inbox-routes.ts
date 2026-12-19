@@ -227,6 +227,16 @@ const INBOX_ROUTES: readonly Route[] = [
   },
   {
     aspect: "slots",
+    method: "GET",
+    path: "/deliveries/waiting",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 0,
+    summary:
+      "What a take beside a turn would hand over now, read and not leased (githost#287: each of a person's sessions says what waits). Only lines that need no Tenant asked: fresh ones, and messages. Within a narrowed token's repositories.",
+    rows: { read: 40, written: 0 },
+  },
+  {
+    aspect: "slots",
     method: "POST",
     path: "/deliveries/:deliveryId/ack",
     accepts: [principal, service(FRONTS, "inbox")],

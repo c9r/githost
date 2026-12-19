@@ -33,6 +33,7 @@ const releaseWrite: Protection.RuleWrite = {
 
 const release: Protection.Val = {
   pattern: "refs/heads/release/*",
+  number: 1,
   rule: { ...releaseWrite, bypassTeams: [] },
   migrated: false,
   updatedBy: ACCOUNTS.person,

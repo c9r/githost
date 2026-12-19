@@ -483,6 +483,8 @@ function parseEvent(v: unknown): StreamEvent | null {
             setAt: v.setAt,
             claim,
             lastCall,
+            // A fact told before facts carried it has none.
+            version: isInt(v.version) ? v.version : null,
           }
         : null;
     }
@@ -869,6 +871,7 @@ function applyEvent(
           setAt: e.setAt,
           claim: e.claim,
           lastCall: e.lastCall,
+          version: e.version,
         },
         e.at,
       );

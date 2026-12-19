@@ -158,13 +158,41 @@ async function putRule(
   return AuditActs.byCaller(access, { now }, () => {
     const { sql } = context;
     const had = ProtectionSql.select(sql, pattern);
-    if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)
+    // Moved from another pattern: that one's row goes, and this one takes its number.
+    const moved =
+      write.from === undefined ||
+      normalizePattern(write.from) === normalizePattern(pattern)
+        ? undefined
+        : (ProtectionSql.select(sql, write.from) ??
+          fail(
+            404,
+            "not-found",
+            normalizePattern(write.from) + " isn't protected",
+          ));
+    if (moved !== undefined && had !== undefined)
+      fail(
+        422,
+        "validation",
+        normalizePattern(pattern) + " has a rule already: change that one",
+      );
+    if (moved !== undefined) {
+      ProtectionSql.remove(sql, moved.pattern);
+      record(access, acting, "protection.deleted", moved.pattern, now);
+      changed(access, moved.pattern, now);
+    } else if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)
       fail(
         422,
         "validation",
         "at most " + String(MAX_RULES) + " protected patterns",
       );
-    ProtectionSql.put(sql, pattern, rule, acting.actor.accountId, now);
+    ProtectionSql.put(
+      sql,
+      pattern,
+      rule,
+      acting.actor.accountId,
+      now,
+      moved?.number,
+    );
     record(
       access,
       acting,

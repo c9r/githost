@@ -287,6 +287,8 @@ interface AccountGoalEvent extends StreamEventBase {
   readonly setAt: number;
   readonly claim: Listing.GoalClaim | null;
   readonly lastCall: Listing.GoalCall | null;
+  /** The goal's version; null in a fact told before it was carried. */
+  readonly version: number | null;
 }
 
 /**

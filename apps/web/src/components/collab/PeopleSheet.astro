@@ -1,7 +1,7 @@
 ---
 /**
  * A repository's people on one sheet, a group a role in GitHub's order (lib/people.ts), one row a
- * principal, people and agents mixed (the critter tells them apart). A row: who and for whom; under
+ * principal, people and agents mixed (the critter and an "agent" label tell them apart). A row: who and for whom; under
  * it a MetaLine with where its role comes from ("via team geo"), and the next source when there is
  * one. An organization's agent holds its grant's role: where the role it was added with would give
  * it more, the row names both ("added directly, limited to Read by its grant"); a team of its with
@@ -43,7 +43,7 @@ const how = (s: PersonSource) =>
             <li class="item-row" data-login={p.login}>
               <IdentityMark name={p.login} kind={p.type} size={32} />
               <div class="item-main">
-                <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} /></p>
+                <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} showKind /></p>
                 {top && (
                   <p class="meta-line">
                     <span>{how(top)}{team(top)}{limited && `, limited to ${ROLE_NAME[limited.to]} by its grant`}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && ", "}<span title={x}>{refLimitWords(x)}</span></>)}</> : null}{top.kind === "direct" && p.paths?.length ? <>, changing only {p.paths.map((x, i) => <>{i > 0 && ", "}<code>{x}</code></>)}</> : null}</span>
