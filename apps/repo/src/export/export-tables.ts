@@ -308,6 +308,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Forks: the fork ledger. A restore is a repository of its own.
   fork_network: "a fork network's id: a restore is a repository of its own",
   forks: "a fork network's members: a restore is a repository of its own",
+  fork_count:
+    "how many of those are public and not deleted: derived with forks, and a restore, a repository of its own, starts at none",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
   fork_pull_heads:
