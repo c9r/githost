@@ -309,15 +309,30 @@ function selectSays(
   });
 }
 
+/** The most rows a page read for each pair it compared, and every row the pages wrote. */
+const most = { perPair: 0, written: 0 };
+
 /** Every page of the comparison, added up. */
 function compared(sql: SqlStorage): Omit<Reach.RoleComparison, "next"> {
   const total = { pairs: 0, roles: 0, reviews: 0, limits: 0 };
   let from: Reach.ComparedTo | null = { agentId: 0, repoId: 0 };
   while (from !== null) {
+    const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+    const counted = {
+      exec: (query: string, ...bindings: unknown[]) => {
+        const cursor = sql.exec(query, ...bindings);
+        cursors.push(cursor);
+        return cursor;
+      },
+    } as unknown as SqlStorage;
     const page: Reach.RoleComparison = RoleCompareOps.comparePage(
-      { sql },
+      { sql: counted },
       from,
     );
+    const read = cursors.reduce((n, c) => n + c.rowsRead, 0);
+    if (page.pairs > 0)
+      most.perPair = Math.max(most.perPair, read / page.pairs);
+    most.written += cursors.reduce((n, c) => n + c.rowsWritten, 0);
     total.pairs += page.pairs;
     total.roles += page.roles;
     total.reviews += page.reviews;
@@ -382,12 +397,15 @@ describe("comparing today's roles with the ones agents' own rows would give", ()
     }
     console.log(
       "role compare, made-up Tenants: " +
-        JSON.stringify({ ...totals, wrongShows }),
+        JSON.stringify({ ...totals, wrongShows, most }),
     );
     expect(wrongShows).toBeGreaterThan(20);
     // Nobody's role, review or limits change by the conversion.
     expect(totals.pairs).toBeGreaterThan(1000);
     expect(totals).toMatchObject({ roles: 0, reviews: 0, limits: 0 });
+    // The route's declared rows (tenant-routes.ts) rest on these: 200 pairs, at most 80 rows each.
+    expect(most.perPair).toBeLessThanOrEqual(80);
+    expect(most.written).toBe(0);
   }, 300_000);
 
   it("answers counts alone to auth's own purpose, a page at a time, and refuses anyone else", async () => {
