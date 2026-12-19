@@ -55,11 +55,15 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     kind: "must-not-be-lost",
     why: "Queued with the withdrawal mark, one page of its subtree a message: until the cascade clears the mark, the rows below it stay, refused by the mark but listed at their agents' homes. A step that throws leaves its cursor where it was, and the drain tries it again. Before the first page, it asks the directory for the paths of rows that lack one, at most PATHS_PAGE reads a message.",
     cost: AccessSetOps.PATHS_PAGE,
+    // CASCADE_PAGE (50) rows a page: each row read with its mark, deleted with its indexes and audit entry.
+    rows: { read: 200, written: 420 },
   },
   "reach/made-copy": {
     kind: "must-not-be-lost",
     why: "Queued as an agent another agent made first appears at its home, one page or one other owner's Tenant a message: lost, the agent lacks what its maker would have given it until someone gives it by hand. A failed call throws, and the drain tries it again.",
     cost: 1,
+    // COPY_PAGE (25) rows a page, as POST /reach/agents/:accountId/like.
+    rows: { read: 150, written: 220 },
   },
   "reach/invited": {
     kind: "must-not-be-lost",

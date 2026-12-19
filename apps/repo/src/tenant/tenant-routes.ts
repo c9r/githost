@@ -584,6 +584,7 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "From an agent's home, as it's made by another agent: a page of its maker's collaborator rows here (≤25, from {after}, within {repos} or every one) given to it at its {path}, each at what its maker holds now, never over a row it has. {next}: the repository to go on after, or null (MECHANISMS.md §2).",
+    rows: { read: 150, written: 220 },
   },
   {
     aspect: "reach",
@@ -593,6 +594,7 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "An agent's \"all of <owner>'s repositories\" row here: {role, givenAt}, or null. Anyone inside the Tenant.",
+    rows: { read: 4, written: 0 },
   },
   {
     aspect: "reach",
@@ -602,6 +604,7 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "Give one of this owner's agents \"all of <owner>'s repositories\" at {role}, covering repositories made later: one row (the owner, on a full credential; never the agent itself). Lowered, the agents below it are capped in the same act (a mark), then their rows in pages. The directory once for its path where this Tenant doesn't hold its tree. 200 the row.",
+    rows: { read: 40, written: 16 },
   },
   {
     aspect: "reach",
@@ -611,6 +614,7 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: TOLD_AT_ONCE,
     summary:
       'Take "all of <owner>\'s repositories" from an agent and from every agent below it, in the same act (one mark on every repository here), its own collaborator rows staying. 204.',
+    rows: { read: 40, written: 16 },
   },
   {
     aspect: "reach",
