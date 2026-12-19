@@ -273,7 +273,11 @@ six minutes, the time Durable Objects take to adopt new code. A 429 (the instanc
 nothing about sign-in, so it counts neither way. After eight in a row, the guard stops, says sign-in is unchecked,
 and leaves it to you. Any other answer than 200 counts as a failure, so the fault of 2026-12-17, when every
 token answered 404, still rolls back. The token has to work before anything is uploaded. If it's already refused
-(an account in trouble), the deploy says so and goes on unguarded, rather than blaming the deploy for it. If two
+(an account in trouble), the deploy says so and goes on unguarded, rather than blaming the deploy for it. One account in trouble (suspended, its
+token revoked) answers just as every account did on December 17. To tell them apart, give the deploy a second
+account's token as a witness, in `GITHOST_GUARD_WITNESS`. When the deploying account fails but the witness signs in,
+the failure counts neither way, and the deploy goes on. **Without a witness, one account's fault during the deploy
+rolls back a deploy that broke nothing.** The deploy says which it has. If two
 asks in a row fail, the Workers
 it uploaded go back to the version they served before, the last uploaded first, with their
 objects reset at once. The deploy then stops and says why.
