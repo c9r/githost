@@ -9,7 +9,8 @@ order: 20
 githost pushes a notification to your devices once its subject settles, as the net change since
 you last looked: one push per subject, which replaces the one before it on each device. It's the
 same thread your [notifications](events.md) list shows. Reading it anywhere clears it for every
-device, and a push that's still waiting is dropped.
+device, and a push that's still waiting is dropped. One that quotes a comment says what the comment
+says when the push goes out, so an edit or a delete before then is what you see.
 
 Users manage devices at **Settings › Notifications**. These endpoints are what that page uses.
 Each is one call to your Inbox, so it costs one subrequest after authentication.

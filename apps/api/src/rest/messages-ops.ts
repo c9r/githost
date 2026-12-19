@@ -2,7 +2,7 @@
 // POST /users/:login/messages): your words to anyone,
 // delivered whole to their Inbox as a line with reason `message`.
 //
-//   POST /api/v3/users/:login/messages {text} → 201 {id, from, to, at, retired?}
+//   POST /api/v3/users/:login/messages {text} → 201 {id, from, to, at, retired?, uncertain?}
 //   GET /api/v3/users/:login/messages/:id → 200 {id, to, sent_at, read_at}: whether it was read
 //
 // The recipient by login from the directory (a person's, or an agent's `owner/name`), then the
@@ -79,6 +79,8 @@ async function postMessage(call: RestCall, login: string): Promise<Response> {
       from: caller.principal.login,
       to: sent.to?.login ?? to.login,
       ...(sent.to === undefined ? {} : { retired: to.login }),
+      // To someone else's agent: it may not read it right away, said alike in every case.
+      ...(sent.uncertain === true ? { uncertain: true } : {}),
       // Sent though the caller's other acts are refused (githost#77): what, and why.
       ...(sent.held === undefined ? {} : { held: sent.held }),
       at: new Date(caller.now).toISOString(),
