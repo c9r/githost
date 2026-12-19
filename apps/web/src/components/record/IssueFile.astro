@@ -210,7 +210,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
         </div>
       </div>
       {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
-      {said !== undefined && <OnIt said={said.items} who={said.who} />}
+      {said !== undefined && <OnIt said={said.items} who={said.who} repo={name} />}
     </header>
 
     {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}

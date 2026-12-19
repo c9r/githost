@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { routeOf, wikiComparePath, wikiVersionPath } from "../src/lib/wiki.ts";
-import { touched, versionsOf } from "../src/lib/wiki-history.ts";
+import { fileEdited, touched, versionsOf } from "../src/lib/wiki-history.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -49,4 +49,28 @@ void test("an edit says which sections it touched, and nothing where that wouldn
   // A comment in a code block is no heading.
   const code = "## Run\n\n```sh\n## not one\nls\n```\n";
   assert.equal(touched(code, code.replace("ls", "ls -l")), "Run");
+});
+
+void test("an edit is its page's when it's to one page, and a commit when it's to more", () => {
+  const f = (path: string, status = "modified") => ({ path, status });
+  const plan = { name: "Plan", path: "ops/Plan.md" };
+  assert.deepEqual(fileEdited([f("ops/Plan.md", "deleted")]), plan);
+  assert.deepEqual(fileEdited([f("_Sidebar.md")]), {
+    name: "_Sidebar",
+    path: "_Sidebar.md",
+  });
+  // A rename brings the sidebar's links and the list of old names.
+  assert.deepEqual(
+    fileEdited([
+      f("_Renamed.md"),
+      f("_Sidebar.md"),
+      f("ops/Plan.md", "renamed"),
+    ]),
+    plan,
+  );
+  assert.equal(fileEdited([f("_Sidebar.md"), f("ops/Plan.md")]), undefined);
+  assert.equal(fileEdited([f("A.md"), f("B.md")]), undefined);
+  assert.equal(fileEdited([f("ops/Plan.md"), f("plan.png")]), undefined);
+  assert.equal(fileEdited([f("plan.png")]), undefined);
+  assert.equal(fileEdited([]), undefined);
 });

@@ -114,6 +114,22 @@ async function tokenCall(
   return { status: response.status, body: await response.json() };
 }
 
+/** POST /oauth/revoke as the client (RFC 7009): its status, and its error body if any. */
+async function revokeCall(
+  fields: Record<string, string>,
+): Promise<{ status: number; body: unknown }> {
+  const response = await SELF.fetch(ORIGIN + "/oauth/revoke", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: CLIENT_ID, ...fields }).toString(),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : (JSON.parse(text) as unknown),
+  };
+}
+
 const exchangeCode = async (
   code: string,
 ): Promise<{ status: number; body: unknown }> =>
@@ -218,6 +234,7 @@ describe("connecting an OAuth client to mcp", () => {
     expect(field(body, "issuer")).toBe(ORIGIN);
     expect(field(body, "token_endpoint")).toBe(ORIGIN + "/oauth/token");
     expect(field(body, "code_challenge_methods_supported")).toEqual(["S256"]);
+    expect(field(body, "revocation_endpoint")).toBe(ORIGIN + "/oauth/revoke");
   });
 
   it("shows the consent page the request, then issues a pair the client can use at mcp only", async () => {
@@ -428,6 +445,66 @@ describe("connecting an OAuth client to mcp", () => {
     });
     expect(ended.status).toBe(204);
     expect((await verify(access)).status).toBe(401);
+  });
+
+  it("ends the connection when the client gives back its access token", async () => {
+    const pair = await exchangeCode(await approvedCode());
+    const access = String(field(pair.body, "access_token"));
+    const refresh = String(field(pair.body, "refresh_token"));
+    expect((await revokeCall({ token: access })).status).toBe(200);
+    expect((await verify(access)).status).toBe(401);
+    const refreshed = await tokenCall({
+      grant_type: "refresh_token",
+      refresh_token: refresh,
+    });
+    expect(field(refreshed.body, "error")).toBe("invalid_grant");
+    const listed = await send(
+      asPerson("GET", "/service/connections", "connections", null),
+    );
+    expect(field(listed.body, "connections")).toEqual([]);
+    // Giving it back again changes nothing, and answers the same.
+    expect((await revokeCall({ token: access })).status).toBe(200);
+  });
+
+  it("ends the connection when the client gives back its refresh token", async () => {
+    const pair = await exchangeCode(await approvedCode());
+    const access = String(field(pair.body, "access_token"));
+    const refresh = String(field(pair.body, "refresh_token"));
+    const given = await revokeCall({
+      token: refresh,
+      token_type_hint: "refresh_token",
+    });
+    expect(given.status).toBe(200);
+    expect((await verify(access)).status).toBe(401);
+  });
+
+  it("answers a token it doesn't know as it answers one it ended", async () => {
+    expect((await revokeCall({ token: "not-a-token" })).status).toBe(200);
+    const pair = await exchangeCode(await approvedCode());
+    const access = String(field(pair.body, "access_token"));
+    // The same shape, one character off: no such token at that account.
+    const forged = access.slice(0, -1) + (access.endsWith("A") ? "B" : "A");
+    expect((await revokeCall({ token: forged })).status).toBe(200);
+    expect((await verify(access)).status).toBe(200);
+  });
+
+  it("refuses another client's token, which stands", async () => {
+    const pair = await exchangeCode(await approvedCode());
+    const access = String(field(pair.body, "access_token"));
+    const refused = await revokeCall({
+      token: access,
+      client_id: LYING_CLIENT_ID,
+    });
+    expect(refused).toEqual({
+      status: 401,
+      body: {
+        error: "invalid_client",
+        error_description: "the token was issued to another client",
+      },
+    });
+    expect((await verify(access)).status).toBe(200);
+    const missing = await revokeCall({ token: "" });
+    expect(missing.status).toBe(400);
   });
 
   it("ends every connection with the account, for good", async () => {

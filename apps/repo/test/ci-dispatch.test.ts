@@ -6,6 +6,8 @@ import { actBy, actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import { retryDelay } from "../src/ci/ci-retry.ts";
@@ -271,17 +273,26 @@ describe("ci/dispatch", () => {
     }
   });
 
-  it("drains a queue already flooded with steps, and still plans what waits", async () => {
+  it("can't be flooded with steps: a thousand asks are the one waiting, and it still plans what waits", async () => {
     const w = await world();
     let now = await waiting(w);
     await withAccess(w, (a) => {
+      const { payload, scheduled } = a.context.sql
+        .exec<{ payload: string; scheduled: number }>(
+          "SELECT payload, scheduled FROM actor_queue WHERE type = 'ci/dispatch'",
+        )
+        .one();
       for (let i = 0; i < 1_000; i++)
-        a.context.sql.exec(
-          "INSERT INTO actor_queue (type, payload, priority, scheduled, attempts, createdAt) " +
-            "SELECT type, payload, priority, scheduled, attempts, createdAt FROM actor_queue WHERE type = 'ci/dispatch' LIMIT 1",
+        QueueSql.enqueue(
+          a.context.sql,
+          JSON.parse(payload) as { type: "ci/dispatch" },
+          {
+            priority: Queue.PRIORITY_BACKGROUND,
+            scheduled,
+          },
         );
     });
-    expect(await queued(w)).toHaveLength(1_001);
+    expect(await queued(w)).toHaveLength(1);
     // The first step clears the rest as it arms the next.
     now += 15_000;
     await step(w, now, 1);
@@ -303,7 +314,9 @@ describe("ci/dispatch", () => {
       a.context.sql.exec("DELETE FROM ci_dispatch_armed");
     });
     await pushed(w, "refs/heads/next", ZERO, A);
-    expect(await queued(w)).toHaveLength(2);
+    // The push's ask joins the held step (one row per message): it waits out the backoff, and runs
+    // once more for the ask should it be dropped.
+    expect(await queued(w)).toHaveLength(1);
     now = Math.max(now, Date.now()) + 60_000;
     await runDue(w, now);
     expect(await queued(w)).toHaveLength(1);

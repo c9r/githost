@@ -97,6 +97,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await OAuthPublic.authorize(access, request);
     case "POST /oauth/token":
       return await OAuthPublic.token(access, request);
+    case "POST /oauth/revoke":
+      return await OAuthPublic.revoke(access, request);
     case "GET /.well-known/oauth-authorization-server":
       return OAuthPublic.metadata(env);
     case "POST /login/device/code":

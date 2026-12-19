@@ -5,8 +5,8 @@
 // git ancestry, whether it's main's tip or `--ref <branch|sha>`.
 //
 // This is the floor no deploy can see for itself. Every deploy also works out a floor from what's live
-// (scripts/selfhost/ref.ts `destructiveMigrations`): each live Worker's commit, and every destructive
-// migration in its tree, which the commit being deployed must hold too. That covers a migration that
+// (scripts/selfhost/ref.ts `oneWayMigrations`): each live Worker's commit, and every migration in its
+// tree that does more than add, which the commit being deployed must hold too. That covers a migration that
 // is live now. What it can't see is one that was applied and then rolled back: its tables changed, and
 // the Workers went back to a commit without it. So whoever deploys a destructive migration to
 // githost.ai moves this floor to the commit that carried it, once it has held, in a commit of its own
@@ -36,9 +36,9 @@ export const ROLLBACK_FLOOR = {
     },
   ],
   /**
-   * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
-   * with the same columns, say), by path, each with who judged it and why. A deploy going below one
-   * isn't refused for it. For a refusal that's wrong; never to hurry past one that's right.
+   * Migrations that do more than add but that earlier code still reads as before (a rebuild with the
+   * same columns, say), by path, each with who judged it and why. A deploy going below one isn't refused
+   * for it, and a rollback goes past it. For a refusal that's wrong; never to hurry past one that's right.
    */
   readable: [] as readonly { path: string; why: string }[],
 };

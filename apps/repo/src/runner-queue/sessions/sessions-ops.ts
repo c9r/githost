@@ -3,6 +3,7 @@
 // Every move the runner made, rather than one githost asked for, is told to the agent's Account
 // through the outbox.
 import type { RanOn } from "@githost/lib/agent-model";
+import { failedCause } from "@githost/lib/failed-turn";
 import * as OutboxActor from "../outbox/outbox-actor.ts";
 import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
@@ -187,6 +188,14 @@ function resetsAt(words: string, now: number): number | undefined {
   return at > now ? at : at + 86_400_000;
 }
 
+/**
+ * Why a session's last turn failed, as its cause (failed-turn.ts): what its runner says may be the
+ * turn's own error text, which is part of the transcript, while this reaches whoever sees the session.
+ */
+const turnFailed = (why: string): string =>
+  "its last turn failed: " +
+  failedCause(why.replace(/^its last turn failed: ?/, "").trimStart());
+
 /** How a session reported asleep sleeps: plainly, until a limit resets, or failed. */
 function asleepAs(
   why: string | undefined,
@@ -199,10 +208,10 @@ function asleepAs(
       why:
         "failed: still on its owner's Claude usage limit after " +
         String(limitWaits) +
-        " waits in a row, so it isn't woken again until someone does" +
-        (why === undefined ? "" : " (" + why + ")"),
+        " waits in a row, so it isn't woken again until someone does",
     };
-  if (why !== undefined && limitWaits === 0) return { why: "failed: " + why };
+  if (why !== undefined && limitWaits === 0)
+    return { why: "failed: " + turnFailed(why) };
   return {
     until:
       until ??

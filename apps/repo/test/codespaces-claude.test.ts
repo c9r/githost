@@ -108,6 +108,32 @@ const opened = (id: number, name: string, box: string) =>
   );
 
 describe("the runtime credential", () => {
+  it("tells auth whether one is kept for an agent, never the box, and api nothing there", async () => {
+    const p = await person();
+    const claim = (id: number) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { kind: "service", purpose: "codespaces-claude", for: id },
+      });
+    const kept = async (token: string) =>
+      await call(p.name, token, "POST", "/claude/kept", { agentId: AGENT });
+    expect((await kept(await claim(p.id))).body).toEqual({ kept: false });
+    await p.set("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-made-up");
+    expect((await kept(await claim(p.id))).body).toEqual({ kept: true });
+    // Another account's claim, or api's, isn't for it; nor is auth's for anything that answers a box.
+    expect([401, 403]).toContain((await kept(await claim(fresh()))).status);
+    expect([401, 403]).toContain((await kept(await api())).status);
+    for (const path of ["/runtime", "/login/ask", "/login/hold"])
+      expect([401, 403]).toContain(
+        (
+          await call(p.name, await claim(p.id), "POST", "/claude" + path, {
+            agentId: AGENT,
+          })
+        ).status,
+      );
+  });
+
   it("is CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, else none, and only api's claim reads it", async () => {
     const p = await person();
     expect((await claude(p.name, "/runtime", { agentId: AGENT })).body).toEqual(

@@ -285,6 +285,11 @@ interface RolesBody {
   /** Each pair's writes too: the branches and paths its direct grant keeps it to. */
   readonly limits?: boolean | undefined;
   /**
+   * Each account's role as `GET /reach/role` gives it: the lowest over it and its chain (`chains`),
+   * so an agent's is no more than its person's. A public repository's openness isn't counted.
+   */
+  readonly judged?: boolean | undefined;
+  /**
    * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
    * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
    */
@@ -443,6 +448,12 @@ interface GrantChange {
   readonly role: Role;
   readonly refs?: readonly string[] | null | undefined;
   readonly paths?: readonly string[] | null | undefined;
+  /**
+   * The grant whoever is changing it was looking at, null for none. With it, what they left alone
+   * stays as it's stored, and what someone else has changed since is refused (409
+   * `access-changed`), so an old page can't undo a limit set after it opened.
+   */
+  readonly was?: GrantPut | null | undefined;
 }
 
 type InvitationKind = "org" | "repo";

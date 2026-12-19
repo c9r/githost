@@ -155,7 +155,7 @@ function projectShape(origin: string, p: Projects.ProjectVal) {
     deleted_at: null,
     deleted_by: null,
     state: p.closedAt === null ? "open" : "closed",
-    is_template: false,
+    is_template: p.template,
     latest_status_update: null,
   };
 }
@@ -183,7 +183,7 @@ function listedShape(origin: string, p: DirectoryProject) {
     deleted_at: null,
     deleted_by: null,
     state: p.closed ? "closed" : "open",
-    is_template: false,
+    is_template: p.template,
     latest_status_update: null,
   };
 }

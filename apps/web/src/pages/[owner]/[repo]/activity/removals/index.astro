@@ -1,0 +1,91 @@
+---
+/**
+ * Code → Activity → Remove a commit: an administrator asks for a commit to be removed for good
+ * (docs/api/archived-refs.md, "Removing a commit"; repo's packs/removal-ops.ts). What it can't
+ * reach comes first, since the first thing to do about a pushed secret is change it. Asking changes
+ * nothing: it starts a look at what holds the commit, followed at /activity/removals/<id>. `?commit=`
+ * fills the field.
+ *
+ * Subrequests, at most (besides the middleware's): a GET 2, the repository (2); a POST 3, the
+ * repository (2) and the ask (1), then the redirect.
+ */
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../../components/Button.astro";
+import Flash from "../../../../../components/Flash.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import Layout from "../../../../../layouts/Layout.astro";
+import { viewerCan } from "../../../../../lib/can";
+import { repoActivityPath, repoParam } from "../../../../../lib/format";
+import { formText } from "../../../../../lib/form";
+import { repoPage } from "../../../../../lib/repo/page";
+import { askRemoval, commitOf, removalsPath } from "../../../../../lib/repo/removal";
+
+const name = repoParam(Astro.params);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+// Only an administrator may remove a commit; to anyone else there's no such page.
+if (!viewerCan(repo, "members:admin")) return Astro.rewrite("/404");
+const here = removalsPath(name);
+
+let typed = Astro.url.searchParams.get("commit") ?? "";
+let problem: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  typed = formText(form, "commit");
+  const commit = commitOf(typed);
+  if (commit === null) problem = "Give the commit's full id: 40 characters, 0–9 and a–f.";
+  else {
+    try {
+      const asked = await askRemoval(Astro.locals.services, found.repoId, commit);
+      return Astro.redirect(removalsPath(name, asked.id), 303);
+    } catch (e) {
+      // 409: another removal is under way, or the repository is deleted; 400: repo's own words on the id.
+      if (!(e instanceof HttpError) || (e.status !== 400 && e.status !== 409)) throw e;
+      problem = e.message;
+    }
+  }
+  Astro.response.status = 422;
+}
+---
+<Layout title={`Remove a commit · ${name}`} repo={{ name, tab: "code", code: "activity", detail: repo, openPulls: found.openPulls }}>
+  <PageHeader title="Remove a commit for good">
+    <Fragment slot="description">For a commit that held a secret, or anything else that shouldn't stay. Nothing changes until you've seen what holds it and confirmed.</Fragment>
+  </PageHeader>
+  <div class="rm stack">
+    <section class="rm-first" aria-labelledby="rm-first-h">
+      <h2 id="rm-first-h">First, change the secret</h2>
+      <p>Anyone who fetched the commit already has it, and nothing here can take it back from them. Change the secret where it was issued before anything else. Removing the commit doesn't reach:</p>
+      <ul>
+        <li><strong>Clones and forks</strong> made earlier. A fork's owner removes it there.</li>
+        <li><strong>Words people wrote:</strong> a title, a comment, a commit message or an issue that quotes it. Edit those.</li>
+        <li><strong>Logs and artifacts</strong> of runs that printed it. Delete those runs.</li>
+        <li><strong>Backups</strong> taken before it's removed.</li>
+      </ul>
+    </section>
+    <form method="post" action={here} class="rm-ask">
+      <div class="field">
+        <label for="rm-commit">The first commit that had it</label>
+        <input id="rm-commit" name="commit" type="text" class="mono" required minlength="40" maxlength="48" autocomplete="off" spellcheck="false" autocapitalize="off" value={typed} aria-describedby={problem === null ? "rm-commit-hint" : "rm-commit-why rm-commit-hint"} {...(problem === null ? {} : { "aria-invalid": "true", "data-focus-on-load": "" })} />
+        {problem !== null && <div id="rm-commit-why"><Flash variant="danger" title="Not asked." live>{problem}</Flash></div>}
+        <span class="hint" id="rm-commit-hint">Its full id, as <code>git log</code> shows it.</span>
+      </div>
+      <p class="rm-rule" id="rm-rule"><strong>Every commit after it goes too:</strong> any commit that has it in its history. The commits before it stay, so name the first commit that had the secret. A branch, tag or open pull request that still has it is named first, for you to move or close.</p>
+      <div class="rm-foot">
+        <Button href={repoActivityPath(name, null)}>Cancel</Button>
+        <Button type="submit" variant="primary">See what holds it</Button>
+      </div>
+    </form>
+  </div>
+</Layout>
+<style>
+  .rm { max-inline-size: 48rem; }
+  .rm-first { background: var(--bg-attention-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-container); padding: var(--space-3) var(--space-4); }
+  .rm-first h2 { margin: 0 0 var(--space-2); font-size: var(--text-md); }
+  .rm-first p, .rm-first ul { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  .rm-first ul { padding-inline-start: var(--space-4); }
+  .rm-ask { display: grid; gap: var(--space-3); }
+  .rm-ask input { max-inline-size: 32rem; }
+  .rm-rule { margin: 0; font-size: var(--text-sm); }
+  .rm-foot { display: flex; gap: var(--space-2); justify-content: flex-end; }
+</style>

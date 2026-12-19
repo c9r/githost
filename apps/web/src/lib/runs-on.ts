@@ -3,8 +3,6 @@
 // any other as it is.
 import {
   DEFAULT_RUNS_ON,
-  EFFORT_SAID,
-  MODEL_SAID,
   isEffortName,
   isModelName,
   modelLabel,
@@ -96,6 +94,19 @@ export function runsOnWords(next: NextRunsOn): string {
   return `${m}, ${e}`;
 }
 
+/** The same for what's picked in the form, as its selects' options and a model typed by name say it. */
+export function pickedWords(
+  model: Choice,
+  effort: Choice,
+  named: string,
+): string {
+  const of = (c: Choice, whose: string): string =>
+    c.value === UNCHOSEN ? `${whose} not chosen` : c.label;
+  const m = named !== "" ? named : of(model, "model");
+  if (effort.value === UNCHOSEN) return `${m}, effort not chosen`;
+  return `${m}, ${effort.label.toLowerCase()} effort`;
+}
+
 /** An option of a select: its posted value, "" for leaving it as it is. */
 export interface Choice {
   readonly value: string;
@@ -145,9 +156,9 @@ export function postedRunsOn(form: FormData): PostedRunsOn {
   const effort = choice(field("effort"));
   const wrong =
     typeof model === "string" && !isModelName(model)
-      ? MODEL_SAID
+      ? "That isn't a model's name. Claude Code's look like claude-opus-5-5"
       : typeof effort === "string" && !isEffortName(effort)
-        ? EFFORT_SAID
+        ? "That isn't an effort level. Choose one from the list"
         : null;
   return { model, effort, wrong };
 }

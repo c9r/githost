@@ -78,9 +78,8 @@ interface SessionRest {
   /** People are all it waits for. */
   readonly personOnly: boolean;
   readonly at: number;
-  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  /** When it asked to be woken, at the earliest; null: it didn't. */
   readonly wakeAt: number | null;
-  readonly wakeMessage: number | null;
 }
 
 /**
@@ -721,13 +720,6 @@ type TranscriptWholeState =
       readonly failed: string | null;
     };
 
-/** A download link's key for a session's whole transcript, open until `until` (program#390). */
-interface TranscriptWholeLink {
-  readonly key: string;
-  readonly until: number;
-  readonly state: TranscriptWholeState;
-}
-
 /** A session's address: its agent and its id. */
 interface SessionRef {
   readonly accountId: number;
@@ -1270,7 +1262,6 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
-  TranscriptWholeLink,
   TranscriptWholeState,
 };
 

@@ -42,7 +42,7 @@ type KeyAnswer =
       readonly may: true;
       readonly box: string;
       readonly where: Pick<KeyPlace.Place, "hosts" | "headers">;
-      /** The key id the box was sealed under, for a key restored from a backup; else the key's own. */
+      /** The key id the box was sealed under, for a key or a secret restored from a backup; else the key's own. */
       readonly sealedAs?: string;
     }
   | { readonly may: false; readonly message: string };
@@ -109,7 +109,7 @@ async function valueOf(
   // beside it and judged by its level's object on every ask; a saved key's, to the key and its place.
   const value = await openBox(
     opens,
-    SecretUse.boxContextOf(question.key) ??
+    SecretUse.boxContextOf(sealedAs ?? question.key) ??
       KeyPlace.boxContext(sealedAs ?? question.key, where),
     box,
   );

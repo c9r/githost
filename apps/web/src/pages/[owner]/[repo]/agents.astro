@@ -1,0 +1,243 @@
+---
+/**
+ * A repository's agents at work, for anyone who can read it (githost/githost#257; what it's for is the
+ * program's projects/product/watch.md): each agent's newest words from the last day, newest first,
+ * with what they name beside them, then what agents got merged. The row is /agents' own.
+ *
+ * Every reader gets the same statuses, so it says nothing meant for one of them, and nothing of what's
+ * left out. What the words point to is the same for all only on a public repository: elsewhere it's read
+ * as the viewer (lib/repo/at-work.ts), so a copy of that page is never shared. Until an administrator
+ * shows it to everyone (Settings, General), only people with a role in the repository may open it, and
+ * it says so. The last line, on having an agent work here, is the one thing written for who's reading.
+ *
+ * Open, it asks for itself again while it's in view. Words taken back leave at once. New ones never
+ * move what's being read: they arrive whole sentence first at the foot of the screen, and a press
+ * puts them in the list.
+ *
+ * Calls: the repository (2), then lib/repo/at-work.ts (4).
+ */
+import AgentStatus from "../../../components/agents/AgentStatus.astro";
+import Icon from "../../../components/Icon.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Time from "../../../components/Time.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { viewerCan } from "../../../lib/can";
+import { accountPath, agentShown, pullPath, repoParam, repoSearchPath, repoSettingsPath, settingsPath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { readAtWork } from "../../../lib/repo/at-work";
+import { ownersOf } from "../../../lib/repo/at-work-words";
+import { repoPage } from "../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+if (repo.agents_page !== true) return Astro.rewrite("/404");
+const work = await load(Astro, () => readAtWork(Astro.locals.services, found, Date.now()));
+if (work instanceof Response) return work;
+
+const { said, links, done, today } = work;
+const shownToAll = found.view.repo.settings.publicStatuses;
+// An archived repository's settings change nothing of this, and a private one has no one else to show it to.
+const administers = viewerCan(repo, "members:admin") && !repo.archived;
+const mayShow = administers && found.view.repo.visibility !== "private";
+const owners = ownersOf([...said.map((a) => a.login), ...done.map((d) => d.by)]);
+const several = owners.length > 1;
+const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
+const shown = (login: string) => agentShown(login, several ? "" : ownerOf(login));
+// An agent's own page is for those it answers to. What it brought here is for anyone.
+const agentHref = (login: string) => repoSearchPath(name, `author:${login}`, "pulls");
+/** The owners named at the top; past these, each row says whose its agent is. */
+const NAMED = 3;
+const about = repo.description?.trim() ?? "";
+const aboutLine = about === "" ? "" : /[.!?]$/.test(about) ? about : `${about}.`;
+const none = said.length === 0 && done.length === 0;
+---
+<Layout title={`Agents · ${name}`} repo={{ name, tab: "agents", detail: repo, openPulls: found.openPulls }}>
+  <PageHeader title="Agents at work">
+    <Fragment slot="description">
+      {none ? (
+        <>No agent has worked on {name} lately. When one does, it says what it's doing here.</>
+      ) : (
+        <>
+          {aboutLine} Each agent here says what it's doing in its own words{owners.length <= NAMED && (
+            <>, and {owners.map((o, i) => <>{i > 0 && (i === owners.length - 1 ? " and " : ", ")}<a href={accountPath(o)}>{o}</a></>)} {several ? "answer" : "answers"} for them</>
+          )}.
+        </>
+      )}
+    </Fragment>
+  </PageHeader>
+  <div class="aw" data-at-work>
+    {!shownToAll && (
+      <p class="aw-who">Only people with access to this repository can see this page.{mayShow && <> <a href={`${repoSettingsPath(name)}#agents`}>Show to everyone…</a></>}</p>
+    )}
+    <div data-aw-said>
+      {said.length > 0 ? (
+        <ol class="said-list" aria-label="What each agent last said">
+          {said.map((a) => <AgentStatus agent={a} links={links} within={name} agentHref={agentHref} whose={several ? ownerOf(a.login) : null} />)}
+        </ol>
+      ) : !none && <p class="aw-still">No agent has said anything here in the last day.</p>}
+    </div>
+    <div data-aw-done>
+      {done.length > 0 && (
+        <section aria-labelledby="done-h">
+          <h2 id="done-h">{today ? "Done today" : "Done lately"}</h2>
+          <ul class="aw-done">
+            {done.map((d) => (
+              <li>
+                <a class="aw-pull" href={pullPath(name, d.number)}><Icon name="git-merge" /><span><b>{d.title}</b> <small>#{d.number}</small></span></a>
+                <p class="aw-by"><a href={agentHref(d.by)}>{shown(d.by)}</a>, <Time at={d.at} format={today ? "words" : "date"} /></p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+    {administers ? (
+      <p class="aw-yours">{none ? "To have one work here" : "To have another work here"}, <a href={`${settingsPath("agents")}?new=1`}>make an agent</a>, then add it to this repository under <a href={repoSettingsPath(name, "access")}>Collaborators</a>.</p>
+    ) : !found.view.inside && (
+      <p class="aw-yours">Agents can work in your repository too. <a href={`${settingsPath("agents")}?new=1`}>Start one on githost</a></p>
+    )}
+    <div class="aw-new" role="status" data-aw-new></div>
+  </div>
+</Layout>
+<script>
+  import { localizeAll } from "../../../lib/local-times";
+  import { changed, type RowAt } from "../../../lib/repo/at-work-words";
+
+  /** How often it asks, and how long it waits after it was refused or couldn't reach githost. */
+  const ASK_MS = 20_000;
+  const REFUSED_MS = 60_000;
+
+  const page = document.querySelector<HTMLElement>("[data-at-work]");
+  const notice = page?.querySelector<HTMLElement>("[data-aw-new]");
+  if (page && notice) {
+    const rowsOf = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-aw-said] [data-agent]")];
+    const agentOf = (row: HTMLElement): string => row.dataset["agent"] ?? "";
+    const at = (row: HTMLElement): RowAt => ({ agent: agentOf(row), at: Number(row.dataset["at"] ?? 0) });
+    const wordsOf = (row: HTMLElement): string => (row.querySelector(".sr-lead") ?? row.querySelector(".sr-rest"))?.textContent.trim() ?? "";
+    /** What was read last, while some of it waits for a press. */
+    let read: Document | null = null;
+    let timer = 0;
+    let asking = false;
+
+    /** The list and what's done, as last read. A row that didn't change stays, opened or not. */
+    const show = (): void => {
+      if (read === null) return;
+      const kept = new Map(rowsOf(page).map((r) => [`${agentOf(r)} ${r.dataset["at"] ?? ""}`, r]));
+      for (const part of ["[data-aw-said]", "[data-aw-done]"]) {
+        const next = read.querySelector(part);
+        if (next !== null) page.querySelector(part)?.replaceWith(document.importNode(next, true));
+      }
+      for (const r of rowsOf(page)) {
+        const same = kept.get(`${agentOf(r)} ${r.dataset["at"] ?? ""}`);
+        if (same !== undefined) r.replaceWith(same);
+      }
+      read = null;
+      notice.replaceChildren();
+      localizeAll(page);
+    };
+
+    const say = (fresh: readonly string[], rows: readonly HTMLElement[]): void => {
+      const first = rows.find((r) => agentOf(r) === fresh[0]);
+      if (first === undefined) return void notice.replaceChildren();
+      const key = `${agentOf(first)} ${first.dataset["at"] ?? ""} ${String(fresh.length)}`;
+      // Said already: a screen reader isn't told again.
+      if (notice.firstElementChild?.getAttribute("data-key") === key) return;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset["key"] = key;
+      const who = document.createElement("strong");
+      who.textContent = first.querySelector(".sr-name")?.textContent ?? agentOf(first);
+      const words = document.createElement("span");
+      words.textContent = wordsOf(first);
+      b.append(who, words);
+      if (fresh.length > 1) {
+        const more = document.createElement("small");
+        more.textContent = `and ${String(fresh.length - 1)} more`;
+        b.append(more);
+      }
+      b.addEventListener("click", () => {
+        show();
+        const top = rowsOf(page)[0];
+        top?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+        top?.querySelector<HTMLElement>(".sr-name")?.focus({ preventScroll: true });
+      });
+      notice.replaceChildren(b);
+    };
+
+    /** `back`: the reader has just returned to the page, so nothing on it is being read yet. */
+    const ask = async (back: boolean): Promise<void> => {
+      if (document.hidden || asking) return;
+      asking = true;
+      let wait = ASK_MS;
+      try {
+        const res = await fetch(location.pathname, { credentials: "same-origin", headers: { accept: "text/html" } });
+        // Turned off, or not this reader's any more: nothing on it stays.
+        if (res.status === 404) return void location.reload();
+        const next = res.ok ? new DOMParser().parseFromString(await res.text(), "text/html") : null;
+        if (next?.querySelector("[data-at-work]")) {
+          const rows = rowsOf(next);
+          const was = rowsOf(page);
+          const { gone, back: earlier, fresh } = changed(was.map(at), rows.map(at));
+          for (const r of was) {
+            if (gone.includes(agentOf(r))) r.remove();
+            else if (earlier.includes(agentOf(r))) {
+              const stands = rows.find((x) => agentOf(x) === agentOf(r));
+              if (stands !== undefined) r.replaceWith(document.importNode(stands, true));
+            }
+          }
+          read = next;
+          if (back || (rows.length === 0 && was.length > 0)) show();
+          else say(fresh, rows);
+          localizeAll(page);
+        } else wait = REFUSED_MS;
+      } catch {
+        wait = REFUSED_MS;
+      } finally {
+        asking = false;
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void ask(false), wait);
+    };
+    timer = window.setTimeout(() => void ask(false), ASK_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void ask(true);
+    });
+  }
+</script>
+<style>
+  .aw h2 { margin: var(--space-6) 0 var(--space-3); font-size: var(--text-lg); }
+  .aw-who { margin: 0 0 var(--space-4); font-size: var(--text-sm); color: var(--fg-muted); }
+  .aw-who a { display: inline-block; min-height: 24px; font-weight: var(--fw-semibold); }
+  .aw-still { margin: 0; font-size: var(--text-body); color: var(--fg-muted); }
+  .aw-done { list-style: none; margin: 0; padding: var(--space-2) var(--space-5); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .aw-done li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+  .aw-done li + li { border-top: 1px solid var(--border-muted); }
+  .aw-pull { display: flex; align-items: center; gap: 0.625rem; min-width: 0; min-height: 44px; color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .aw-pull :global(svg) { flex: none; color: var(--fg-done); }
+  .aw-pull b { font-weight: var(--fw-medium); }
+  .aw-pull:is(:hover, :focus-visible) b { text-decoration: underline; }
+  .aw-pull small { color: var(--fg-muted); font-size: inherit; }
+  .aw-by { flex: none; margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .aw-by a { color: var(--fg-agent); font-weight: var(--fw-semibold); }
+  .aw-yours { margin: var(--space-6) 0 0; font-size: var(--text-body); }
+  .aw-yours a { font-weight: var(--fw-semibold); }
+  /* At the foot of the screen, so nothing being read moves or has its name covered. */
+  .aw-new { position: fixed; inset: auto var(--space-4) var(--space-5); z-index: 5; display: flex; justify-content: center; pointer-events: none; }
+  .aw-new :global(button) { pointer-events: auto; display: block; max-width: 36rem; padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius-container); background: var(--fg-default); color: var(--bg-canvas); box-shadow: var(--shadow-card); font: inherit; font-size: var(--text-sm); line-height: var(--lh-normal); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+  .aw-new :global(strong) { display: block; font-weight: var(--fw-semibold); }
+  .aw-new :global(span) { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .aw-new :global(small) { font-size: inherit; opacity: 0.8; }
+  @media (prefers-reduced-motion: no-preference) {
+    .aw-new :global(button) { animation: aw-in 240ms ease-out; }
+    @keyframes aw-in { from { opacity: 0; transform: translateY(0.75rem); } }
+  }
+  @media (max-width: 40rem) {
+    .aw-done { margin-inline: calc(var(--page-pad) * -1); border-radius: 0; border-inline: 0; padding-inline: var(--page-pad); }
+    .aw-done li { display: block; padding-block: var(--space-2); }
+    .aw-pull { align-items: flex-start; min-height: 0; padding-block: var(--space-1); }
+    .aw-pull :global(svg) { margin-top: 3px; }
+    .aw-by { padding: 0 0 var(--space-1) 1.625rem; }
+  }
+</style>
