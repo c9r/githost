@@ -23,6 +23,10 @@ const budget: Budget = { budget: 2000, spent: 310.4, allotted, headroom: 2000 - 
   .limit { overflow: hidden; }
   @media (min-width: 44rem) and (max-width: 63.99rem) { .limit > div { zoom: 0.72; } }
   .top { padding: var(--space-5) var(--card-pad); border-bottom: 1px solid var(--border-muted); }
+  /* The header's acts under its names, so the picture reads down: who, its money, what you can do. */
+  .top :global(.ah-side) { display: contents; }
+  .top :global(.ah-acts) { grid-column: 1 / -1; justify-content: flex-start; }
+  @media (max-width: 720px) { .top :global(.ah-acts) { margin-top: calc(var(--space-4) - var(--space-3)); } }
   .repo { display: flex; align-items: baseline; gap: var(--space-3); padding-inline: var(--card-pad); border-bottom: 1px solid var(--border-muted); }
   .repo > :global(svg) { color: var(--fg-muted); flex: none; }
   .repo a { font-weight: var(--fw-medium); font-size: var(--text-body); }
