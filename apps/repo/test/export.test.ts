@@ -222,6 +222,49 @@ describe("export: the tables", () => {
 });
 
 describe("RepoService /export", () => {
+  it("leaves out a table the classification doesn't name, and says so, and exports the rest", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec("CREATE TABLE stray_notes (id INTEGER PRIMARY KEY, note TEXT)");
+      s.exec("INSERT INTO stray_notes (note) VALUES ('a'), ('b')");
+      s.exec(
+        "CREATE TABLE stray_links (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID",
+      );
+    });
+    // And an id column the classification names that this table lacks.
+    await sql(r.repoId, (s) => {
+      s.exec("ALTER TABLE kept_removals RENAME COLUMN owner_id TO was_owner");
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const short = m.tables.find((t) => t.name === "kept_removals");
+    expect(short?.ids).toEqual({ account_id: "account" });
+    expect(short?.missing_ids).toEqual(["owner_id"]);
+    expect(
+      m.tables.filter((t) => t.missing_ids !== undefined).map((t) => t.name),
+    ).toEqual(["kept_removals"]);
+    expect(m.unlisted).toEqual({ stray_links: 0, stray_notes: 2 });
+    expect(m.tables.map((t) => t.name)).not.toContain("stray_notes");
+    expect(
+      (await call(r.name, "GET", `/${m.id}/tables/stray_notes`)).status,
+    ).toBe(404);
+    expect(m.tables.length).toBeGreaterThan(50);
+    for (const t of m.tables) {
+      const page = await body<{ rows: unknown[] }>(
+        await call(r.name, "GET", `/${m.id}/tables/${t.name}`),
+      );
+      expect(page.rows.length, t.name).toBe(t.rows);
+    }
+    // The live table keeps its rows: left out of the copy, never touched.
+    expect(
+      await sql(
+        r.repoId,
+        (s) =>
+          s.exec<{ n: number }>("SELECT COUNT(*) AS n FROM stray_notes").one()
+            .n,
+      ),
+    ).toBe(2);
+  });
+
   it("never copies what each agent spent on each issue here (rev-auth, program #389)", async () => {
     const r = await repository("private");
     await sql(r.repoId, (s) => {
@@ -844,6 +887,104 @@ describe("RepoService /export", () => {
       env,
     );
     expect(refused.status).toBe(403);
+  });
+});
+
+describe("a table the classification doesn't name", () => {
+  it("goes along in the operator's export as it was, marked, and a restore leaves it in the copy", async () => {
+    const forAdmin = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+    });
+    const asAdmin = (method: string, path: string, value?: unknown) => {
+      const bytes =
+        value === undefined
+          ? undefined
+          : new TextEncoder().encode(JSON.stringify(value));
+      return handleRepoService(
+        new Request("https://repo" + path, {
+          method,
+          headers: {
+            authorization: "Bearer " + forAdmin,
+            ...(bytes === undefined
+              ? {}
+              : { "content-length": String(bytes.length) }),
+          },
+          ...(bytes === undefined ? {} : { body: bytes }),
+        }),
+        env,
+      );
+    };
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec("CREATE TABLE stray_notes (id INTEGER PRIMARY KEY, note TEXT)");
+      s.exec("INSERT INTO stray_notes VALUES (0, 'z'), (1, 'a'), (2, 'b')");
+      s.exec(
+        "CREATE TABLE stray_links (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID",
+      );
+      s.exec("INSERT INTO stray_links VALUES ('k', 'v')");
+      s.exec("CREATE VIRTUAL TABLE stray_fts USING fts5(body)");
+      s.exec("INSERT INTO stray_fts (body) VALUES ('words')");
+    });
+    const at = "/export/acme/" + src.name;
+    const m = await body<Manifest>(await asAdmin("POST", at), 201);
+    const marked = m.tables.filter((t) => t.unknown === true);
+    expect(marked.map((t) => [t.name, t.rows, t.ids])).toEqual([
+      ["stray_links", 1, {}],
+      ["stray_notes", 3, {}],
+    ]);
+    // The search index and the tables SQLite keeps it in: left out, and named.
+    expect(Object.keys(m.unlisted)).toContain("stray_fts");
+    expect(
+      Object.keys(m.unlisted).every((t) => t.startsWith("stray_fts")),
+    ).toBe(true);
+    // Writes go on, the index's too, and the page is the moment's.
+    await sql(src.repoId, (s) => {
+      s.exec("UPDATE stray_notes SET note = 'changed' WHERE id = 1");
+      s.exec("DELETE FROM stray_notes WHERE id = 2");
+      s.exec("INSERT INTO stray_notes VALUES (3, 'later')");
+      s.exec("INSERT INTO stray_fts (body) VALUES ('more')");
+    });
+    const rows = async (t: string) =>
+      (
+        await body<{ rows: unknown[][] }>(
+          await asAdmin("GET", `${at}/${m.id}/tables/${t}`),
+        )
+      ).rows;
+    expect(await rows("stray_notes")).toEqual([
+      [0, "z"],
+      [1, "a"],
+      [2, "b"],
+    ]);
+    expect(await rows("stray_links")).toEqual([["k", "v"]]);
+    // The restore takes the manifest, has no place for the marked rows, and commits the rest.
+    const into = await repository("private");
+    const to = "/restore/acme/" + into.name;
+    const { id } = await body<{ id: string }>(
+      await asAdmin("POST", to, { manifest: m }),
+      201,
+    );
+    expect(
+      (
+        await asAdmin("POST", `${to}/${id}/tables/stray_notes`, {
+          columns: ["id", "note"],
+          rows: [[0, "z"]],
+        })
+      ).status,
+    ).toBe(404);
+    for (const t of m.tables.filter((x) => x.unknown !== true)) {
+      const page = await rows(t.name);
+      if (page.length > 0)
+        await body(
+          await asAdmin("POST", `${to}/${id}/tables/${t.name}`, {
+            columns: t.columns,
+            rows: page,
+          }),
+        );
+    }
+    const done = await asAdmin("POST", `${to}/${id}/commit`);
+    expect(done.status, await done.clone().text()).toBe(200);
   });
 });
 
