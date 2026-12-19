@@ -42,7 +42,7 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   if (action === "done") {
     await Inbox.markDone(s, id);
-    const done = from !== null ? `Done with ${from.login}'s message.` : "Done with the message.";
+    const done = from !== null ? `${from.login}'s message is off your list.` : "The message is off your list.";
     return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done })}`, 303);
   }
   draft = String(form.get("text") ?? "");

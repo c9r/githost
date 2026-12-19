@@ -59,7 +59,7 @@ if (Astro.request.method === "POST") {
       // A folded line's threads, a few at a time (NoticeRow's DONE_AT_ONCE): a fixed number of calls.
       const ids = id.split(",").slice(0, 6);
       await Promise.all(ids.map((x) => Inbox.markDone(s, x)));
-      done = `Done with “${title}”. It comes back if something new happens.`;
+      done = `“${title}” is off your list. It comes back if something new happens.`;
     } else if (action === "mute" && id !== "") {
       await Inbox.mute(s, id);
       await Inbox.markRead(s, id);
