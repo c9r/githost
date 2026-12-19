@@ -2,7 +2,7 @@
 // caller's seal, or none for a stranger; the Project decides who may (projects-ops.ts). Its owner's
 // Tenant alone constructs one. Bounds: the owner's Tenant for the caller's standing (1), and per
 // route what more it reaches: an item's Repo, the directory.
-import * as Projects from "./projects.ts";
+import type * as Projects from "./projects.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import {
   anonymous,
@@ -10,6 +10,12 @@ import {
   service,
   type Route,
 } from "@githost/lib/route-table";
+
+/**
+ * Written here because config reads this table and may load only data (config/check.ts). Its type is
+ * projects.ts's own number, so the two can't differ.
+ */
+const MAX_TEXT_REPOS: typeof Projects.MAX_TEXT_REPOS = 20;
 
 /** The owner's Tenant making the Project it just numbered. */
 const CONSTRUCT = service(["repo"], "projects");
@@ -166,7 +172,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/items/texts",
     accepts: READ,
-    subrequests: 1 + Projects.MAX_TEXT_REPOS,
+    subrequests: 1 + MAX_TEXT_REPOS,
     summary:
       "Projects.ItemTexts: what the issue or pull request of each of `items` (comma-separated ids, at most 100) says now, read from its repository as the caller may; one the caller can't read is left out. The Tenant (1), then each repository's GET /issues/texts (1 each, at most MAX_TEXT_REPOS: a page asked with `texts=1` holds no more; more is a 422).",
   },

@@ -289,6 +289,7 @@ function isIssueVal(v: unknown): v is Issues.Val {
     Array.isArray(v["assignees"]) &&
     isObject(v["author"]) &&
     isObject(v["subIssues"]) &&
+    isObject(v["dependencies"]) &&
     typeof v["createdAt"] === "number" &&
     typeof v["updatedAt"] === "number"
   );

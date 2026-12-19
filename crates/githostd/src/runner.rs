@@ -7,6 +7,7 @@ use crate::cause::{Cause, Report};
 use crate::config::Config;
 use crate::harness::{Claude, Launch, Native};
 use crate::memory::Memory;
+use crate::socket::Reach;
 use crate::util::{now, record, stamp};
 use crate::{disk, ended, sweep};
 use serde::{Deserialize, Serialize};
@@ -170,6 +171,33 @@ pub struct State {
     /// computer.
     #[serde(default)]
     pub set_aside: BTreeSet<PathBuf>,
+    /// Answers to jobs that githost hasn't said it heard, by job id (`give_answer`): kept here, so
+    /// a restart still gives them.
+    #[serde(default)]
+    pub owed: BTreeMap<String, serde_json::Value>,
+}
+
+/// What became of an answer given to githost (`Runner::say_answer`).
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Given {
+    /// githost has it, or has no such job any more.
+    Settled,
+    /// githost answered that it can't take it now.
+    Later,
+    /// No word from githost: it may never have heard.
+    Unheard,
+}
+
+/// What an answer's failure means. One githost refuses for good is settled: said again, it would be
+/// refused again.
+fn given(error: &str) -> Given {
+    if crate::api::Client::refused(error) {
+        Given::Settled
+    } else if error.contains("githost answered ") {
+        Given::Later
+    } else {
+        Given::Unheard
+    }
 }
 
 /// The time for an agent's next `ended/<login>/<time>` branch: now, or one second past its last
@@ -500,6 +528,10 @@ pub struct Runner {
     pub stopping: AtomicBool,
     git_http: ureq::Agent,
     last_report: Mutex<i64>,
+    /// Held while answers are given, so the loop never asks for a job past one on its way.
+    answering: Mutex<()>,
+    /// Jobs whose answers are owed, and not to be given until a save has them (`owe`).
+    unsaved_answers: Mutex<BTreeSet<String>>,
     /// The last report's body as sent: the next is sent only when it differs (MECHANISMS.md rule
     /// 3), or when a keepalive is due.
     last_sent: Mutex<Option<serde_json::Value>>,
@@ -1305,6 +1337,8 @@ impl Runner {
             stopping: AtomicBool::new(false),
             git_http,
             last_report: Mutex::new(0),
+            answering: Mutex::new(()),
+            unsaved_answers: Mutex::default(),
             last_sent: Mutex::new(None),
             watched: Mutex::new(None),
             machine: Mutex::new(("Starting", now())),
@@ -2785,6 +2819,81 @@ impl Runner {
     }
 
     // ---- jobs ----
+
+    /// Owe githost a job's answer before the save that comes first, so what's saved has it: a
+    /// container that dies with its answer unheard leaves the next one to give it, and not to be
+    /// handed a job whose session is gone. `give_answer` gives it, once the save is done.
+    fn owe(&self, job: &str, v: &serde_json::Value) {
+        self.unsaved_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(job.to_string());
+        self.with_state(|st| st.owed.insert(job.to_string(), v.clone()));
+    }
+
+    /// Give githost a job's answer, owed until it has it. Lost (a connection dropped as a renewal
+    /// was answered), githost would take the job as never answered: it would put back the session
+    /// that ended here, and have the new one stopped.
+    fn give_answer(&self, job: &str, v: &serde_json::Value) {
+        let _g = self
+            .answering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.with_state(|st| st.owed.insert(job.to_string(), v.clone()));
+        self.unsaved_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(job);
+        self.say_answer(job, v);
+    }
+
+    fn owes_answers(&self) -> bool {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        !st.owed.is_empty()
+    }
+
+    /// Give every answer owed but those waiting on a save, and what became of the worst of them.
+    /// `Unheard`, githost couldn't be reached: nothing is asked of it until it has heard them, since
+    /// asking is when it gives up on a job long unanswered.
+    fn give_owed(&self) -> Given {
+        let _g = self
+            .answering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let owed = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .owed
+            .clone();
+        let unsaved = self
+            .unsaved_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut worst = Given::Settled;
+        for (job, v) in owed.iter().filter(|(job, _)| !unsaved.contains(*job)) {
+            worst = worst.max(self.say_answer(job, v));
+            if worst == Given::Unheard {
+                break;
+            }
+        }
+        worst
+    }
+
+    fn say_answer(&self, job: &str, v: &serde_json::Value) -> Given {
+        let g = match self.api.ack(job, v) {
+            Ok(()) => Given::Settled,
+            Err(e) => {
+                record(&self.home, json!({ "warning": format!("ack {job}: {e}") }));
+                given(&e)
+            }
+        };
+        if g == Given::Settled {
+            self.with_state(|st| st.owed.remove(job));
+        }
+        g
+    }
 
     /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
     /// clone, start or keep never delays it.
@@ -4932,6 +5041,7 @@ impl Runner {
     }
 
     pub fn run(self: &Arc<Self>) -> Res<()> {
+        let reach = Reach::of(std::env::var("GITHOSTD_CHANNEL").ok().as_deref())?;
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
         // Nothing is being cloned yet: what's there was being made when githostd was last killed.
@@ -4994,7 +5104,55 @@ impl Runner {
         );
         let mut backoff = 1;
         let mut jobs: Vec<std::thread::JoinHandle<()>> = Vec::new();
+        // The jobs this githostd has, by id: the socket hands again what's held when it connects anew.
+        // One whose answer is still owed from before a restart was done, so it's here before the
+        // socket opens: githost hands it again as soon as that does.
+        let taken = Arc::new(Mutex::new(TakenJobs::answered(
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .owed
+                .keys(),
+        )));
+        // When answers put off are next given, how long after that, and whether githost wasn't reached.
+        let (mut owed_at, mut owed_wait, mut unheard) = (Instant::now(), 1, false);
+        // A computer's jobs come down its socket (socket.rs); a container takes over HTTP.
+        let channel = match reach {
+            _ if self.cfg.container.is_some() => None,
+            Reach::Off => None,
+            Reach::Host => Some(self.api.channel(None)),
+            Reach::At(url) => Some(self.api.channel(Some(url))),
+        };
+        // A few seconds for the socket to come up, so a computer that has one never polls at all.
+        if let Some(ch) = &channel {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !ch.connected()
+                && Instant::now() < until
+                && !self.stopping.load(Ordering::Relaxed)
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let mut connects = channel.as_ref().map_or(0, |ch| ch.connects());
         while !self.stopping.load(Ordering::Relaxed) {
+            if let Some(ch) = &channel {
+                for p in
+                    std::mem::take(&mut *ch.problems.lock().unwrap_or_else(PoisonError::into_inner))
+                {
+                    record(&self.home, json!({ "warning": p }));
+                }
+                // Back after a drop: githost may have called this computer lost and its sessions
+                // asleep, and only a report says what runs here.
+                let seen = ch.connects();
+                if seen != connects {
+                    if connects > 0 {
+                        let me = self.clone();
+                        std::thread::spawn(move || me.report());
+                    }
+                    connects = seen;
+                    owed_at = Instant::now();
+                }
+            }
             jobs.retain(|j| !j.is_finished());
             // The owner's login given back here, and nothing running: the container goes, so a
             // session under Remote Control starts again in one the store gives it to.
@@ -5006,6 +5164,7 @@ impl Runner {
                     .spent
                 && self.running() == 0
                 && !self.owes_word()
+                && !self.owes_answers()
                 && jobs.is_empty()
             {
                 break;
@@ -5014,13 +5173,44 @@ impl Runner {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
-            match self.api.take(25) {
+            // What's owed goes before any more work, as soon as a socket comes back and after a
+            // restart too. Put off (githost is up, and can't take one now), it's tried again later
+            // while the rest goes on.
+            if owed_at <= Instant::now() && self.owes_answers() {
+                match self.give_owed() {
+                    Given::Settled => owed_wait = 1,
+                    Given::Later => {
+                        owed_at = Instant::now() + Duration::from_secs(owed_wait);
+                        owed_wait = (owed_wait * 2).min(30);
+                    }
+                    Given::Unheard => unheard = true,
+                }
+            }
+            let next = if std::mem::take(&mut unheard) {
+                Err("githost hasn't heard an answer yet".into())
+            } else {
+                match &channel {
+                    Some(ch) if ch.connected() => Ok(ch.next(Duration::from_secs(1))),
+                    // What came down it before it dropped; else, until it connects, a short take, so
+                    // a socket that comes up soon is used.
+                    Some(ch) => match ch.next(Duration::ZERO) {
+                        Some(job) => Ok(Some(job)),
+                        None => self.api.take(5),
+                    },
+                    None => self.api.take(25),
+                }
+            };
+            match next {
                 Ok(Some(job)) => {
                     backoff = 1;
+                    let Some(held) = TakenJob::take(&taken, &job.id) else {
+                        continue;
+                    };
                     // Each job on its own thread, so one agent's slow step (a clone, claude's
                     // start, keeping its work) never holds up another's start, stop or retire.
                     let me = self.clone();
                     jobs.push(std::thread::spawn(move || {
+                        let mut held = held;
                         if me.needs_new_container(&job) {
                             record(&me.home, json!({ "job": job.id, "unanswered": SPENT }));
                             return;
@@ -5028,12 +5218,8 @@ impl Runner {
                         // A visit: answered at once, with nothing to save.
                         if job.kind == "open" {
                             let v = me.answer(&job);
-                            if let Err(e) = me.api.ack(&job.id, &v) {
-                                record(
-                                    &me.home,
-                                    json!({ "warning": format!("ack {}: {e}", job.id) }),
-                                );
-                            }
+                            me.give_answer(&job.id, &v);
+                            held.answered = true;
                             return;
                         }
                         let mut v = me.answer(&job);
@@ -5049,6 +5235,7 @@ impl Runner {
                         }
                         let first = me.saves_before_answering(&job);
                         if first {
+                            me.owe(&job.id, &v);
                             // Bounded: an answer that waits on a save never ending (a full disk, a
                             // save of gigabytes under way) isn't heard, and the job comes again.
                             let saved = me.save_within(Some(SAVE_BEFORE_ANSWER));
@@ -5060,12 +5247,8 @@ impl Runner {
                                 });
                             }
                         }
-                        if let Err(e) = me.api.ack(&job.id, &v) {
-                            record(
-                                &me.home,
-                                json!({ "warning": format!("ack {}: {e}", job.id) }),
-                            );
-                        }
+                        me.give_answer(&job.id, &v);
+                        held.answered = true;
                         if !first {
                             me.save();
                         }
@@ -5079,6 +5262,7 @@ impl Runner {
                     if self.cfg.container.is_some()
                         && self.running() == 0
                         && !self.owes_word()
+                        && !self.owes_answers()
                         && !self.visiting()
                         && jobs.iter().all(|j| j.is_finished())
                     {
@@ -5088,7 +5272,10 @@ impl Runner {
                 Err(e) => {
                     record(&self.home, json!({ "warning": format!("take: {e}") }));
                     for _ in 0..backoff * 10 {
-                        if self.stopping.load(Ordering::Relaxed) {
+                        // A socket that came back says githost can be reached again.
+                        if self.stopping.load(Ordering::Relaxed)
+                            || channel.as_ref().is_some_and(|ch| ch.connects() != connects)
+                        {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(100));
@@ -5103,6 +5290,9 @@ impl Runner {
             // githost sees Shutdown when the container's stop reaches it.
             self.machine_is("ShuttingDown");
             self.report();
+        }
+        if let Some(ch) = &channel {
+            ch.close();
         }
         for j in jobs {
             let _ = j.join();
@@ -5145,9 +5335,88 @@ fn goal_line(g: &serde_json::Value) -> String {
     }
 }
 
+/// How many answered jobs are remembered.
+const ANSWERED_KEPT: usize = 256;
+
+/// The jobs this githostd has had, by id: those it runs, and the last it answered. githost hands a job
+/// again when the socket connects anew, and may have sent that before this answer reached it.
+#[derive(Default)]
+struct TakenJobs {
+    running: std::collections::HashSet<String>,
+    answered: std::collections::VecDeque<String>,
+}
+
+/// A job being run, while its thread lives. Once `answered`, it's never run again; dropped without, it
+/// may be.
+struct TakenJob {
+    id: String,
+    all: Arc<Mutex<TakenJobs>>,
+    answered: bool,
+}
+
+impl TakenJobs {
+    /// Those in `ids`, done before and never to be run again.
+    fn answered<'a>(ids: impl Iterator<Item = &'a String>) -> TakenJobs {
+        TakenJobs {
+            running: Default::default(),
+            answered: ids.cloned().collect(),
+        }
+    }
+}
+
+impl TakenJob {
+    /// Take job `id`, or None when it runs here already or was answered.
+    fn take(all: &Arc<Mutex<TakenJobs>>, id: &str) -> Option<TakenJob> {
+        let mut jobs = all.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.answered.iter().any(|x| x == id) || !jobs.running.insert(id.to_string()) {
+            return None;
+        }
+        Some(TakenJob {
+            id: id.to_string(),
+            all: all.clone(),
+            answered: false,
+        })
+    }
+}
+
+impl Drop for TakenJob {
+    fn drop(&mut self) {
+        let mut jobs = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.running.remove(&self.id);
+        if self.answered {
+            jobs.answered.push_back(std::mem::take(&mut self.id));
+            if jobs.answered.len() > ANSWERED_KEPT {
+                jobs.answered.pop_front();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_handed_again_is_run_again_only_if_it_was_never_answered() {
+        let all = Arc::default();
+        let mut job = TakenJob::take(&all, "j").expect("a new job");
+        assert!(TakenJob::take(&all, "j").is_none(), "it's running");
+        job.answered = true;
+        drop(job);
+        assert!(TakenJob::take(&all, "j").is_none(), "it was answered");
+        drop(TakenJob::take(&all, "k").expect("another job"));
+        assert!(TakenJob::take(&all, "k").is_some(), "it never was");
+    }
+
+    #[test]
+    fn an_answer_is_settled_by_a_refusal_and_not_by_no_answer() {
+        let refused = crate::api::Client::refused;
+        assert!(refused("/x: githost answered 404: no such job"));
+        assert!(refused("/x: githost answered 403: removed"));
+        assert!(!refused("/x: githost answered 503: busy"));
+        assert!(!refused("/x: githost answered 429: slow down"));
+        assert!(!refused("/x: connection refused"));
+    }
 
     #[test]
     fn a_save_during_a_clone_carries_none_of_it() {
@@ -5972,6 +6241,34 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_is_owed_in_the_save_before_it_and_given_only_after() {
+        let r = Runner::new(
+            std::env::temp_dir().join(format!("githostd-owe-{}", std::process::id())),
+            // Nothing listens there, so an answer given is one unheard.
+            Config {
+                host: "http://127.0.0.1:9".into(),
+                ..Config::default()
+            },
+            "t",
+            None,
+        );
+        std::fs::create_dir_all(&r.home).unwrap();
+        r.owe("j", &json!({ "ok": true }));
+        // What a save takes has it, so the next container gives it.
+        let kept: State =
+            serde_json::from_slice(&std::fs::read(r.home.join("state.json")).unwrap()).unwrap();
+        assert_eq!(kept.owed["j"]["ok"], true);
+        assert_eq!(r.give_owed(), Given::Settled, "given before its save");
+        assert!(r.owes_answers());
+        // Saved: said with what became of the save, and owed until it's heard.
+        r.give_answer("j", &json!({ "ok": true, "saved": false }));
+        assert_eq!(r.give_owed(), Given::Unheard);
+        let st = r.state.lock().unwrap().owed.clone();
+        assert_eq!(st["j"]["saved"], false);
+        let _ = std::fs::remove_dir_all(&r.home);
+    }
+
+    #[test]
     fn the_last_save_waits_for_githost_to_come_back() {
         let (r, manifests) = with_storage_away("last-save", 3);
         assert!(r.save_last(Duration::from_secs(60), Duration::from_millis(1)));
@@ -6012,6 +6309,17 @@ mod tests {
         );
         // Nothing in common: the copy is all new.
         assert_eq!(after_copied(new.as_bytes(), original.as_bytes()), 0);
+    }
+
+    #[test]
+    fn an_answer_is_owed_until_githost_has_it_or_refuses_it() {
+        assert_eq!(given("/x: connection reset"), Given::Unheard);
+        assert_eq!(given("/x: githost answered 503: busy"), Given::Later);
+        assert_eq!(given("/x: githost answered 429: "), Given::Later);
+        assert_eq!(
+            given("/x: githost answered 404: No such job here"),
+            Given::Settled
+        );
     }
 
     #[test]
