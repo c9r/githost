@@ -21,7 +21,7 @@ import { rank } from "../repo/actions.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
 import { grantWith } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
-import * as ForksUpstream from "./forks-upstream.ts";
+import * as BranchLand from "../merge/branch-land.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -125,7 +125,7 @@ async function storeHead(
       sql,
       branch.startsWith("refs/") ? branch : "refs/heads/" + branch,
     )?.oid;
-  const receive = await ForksUpstream.hold(context);
+  const receive = await BranchLand.hold(context);
   // What the walk stops at, each stored here: never a head only borrowed, or the pack would lack
   // objects. Read in the same turn as the grant's packs, which hold them.
   const have = [

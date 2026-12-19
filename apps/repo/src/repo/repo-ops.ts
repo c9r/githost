@@ -264,6 +264,15 @@ async function editRepo(
     context.entity.parentId !== null
   )
     return invalid("visibility", "a fork's visibility can't be changed");
+  // It would do nothing until the repository was made public, and then publish what was said meanwhile.
+  if (
+    edit.settings?.publicStatuses === true &&
+    (edit.visibility ?? context.entity.visibility) === "private"
+  )
+    return invalid(
+      "public_agent_statuses",
+      "a private repository's statuses are for those with a role in it: make it public first",
+    );
   // The acceptance battery's repositories stay private, as on main: the battery writes there.
   if (
     edit.visibility !== undefined &&

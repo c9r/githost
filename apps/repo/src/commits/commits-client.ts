@@ -58,5 +58,24 @@ async function commitFiles(
   ).json<Commits.Committed>();
 }
 
+/**
+ * `POST /commits/file`: one text file saved from an editor, merged with what landed since `base`, or
+ * handed back unsaved with both edits (Commits.Saved). Other refusals are thrown as HttpErrors: 409
+ * `exists` a rename onto another file, 404 no such branch, 422, 403.
+ */
+async function saveFile(
+  access: CollabAccess,
+  repoId: number,
+  save: Commits.Save,
+): Promise<Commits.Saved> {
+  const { content, ...rest } = save;
+  return (
+    await callRepo(access, repoId, "POST", "/commits/file", {
+      ...rest,
+      contentBase64: toBase64(content),
+    })
+  ).json<Commits.Saved>();
+}
+
 export type { CommitFileEdit, CommitFiles };
-export { commitFiles };
+export { commitFiles, saveFile };

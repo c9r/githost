@@ -129,6 +129,13 @@ interface ByNameAnswer {
   readonly repos: readonly RepoEntry[];
 }
 
+/** `GET /directory/repos/shown`: of the ids asked, those public now. */
+interface ShownAnswer {
+  readonly public: readonly number[];
+  /** Those of them that show everyone what agents say about them. */
+  readonly shown: readonly number[];
+}
+
 interface SearchQuery {
   readonly q: string;
   readonly narrow?: SearchNarrow | undefined;
@@ -198,6 +205,7 @@ export type {
   Reader,
   ByNameBody,
   ByNameAnswer,
+  ShownAnswer,
   SearchQuery,
   SearchRange,
   SearchNarrow,

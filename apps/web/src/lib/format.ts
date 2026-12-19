@@ -655,6 +655,23 @@ export function blobPath(repo: string, ref: string, path: string): string {
   return `${repoPath(repo)}/blob?${new URLSearchParams({ ref, path })}`;
 }
 
+/** GitHub's pencil: the editor on `path` at `branch` (pages/[owner]/[repo]/edit.astro). */
+export function editPath(repo: string, branch: string, path: string): string {
+  return `${repoPath(repo)}/edit?${new URLSearchParams({ ref: branch, path })}`;
+}
+/** "Add file" › "Create new file": the editor on a new file in the folder `dir` at `branch`. */
+export function addFilePath(repo: string, branch: string, dir = ""): string {
+  const q = new URLSearchParams({ ref: branch, new: "1" });
+  if (dir !== "") q.set("path", dir);
+  return `${repoPath(repo)}/edit?${q}`;
+}
+/** "Add file" › "Upload files" into the folder `dir` at `branch`. */
+export function uploadPath(repo: string, branch: string, dir = ""): string {
+  const q = new URLSearchParams({ ref: branch });
+  if (dir !== "") q.set("path", dir);
+  return `${repoPath(repo)}/upload?${q}`;
+}
+
 /**
  * A ref name shortened in the middle, keeping what differs: `agents/migration/billing-regions`
  * → `agents/…/billing-regions`. Refs in one table usually share a prefix, so cutting the end (a
