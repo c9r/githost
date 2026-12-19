@@ -66,7 +66,7 @@ void test("a choice the address made stays made, whatever else it's sent on to s
   });
   assert.deepEqual(
     diffView(
-      at(v.redirect!),
+      at(v.redirect),
       kept({ githost_diff_w: "1", githost_diff_split: "1" }),
     ),
     { hidden: false, split: true, redirect: null },
