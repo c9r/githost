@@ -162,3 +162,18 @@ void test("a deploy's changeover says it's updating; a service's refusal says wh
       status,
     );
 });
+
+void test("a description an edit didn't touch isn't something they wrote", () => {
+  const edit = (body: string) =>
+    wordsOf([
+      ["title", "New"],
+      ["title_was", "Old"],
+      ["body", body],
+      ["body_was", "As it\nwas"],
+    ]);
+  assert.equal(edit("As it\r\nwas"), null);
+  assert.equal(
+    edit("Changed")?.fields.find((f) => f.name === "body")?.as,
+    "prose",
+  );
+});

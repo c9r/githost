@@ -56,14 +56,28 @@ export function wordsOf(
 ): { fields: KeptField[]; secret: boolean } | null {
   const fields: KeptField[] = [];
   let secret = false;
-  for (const [name, value] of entries) {
+  const sent = [...entries];
+  // An edit sends what it started from beside each field, as `<name>_was`: the same text in both is
+  // nothing they wrote. A form sends CRLF, whatever it was given.
+  const lines = (v: unknown) =>
+    typeof v === "string" ? v.replace(/\r\n?/g, "\n") : undefined;
+  const was = new Map(sent.map(([name, value]) => [name, lines(value)]));
+  const untouched = (name: string, value: string) =>
+    was.get(`${name}_was`) === lines(value);
+  for (const [name, value] of sent) {
     if (typeof value !== "string" || name === KEPT_AS) continue;
     if (SECRET.test(name)) secret ||= value !== "";
     else
       fields.push({
         name,
         value,
-        as: PROSE.has(name) ? "prose" : name === TITLE ? "title" : "hidden",
+        as: untouched(name, value)
+          ? "hidden"
+          : PROSE.has(name)
+            ? "prose"
+            : name === TITLE
+              ? "title"
+              : "hidden",
       });
   }
   // A reaction's `content` is the emoji picked, not something written.
