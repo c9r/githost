@@ -107,6 +107,18 @@ type Script = {
   /** A long tool call before the turn ends: working and busy, the transcript quiet, this long. */
   busyMs?: number;
   /**
+   * Lines the turn writes, one every `busyMs / (n + 1)`, while it's busy: a long turn whose
+   * transcript keeps growing (a build's output, say). Needs `busyMs`.
+   */
+  busyLines?: number;
+  /**
+   * How the turn ends, in place of the plain answer: the record Claude Code writes, merged over
+   * `{type: "assistant"}`. An API error (`isApiErrorMessage`, `apiErrorStatus`, its text in
+   * `message.content[0].text`), or githost's plugin answering in the model's place at the budget.
+   * Each later turn ends the same way until the script changes.
+   */
+  answer?: Record<string, unknown>;
+  /**
    * After the turn, keep the process alive, `done` and idle, until stopped, as Claude Code's
    * supervisor does for about an hour with a finished, unattached background session.
    */
@@ -617,8 +629,25 @@ async function session(id: string): Promise<void> {
     recordGroup(c.pid);
     line({ type: "tool", tool: "Bash", command: leave.join(" "), pid: c.pid });
   }
-  if (script.busyMs !== undefined) sleepMs(script.busyMs);
-  line({ type: "assistant", message: "done for now" });
+  if (script.busyMs !== undefined) {
+    const n = script.busyLines ?? 0;
+    const step = script.busyMs / (n + 1);
+    for (let i = 0; i < n; i++) {
+      sleepMs(step);
+      line({
+        type: "tool",
+        tool: "Bash",
+        command: "make",
+        output: `step ${i + 1}`,
+      });
+    }
+    sleepMs(step);
+  }
+  line(
+    script.answer !== undefined
+      ? { type: "assistant", ...script.answer }
+      : { type: "assistant", message: "done for now" },
+  );
   await plugin();
   if (script.stayAlive === true) {
     withRoster((rows) => {
@@ -878,6 +907,10 @@ function main(argv: string[]): number {
       () => process.exit(0),
       () => process.exit(1),
     );
+    return 0;
+  }
+  if (cmd === "--version") {
+    process.stdout.write("2.1.348 (Claude Code)\n");
     return 0;
   }
   if (cmd === "agents") return agents(argv);

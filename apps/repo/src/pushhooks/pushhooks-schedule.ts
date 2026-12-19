@@ -13,7 +13,7 @@
 // Each hook's run is recorded once however often it runs; what it asked for is queued with it, as an
 // event's is (pushhooks-effects.ts, pushhooks-start.ts), and costs what an event's does there.
 import * as ActsSql from "../acts/acts-sql.ts";
-import type * as Acts from "../acts/acts.ts";
+import * as Acts from "../acts/acts.ts";
 import { simpleUser } from "@githost/github-shapes/users";
 import { orgListShape } from "@githost/github-shapes/orgs";
 import { repositoryObject } from "@githost/github-shapes/webhooks";
@@ -31,6 +31,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Repo from "../repo/repo.ts";
 import { withNames } from "../webhooks/webhooks-body.ts";
 import type { CheckedReaction } from "./pushhooks-check.ts";
+import { modOf } from "./pushhooks-about.ts";
 import type * as PushHooksEffects from "./pushhooks-effects.ts";
 import {
   againAt,
@@ -42,7 +43,7 @@ import {
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as PushHooksStart from "./pushhooks-start.ts";
-import type { Scheduled } from "./pushhooks.ts";
+import type { Landing, Scheduled } from "./pushhooks.ts";
 
 interface TickMessage {
   readonly type: "pushhooks/tick";
@@ -176,10 +177,11 @@ async function receiveSchedule(
       : [];
   });
   if (due.length === 0) return;
-  const act = ActsSql.select(sql, PushHooksSql.selectLandingAct(sql));
-  const landing = act.id;
-  const lander = act.accountId;
-  if (lander === null) {
+  const landed = PushHooksSql.selectLanding(sql);
+  const act = landed?.act;
+  const landing = act?.id ?? Acts.NOBODY;
+  const lander = act?.accountId ?? null;
+  if (act === undefined || lander === null) {
     // Nothing to wait for: no one it could act as.
     const why =
       "didn't run: githost has no record of who landed register.ts, as whom it acts; land it again";
@@ -187,23 +189,34 @@ async function receiveSchedule(
       context,
       due,
       due.map((d) => nothing(d.hook, "skipped", why)),
-      { sender: "githost", landing, bundle },
+      { sender: "githost", landing, landed, bundle },
     );
     return;
   }
   let sender = "githost";
+  let body: Readonly<Record<string, unknown>> = {};
   let runs: CheckedReaction[];
   try {
     // Nobody acted, so nobody's act vouches for it: it runs only while whoever landed the file can
     // still push here, as they could when it landed (1).
     const may = await PushHooksLanding.landerMay(access, act, "contents:write");
     if ("refused" in may) {
-      const why = `didn't run: ${PushHooksLanding.nameOf(act)}, who landed register.ts, can no longer push here, and a schedule runs only for those who can; land register.ts again`;
+      const who = `${PushHooksLanding.nameOf(act)}, who landed register.ts,`;
+      // Who stopped them and when: the refusal's first sentence ("mona stopped you at …").
+      const stopped = (may.refused.split(". ")[0] ?? may.refused).replace(
+        " stopped you at ",
+        " stopped them at ",
+      );
+      // A stop is undone by unsuspending them (not a start, which a suspension refuses), not by landing the file again.
+      const why =
+        may.stopped === true
+          ? `didn't run: ${who} is stopped (${stopped}), and a schedule runs only for those who can act here; it runs again once they're unsuspended ("Start it again" on their page, or unsuspend_agent)`
+          : `didn't run: ${who} can no longer push here, and a schedule runs only for those who can; land register.ts again`;
       record(
         context,
         due,
         due.map((d) => nothing(d.hook, "skipped", why)),
-        { sender: act.login ?? "githost", landing, bundle },
+        { sender: act.login ?? "githost", landing, landed, bundle },
       );
       return;
     }
@@ -219,6 +232,7 @@ async function receiveSchedule(
       };
     });
     sender = payload.sender.login;
+    body = payload;
     runs = await react(
       context,
       { ...reg, bundle },
@@ -262,7 +276,7 @@ async function receiveSchedule(
       ),
     );
   }
-  record(context, due, runs, { sender, landing, bundle });
+  record(context, due, runs, { sender, landing, landed, bundle, body });
 }
 
 /** What a run of the hook due at `at` is taken under (push_hook_pushed's `event`). */
@@ -282,7 +296,11 @@ function record(
     readonly sender: string;
     /** The act that landed register.ts. */
     readonly landing: Acts.Id;
+    /** How it landed, read as the run began, which its acts name; null: unknown. */
+    readonly landed: Landing | null;
     readonly bundle: string;
+    /** The body the hooks were given, whose `repository` their acts name; {} before it was read. */
+    readonly body?: Readonly<Record<string, unknown>>;
   },
 ): void {
   const { sql, entity } = context;
@@ -352,6 +370,12 @@ function record(
           cause: `${keyOf(d.at)}:${hook}`,
           url: `/repos/${String(entity.repoId)}`,
           credit: `on its ${EVERY_WORD[d.schedule.every]} schedule`,
+          mod: modOf(
+            `its ${EVERY_WORD[d.schedule.every]} schedule`,
+            who.body ?? {},
+            null,
+            who.landed,
+          ),
           // Nobody acted: whoever landed it wants to hear what it says too.
           quiet: null,
           landing: who.landing,

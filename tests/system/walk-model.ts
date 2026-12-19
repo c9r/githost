@@ -387,7 +387,7 @@ try {
     "\n## Stopped, then started again on another: the same conversation",
   );
   const stopped = field(s, "id");
-  await must("POST", `${sessions(cheaper)}/${String(stopped)}/stop`, token);
+  await must("POST", `${sessions(cheaper)}/${String(stopped)}/cancel`, token);
   await until("stopped", async () =>
     field(await must("GET", sessions(cheaper), token), "state") === "none"
       ? true

@@ -32,10 +32,12 @@ interface Props {
   landed?: ReadonlyMap<number, number>;
   /** The page of its own: the words whole, when, and the issue they name. */
   full?: boolean;
+  /** Each agent that started others links to its team on /agents. */
+  teams?: boolean;
   /** The outermost list. */
   top?: boolean;
 }
-const { nodes, owner, landed = new Map<number, number>(), full = false, top = false } = Astro.props;
+const { nodes, owner, landed = new Map<number, number>(), full = false, teams = false, top = false } = Astro.props;
 
 type Mark = "working" | "idle" | "unheard" | "stopped" | "chosen" | "revoked";
 /** The mark's shape and the state in words, where it isn't simply working. */
@@ -82,7 +84,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
           <p class="at-fig">
             {n > 0 && <span class="at-landed">{n} landed</span>}
             {a.spent !== null && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
-            {a.started > 0 && <a class="at-team" href={teamHref(a.login)}>Its team<span class="sr-only">: {agentShown(a.login, owner)}'s</span></a>}
+            {teams && a.started > 0 && <a class="at-team" href={teamHref(a.login)}>Its team<span class="sr-only">: {agentShown(a.login, owner)}'s</span></a>}
           </p>
           <p class="at-on">
             {why(a) !== null ? (
@@ -96,7 +98,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
               // Not working: its words are its last, said with their age, so they don't read as now.
               <span class="at-old"><span class="at-age">Last said <Time at={a.said.at} format="words" />:</span> {a.said.text}</span>
             ) : (
-              <span class="at-old">No status yet</span>
+              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : "No status yet"}</span>
             )}
             {full && a.said !== null && live(a) && why(a) === null && <span class="at-old"> · <Time at={a.said.at} /></span>}
             {issue !== null && (
@@ -105,7 +107,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
           </p>
         </div>
         {below.length > 0 ? (
-          <Astro.self nodes={below} owner={owner} landed={landed} full={full} />
+          <Astro.self nodes={below} owner={owner} landed={landed} full={full} teams={teams} />
         ) : a.started > 0 && (
           <ul class="at">
             <li class="at-item at-more"><a href={underHref(a.login)}>Show the {plural(a.started, "agent")} it started</a></li>

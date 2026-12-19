@@ -27,7 +27,8 @@
 //      (config/workers.ts), each with its secrets
 //   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
 //      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
-//   7. with --check-repo OWNER/NAME (a scratch repository on the instance), work as an agent until it
+//   7. with a check repository (--check-repo, or checkRepo in the settings file: a scratch one on the
+//      instance; one push goes to it before the upload too), work as an agent until it
 //      works: a push to it, MCP's whoami naming this commit, and an MCP write to it, with the
 //      deploying checkout's git credential for the host (scripts/selfhost/live-check.ts)
 //
@@ -89,11 +90,13 @@ import { buildWasm, lock } from "./build.ts";
 import {
   checkPush,
   checkWhoami,
+  endCheckFailure,
   checkWrite,
   gitIdentity,
   gitToken,
   untilAllPass,
   watchPushes,
+  type Checked,
 } from "./selfhost/live-check.ts";
 import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
@@ -105,7 +108,7 @@ import {
   type CfResult,
   type RunOptions,
 } from "./selfhost/cf.ts";
-import { loadConfig, validHost } from "./selfhost/config.ts";
+import { loadConfig, validHost, validRepo } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
@@ -114,7 +117,10 @@ import {
   checkSignedIn,
   guardSignIn,
   rollBack,
+  rolledBackWhy,
+  wayBack,
   type Before,
+  type RolledBack,
 } from "./selfhost/token-guard.ts";
 import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
@@ -158,7 +164,6 @@ import {
   refWorktree,
   resolveRef,
   runHandedOver,
-  takesHandOver,
   watchParent,
   type LiveTag,
 } from "./selfhost/ref.ts";
@@ -372,6 +377,21 @@ const env = flags.env as SecretsEnv;
 if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
 const plan = flags.plan;
 const cfg = loadConfig(flags.config);
+/** The scratch repository the deploy pushes to, to know agents can work (--check-repo, or the setting). */
+const checkRepo = flags["check-repo"] ?? cfg.checkRepo;
+const UNCHECKED =
+  'nothing checked that a push works: name a scratch repository the deploying agent can push to, as checkRepo in githost.config.jsonc or with --check-repo (docs/selfhost/deploy.md, "Pushes, checked")';
+if (checkRepo !== undefined) {
+  if (!validRepo(checkRepo))
+    fail(
+      `the check repository is OWNER/NAME, not ${JSON.stringify(checkRepo)}.`,
+    );
+  // Before anything is uploaded: found out at the end, the deploy would be live and unchecked.
+  if (!plan && gitToken(host) === undefined)
+    fail(
+      `git has no credential for https://${host}, so the deploy couldn't push to ${checkRepo} to check itself. Give git the deploying agent's, or leave the check repository out.`,
+    );
+}
 const nsBase = Number(flags.namespace);
 if (!Number.isInteger(nsBase) || nsBase < 1)
   fail("--namespace: a positive whole number.");
@@ -1521,11 +1541,26 @@ for (const d of d1s) {
   say(`  ${d.name}: ${said(r).trim().split("\n").at(-1) ?? "applied"}`);
 }
 
-// With --check-repo, pushes run through the changeover from here (scripts/selfhost/live-check.ts):
+// With a check repository, one push before anything is uploaded, so a push that fails afterwards can be
+// told from one that never worked; then pushes through the changeover (scripts/selfhost/live-check.ts):
 // the end check below says whether any failed while the Workers and objects stood on two versions.
-const checkRepo = flags["check-repo"];
+const pushBefore =
+  checkRepo !== undefined
+    ? await checkPush(
+        host,
+        checkRepo,
+        `before ${commit} ${new Date().toISOString()}`,
+        gitIdentity(root),
+      )
+    : undefined;
+if (pushBefore !== undefined)
+  say(
+    pushBefore.ok
+      ? `  a push works before the upload: ${pushBefore.detail}`
+      : `  !! a push already fails, before anything is uploaded: ${pushBefore.detail}`,
+  );
 const pushWatch =
-  checkRepo !== undefined && gitToken(host) !== undefined
+  checkRepo !== undefined
     ? watchPushes(host, checkRepo, gitIdentity(root), 10_000)
     : undefined;
 
@@ -1551,7 +1586,7 @@ else
           ? s.versions[0]!.id
           : undefined,
     });
-const rollBackTo = async (workers: readonly string[]): Promise<string[]> =>
+const rollBackTo = async (workers: readonly string[]): Promise<RolledBack> =>
   rollBack(
     workers.map((w) => before.get(w) ?? { worker: w, version: undefined }),
     async (args) => {
@@ -1628,13 +1663,13 @@ if (guardToken !== undefined) {
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
     say(
-      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so ${only === undefined ? "every Worker" : workerName(only)} went back.${asked}` })}`,
+      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `${rolledBackWhy(`Sign-in stopped working during the changeover (${failing.name}, ${failing.detail})`, back)}${asked}` })}`,
     );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
-        ...back.map((l) => `  ${l}`),
+        ...back.lines.map((l) => `  ${l}`),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
@@ -1752,40 +1787,28 @@ step("As an agent: a push, MCP's whoami and a write");
 {
   // scripts/selfhost/live-check.ts: until all three pass, since Durable Objects keep their old code
   // for minutes after a deploy, and a push across the two can fail while everything else answers.
-  const repo = checkRepo;
-  const token = repo !== undefined ? gitToken(host) : undefined;
-  if (repo === undefined)
-    say(
-      "  not checked: no --check-repo (a scratch repository on the instance that the deploying agent can push to)",
-    );
-  else if (token === undefined)
-    fail(
-      `--check-repo ${repo}: git has no credential for https://${host}, so the end check can't push or call MCP as an agent`,
-    );
+  if (checkRepo === undefined) say(`  !! ${UNCHECKED}`);
   else {
-    const identity = gitIdentity(root);
-    const startedAt = Date.now();
-    const { passed, last } = await untilAllPass(
-      async () => {
-        const stamp = `${commit} ${new Date().toISOString()}`;
-        return [
-          await checkPush(host, repo, stamp, identity),
-          // mcp names its own commit: with --only another Worker, it's still the one before.
-          await checkWhoami(host, token, inScope("mcp") ? commit : undefined),
-          await checkWrite(host, token, repo, stamp),
-        ];
-      },
-      { deadline: startedAt + 10 * 60_000, everyMs: 20_000, say },
+    const failure = await endCheck(
+      checkRepo,
+      commit,
+      inScope("mcp"),
+      pushBefore,
+      order.map(
+        (role) =>
+          before.get(workerName(role)) ?? {
+            worker: workerName(role),
+            version: undefined,
+          },
+      ),
     );
-    for (const c of last)
-      say(`  ${c.ok ? "ok" : "FAILED"}: ${c.name}, ${c.detail}`);
-    if (!passed)
+    if (failure !== undefined) {
+      const samples = (await pushWatch?.stop()) ?? [];
+      const landed = samples.filter((p) => p.checked.ok).length;
       fail(
-        `the end check didn't pass within 10 minutes of the deploy: agents can't work on ${host}. Look at the repo and git Workers' logs; roll back if it's this commit.`,
+        `${failure}\n\nThrough the changeover, ${landed} of ${samples.length} pushes landed.`,
       );
-    say(
-      `  all three passed, ${Math.round((Date.now() - startedAt) / 1000)} s after the check began`,
-    );
+    }
   }
   if (pushWatch !== undefined) {
     // Through the changeover: every push from before the upload until now, small and large.
@@ -1804,6 +1827,7 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
+if (checkRepo === undefined) say(`  !! ${UNCHECKED}`);
 if (guardToken !== undefined)
   say(
     `  the deploy: ${await recordDeploy(host, guardToken, { version: recorded, outcome: "held" })}`,
@@ -1835,6 +1859,57 @@ say(
       ? `  ${claimPage} isn't claimed yet; its link is in the secrets folder`
       : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );
+
+/**
+ * Work as an agent until it works: a push, MCP's whoami and an MCP write, since Durable Objects keep
+ * their old code for minutes after a deploy, and a push across the two can fail while everything else
+ * answers (scripts/selfhost/live-check.ts). Answers what to do when it never did, or undefined.
+ */
+async function endCheck(
+  repo: string,
+  commit: string,
+  /** mcp names its own commit: with --only another Worker, it's still the one before. */
+  mcpDeployed: boolean,
+  pushBefore: Checked | undefined,
+  previous: readonly Before[],
+): Promise<string | undefined> {
+  const token = gitToken(host);
+  if (token === undefined)
+    return `git has no credential for https://${host} any more, so nothing checked that a push works: push to ${repo} by hand.`;
+  const identity = gitIdentity(root);
+  const startedAt = Date.now();
+  const { passed, last } = await untilAllPass(
+    async () => {
+      const stamp = `${commit} ${new Date().toISOString()}`;
+      return [
+        await checkPush(host, repo, stamp, identity),
+        await checkWhoami(host, token, mcpDeployed ? commit : undefined),
+        await checkWrite(host, token, repo, stamp),
+      ];
+    },
+    { deadline: startedAt + 10 * 60_000, everyMs: 20_000, say },
+  );
+  for (const c of last)
+    say(`  ${c.ok ? "ok" : "FAILED"}: ${c.name}, ${c.detail}`);
+  if (passed) {
+    say(
+      `  all three passed, ${Math.round((Date.now() - startedAt) / 1000)} s after the check began`,
+    );
+    return undefined;
+  }
+  return endCheckFailure({
+    host,
+    repo,
+    commit,
+    last,
+    pushBefore,
+    ...wayBack(previous),
+    env: {
+      CLOUDFLARE_AUTH_PROFILE: authProfile(),
+      CLOUDFLARE_ACCOUNT_ID: accountId,
+    },
+  });
+}
 
 /**
  * --resume (scripts/selfhost/resume.ts): the guard of a deploy whose machine was cut, from what
@@ -1912,7 +1987,7 @@ async function resume(): Promise<void> {
         [
           `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
           "Rolled back, the last uploaded first:",
-          ...back.map((l) => `  ${l}`),
+          ...back.lines.map((l) => `  ${l}`),
         ].join("\n"),
       );
     }
@@ -1933,19 +2008,30 @@ async function resume(): Promise<void> {
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
-        ...back.map((l) => `  ${l}`),
+        ...back.lines.map((l) => `  ${l}`),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
   }
-  say(
-    `  sign-in held: every Worker is on ${target}. The end check (--check-repo) isn't run by --resume: push to the check repository by hand.`,
+  say(`  sign-in held: every Worker is on ${target}`);
+  step("As an agent: a push, MCP's whoami and a write");
+  if (checkRepo === undefined) {
+    say(`  !! ${UNCHECKED}`);
+    return;
+  }
+  const failure = await endCheck(
+    checkRepo,
+    target,
+    inScope("mcp"),
+    undefined,
+    plan.uploaded,
   );
+  if (failure !== undefined) fail(failure);
 }
 
 /**
- * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor or with a script
- * that can't take the hand-over, then run the same command from a worktree of it, and end as it does.
+ * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor, then run the
+ * same command from a worktree of it, and end as it does.
  */
 async function handOver(ref: string): Promise<never> {
   step(`The commit to deploy (--ref ${ref})`);
@@ -1957,10 +2043,6 @@ async function handOver(ref: string): Promise<never> {
   const below = floorProblem(git, sha, ROLLBACK_FLOOR);
   if (below !== undefined) fail(below);
   say(`  it holds the rollback floor ${ROLLBACK_FLOOR.commit.slice(0, 12)}`);
-  if (!takesHandOver(git, sha))
-    fail(
-      `${sha.slice(0, 12)}'s own scripts/selfhost-system.ts predates --ref, so it can't deploy as asked. Merge main into the branch, or cherry-pick the fix onto a commit that has --ref.`,
-    );
   let dir: string;
   try {
     dir = refWorktree(root, git, sha, say);

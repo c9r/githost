@@ -70,6 +70,8 @@ const CONNECTOR_TOOLS = [
   "record",
   "project",
   "board",
+  "projects",
+  "project_view",
   "search",
   "issue",
   "comment",
@@ -939,7 +941,7 @@ export async function run(t: Helpers): Promise<void> {
           !/<script[^>]+src=/i.test(doc.text),
         `the open page: ${page.text.slice(0, 200)}`,
       );
-      // view_mark_seen's binding is checked in the next check.
+      // view_mark_seen is checked in the next check.
 
       // A session id githost doesn't know is 404 with a JSON-RPC error, as MCP's Streamable HTTP
       // transport says, so a client whose session expired initializes again and gets its views back
@@ -1134,7 +1136,7 @@ export async function run(t: Helpers): Promise<void> {
         } | null;
         changed: { subject: string }[];
         seen_at: string | null;
-        binding: string;
+        mark_seen: { thing: string; at: number } | null;
       };
       const project = async () => {
         const out = await toolCall(
@@ -1165,7 +1167,7 @@ export async function run(t: Helpers): Promise<void> {
       expect(
         p1.changed.some((c) => c.subject === "a project") &&
           p1.seen_at === null &&
-          p1.binding !== "",
+          p1.mark_seen !== null,
         `never seen: everything is new: ${JSON.stringify(p1.changed)}`,
       );
       const p2 = await project();
@@ -1173,14 +1175,14 @@ export async function run(t: Helpers): Promise<void> {
       const forged = await toolCall(
         as,
         "view_mark_seen",
-        { binding: `${p2.binding.slice(0, -4)}AAAA` },
+        { thing: "feed", at: p2.mark_seen?.at ?? 1 },
         session,
       );
-      eq(forged.result?.isError, true, "a forged binding marks nothing");
+      eq(forged.result?.isError, true, "only a project page's marker moves");
       const marked = await toolCall(
         as,
         "view_mark_seen",
-        { binding: p2.binding },
+        { ...p2.mark_seen },
         session,
       );
       expect(

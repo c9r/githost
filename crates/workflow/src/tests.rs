@@ -250,8 +250,8 @@ fn permissions_forms_and_defaults() {
     assert_eq!(job_permissions(&w, &w.jobs[1]), perms(&[("metadata", "read")]));
     // write-all / read-all: githost's scopes only (no secrets, hooks or administration exist here).
     let w = ok("on: push\npermissions: write-all\njobs:\n  a:\n    runs-on: x\n    permissions: read-all\n    steps: [{run: x}]\n  b:\n    runs-on: x\n    steps: [{run: x}]\n");
-    assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("actions", "read"), ("checks", "read"), ("contents", "read"), ("issues", "read"), ("metadata", "read"), ("pull_requests", "read")]));
-    assert_eq!(job_permissions(&w, &w.jobs[1]), perms(&[("actions", "write"), ("checks", "write"), ("contents", "write"), ("issues", "write"), ("metadata", "write"), ("pull_requests", "write")]));
+    assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("actions", "read"), ("checks", "read"), ("contents", "read"), ("deployments", "read"), ("issues", "read"), ("metadata", "read"), ("pull_requests", "read")]));
+    assert_eq!(job_permissions(&w, &w.jobs[1]), perms(&[("actions", "write"), ("checks", "write"), ("contents", "write"), ("deployments", "write"), ("issues", "write"), ("metadata", "write"), ("pull_requests", "write")]));
     // none drops a scope.
     let w = ok("on: push\npermissions:\n  contents: none\n  issues: write\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
     assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("issues", "write"), ("metadata", "read")]));

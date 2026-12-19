@@ -39,6 +39,8 @@ type AuditWhy =
   | "repository-transferred"
   /** A deleted repository's window ended; `act` is the deletion's. */
   | "window-ended"
+  /** A wiki following the repository it belongs to, whose own log says who changed it. */
+  | "with-repository"
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
@@ -46,6 +48,8 @@ type AuditWhy =
   | "maker-left"
   /** A retired agent, leaving an organization's members. */
   | "agent-retired"
+  /** A revoked or retired agent's role on the repositories it made, taken back. */
+  | "agent-ended"
   | "revoked-above"
   /** An agent stopped because the budget it draws on ran out; `act` is whatever spent the last of it. */
   | "budget-spent"

@@ -53,7 +53,25 @@ interface Failure {
   readonly title: string;
   readonly why: string;
   readonly cancelled?: true | undefined;
+  /** Its row in the causes table, where the job ended for one (a machine's, not its steps'). */
+  readonly cause?: Ci.Cause | undefined;
 }
+
+/** The causes a job may end with (Ci.Cause), as a runner's report may name them. */
+const CAUSES: readonly Ci.Cause[] = [
+  "machine-stuck",
+  "machine-lost",
+  "never-taken",
+  "no-machine",
+  "stop-unconfirmed",
+];
+
+/** Why a job told to stop, whose machine went before its runner said it had stopped, ended so. */
+const CANCELLED_GONE: Failure = {
+  title: "Cancelled",
+  why: "This job was told to stop, and its machine ended before it said it had, so its last steps may not have run.",
+  cancelled: true,
+};
 
 /** Why a job cancelled before it started ended so, when whoever ended it gave no reason of its own. */
 const CANCELLED_UNSTARTED: Failure = {
@@ -152,6 +170,13 @@ function parseJobReport(body: unknown): Ci.JobReport {
   // Its workflow commands' annotations (::error and the like), checked as the checks API checks them.
   const annotations = CiOps.annotationsOf(body.annotations);
   const outputs = outputsOf(body.outputs);
+  const cause = body.cause;
+  if (
+    cause !== undefined &&
+    cause !== null &&
+    (status !== "completed" || !CAUSES.includes(cause as Ci.Cause))
+  )
+    contract("cause comes with completed, and is one of " + CAUSES.join(", "));
   return {
     status: status as Ci.Status,
     ...(conclusion === undefined || conclusion === null
@@ -162,7 +187,27 @@ function parseJobReport(body: unknown): Ci.JobReport {
     ...(steps === undefined ? {} : { steps: (steps as unknown[]).map(stepOf) }),
     ...(annotations.length === 0 ? {} : { annotations }),
     ...(outputs === undefined ? {} : { outputs }),
+    ...(cause === undefined || cause === null
+      ? {}
+      : { cause: cause as Ci.Cause }),
   };
+}
+
+/**
+ * Whether `report` changes nothing `job` holds: the same state and steps, nothing to add. A running
+ * job's report said again (every 30 s, so githost knows it's there) is one, and writes no row
+ * (MECHANISMS.md §7: steps are written when a step changes).
+ */
+function unchanged(job: Ci.CheckVal, report: Ci.JobReport): boolean {
+  return (
+    report.status === job.status &&
+    report.status !== "completed" &&
+    report.annotations === undefined &&
+    report.outputs === undefined &&
+    (report.startedAt ?? job.startedAt) === job.startedAt &&
+    (report.steps === undefined ||
+      JSON.stringify(report.steps) === JSON.stringify(job.steps))
+  );
 }
 
 /**
@@ -353,13 +398,18 @@ function writeJob(
     report.startedAt ??
     before.startedAt ??
     (report.status === "in_progress" ? now : null);
-  // Ending before it started, it says why on its check run, as the person reads it: the caller's
-  // words, or that its run was stopped first. A job that ran keeps what its own run wrote there.
+  // Ending for a reason of its own, it says why on its check run, as the person reads it: the caller's
+  // words, the runner's (its failure annotation, with a cause), or, ending before it started, that its
+  // run was stopped first. A job's runner writes no output of its own, so nothing is overwritten.
   const unstarted = completed && started === null;
-  const output = unstarted
-    ? (said ??
-      (report.conclusion === "cancelled" ? CANCELLED_UNSTARTED : undefined))
-    : undefined;
+  const output = !completed
+    ? undefined
+    : (said ??
+      (report.cause === undefined ? undefined : causeSaid(report)) ??
+      (unstarted && report.conclusion === "cancelled"
+        ? CANCELLED_UNSTARTED
+        : undefined));
+  const cause = completed ? (said?.cause ?? report.cause) : undefined;
   const after = CiRunsSql.updateJob(
     sql,
     repoId,
@@ -367,7 +417,13 @@ function writeJob(
     {
       status: report.status,
       conclusion: completed ? (report.conclusion ?? "failure") : null,
-      steps: report.steps ?? before.steps,
+      steps: completed
+        ? closedSteps(
+            report.steps ?? before.steps,
+            report.conclusion ?? "failure",
+            report.completedAt ?? now,
+          )
+        : (report.steps ?? before.steps),
       startedAt: started,
       completedAt: completed ? (report.completedAt ?? now) : null,
       ...(output === undefined
@@ -378,6 +434,7 @@ function writeJob(
               summary: output.why.slice(0, MAX_REASON),
             },
           }),
+      ...(cause === undefined ? {} : { cause }),
     },
     now,
   );
@@ -481,6 +538,50 @@ function writeJob(
   return after;
 }
 
+/**
+ * A job's steps once it's over, so none reads as still going or still to come, whoever ended it: its
+ * runner, which closes them all unless it got stuck, or githost, when its machine went or never
+ * answered. The one that was running ended as the job did; those after it never ran, and are skipped,
+ * or cancelled with a cancelled job, as the runner's own end leaves them (crates/runner job.rs `finish`).
+ */
+function closedSteps(
+  steps: readonly Ci.Step[],
+  conclusion: Ci.Conclusion,
+  at: number,
+): readonly Ci.Step[] {
+  const ran =
+    conclusion === "success" || conclusion === "cancelled"
+      ? conclusion
+      : "failure";
+  const unrun = conclusion === "cancelled" ? "cancelled" : "skipped";
+  return steps.map((s) => {
+    if (s.status === "completed") return s;
+    return s.status === "in_progress"
+      ? { ...s, status: "completed", conclusion: ran, completedAt: at }
+      : { ...s, status: "completed", conclusion: unrun };
+  });
+}
+
+/** What a runner's report that ends with a cause says: its failure annotation, as the check run's words. */
+function causeSaid(report: Ci.JobReport): Failure | undefined {
+  const a = report.annotations?.find((x) => x.level === "failure");
+  return a === undefined
+    ? undefined
+    : { title: a.title ?? "Failed", why: a.message, cause: report.cause };
+}
+
+/** Why a job ended as Actions shows it: an annotation on the workflow, as GitHub's own are. */
+function reasonAnnotation(failure: Failure): Ci.AnnotationWrite {
+  return {
+    path: ".github",
+    startLine: 1,
+    endLine: 1,
+    level: "failure",
+    title: failure.title,
+    message: failure.why.slice(0, MAX_REASON),
+  };
+}
+
 /** Job `job` of `run` ends failed, or cancelled, saying why, in its caller's transaction. */
 function failJob(
   access: Repo.ContextAccess,
@@ -497,16 +598,7 @@ function failJob(
       status: "completed",
       conclusion: failure.cancelled === true ? "cancelled" : "failure",
       completedAt: now,
-      annotations: [
-        {
-          path: ".github",
-          startLine: 1,
-          endLine: 1,
-          level: "failure",
-          title: failure.title,
-          message: failure.why.slice(0, MAX_REASON),
-        },
-      ],
+      annotations: [reasonAnnotation(failure)],
     },
     now,
     failure,
@@ -598,6 +690,14 @@ function reportJob(
     const run = CiRunsSql.selectRun(sql, repoId, runId) ?? notFound(jobId);
     if (before.attempt !== run.attempt || before.status === "completed")
       return { cancel: true };
+    const asked =
+      run.cancelRequested ||
+      (CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null) !== null;
+    // Its machine going while it was being stopped is the stop, not a machine lost.
+    if (asked && report.cause === "machine-lost") {
+      failJob(access, before, run, CANCELLED_GONE, now);
+      return { cancel: true };
+    }
     const outputs = report.status === "completed" ? report.outputs : undefined;
     if (
       outputs !== undefined &&
@@ -621,14 +721,14 @@ function reportJob(
       return { cancel: false };
     }
     if (outputs !== undefined) CiPlansSql.setOutputs(sql, jobId, outputs);
-    writeJob(access, before, run, report, now);
-    const asked = CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null;
-    return { cancel: run.cancelRequested || asked !== null };
+    if (!unchanged(before, report)) writeJob(access, before, run, report, now);
+    return { cancel: asked };
   });
 }
 
 export type { Failure };
 export {
+  CAUSES,
   CONCLUSIONS,
   DEFAULT_JOB_PERMS,
   MAX_JOBS,
@@ -636,6 +736,7 @@ export {
   WORKFLOW_JOB,
   clip,
   failJob,
+  reasonAnnotation,
   failRun,
   parseJobReport,
   recordQueued,

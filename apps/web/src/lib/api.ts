@@ -203,6 +203,8 @@ export interface RepoDetail {
   permissions?: RepoPermissions;
   /** Archived by its owner: read-only for everyone (GitHub's `archived`), so no write is offered. */
   archived: boolean;
+  /** The repository's wiki is on (its Wiki tab shows). */
+  has_wiki?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;
@@ -839,6 +841,11 @@ export interface CiJob {
   summary_bytes: number | null;
   /** What a queued job waits for (repo's Ci.Wait); null once it runs. */
   waits_for: Wait | null;
+  /**
+   * Why a finished job ended, when its steps didn't decide it (its machine stuck or lost, never
+   * started, a stop unconfirmed): the check run's words and the cause's name. Null otherwise.
+   */
+  ended: { title: string; why: string; cause: string | null } | null;
   steps: CiStep[];
   log: {
     complete: boolean;
@@ -1030,14 +1037,6 @@ function qs(q: Query = {}): string {
   return s !== "" ? `?${s}` : "";
 }
 
-/** An open issue file whose title is like another's (docs/api/record.md, `similar`). */
-export type SimilarIssue = {
-  path: string;
-  title: string;
-  state: "open";
-  project: string;
-};
-
 const seg = encodeURIComponent;
 const repoSeg = (r: string) => r.split("/").map(seg).join("/");
 
@@ -1151,7 +1150,8 @@ export function api(
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
-  const HTML_JSON = "application/vnd.github.html+json";
+  // full+json: the notes as written and as HTML both (html+json alone drops `body`, as GitHub's does).
+  const HTML_JSON = "application/vnd.github.full+json";
   // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
   const v3 = (r: string) =>
     r.includes("/")
@@ -1735,7 +1735,7 @@ export function api(
     /**
      * Open an issue as the caller (docs/api/record.md): an issue file committed in `project`'s
      * issue folder where the repository has `issues:`, else a database issue (`issue:<n>`). Its
-     * `similar` lists open issue files like it: a hint, filed either way.
+     * `similar` is always empty (docs/api/issues.md).
      */
     openIssue: (
       r: string,
@@ -1750,7 +1750,7 @@ export function api(
       call<{
         subject: string;
         commit: string | null;
-        similar: SimilarIssue[];
+        similar: readonly never[];
       }>("POST", `${repo(r)}/conversations`, undefined, body),
     /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md); `path` is that status file's. */
     newProject: (r: string, body: { name: string; parent?: string }) =>

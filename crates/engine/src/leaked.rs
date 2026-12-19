@@ -2,7 +2,8 @@
 //!
 //! A token's text is `gh<kind>_` + 43 base64url characters + `.` + version + `.` + account id (auth's
 //! mintToken), so a match names the one account that can tell whether it's live and revoke it. The same
-//! shape as lib's `leaked.ts` LEAK, which scans transcripts: not inside a longer word, kinds as auth mints
+//! shape as lib's `leaked.ts` LEAK, which scans transcripts: whatever comes before it (a token after an
+//! escape's last letter, `\x1b[32m` or an escaped `\n`, is still one), kinds as auth mints
 //! them (`o` is a web session's), the version at most 6 digits and the account id at most 16, neither
 //! followed by another digit.
 //!
@@ -21,10 +22,6 @@ pub const MAX_TOKENS: usize = 32;
 const PREFIX: usize = 4; // `gh<kind>_`
 const SECRET: usize = 43;
 
-fn word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
 /// Where a run of `max` digits at most, not starting with 0, ends; None if there's none at `i`.
 fn digits(s: &[u8], i: usize, max: usize) -> Option<usize> {
     if !(b'1'..=b'9').contains(s.get(i)?) {
@@ -39,9 +36,6 @@ fn digits(s: &[u8], i: usize, max: usize) -> Option<usize> {
 
 /// The token starting at `at` (where `gh` is), if one does: its account id and its text.
 fn token_at(hay: &[u8], at: usize) -> Option<(u64, &[u8])> {
-    if at > 0 && word(hay[at - 1]) {
-        return None;
-    }
     let s = &hay[at..];
     if s.len() < PREFIX + SECRET + 4 || !b"pourcan".contains(&s[2]) || s[3] != b'_' {
         return None;
@@ -250,8 +244,6 @@ mod tests {
     fn leaves_look_alikes() {
         let t = token('p', "101");
         for hay in [
-            format!("x{t}"),                                  // inside a longer word
-            format!("_{t}"),
             token('z', "101"),                                // a kind auth never mints
             format!("ghp_{}.1.101", "A".repeat(SECRET - 1)),  // a short secret
             format!("ghp_{}.0.101", "A".repeat(SECRET)),      // a version from 0
@@ -261,6 +253,10 @@ mod tests {
             format!("ghp_{}!.1.101", "A".repeat(SECRET)),
         ] {
             assert_eq!(tokens(hay.as_bytes()).count(), 0, "{hay}");
+        }
+        // Whatever comes before it: an escape's last letter, a word, an underscore.
+        for before in ["\x1b[32m", "\\n", "x", "_", "9"] {
+            assert_eq!(tokens(format!("{before}{t}").as_bytes()).count(), 1, "{before}");
         }
         // Ended by anything but a digit, or by the end.
         assert_eq!(tokens(format!("{t}.").as_bytes()).count(), 1);

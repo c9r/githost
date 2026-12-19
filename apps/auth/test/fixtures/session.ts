@@ -887,13 +887,14 @@ const reach = {
     session: null,
     exhausted: false,
     manage: true,
+    sees: true,
     grant: null,
   },
-  match: ["ownerId", "session", "exhausted", "manage"],
+  match: ["ownerId", "session", "exhausted", "manage", "sees"],
 } satisfies Fixture<null, Session.Reach>;
 
 const reachStranger = {
-  name: "a stranger's comment box sees the agent, and may not manage it",
+  name: "a stranger's comment box is told the agent isn't theirs to see or manage",
   method: "GET",
   route: "/session/reach",
   path: "/session/reach",
@@ -914,9 +915,10 @@ const reachStranger = {
     session: null,
     exhausted: false,
     manage: false,
+    sees: false,
     grant: null,
   },
-  match: ["ownerId", "manage"],
+  match: ["ownerId", "manage", "sees"],
 } satisfies Fixture<null, Session.Reach>;
 
 const claudeUsed = {

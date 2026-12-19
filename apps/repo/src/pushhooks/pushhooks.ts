@@ -128,6 +128,8 @@ interface Landed {
   readonly pull: number | null;
   /** Why its hooks on events can't comment, as far as how it landed decides it. */
   readonly problem: string | null;
+  /** Why the credential it landed with starts no agent; null: it could, or no hook here starts one. */
+  readonly startProblem: string | null;
 }
 
 /**

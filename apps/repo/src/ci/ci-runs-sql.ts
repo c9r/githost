@@ -605,6 +605,52 @@ function countJobs(sql: SqlStorage, runId: number, attempt: number): number {
     .one().n;
 }
 
+const FAILED = "conclusion IN ('failure', 'timed_out', 'startup_failure')";
+
+/** How run `runId`'s jobs at `attempt` stand, every one of them: one index range (≤256 rows). */
+function countJobStates(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Ci.JobsPage["states"] {
+  return sql
+    .exec<{
+      failed: number;
+      canceled: number;
+      running: number;
+      waiting: number;
+    }>(
+      "SELECT count(CASE WHEN " +
+        FAILED +
+        " THEN 1 END) AS failed, " +
+        "count(CASE WHEN conclusion = 'cancelled' THEN 1 END) AS canceled, " +
+        "count(CASE WHEN status = 'in_progress' THEN 1 END) AS running, " +
+        "count(CASE WHEN status NOT IN ('in_progress', 'completed') THEN 1 END) AS waiting " +
+        "FROM ci_checks WHERE run_id = ? AND attempt = ? AND kind = 'job'",
+      runId,
+      attempt,
+    )
+    .one();
+}
+
+/** Run `runId`'s failed jobs at `attempt`, in the order they were made, at most 20. */
+function selectFailing(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Ci.JobsPage["failing"] {
+  return sql
+    .exec<{ checkId: number; name: string }>(
+      "SELECT check_id AS checkId, name FROM ci_checks " +
+        "WHERE run_id = ? AND attempt = ? AND kind = 'job' AND " +
+        FAILED +
+        " ORDER BY check_id LIMIT 20",
+      runId,
+      attempt,
+    )
+    .toArray();
+}
+
 /** A run's jobs at `attempt`, in the order they were made, after job `after`, at most `limit`. */
 function selectJobs(
   sql: SqlStorage,
@@ -725,8 +771,10 @@ interface JobUpdate {
   readonly steps: readonly Ci.Step[];
   readonly startedAt: number | null;
   readonly completedAt: number | null;
-  /** The check run's title and summary, when the Repo says why it ended (a job's runner never does). */
+  /** The check run's title and summary, when it ended for a cause (a job's runner writes none of its own). */
   readonly output?: { readonly title: string; readonly summary: string };
+  /** Why it ended, when its steps didn't decide it. */
+  readonly cause?: Ci.Cause | undefined;
 }
 
 /** A job's report, with its rank at its head kept, as CiSql.updateCheck keeps a check run's. */
@@ -740,7 +788,7 @@ function updateJob(
   sql.exec(
     "UPDATE ci_checks SET status = ?, conclusion = ?, steps = ?, started_at = ?, completed_at = ?, " +
       "output_title = coalesce(?, output_title), output_summary = coalesce(?, output_summary), " +
-      "version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
+      "cause = coalesce(?, cause), version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
     u.status,
     u.conclusion,
     JSON.stringify(u.steps),
@@ -748,6 +796,7 @@ function updateJob(
     u.completedAt,
     u.output?.title ?? null,
     u.output?.summary ?? null,
+    u.cause ?? null,
     now,
     before.checkId,
   );
@@ -985,6 +1034,8 @@ export {
   runTotal,
   selectJobs,
   countJobs,
+  countJobStates,
+  selectFailing,
   selectJob,
   jobLive,
   selectUnfinishedOf,

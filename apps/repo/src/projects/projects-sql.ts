@@ -9,6 +9,7 @@ import migration0003 from "../../migrations/projects/0003-views.sql";
 import migration0004 from "../../migrations/projects/0004-collaborators.sql";
 import migration0005 from "../../migrations/projects/0005-workflows.sql";
 import migration0006 from "../../migrations/projects/0006-template.sql";
+import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -23,6 +24,12 @@ const projectsMigrations: readonly Migration[] = [
   },
   { aspect: "projects", version: 5, name: "workflows", sql: migration0005 },
   { aspect: "projects", version: 6, name: "template", sql: migration0006 },
+  {
+    aspect: "projects",
+    version: 7,
+    name: "no-issue-text",
+    sql: migration0007,
+  },
 ];
 
 // ---- the Project ----
@@ -531,6 +538,24 @@ function selectItems(
   };
 }
 
+/** Which issue or pull request each of `itemIds` is; a draft, or no item, is left out. */
+function selectContentRefs(
+  sql: SqlStorage,
+  itemIds: readonly number[],
+): {
+  readonly itemId: number;
+  readonly repoId: number;
+  readonly number: number;
+}[] {
+  return sql
+    .exec<{ itemId: number; repoId: number; number: number }>(
+      "SELECT item_id AS itemId, repo_id AS repoId, number FROM items " +
+        "WHERE item_id IN (SELECT value FROM json_each(?)) AND repo_id IS NOT NULL",
+      JSON.stringify(itemIds),
+    )
+    .toArray();
+}
+
 function selectItem(
   sql: SqlStorage,
   itemId: number,
@@ -990,6 +1015,25 @@ function updateView(sql: SqlStorage, v: Projects.ViewVal, at: number): void {
   );
 }
 
+/**
+ * Places view `number` after view `after` (first for null), numbering every view's position 1..n
+ * in its new order: a Project has at most MAX_VIEWS, so the rows this touches are bounded.
+ */
+function moveView(sql: SqlStorage, number: number, after: number | null): void {
+  const order = sql
+    .exec<{ number: number }>(
+      "SELECT number FROM views WHERE number != ? ORDER BY position, view_id",
+      number,
+    )
+    .toArray()
+    .map((r) => r.number);
+  order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, number);
+  sql.exec(
+    "UPDATE views SET position = (SELECT key + 1 FROM json_each(?) WHERE value = views.number)",
+    JSON.stringify(order),
+  );
+}
+
 function deleteView(sql: SqlStorage, number: number): boolean {
   return (
     sql
@@ -1125,6 +1169,7 @@ export {
   selectLiveItems,
   countViews,
   deleteView,
+  moveView,
   insertView,
   selectView,
   selectViews,
@@ -1145,6 +1190,7 @@ export {
   renameField,
   selectField,
   selectFields,
+  selectContentRefs,
   selectItem,
   selectItems,
   selectProject,

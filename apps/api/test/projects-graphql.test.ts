@@ -21,9 +21,9 @@ const MOST: Readonly<Record<string, number>> = {
   UserProjects: 3,
   // account (1), projectByNumber: the directory and the Project's GET / with its fields (2).
   UserProject: 3,
-  // As UserProject, and a page of items (1).
-  UserProjectWithFields: 4,
-  UserProjectWithItems: 4,
+  // As UserProject, a page of items (1), and what their issues say now (1).
+  UserProjectWithFields: 5,
+  UserProjectWithItems: 5,
   // The owner by id, the Tenant's POST /projects (and a link when a repository is named) (3).
   CreateProjectV2: 3,
   // The issue's repository opened (2), its issue read (2).
@@ -32,13 +32,13 @@ const MOST: Readonly<Record<string, number>> = {
   // (issueProjectItems: its Repo, the directory's rows, the owner's Tenant) (3).
   IssueProjectItems: 7,
   PullRequestProjectItems: 7,
-  // The content's repository opened (2), the Project's one write (1).
-  AddItem: 3,
-  // The Project's one write.
+  // The content's repository opened (2), the Project's one write (1), what the item's issue says (1).
+  AddItem: 4,
+  // The Project's one write, and for an item's `content` what its issue says (1).
   CreateField: 1,
-  CreateDraftItem: 1,
-  UpdateItemValues: 1,
-  ClearItemFieldValue: 1,
+  CreateDraftItem: 2,
+  UpdateItemValues: 2,
+  ClearItemFieldValue: 2,
   EditDraftIssueItem: 1,
   DeleteProject: 1,
 };
@@ -105,6 +105,21 @@ describe("gh project's GraphQL", () => {
     ).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
 
+  it("plans a page's bodies as one read for them all", () => {
+    const plan = (content: string) => {
+      const { doc, op } = operation(
+        'query{organization(login:"acme"){projectV2(number:1){items(first:100){nodes{content{' +
+          content +
+          "}}}}}}",
+      );
+      return planOf(schema, doc, op, {});
+    };
+    const without = plan("... on Issue{title}");
+    const both = plan("... on Issue{title body}... on PullRequest{title body}");
+    expect(both.errors.map((e) => e.message)).toEqual([]);
+    expect(both.subrequests).toBe(without.subrequests + 1);
+  });
+
   it("plans a Project's views as one read, and refuses them on every Project of a list", () => {
     const plan = (q: string) => {
       const { doc, op } = operation(q);
@@ -127,6 +142,37 @@ describe("gh project's GraphQL", () => {
     );
     expect(write.errors.map((e) => e.message)).toEqual([]);
     expect(write.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
+  });
+
+  it("saves a view whole and moves it as the Project's one write, and reads back what it saved", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      return planOf(schema, doc, op, {});
+    };
+    const read =
+      "projectV2View{id number layout filter groupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name}}} verticalGroupByFields(first:1){totalCount} sortByFields(first:5){nodes{direction}} sliceByField{... on ProjectV2Field{name}} fieldSums{count fields{... on ProjectV2Field{name}}} roadmap{zoom startField{... on ProjectV2Field{name}} markers{kind}} columns{hidden limits{optionId limit}}}";
+    for (const q of [
+      'mutation{updateProjectV2View(input:{viewId:"PVTV_x",layout:BOARD_LAYOUT,filter:"is:open",configuration:{visibleFieldIds:["PVTF_a"],groupByFieldIds:["PVTSSF_s"],verticalGroupByFieldIds:[],sortByFields:[{fieldId:"PVTF_a",direction:DESC}],sliceByFieldId:null,fieldSums:{fieldIds:["PVTF_n"],count:true},roadmap:{zoom:QUARTER,startFieldId:"PVTF_d",markers:[{kind:MILESTONE},{kind:DATE,fieldId:"PVTF_d"}]},columns:{limits:[{optionId:"o1",limit:3}],hidden:["none"]}}}){' +
+        read +
+        "}}",
+      'mutation{createProjectV2View(input:{projectId:"PVT_x",name:"Copy",layout:TABLE_LAYOUT,configuration:{groupByFieldIds:["PVTSSF_s"],sliceByFieldId:"PVTSSF_s"}}){' +
+        read +
+        "}}",
+      'mutation{updateProjectV2ViewPosition(input:{projectId:"PVT_x",viewId:"PVTV_x",afterId:null}){projectV2View{number}}}',
+    ]) {
+      const p = plan(q);
+      expect(p.errors.map((e) => e.message)).toEqual([]);
+      expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
+    }
+  });
+
+  it("plans a repository's Projects as the repository and the directory's one page", () => {
+    const { doc, op } = operation(
+      'query{repository(owner:"mona",name:"pin"){projectsV2(first:20){totalCount nodes{number title url closed}}}}',
+    );
+    const p = planOf(schema, doc, op, {});
+    expect(p.errors.map((e) => e.message)).toEqual([]);
+    expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 4);
   });
 
   it("plans updateProjectV2Collaborators as the directory's one batch and the Project's one write", () => {

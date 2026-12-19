@@ -1,0 +1,20 @@
+---
+/** Under the wiki's nav: start a page and write the sidebar (writers), its recent edits, and every page. */
+import { SIDEBAR, wikiNewPath, wikiPagesPath, wikiRecentPath, wikiView } from "../../lib/wiki";
+import Icon from "../Icon.astro";
+
+interface Props {
+  repo: string;
+  canWrite: boolean;
+  view: string;
+  /** The wiki has a sidebar of its own. */
+  sidebar: boolean;
+}
+const { repo, canWrite, view, sidebar } = Astro.props;
+---
+<ul class="wk-sidefoot">
+  {canWrite && <li><a href={wikiNewPath(repo)}><Icon name="plus" size={16} />New page</a></li>}
+  <li><a href={wikiRecentPath(repo)} aria-current={view === "recent" ? "page" : undefined}><Icon name="history" size={16} />Recent edits</a></li>
+  <li><a href={wikiPagesPath(repo)} aria-current={view === "pages" ? "page" : undefined}><Icon name="list-unordered" size={16} />All pages</a></li>
+  {canWrite && <li><a href={wikiView(repo, SIDEBAR, "_edit")}><Icon name="pencil" size={16} />{sidebar ? "Edit this sidebar" : "Add a custom sidebar"}</a></li>}
+</ul>

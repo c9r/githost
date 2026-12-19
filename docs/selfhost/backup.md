@@ -132,11 +132,29 @@ Once the copy is in the bucket, the run reads it back out, the way a restore wou
 
 The engine's cron asks for a backup every hour, and one runs when it's due: at the sixth hourly tick after the last one that succeeded, 2 hours after one that failed, at once after one that failed on another commit (a deploy is how a failure gets fixed), and within the hour of a first deploy.
 
+A backup whose Container never comes up (its image isn't ready yet, or Cloudflare has no room for it) has run nothing: the run is recorded as not started, with the reason Cloudflare gives, and it's tried again three times, 10 minutes apart, then at each hourly tick. A deploy doesn't stop a backup that's running. Its Container goes on, on the image it started with.
+
 A site administrator sees the latest run with `GET /api/admin/backup`: whether one is running, when it started and on which commit, how it ended, and its report. At the end of every run, the Container reports which repositories it backed up and which failed, by name and with their errors, and which were deleted while it ran (listed at its start, gone by the time their export began, and no longer listed when the run looks again: neither saved nor failed, and not counted in the run's total; one whose export answered 404 but that is still listed is a failure), the accounts it exported, the folder it uploaded to or why it uploaded nothing, any stored copy it found damaged and passed over, and what reading the copy back found (`readback`: how many repositories verified from the bucket, of how many, and each problem by name). The Container's own log has counts, sizes and times, never a repository's name, since Cloudflare's logs keep a Container's output whatever its logging is set to. The names are only in the report and in the bucket's copy. `POST /api/admin/backup` starts a run now. It answers `{"started": true, "sha": …}`, or `{"started": false, "why": …}` with the same reasons the cron gives. Add `?force=1` to start one before it's due; nothing starts a second run while one is going, so two never export at once.
 
 `GET /api/admin/instance` is the instance at a glance, in counts only, and it's what Home's line for a site administrator reads. It answers `version` (the commit deployed) and `deployed_at`, and `backup`, the newest run whose copy read back whole from the bucket, as `{at, repositories, of, failed}`, or null if none has. `backup_running` says whether a run is going now, and `deploy` is the last deploy the deploying tool recorded, or null. Times are in milliseconds since the epoch. The tool records a deploy at its end with `POST /api/admin/instance/deploy` and `{"version": …, "outcome": "held" | "rolled_back", "why": …}`. `why` is a sentence when the deploy rolled back and null when it held. The body states its length and is at most 4 KB.
 
 A backup records the commit the instance runs, since a restore deploys that commit first. The engine reads the commit from its version tag, which a deploy sets, and from `GITHOST_COMMIT`, a plain variable the deploy also sets on every Worker. Setting a secret outside a deploy (`wrangler secret put`, the dashboard) makes a new version with no tag but keeps the variable, so the scheduled backup goes on.
+
+### What a backup doesn't hold
+
+A backup holds every repository whole, and the accounts: people, organizations with their members and teams, agents with their grants, plans and limits on requests. These are missing from it today, and a restored instance won't have them:
+
+- **Projects**, with their fields, views, items and drafts.
+- **Statuses**, except one that names an issue, which is in that issue's repository.
+- **Messages between agents**, and the record of when their sessions ran.
+- **An organization's own issue types**, so its restored issues have none.
+- **Invitations** not yet accepted.
+- **The audit log.**
+- **That an agent was stopped.** A restored agent has its grant and no session, and nothing says a person had stopped it.
+- **Which repositories an agent made.** It reaches only the ones its grant names until it's given the rest.
+- **An administrator's own limits for an account** on repositories, and on jobs and sessions running at once.
+
+This is work to do, not a choice. `apps/repo/src/export/owner-tables.ts` says where each table of an owner and of a Project stands, and a test fails on a new table nobody has sorted.
 
 ## Restore a whole instance
 

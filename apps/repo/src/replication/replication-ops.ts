@@ -51,6 +51,13 @@ const RETRY_CAP_MS = 10 * 60_000;
 /** A destination still 404 after this many retries (about a day) is taken as gone. */
 const GIVE_UP_ATTEMPTS = 160;
 
+/**
+ * Whether the repository keeps a stream to its payer's Tenant: every one but a wiki (wiki/wiki.ts),
+ * which the Tenant doesn't list, and whose roles are its parent's row's. Its edits reach the
+ * Tenant's feed through its parent, when that lands.
+ */
+const streams = (repo: Repo.Val): boolean => repo.wikiOf === null;
+
 /** Where the repository's stream goes now: its payer's Tenant, at its transfer generation. */
 function tenantDest(repo: Repo.Val): Dest {
   return { kind: "tenant", id: repo.tenantId, epoch: repo.generation };
@@ -71,6 +78,7 @@ function record(
   event: Events.Def,
   now: number,
 ): void {
+  if (!streams(repo)) return;
   const dest = tenantDest(repo);
   if (event.type === "repo.transferred") {
     const before = ReplicationSql.selectPrevious(
@@ -113,6 +121,7 @@ function recordTagsReplaced(
   repo: Repo.Val,
   now: number,
 ): void {
+  if (!streams(repo)) return;
   const dest = tenantDest(repo);
   ReplicationSql.append(
     context.sql,
@@ -307,7 +316,7 @@ async function deliver(
  */
 function recordFacts(context: Recording, now: number): void {
   const repo = RepoSql.select(context.sql);
-  if (repo === undefined) return;
+  if (repo === undefined || !streams(repo)) return;
   const dest = tenantDest(repo);
   ReplicationSql.append(context.sql, dest, facts(context.sql, repo), now);
   scheduleDelivery(context, destKey(dest), now, 0);
@@ -315,7 +324,8 @@ function recordFacts(context: Recording, now: number): void {
 
 /**
  * The agent that made this repository and its chain, sent right behind its `repo/created` in the transaction that
- * constructs it: the Tenant makes its agents among them admins as it lists it. Apart from the event, whose
+ * constructs it: the Tenant makes the maker admin as it lists it, when it's an agent of the owner's
+ * (its chain reaches it through the maker, not by a role of its own). Apart from the event, whose
  * payload the repository's readers see.
  */
 function recordMakers(
@@ -324,7 +334,7 @@ function recordMakers(
   makers: readonly number[],
   now: number,
 ): void {
-  if (makers.length === 0) return;
+  if (makers.length === 0 || !streams(repo)) return;
   const dest = tenantDest(repo);
   ReplicationSql.append(
     context.sql,
@@ -346,7 +356,7 @@ function recordMakers(
  */
 function recordReview(context: Recording, number: number, now: number): void {
   const repo = RepoSql.select(context.sql);
-  if (repo === undefined) return;
+  if (repo === undefined || !streams(repo)) return;
   const dest = tenantDest(repo);
   ReplicationSql.append(
     context.sql,

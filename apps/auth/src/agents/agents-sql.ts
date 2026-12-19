@@ -1,6 +1,7 @@
 // The agents aspect's DO SQL: AgentGrant, one row at an agent's object, by primary key.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
+import { MAX_AGENT_ID } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/agents/0001-initial.sql";
 import migration0002 from "../../migrations/agents/0002-owned.sql";
@@ -15,6 +16,8 @@ import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
 import migration0012 from "../../migrations/agents/0012-retold.sql";
 import migration0013 from "../../migrations/agents/0013-tell-home.sql";
+import migration0014 from "../../migrations/agents/0014-ask-retired.sql";
+import migration0015 from "../../migrations/agents/0015-ask-stopped.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -37,6 +40,8 @@ const agentsMigrations: readonly Migration[] = [
   },
   { aspect: "agents", version: 12, name: "retold", sql: migration0012 },
   { aspect: "agents", version: 13, name: "tell-home", sql: migration0013 },
+  { aspect: "agents", version: 14, name: "ask-retired", sql: migration0014 },
+  { aspect: "agents", version: 15, name: "ask-stopped", sql: migration0015 },
 ];
 
 const OWNED_COLUMNS =
@@ -477,7 +482,7 @@ function setRetellAfter(sql: SqlStorage, after: number | null): void {
     sql.exec("UPDATE AgentsRetell SET after = ? RETURNING id", after).toArray();
 }
 
-/** The next `limit` of the owner's made, live agents above `after`, by id. */
+/** The next `limit` of the agents the owner made, retired ones too, above `after`, by id. */
 function selectMadeAfter(
   sql: SqlStorage,
   after: number,
@@ -485,8 +490,7 @@ function selectMadeAfter(
 ): number[] {
   return sql
     .exec<{ accountId: number }>(
-      "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 AND retiredAt IS NULL " +
-        "ORDER BY accountId LIMIT ?",
+      "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 ORDER BY accountId LIMIT ?",
       after,
       limit,
     )
@@ -531,9 +535,12 @@ function selectLiveCount(sql: SqlStorage): number {
 
 /** The next id from the owner's current block, or undefined when the block is spent. */
 function takeId(sql: SqlStorage): number | undefined {
+  // A block from before ids were kept under GraphQL's Int (directory LEGACY_AGENT_IDS) gives out no
+  // more: the next agent takes a new block, so its id fits.
   return sql
     .exec<{ taken: number }>(
-      "UPDATE AgentIds SET next = next + 1 WHERE id = 1 AND next <= last RETURNING next - 1 AS taken",
+      "UPDATE AgentIds SET next = next + 1 WHERE id = 1 AND next <= last AND next <= ? RETURNING next - 1 AS taken",
+      MAX_AGENT_ID,
     )
     .toArray()[0]?.taken;
 }

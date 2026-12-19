@@ -78,6 +78,8 @@ interface Case {
     | undefined;
   /** Told the refusal's words. */
   readonly refusedSaying?: ((message: string) => void) | undefined;
+  /** The repository is the wiki (id 2) of this one (program#395): its roles are the parent's. */
+  readonly wikiOf?: number | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -130,6 +132,9 @@ const writer: Partial<Reach.RoleAnswer> = { role: "write" };
 
 let n = 0;
 
+/** What each `/reach/role` of the last decision asked: about which repository, for which asker. */
+const asked: { repoId: number; asker: number | undefined }[] = [];
+
 /** A fresh repository, then can() inside it with the case's Tenant answer and protection rows. */
 async function decide(c: Case): Promise<Outcome> {
   return (await decideCounted(c, "can")).outcome;
@@ -153,6 +158,7 @@ async function decideCounted(
   more: readonly Action[] = [],
 ): Promise<Counted> {
   const calls = { role: 0, grants: [] as number[] };
+  asked.length = 0;
   const name = "can-" + String(n++);
   const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
   const seal = await testSeal({
@@ -166,13 +172,18 @@ async function decideCounted(
       authorization: "Bearer " + seal,
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      repoId: 1,
-      ownerId: OWNER,
-      tenantId: OWNER,
-      name,
-      visibility,
-    }),
+    body: JSON.stringify(
+      c.wikiOf === undefined
+        ? { repoId: 1, ownerId: OWNER, tenantId: OWNER, name, visibility }
+        : {
+            repoId: 2,
+            ownerId: OWNER,
+            tenantId: OWNER,
+            name: name + ".wiki",
+            visibility,
+            wikiOf: c.wikiOf,
+          },
+    ),
   });
   expect(made.status).toBe(201);
   return runInDurableObject(
@@ -206,8 +217,9 @@ async function decideCounted(
         jobs: NO_JOBS,
         planner: NO_PLANNER,
         tenant: {
-          role: async () => {
+          role: async (_tenant, q) => {
             calls.role++;
+            asked.push({ repoId: q.repoId, asker: q.asker });
             return answer;
           },
           roles: () => Promise.reject(new Error("no roles batch here")),
@@ -268,6 +280,9 @@ async function decideCounted(
           }),
         },
         directory: {
+          claimWiki: () => Promise.reject(new Error("unused")),
+          settle: () => Promise.reject(new Error("unused")),
+          wikiOf: async () => null,
           markDeleted: async () => {},
           restore: async () => {},
           release: async () => {},
@@ -1583,6 +1598,9 @@ describe("can: path grants", () => {
             }),
           },
           directory: {
+            claimWiki: () => Promise.reject(new Error("unused")),
+            settle: () => Promise.reject(new Error("unused")),
+            wikiOf: async () => null,
             markDeleted: async () => {},
             restore: async () => {},
             release: async () => {},
@@ -1992,5 +2010,80 @@ describe("an archived repository", () => {
     expect(await as("issues:read")).toMatchObject({ ok: true });
     // Unarchiving is a setting: an admin still may.
     expect(await as("settings:write")).toMatchObject({ ok: true });
+  });
+});
+
+describe("can: a wiki (program#395)", () => {
+  it("decides as for its parent: the Tenant ranks the parent's row, and tells the wiki", async () => {
+    const r = await decideCounted(
+      {
+        claims: person(PERSON),
+        action: "contents:write",
+        reach: writer,
+        wikiOf: 1,
+      },
+      "can",
+      "private",
+    );
+    expect(r.outcome).toEqual({ ok: true, role: "write", bypass: null });
+    expect(asked).toEqual([{ repoId: 1, asker: 2 }]);
+  });
+
+  it("lets a grant that names the parent reach its wiki, and one that names only the wiki not", async () => {
+    const parent = await decideCounted(
+      {
+        claims: agent(grant({ repos: [1] })),
+        action: "contents:write",
+        reach: writer,
+        wikiOf: 1,
+      },
+      "can",
+      "private",
+    );
+    expect(parent.outcome).toMatchObject({ ok: true, role: "write" });
+    const wikiOnly = await decideCounted(
+      {
+        claims: agent(grant({ repos: [2] })),
+        action: "contents:read",
+        reach: writer,
+        wikiOf: 1,
+      },
+      "can",
+      "private",
+    );
+    expect(wikiOnly.outcome).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("is read by anyone when its parent is public, without asking the Tenant", async () => {
+    const r = await decideCounted(
+      { claims: undefined, action: "contents:read", wikiOf: 1 },
+      "can",
+      "public",
+    );
+    expect(r.outcome).toMatchObject({ ok: true, role: "read" });
+    expect(asked).toEqual([]);
+  });
+
+  it("is gone from view, to its writers too, while its parent has its wiki turned off (has_wiki)", async () => {
+    const off = (sql: SqlStorage): Claims => {
+      sql.exec(
+        "UPDATE repo SET settings = json_set(settings, '$.hasWiki', json('false'))",
+      );
+      return person(PERSON);
+    };
+    for (const action of ["contents:read", "contents:write"] as const) {
+      const r = await decideCounted(
+        {
+          claims: person(PERSON),
+          action,
+          reach: writer,
+          wikiOf: 1,
+          seed: off,
+        },
+        "can",
+        "public",
+      );
+      expect(r.outcome).toMatchObject({ ok: false, status: 404 });
+    }
   });
 });

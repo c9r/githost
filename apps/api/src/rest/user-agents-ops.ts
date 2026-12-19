@@ -1,6 +1,6 @@
 // The caller's own agents at main's /user/agents (@githost/rest/agents; docs/api/agents.md):
 // - `GET /user/agents`: a person's agents, with what each reaches and when it last acted; an
-//   agent's, those it made. Link-paged by name. With `?sort=tree|changed` (and `below=`,
+//   agent's, those it made. Link-paged by name. With `?sort=tree|changed|status` (and `below=`, `creator=`,
 //   `ready_for_you=true`), the listing rows (MECHANISMS.md §1): state, stop, run, spend, status.
 // - `DELETE /user/agents/:login`: revoke one of a person's agents (and those it made). 204.
 // - `PATCH /user/agents/:login {rate_limit}`: cap one's core and graphql rate limits.
@@ -8,6 +8,7 @@
 // `:login` is the agent's name or `owner/name` (one segment, `owner%2Fname`). The owner's Account
 // decides who may. Subrequests: the caller (CALLER_CALLS), then rest's (its BOUNDS, 3).
 import * as Agents from "@githost/rest/agents";
+import * as Home from "@githost/rest/home";
 import {
   READ_METER,
   WRITE_METER,
@@ -53,4 +54,37 @@ async function postRestore(call: RestCall, login: string): Promise<Response> {
   );
 }
 
-export { deleteAgent, getAgents, patchAgent, postRestore };
+/** @route GET /api/v3/user/home/stops */
+async function getHomeStops(call: RestCall): Promise<Response> {
+  return json(await Home.homeStops(await depsOf(call, READ_METER)));
+}
+
+/** @route GET /api/v3/user/home/spend */
+async function getHomeSpend(call: RestCall): Promise<Response> {
+  return json(
+    await Home.homeSpend(
+      await depsOf(call, READ_METER),
+      call.url.searchParams.get("time_zone"),
+    ),
+  );
+}
+
+/** @route GET /api/v3/user/home/statuses */
+async function getHomeStatuses(call: RestCall): Promise<Response> {
+  return json(
+    await Home.homeStatuses(
+      await depsOf(call, READ_METER),
+      pageQueryOf(call.url),
+    ),
+  );
+}
+
+export {
+  deleteAgent,
+  getAgents,
+  getHomeSpend,
+  getHomeStatuses,
+  getHomeStops,
+  patchAgent,
+  postRestore,
+};

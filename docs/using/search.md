@@ -1,19 +1,19 @@
 ---
 title: Search
-description: Search code, commits, issues and pull requests in a repository, and find repositories and your own work across them.
+description: Search code, commits, issues, pull requests and the wiki in a repository, and find repositories and your own work across them.
 order: 60
 ---
 
 # Search
 
-Search instead of cloning. Each repository searches its own code, commits, issues and pull requests;
+Search instead of cloning. Each repository searches its own code, commits, issues, pull requests and wiki;
 across repositories you find repositories, and the issues and pull requests that involve you. The
 API is GitHub's, so `gh api` and Octokit work.
 
 ## In a repository
 
-Use the search box on a repository's pages, and choose **Code**, **Commits**, **Issues** or
-**Pull requests**.
+Use the search box on a repository's pages, and choose **Code**, **Commits**, **Issues**,
+**Pull requests** or **Wiki**.
 
 ![Code search in a repository](../shots/search-code.webp)
 
@@ -24,6 +24,7 @@ Use the search box on a repository's pages, and choose **Code**, **Commits**, **
   `is:open`, `is:merged`, `label:`, `no:assignee`, dates such as `created:>2026-01-01`, and
   `author:`, `assignee:`, `commenter:`, `mentions:`, `review-requested:` or `involves:` with a
   login or `@me`.
+- **Wiki** searches the pages of the repository's [wiki](wikis.md), with `"exact phrases"`, `NOT` and `OR`.
 
 Code and commit searches take up to four more repositories you can read, each named with
 `repo:owner/name`, and `fork:only` keeps the forks among them. `org:` and `user:` aren't searched

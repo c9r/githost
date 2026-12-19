@@ -186,6 +186,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
     inside: view.inside,
     record: view.record,
     issue_files: view.issueFiles,
+    has_wiki: view.repo.settings.hasWiki,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };
@@ -199,7 +200,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
 }
 
 /** Whether a protected pattern (a ref name, or a glob with `*`) covers the ref. */
-function covers(pattern: string, ref: string): boolean {
+export function covers(pattern: string, ref: string): boolean {
   const short = ref.replace(/^refs\/(heads|tags)\//, "");
   const re = new RegExp(
     "^" +

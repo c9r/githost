@@ -23,6 +23,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
+import type * as Wiki from "../wiki/wiki.ts";
 import type * as Engine from "./engine-port.ts";
 import type * as JobsPort from "./jobs-port.ts";
 import type * as PlanPort from "./plan-port.ts";
@@ -105,6 +106,13 @@ interface RepoVal extends RepoDef, RepoVersioned {
   readonly updatedAt: Millis;
   /** The last push to any ref, or null. */
   readonly pushedAt: Millis | null;
+  /**
+   * In a wiki, its parent's id: who may read and write it is decided as for the parent (can.ts).
+   * Null for any other repository.
+   */
+  readonly wikiOf: number | null;
+  /** In a repository whose wiki has been made, the wiki's id; null otherwise. */
+  readonly wikiId: number | null;
 }
 
 interface RepoSettings {
@@ -117,6 +125,12 @@ interface RepoSettings {
   readonly allowRebaseMerge: boolean;
   readonly allowAutoMerge: boolean;
   readonly deleteBranchOnMerge: boolean;
+  /**
+   * Whether what agents say about the issues here is for everyone who can read the repository, not
+   * only those with a role in it (said/said-ops.ts). Off until an administrator turns it on, and off
+   * again whenever the visibility changes, so that never publishes words by itself.
+   */
+  readonly publicStatuses: boolean;
 }
 
 /** What the caller may do here, computed by can() for the caller of the route. */
@@ -296,6 +310,8 @@ interface RepoPorts {
   readonly webhooks: WebhooksPort.Port;
   /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */
   readonly hooks?: HooksService;
+  /** Other repositories' objects, for a wiki's construction and sync; absent: env's (wiki-port.ts). */
+  readonly wikis?: Wiki.Port | undefined;
   /** Where a hook's `$.start` goes (pushhooks-start.ts); absent: env's ModStartQueue, which auth consumes. */
   readonly starts?: RepoStartsPort;
 }

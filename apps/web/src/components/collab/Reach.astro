@@ -21,8 +21,15 @@ interface Props {
 const { repo, here } = Astro.props;
 const viewer = Astro.locals.me?.name ?? "";
 ---
+
 {viewer !== "" && (
-  <div class="reach" data-reach data-repo={repo} data-viewer={viewer} data-here={JSON.stringify(here)}>
+  <div
+    class="reach"
+    data-reach
+    data-repo={repo}
+    data-viewer={viewer}
+    data-here={JSON.stringify(here)}
+  >
     <p class="reach-more" hidden></p>
     <p class="sr-only" aria-live="polite" data-reach-live></p>
   </div>
@@ -30,7 +37,7 @@ const viewer = Astro.locals.me?.name ?? "";
 <script>
   import { critter } from "../../lib/critters";
   import { agentPath } from "../../lib/format";
-  import { MAX_READS, MAX_ROWS, mentions, moreWords, reachUrl, statePieces, type ReachHere, type ReachRead } from "../../lib/reach";
+  import { MAX_READS, MAX_ROWS, mentions, moreWords, reachUrl, statePieces, type OutsideRead, type ReachHere, type ReachRead } from "../../lib/reach";
 
   let ids = 0;
   /** An element with a class and, optionally, text. */
@@ -54,7 +61,7 @@ const viewer = Astro.locals.me?.name ?? "";
   }
 
   /** One agent's row: its state, and when it reads the comment. */
-  function row(login: string, r: ReachRead, here: ReachHere, viewer: string): HTMLElement {
+  function row(login: string, r: ReachRead | OutsideRead, here: ReachHere, viewer: string): HTMLElement {
     const state = el("p", "reach-state");
     const words = el("span");
     const who = el("a", "reach-who", login);
@@ -85,13 +92,13 @@ const viewer = Astro.locals.me?.name ?? "";
     const more = box.querySelector<HTMLElement>(".reach-more")!;
     const live = box.querySelector<HTMLElement>("[data-reach-live]")!;
     // Each login is read once for the page; a person (or anyone without a read) is null.
-    const reads = new Map<string, Promise<ReachRead | null>>();
+    const reads = new Map<string, Promise<ReachRead | OutsideRead | null>>();
     const rows = new Map<string, HTMLElement>();
     const read = (login: string) => {
       let p = reads.get(login);
       if (p === undefined) {
         p = fetch(reachUrl(login, repo), { headers: { accept: "application/json" } }).then(
-          (res) => (res.ok ? (res.json() as Promise<ReachRead>) : null),
+          (res) => (res.ok ? (res.json() as Promise<ReachRead | OutsideRead>) : null),
           () => null,
         );
         reads.set(login, p);
@@ -106,8 +113,10 @@ const viewer = Astro.locals.me?.name ?? "";
       const asked = named.filter((l) => reads.has(l) || reads.size < MAX_READS);
       const got = await Promise.all(asked.map(async (l) => [l, await read(l)] as const));
       if (mine !== turn) return; // a newer draft is on its way
-      const agents = got.filter((g): g is readonly [string, ReachRead] => g[1] !== null);
-      const shown = agents.slice(0, MAX_ROWS);
+      const agents = got.filter((g): g is readonly [string, ReachRead | OutsideRead] => g[1] !== null);
+      // "@lead" and "@harbor/lead" are one agent: one row, by its whole name.
+      const each = [...new Map(agents.map(([, r]) => [r.login, r] as const))];
+      const shown = each.slice(0, MAX_ROWS);
       const fresh: HTMLElement[] = [];
       // Rows that leave go.
       for (const [login, r] of rows) if (!shown.some(([l]) => l === login)) { r.remove(); rows.delete(login); }
@@ -120,7 +129,7 @@ const viewer = Astro.locals.me?.name ?? "";
         }
         box.insertBefore(node, more); // in the draft's order
       }
-      const rest = agents.length - shown.length;
+      const rest = each.length - shown.length;
       more.hidden = rest <= 0;
       more.textContent = rest > 0 ? moreWords(rest) : "";
       box.classList.toggle("reach-on", rows.size > 0);

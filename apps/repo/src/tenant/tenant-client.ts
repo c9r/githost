@@ -158,6 +158,20 @@ async function tenantReposByName(
   ).json<Directory.ByNameAnswer>();
 }
 
+/** `GET /directory/repos/public` (repo `public`): which of at most 100 repositories are public now. */
+async function publicTenantRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  const path = "/directory/repos/public?ids=" + ids.join(",");
+  return (
+    await (
+      await callTenant(access, ref, "GET", path)
+    ).json<Directory.PublicAnswer>()
+  ).public;
+}
+
 /** `GET /directory/search` (a principal). */
 async function searchTenantRepos(
   access: Tenant.DomainAccess,
@@ -287,6 +301,7 @@ async function tenantRole(
           accountId: q.accountId,
           chain: q.chain.join(","),
           homeId: q.homeId,
+          asker: q.asker ?? null,
         }),
     )
   ).json<Reach.RoleAnswer>();
@@ -417,6 +432,27 @@ async function tenantRoles(
   return (
     await callTenant(access, ref, "POST", "/reach/roles", body)
   ).json<Reach.RolesAnswer>();
+}
+
+/** `GET /reach/mentioned` (api or web `reach`, on the viewer's seal). 400 `chain-too-long` past MAX_CHAIN. */
+async function tenantMentioned(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.MentionedQuery,
+): Promise<Reach.MentionedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/mentioned" +
+        query({
+          repoId: q.repoId,
+          agentId: q.agentId,
+          chain: q.chain.join(","),
+        }),
+    )
+  ).json<Reach.MentionedAnswer>();
 }
 
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
@@ -1258,7 +1294,8 @@ async function tenantFeedAgents(
 
 /**
  * `GET /agents/listing`: a page of the owner's listing rows (MECHANISMS.md §1), in tree order (or
- * the subtree below `below`, an id or a name) or newest change first (or only those ready).
+ * the subtree below `below`, an id or a name), newest change first (or only those ready), or by when
+ * each last spoke (or only those `creator` made).
  */
 async function tenantListing(
   access: Tenant.DomainAccess,
@@ -1268,10 +1305,36 @@ async function tenantListing(
   const params = new URLSearchParams({ sort: q.sort, limit: String(q.limit) });
   if (q.below !== null) params.set("below", String(q.below));
   if (q.ready) params.set("ready", "1");
+  if (q.creator !== null) params.set("creator", String(q.creator));
+  if (q.incident !== null) {
+    params.set("cause", q.incident.cause);
+    params.set("about", q.incident.about);
+  }
   if (q.after !== null) params.set("after", q.after);
   return (
     await callTenant(access, ref, "GET", "/agents/listing?" + params.toString())
   ).json<Listing.Page>();
+}
+
+/** `GET /agents/incidents`: what stopped the owner's agents that nobody chose, most agents first. */
+async function tenantIncidents(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Listing.Incidents> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/incidents")
+  ).json<Listing.Incidents>();
+}
+
+/** `GET /agents/spend?at=`: the team's spend in the days between `bounds`, and its leads'. */
+async function tenantSpend(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  bounds: readonly number[],
+): Promise<Listing.Spending> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/spend?at=" + bounds.join(","))
+  ).json<Listing.Spending>();
 }
 
 /** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
@@ -1717,7 +1780,9 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantIncidents as incidents,
   tenantListing as listing,
+  tenantSpend as spend,
   tenantListingRows as listingRows,
   tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,
@@ -1750,9 +1815,11 @@ export {
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
+  publicTenantRepos as publicRepos,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
+  tenantMentioned as mentioned,
   bulkTenantAccess as bulkAccess,
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,

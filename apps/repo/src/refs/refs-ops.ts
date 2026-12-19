@@ -131,10 +131,13 @@ function applyRefs(
           access.context,
           commands.flatMap((c) => (c.new === ZERO_OID ? [] : [c.new])),
         );
+  const onDefault = HEADS + access.context.entity.defaultBranch;
   const results = RefsSql.apply(
     access.context.sql,
     commands,
-    write,
+    write.addsToHead === true && commands.some((c) => c.name === onDefault)
+      ? { ...write, addsToHead: undefined }
+      : write,
     now,
     atomic,
   );
@@ -581,6 +584,8 @@ function recordPushed(
   },
   write: Refs.Write,
   now: number,
+  /** The new tip doesn't contain the old one (a rebase). */
+  forced = false,
 ): void {
   RecordEvent.event(
     access.context,
@@ -590,7 +595,7 @@ function recordPushed(
       subject: { kind: "ref", id: moved.ref },
       payload: {
         ...moved,
-        forced: false,
+        forced,
         reason: write.reason,
         session: write.session,
       },

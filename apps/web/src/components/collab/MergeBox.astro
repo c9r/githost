@@ -40,10 +40,12 @@ interface Props {
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
+  /** The viewer may push to the head branch: behind its base, it offers "Update branch". */
+  canUpdate?: boolean;
   /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
   code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, code = null } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, canUpdate = false, code = null } = Astro.props;
 // The base branch inside a sentence built as a string (headlines, sublines, a row's tail): REF marks
 // where it goes, and the template sets it there as code (parts), so a branch called `next` reads as a name.
 const REF = "\u0000";
@@ -146,6 +148,10 @@ const headline = caveat !== null ? caveat.headline : can.ok ? "Ready to merge" :
 const tone = caveat !== null ? "wait" : can.ok ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
 const sub = caveat !== null ? caveat.sub : can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : others.length > 0 ? `${others.map(shortOf).join("; ")}.` : "You can't merge this pull request.";
 const branch = headBranch(pull);
+// "Update branch", on the row that says it's behind: a branch of this repository that merges cleanly.
+// A fork's head is updated in the fork, and one from refs/for has no branch. A conflict has its own
+// row, and an update would only be refused for it.
+const updates = canUpdate && branch !== undefined && pull.head.fork !== true && clean;
 const title = `Merge pull request #${pull.number}${branch !== undefined ? ` from ${branch}` : ""}`;
 // A merge queue base (docs/api/pulls.md "Merge queue"): merging is "Merge when ready", and once queued
 // the box says where it stands in line and how its merge group's checks are doing.
@@ -247,16 +253,27 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       </li>}
       {others.map((b) => {
         const r = rowOf(b);
+        const update = updates && b.rule === "strict";
         return (
-          <li class={r.cls} data-blocker={b.rule}>
+          <li class:list={[r.cls, { "has-act": update }]} data-blocker={b.rule}>
             <span class="disc" aria-hidden="true"><Icon name={r.icon} /></span>
             <div class="mb-row">
               <span class="mb-row-t">{parts(r.lead || (b.rule === "strict" ? `Behind ${REF}` : `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}`)).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span>
               <span class="mb-row-d">
                 {r.lead && r.names.length > 0 && <>At <span class="mono">{headShort}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
-                {parts(r.tail).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}
+                {update
+                  ? <>Update branch merges <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> into <span class="ref"><span class="ref-t">{branch}</span></span> with a commit by you; Rebase instead replays its commits on <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> and force-pushes them. Its checks run again. If the two conflict, nothing changes.</>
+                  : parts(r.tail).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}
               </span>
             </div>
+            {update && (
+              <form method="post" class="row-act row-acts">
+                <input type="hidden" name="action" value="update-branch" />
+                <input type="hidden" name="head" value={pull.head.sha} />
+                <button type="submit" class="btn btn-sm" name="method" value="merge">Update branch</button>
+                <button type="submit" class="btn btn-sm" name="method" value="rebase">Rebase instead</button>
+              </form>
+            )}
           </li>
         );
       })}
@@ -265,6 +282,13 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       ) : clean ? (
         <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>.</span></div></li>
       ) : null}
+      {/* A fork's head this repository couldn't copy: not a blocker, but its author has to know. */}
+      {pull.head_not_copied && (
+        <li class="also" data-head-not-copied>
+          <span class="disc" aria-hidden="true"><Icon name="info" /></span>
+          <div class="mb-row"><span class="mb-row-t">Only in the fork</span><span class="mb-row-d">{pull.head_not_copied}</span></div>
+        </li>
+      )}
       {/* Informational, the same kind of fact as a conflict (what else touches this before it
           lands): a neutral disc, never a state color. One MetaLine per group, its paths below. */}
       {overlaps.length > 0 && (
@@ -368,6 +392,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   /* A row with its own act (a draft's "Ready for review"): the button at the row's end; on a phone, under its words. */
   .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; }
   .row-act { margin: 0; }
+  .row-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   @media (max-width: 47.99rem) {
     .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr); }
     .mb-open > .mb-checks > li.has-act > .row-act { grid-column: 2; }

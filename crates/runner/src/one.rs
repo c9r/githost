@@ -201,7 +201,7 @@ fn prepare(sh: &Shared, gw: &Arc<Gateway>, j: &JobReq, objects: &std::path::Path
 
 fn report(gw: &Gateway, j: &JobReq, status: &str, conclusion: Option<&str>, annotations: Vec<Annotation>) {
     let end = conclusion.map(|_| job::now());
-    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations, annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()) };
+    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations, annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()), cause: None };
     if let Err(e) = gw.job_status(&st) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./deployments": "./src/deployments.ts",
     "./releases": "./src/releases.ts",
     "./forks": "./src/forks.ts",
     "./deps": "./src/deps.ts",
@@ -46,8 +47,10 @@
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
+    "./home": "./src/home.ts",
     "./plans": "./src/plans.ts",
-    "./limits": "./src/limits.ts"
+    "./limits": "./src/limits.ts",
+    "./reach": "./src/reach.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

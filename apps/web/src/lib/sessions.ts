@@ -534,11 +534,6 @@ export const renewSession = async (
       },
     ),
   );
-export const stopSession = (api: Api, agent: string, id: string) =>
-  api.v3send<Json>(
-    "POST",
-    `${agentBase(agent)}/${encodeURIComponent(id)}/stop`,
-  );
 export const wakeSession = (api: Api, agent: string, id: string) =>
   api.v3send<Json>(
     "POST",

@@ -344,15 +344,18 @@ interface ReportAnswer {
   readonly unknown: readonly string[];
 }
 
+/** An agent's folder on the runner, as it last reported it: its size, and when it said so (ms). */
+interface Folder {
+  readonly agent: string;
+  readonly bytes: number;
+  readonly at: number;
+}
+
 /** `GET /`: the runner, its live sessions, its folders and its newest jobs. */
 interface ViewAnswer {
   readonly runner: RunnerQueueVal;
   readonly sessions: readonly QueueSession[];
-  readonly folders: readonly {
-    readonly agent: string;
-    readonly bytes: number;
-    readonly at: number;
-  }[];
+  readonly folders: readonly Folder[];
   readonly jobs: readonly StoredJob[];
   /** Jobs queued or leased, not done: with none, and no session up, the runner has nothing to do. */
   readonly openJobs: number;
@@ -403,6 +406,7 @@ export type {
   SessionAgentAnswer,
   EndedBody,
   Ran,
+  Folder,
   Report,
   ReportAnswer,
   ViewAnswer,

@@ -20,11 +20,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
-import {
-  applyAspectMigrations,
-  hasTable,
-  type Migration,
-} from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
@@ -59,7 +55,11 @@ import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as GoalDomain from "../goal/goal-domain.ts";
+import * as GoalSql from "../goal/goal-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
+import * as MachineDomain from "../machine/machine-domain.ts";
+import * as MachineSql from "../machine/machine-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as TreeDomain from "../tree/tree-domain.ts";
@@ -92,7 +92,9 @@ const MIGRATIONS: readonly Migration[] = [
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
   ...StopSql.migrations,
+  ...GoalSql.migrations,
   ...TranscriptSql.migrations,
+  ...MachineSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
   ...BillingSql.migrations,
@@ -123,10 +125,13 @@ const notPorted = (route: Route): HttpError =>
 
 class AccountDomain extends DurableObject<Env> {
   context: Account.Context | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -177,14 +182,12 @@ class AccountDomain extends DurableObject<Env> {
   /**
    * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
    * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
-   * none writes none. A constructed one is brought up to this code's schema before its row is read:
-   * the row's columns are this code's, and an object made by older code lacks the newer ones until
-   * it's migrated.
+   * none writes none. A constructed one is brought up to this code's schema once per wake, before
+   * its row is first read: the row's columns are this code's (lib/migrate.ts Schema).
    */
   initContext(): Account.Context | undefined {
     const { sql } = this.ctx.storage;
-    if (!hasTable(sql, "Account")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (!this.schema.built()) return undefined;
     const entity = AccountSql.select(sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -447,6 +450,20 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.putStop(access, request);
       case "DELETE /stop":
         return await SessionDomain.deleteStop(access);
+      case "GET /goal":
+        return await GoalDomain.getGoal(access);
+      case "PUT /goal":
+        return await GoalDomain.putGoal(access, request);
+      case "GET /goal/history":
+        return await GoalDomain.getHistory(access, url);
+      case "POST /goal/claim":
+        return await GoalDomain.postClaim(access, request);
+      case "POST /goal/turn":
+        return await GoalDomain.postTurn(access, request);
+      case "POST /goal/rest":
+        return await GoalDomain.postRest(access, request);
+      case "POST /goal/calls":
+        return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/model":
@@ -491,6 +508,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postRemove(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
+      case "POST /session/covered":
+        return await SessionDomain.postCovered(access);
       case "POST /session/heard":
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":
@@ -526,6 +545,20 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["session"] ?? "",
           url,
+          request,
+        );
+      case "POST /session/machine":
+        return await MachineDomain.postBegin(access, request);
+      case "POST /session/machine/end":
+        return await MachineDomain.postEnd(access, request);
+      case "POST /machines/ask":
+        return await MachineDomain.postAsk(access, request);
+      case "GET /machines":
+        return MachineDomain.getMachines(access);
+      case "PUT /machines/:id":
+        return await MachineDomain.putAnswer(
+          access,
+          params["id"] ?? "",
           request,
         );
       case "POST /session/usage":
@@ -661,7 +694,7 @@ class AccountDomain extends DurableObject<Env> {
     await AccountOps.constructExternal({ env: this.env }, body, rid);
     // After the awaits: a concurrent construction may have won.
     if (this.initContext() !== undefined) throw exists();
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const now = Date.now();
     const entity = AccountSql.insert(
       this.ctx.storage.sql,
@@ -836,4 +869,4 @@ const exists = (): HttpError =>
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
 meterRows(AccountDomain);
 
-export { AccountDomain, alarmSubrequests };
+export { AccountDomain, alarmSubrequests, MIGRATIONS };

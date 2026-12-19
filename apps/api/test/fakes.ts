@@ -1748,7 +1748,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (
     s.method === "POST" &&
     s.path === "/code/compare" &&
-    field(s.body, "pull") !== undefined
+    (field(s.body, "pull") !== undefined ||
+      field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
     const commit = (oid: string, parents: string[]) => ({
@@ -2303,6 +2304,54 @@ async function fakeTenant(
   failures: { left: number },
   granted: readonly number[] = [],
 ): Promise<Answer> {
+  // What the owner's agents spent (Home, read 2): $3 today, $1 the day before; scout leads.
+  if (s.method === "GET" && s.path.startsWith("/agents/spend?at="))
+    return {
+      status: 200,
+      body: {
+        days: [0, 0, 0, 0, 0, 0, 1_000_000, 3_000_000],
+        lastHour: 500_000,
+        left: 2_000_000,
+        unlimited: 1,
+        since: Date.UTC(2026, 11, 10),
+        leads: [
+          {
+            accountId: 2 ** 40 + 77,
+            login: "scout",
+            days: [0, 0, 0, 0, 0, 0, 0, 2_500_000],
+            left: null,
+          },
+        ],
+        filling: false,
+      },
+    };
+  // What stopped the owner's agents (Home, read 1): 40 on one spent budget, a machine of one.
+  if (s.method === "GET" && s.path === "/agents/incidents")
+    return {
+      status: 200,
+      body: {
+        incidents: [
+          {
+            cause: "budget",
+            about: "account:" + String(2 ** 40 + 77),
+            since: Date.UTC(2026, 11, 17, 9),
+            until: null,
+            agents: 40,
+            login: "mona/scout",
+          },
+          {
+            cause: "limit",
+            about: "runner:r1",
+            since: Date.UTC(2026, 11, 17, 10),
+            until: Date.UTC(2026, 11, 17, 14),
+            agents: 1,
+            login: null,
+          },
+        ],
+        total: { incidents: 2, agents: 41 },
+        filling: false,
+      },
+    };
   // The owner's listing rows (MECHANISMS.md §1): scout, made by mona, nothing known of its run yet.
   if (s.method === "GET" && s.path.startsWith("/agents/listing?"))
     return {
@@ -2322,9 +2371,11 @@ async function fakeTenant(
             headId: 101,
             created: 0,
             revokedAt: null,
+            retiredAt: null,
             run: { state: "none", since: null, session: null },
             goal: null,
             stop: null,
+            incident: null,
             spend: null,
             choice: {
               model: null,
@@ -2334,12 +2385,15 @@ async function fakeTenant(
             },
             status: null,
             changedAt: 0,
+            saidAt: 0,
             readyForYou: false,
             statusWithheld: true,
+            goalWithheld: false,
             creatorLeft: false,
           },
         ],
         next: null,
+        total: null,
       } satisfies Listing.Page,
     };
   // What each of an owner's agents reaches and did (its feed): each asked for, 2 repositories.
@@ -2762,6 +2816,8 @@ const REPO_VIEW: Repo.View = {
     state: "live",
     generation: 0,
     parentId: null,
+    wikiOf: null,
+    wikiId: null,
     settings: {
       hasIssues: true,
       hasProjects: false,
@@ -2772,6 +2828,7 @@ const REPO_VIEW: Repo.View = {
       allowRebaseMerge: true,
       allowAutoMerge: false,
       deleteBranchOnMerge: false,
+      publicStatuses: false,
     },
     createdAt: 1,
     updatedAt: 2,
@@ -2826,6 +2883,7 @@ function editedRepo(asked: unknown): Repo.Val {
       allowRebaseMerge: flag("allowRebaseMerge"),
       allowAutoMerge: flag("allowAutoMerge"),
       deleteBranchOnMerge: flag("deleteBranchOnMerge"),
+      publicStatuses: flag("publicStatuses"),
     },
   };
 }
@@ -2977,7 +3035,11 @@ async function fakeRepo(
     if (s.method === "POST")
       return {
         status: 201,
-        body: { visibility: "public" } satisfies Said.Readers,
+        body: {
+          visibility: "public",
+          open: true,
+          shown: true,
+        } satisfies Said.Readers,
       };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
@@ -3394,6 +3456,7 @@ function checkRun(headOid: string, name: string): Ci.CheckVal {
     workflowName: null,
     runEvent: null,
     summaryBytes: null,
+    cause: null,
     waitsFor: null,
     createdAt: 0,
     updatedAt: 0,
@@ -3522,7 +3585,13 @@ function fakeCi(s: Sent): Answer | undefined {
   )
     return {
       status: 200,
-      body: { items: [], next: null, total: 0 } satisfies Ci.JobsPage,
+      body: {
+        items: [],
+        next: null,
+        total: 0,
+        states: { failed: 0, canceled: 0, running: 0, waiting: 0 },
+        failing: [],
+      } satisfies Ci.JobsPage,
     };
   if (
     s.method === "POST" &&
@@ -3574,6 +3643,7 @@ function fakeCi(s: Sent): Answer | undefined {
         workflowName: "CI",
         runEvent: "push",
         summaryBytes: null,
+        cause: null,
         waitsFor: null,
         createdAt: 1000,
         updatedAt: 1000,
@@ -3962,6 +4032,7 @@ function fakePulls(s: Sent): Answer | undefined {
         autoMerge: null,
         canMerge: true,
         canAutoMerge: true,
+        codeOwners: null,
       } satisfies Merge.MergeBox,
     };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
@@ -3974,6 +4045,14 @@ function fakePulls(s: Sent): Answer | undefined {
         merged: true,
         bypass: null,
       } satisfies Merge.Done,
+    };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/update-branch$/.test(path))
+    return {
+      status: 200,
+      body: {
+        oid: "f".repeat(40),
+        method: "merge",
+      } satisfies Merge.UpdatedBranch,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
     return {
@@ -4921,6 +5000,10 @@ interface FakeReach {
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
   readonly roles: Readonly<Record<number, Reach.Role>>;
+  /** Who may read scout's sessions besides mona, its person. */
+  readonly sees?: readonly number[] | undefined;
+  /** acceptance/pin is public: anyone reads it. */
+  readonly open?: boolean | undefined;
   /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
   readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
   /** What scout's own grant limits it to; undefined: nothing. */
@@ -4961,6 +5044,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
+      sees: viewer === 101 || reach.sees?.includes(viewer ?? 0) === true,
     } satisfies Session.Reach,
   };
 }
@@ -5053,6 +5137,31 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
   return { status: 200, body: { roles } satisfies Reach.RolesAnswer };
 }
 
+/** A Tenant's `GET /reach/mentioned` for a comment box: S(api, reach) on the viewer's seal. */
+async function fakeTenantMentioned(s: Sent, reach: FakeReach): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", REACH);
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  const viewer =
+    acting !== null && acting.kind === "on" && "id" in acting.claims
+      ? acting.claims.id
+      : 0;
+  const agentId = Number(
+    new URL("https://t" + s.path).searchParams.get("agentId"),
+  );
+  const reads = reach.open === true || reach.roles[viewer] !== undefined;
+  return {
+    status: 200,
+    body: {
+      reads,
+      works: reads && reach.roles[agentId] !== undefined,
+      writes: ["write", "maintain", "admin"].includes(
+        reach.roles[viewer] ?? "",
+      ),
+    } satisfies Reach.MentionedAnswer,
+  };
+}
+
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
@@ -5142,10 +5251,15 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
                 ? { status: 200, body: PLACES_STATE }
                 : s.path === "/reach/roles"
                   ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-                  : ((options.orgReads === true
-                      ? await fakeOrgReach(s)
-                      : undefined) ??
-                    (await fakeTenant(s, grantFailures, options.granted)))),
+                  : s.path.startsWith("/reach/mentioned?")
+                    ? await fakeTenantMentioned(
+                        s,
+                        options.reach ?? REACH_DEFAULT,
+                      )
+                    : ((options.orgReads === true
+                        ? await fakeOrgReach(s)
+                        : undefined) ??
+                      (await fakeTenant(s, grantFailures, options.granted)))),
           ),
       },
       RepoDomain: {

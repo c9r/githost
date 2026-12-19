@@ -18,6 +18,9 @@ export interface User {
    * `placeholder`). Its bylines read "imported", never as an agent that worked here. Absent otherwise.
    */
   imported?: true | undefined;
+  /** No account answers to this name (a file names someone githost doesn't know, or "ghost"): it has
+   *  no page, so it's never a link. Absent otherwise. */
+  nobody?: true | undefined;
 }
 /**
  * Someone as a sentence names them: an agent by its own name ("builder-1"), where the page has said
@@ -120,6 +123,8 @@ export interface QueueEntry {
   /** The merge group head's required checks (null before it's built). */
   checks?: {
     state: "success" | "failure" | "pending";
+    /** A job for one of them waits for a runner: its timeout hasn't begun. */
+    waiting?: boolean;
     contexts: GroupCheck[];
   } | null;
 }
@@ -369,6 +374,8 @@ export interface Pull {
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
   head: { ref: string; sha: string; fork?: boolean | undefined };
   base: { ref: string; sha: string | null };
+  /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
+  head_not_copied?: string | null;
   draft: boolean;
   merged: boolean;
   mergeable: boolean | null;
@@ -1010,8 +1017,14 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 /** The identity kind of a v3 user, for IdentityMark / Who. */
 export const kindOf = (
   u: User | null | undefined,
-): Kind | "User" | "Bot" | "imported" =>
-  u?.imported === true ? "imported" : u?.type === "Bot" ? "agent" : "user";
+): Kind | "User" | "Bot" | "imported" | "unknown" =>
+  u?.imported === true
+    ? "imported"
+    : u?.nobody === true
+      ? "unknown"
+      : u?.type === "Bot"
+        ? "agent"
+        : "user";
 export const ms = (iso: string | null | undefined) =>
   iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 
@@ -1198,12 +1211,7 @@ function roleRules(
           r.state === "APPROVED" &&
           r.revision === pull.revision,
       );
-    const isProtected = repo.protected.some(
-      (p) =>
-        p === pull.base.ref ||
-        p === `refs/heads/${pull.base.ref}` ||
-        globMatch(p, pull.base.ref),
-    );
+    const isProtected = branchProtected(repo, pull.base.ref);
     if (merged) merge = no("It's merged.");
     else if (closed) merge = no("It's closed. Reopen it to merge.");
     else if (pull.draft)
@@ -1251,6 +1259,15 @@ function roleRules(
     };
   return { ...base(), can_apply_suggestion: apply };
 }
+
+/** Whether one of the repository's protection rules covers `branch` (its short name). */
+export const branchProtected = (
+  repo: Pick<RepoDetail, "protected">,
+  branch: string,
+): boolean =>
+  repo.protected.some(
+    (p) => p === branch || p === `refs/heads/${branch}` || globMatch(p, branch),
+  );
 
 function globMatch(pattern: string, ref: string): boolean {
   const p = pattern.replace(/^refs\/heads\//, "");

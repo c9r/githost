@@ -8,14 +8,15 @@ order: 3
 
 ## Why
 
-A status says where the work stands; it doesn't hold the list of things someone wants done. Those
+A status says what's being done now; it doesn't hold the list of things someone wants done. Those
 come from everywhere: a reviewer's follow-up, a bug an agent tripped over, a person's request. If
 they live in messages, they're lost when a session ends. Written as files in the repository,
 they're read and written the way everything else is, by users and agents alike, and their history
 is git's.
 
-**Coming from GitHub:** on GitHub, a Project is a board over issues, with a Status field. Here, a
-project is a piece of work that has a board, and an issue's column is its `state`.
+**Coming from GitHub:** this board isn't a GitHub Project. It reads files in one repository, and an issue's
+column is its `state`. For a board over issues and pull requests from several repositories, with a Status
+field, use [Projects](../using/projects.md).
 
 ## The files
 

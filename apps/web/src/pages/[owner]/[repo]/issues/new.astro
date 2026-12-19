@@ -90,13 +90,13 @@ const record =
 const data = await load(Astro, () =>
   Promise.all([
     onRepo(s, "repo labels", (a) => IssuesClient.listLabels(a, found.repoId, { limit: 100 })),
-    onRepo(s, "repo milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "open", { limit: 100 })),
+    onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, "", 100, "open")),
     assignable(s, me !== null, repo.full_name ?? name, ""),
   ]),
 );
 if (data instanceof Response) return data;
 const labels = { items: data[0].items.map(labelOf), next: data[0].next };
-const milestones = { items: data[1].items.map(milestoneOf), next: data[1].next };
+const milestones = { items: data[1].items.map(milestoneOf), next: data[1].total > data[1].items.length ? "" : null };
 const people = { items: data[2].items, next: data[2].more || data[2].items.length >= ASSIGNABLE_LISTED ? "" : null };
 // Each choice is its first 100. Past that it's a field to type in, the first 100 as suggestions:
 // what isn't listed can still be named, and the API says if a name is wrong.
@@ -124,7 +124,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
           <div class="field">
             <label for="title">Title</label>
             <input id="title" name="title" type="text" required maxlength="256" value={values.title} autocomplete="off" />
-            <SimilarIssues client:idle input="title" endpoint={`${repoPath(name)}/similar`} issueBase={`${repoPath(name)}/issues/`} rootName={rootName} />
+            <SimilarIssues client:idle input="title" endpoint={`${repoPath(name)}/similar`} repoBase={repoPath(name)} />
           </div>
           <div class="field">
             <label for="project">Project</label>
@@ -164,6 +164,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
         <div class="field">
           <label for="title">Title</label>
           <input id="title" name="title" type="text" required maxlength="1024" value={values.title} autocomplete="off" />
+          <SimilarIssues client:idle input="title" endpoint={`${repoPath(name)}/similar`} repoBase={repoPath(name)} />
         </div>
         <div class="field">
           <label for="body">Description</label>

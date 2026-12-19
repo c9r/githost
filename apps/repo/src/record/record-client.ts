@@ -223,17 +223,6 @@ async function readBoardList(
   ).json<Record_.BoardList>();
 }
 
-/** `GET /record/similar?title=`. */
-async function similarIssues(
-  access: CollabAccess,
-  repoId: number,
-  title: string,
-): Promise<Record_.Similar> {
-  return (
-    await callRepo(access, repoId, "GET", "/record/similar" + query({ title }))
-  ).json<Record_.Similar>();
-}
-
 /** A comment's reach as the wire carries it: account id to "now" or "send". */
 type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
 
@@ -467,5 +456,4 @@ export {
   readBoardList,
   readSchema,
   readCounts,
-  similarIssues,
 };

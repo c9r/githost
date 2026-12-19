@@ -203,6 +203,10 @@ export const FEATURES: readonly Section[] = [
         "program/issues",
       ],
       [
+        "Plan work from many repositories in one Project, as a table or a board",
+        "using/projects",
+      ],
+      [
         "Keep plans and status beside the code, so a clone brings them too",
         "program",
       ],
@@ -300,6 +304,7 @@ export const FEATURES: readonly Section[] = [
       ["Push and clone with ordinary git", "using/repositories", "front"],
       ["Bring a repository’s code and history from GitHub", "start/github"],
       ["Search code, commits, issues and pull requests", "using/search"],
+      ["Write a wiki beside your code, and clone it with git", "using/wikis"],
       [
         "Get back a branch somebody overwrote",
         "using/provenance#get-back-what-a-push-replaced",

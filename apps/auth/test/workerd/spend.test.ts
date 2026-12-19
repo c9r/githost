@@ -312,7 +312,10 @@ async function child(
   ])
     await runInDurableObject(stub, async (instance, state) => {
       await state.storage.deleteAll();
-      if (instance instanceof AccountDomain) instance.context = undefined;
+      if (instance instanceof AccountDomain) {
+        instance.context = undefined;
+        instance.schema.forget();
+      }
     });
   const body: Account.CreateBody = {
     accountId: id,
@@ -2319,7 +2322,7 @@ describe("the agent's spend, as its home hears it", () => {
       await BudgetToldOps.tell(context);
     });
 
-  it("is told at once when money moves, spend alone every few minutes, the last of it included", async () => {
+  it("is told at once when money moves, at the first spend and as its session ends, and other spend every few minutes, the last of it included", async () => {
     await world();
     const { agent } = ACCOUNTS;
     await funded(1_000_000);
@@ -2329,20 +2332,35 @@ describe("the agent's spend, as its home hears it", () => {
     expect(await told(agent)).toMatchObject([
       { accountId: agent, budget: 1_000_000, spent: 0, exhaustedAt: null },
     ]);
-    // Spend soon after: one telling, queued for when it may be, however much is spent.
+    // The first it spends, so its home doesn't go on saying it spent nothing.
     const at = Date.now();
-    expect((await report([turn("t1", at, 100)])).status).toBe(200);
+    expect((await report([turn("t0", at - 1, 50)])).status).toBe(200);
+    expect((await due(agent)).every((t) => t <= Date.now())).toBe(true);
+    expect(await due(agent)).toHaveLength(1);
+    await tell(agent);
+    expect((await told(agent)).at(-1)).toMatchObject({ spent: 1_000 });
+    // Spend soon after: one telling, queued for when it may be, however much is spent.
+    expect((await report([turn("t1", at, 50)])).status).toBe(200);
     const [first] = await due(agent);
     expect(first).toBeGreaterThan(at + BudgetToldOps.SPEND_EVERY_MS / 2);
     expect((await report([turn("t2", at + 1, 50)])).status).toBe(200);
     expect(await due(agent)).toEqual([first]);
+    // Its session's end brings it forward.
+    await inAgent(agent, (context) => {
+      BudgetToldOps.ended(context);
+    });
+    expect((await due(agent)).every((t) => t <= Date.now())).toBe(true);
+    expect(await due(agent)).toHaveLength(1);
     // It tells what stands when it runs: the last of the burst.
     await tell(agent);
-    expect((await told(agent)).at(-1)).toMatchObject({ spent: 3_000 });
-    expect(await told(agent)).toHaveLength(2);
+    expect((await told(agent)).at(-1)).toMatchObject({
+      spent: 3_000,
+      own: 3_000,
+    });
+    expect(await told(agent)).toHaveLength(3);
     // The same again says nothing.
     await tell(agent);
-    expect(await told(agent)).toHaveLength(2);
+    expect(await told(agent)).toHaveLength(3);
     // Money brings a waiting telling forward.
     expect((await report([turn("t3", at + 2, 50)])).status).toBe(200);
     await funded(1_000_000);
@@ -2384,13 +2402,20 @@ describe("the agent's spend, as its home hears it", () => {
     expect(await due(below)).toHaveLength(1);
     await tell(below);
     expect(await told(below)).toMatchObject([
-      { accountId: below, budget: null, spent: 2_000, exhaustedAt: null },
+      {
+        accountId: below,
+        budget: null,
+        spent: 2_000,
+        exhaustedAt: null,
+        own: 2_000,
+      },
     ]);
-    // The budget it came from has it in its own spent.
+    // The budget it came from has it in its own spent, and none of it in what it spent itself.
     await tell(ACCOUNTS.agent);
     expect((await told(ACCOUNTS.agent)).at(-1)).toMatchObject({
       budget: 1_000_000,
       spent: 2_000,
+      own: 0,
     });
   });
 });

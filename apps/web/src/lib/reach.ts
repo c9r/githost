@@ -5,14 +5,16 @@
  * the form's script and the tests share it. There's no choice to make: a mention asks the agent to look
  * now, whoever writes it, and the line says what that does before the comment is sent.
  *
- * The read is runner's `GET /api/v3/users/<agent>/reach?repo=<owner/name>` (one per completed
- * mention, at most a handful a draft). Until runner serves it, it answers 404 and no line shows,
- * which is the same comment a person gets without JavaScript.
+ * The read is web's own `GET /-/read/reach?agent=<name>&repo=<owner/name>` (one per completed mention,
+ * at most a handful a draft), with the session cookie; api has the same read for tokens. Where it
+ * answers 404 (a person, or nobody), no line shows.
  */
 import { agentPath, issuePath, repoPath } from "./format.ts";
 import { issueSlug } from "@githost/lib/record-page";
 
+/** `uncertain` is all that someone outside is told, whatever is so. */
 export type ReachState =
+  | "uncertain"
   | "working"
   | "asleep"
   | "stopped"
@@ -28,9 +30,18 @@ export interface ReachGoal {
   title: string | null;
 }
 
+/** The read for someone outside: the same whatever the agent is doing or has left to spend. */
+export interface OutsideRead {
+  login: string;
+  state: "uncertain";
+  owner: string;
+}
+
 /** The read, as runner sends it (runner-lead, 2026-12-14). */
 export interface ReachRead {
-  state: ReachState;
+  /** The agent's whole name, `owner/name`, however the draft named it. */
+  login: string;
+  state: Exclude<ReachState, "uncertain">;
   goal: ReachGoal | null;
   /** The agent's person. */
   owner: string;
@@ -55,7 +66,7 @@ export const MAX_READS = 8;
 
 /** The read's URL for an agent, for a repository. */
 export const reachUrl = (login: string, repo: string): string =>
-  `/api/v3/users/${encodeURIComponent(login)}/reach?${new URLSearchParams({ repo: fullName(repo) })}`;
+  `/-/read/reach?${new URLSearchParams({ agent: login, repo: fullName(repo) })}`;
 
 /** The repository's full name, `owner/name`: the page's handle is the bare name for acceptance's. */
 const fullName = (repo: string): string => repoPath(repo).slice(1);
@@ -65,8 +76,9 @@ export const isWorking = (state: ReachState): boolean =>
   state === "working" || state === "elsewhere";
 
 /**
- * Mentions in a draft: `@login` in prose (not in fenced or inline code, not in a quote), and only once
- * something follows the name, so a name still being typed reads nothing. Lowercased, in order, once each.
+ * Mentions in a draft: `@login`, or an agent's `@owner/name`, in prose (not in fenced or inline code,
+ * not in a quote), and only once something follows the name, so a name still being typed reads
+ * nothing. Lowercased, in order, once each.
  */
 export function mentions(draft: string): string[] {
   let fence = false;
@@ -83,7 +95,7 @@ export function mentions(draft: string): string[] {
     .replace(/`[^`\n]*`/g, "");
   const out: string[] = [];
   for (const m of prose.matchAll(
-    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?=[\s.,;:!?)\]])/gim,
+    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?)(?=[\s.,;:!?)\]])/gim,
   )) {
     const login = m[1]!.toLowerCase();
     if (!out.includes(login)) out.push(login);
@@ -132,10 +144,12 @@ export type Piece = {
  */
 export function statePieces(
   login: string,
-  r: ReachRead,
+  r: ReachRead | OutsideRead,
   here: ReachHere | null,
   viewer: string,
 ): Piece[] {
+  if (r.state === "uncertain")
+    return [{ text: " may not read this right away." }];
   const p: Piece[] = [];
   switch (r.state) {
     case "working":

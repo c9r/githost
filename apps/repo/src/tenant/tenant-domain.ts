@@ -29,11 +29,7 @@ import { codeVersionOf } from "@githost/lib/code-version";
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_MERGED_SKIP, skipParam } from "@githost/lib/page-skip";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import {
-  applyAspectMigrations,
-  hasTable,
-  type Migration,
-} from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
 import * as Audit from "@githost/lib/audit";
@@ -92,6 +88,7 @@ import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
 import * as ListingFillOps from "./listing/listing-fill-ops.ts";
 import * as ListingSql from "./listing/listing-sql.ts";
+import * as SpendOps from "./listing/spend-ops.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -123,6 +120,7 @@ import * as PlacesSql from "./places/places-sql.ts";
 import type * as Places from "./places/places.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
+import * as DirectoryArchivedOps from "./directory/directory-archived-ops.ts";
 import * as FactsOps from "./facts/facts-ops.ts";
 import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
@@ -562,10 +560,13 @@ function param(params: Readonly<Record<string, string>>, name: string): number {
 
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -611,9 +612,9 @@ class TenantDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed, else undefined. */
   initContext(): Tenant.Context | undefined {
-    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
-    if (!hasTable(this.ctx.storage.sql, "tenant")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    // Never constructed (or wiped): nothing to read, and nothing written; the schema is checked
+    // once per wake (lib/migrate.ts Schema).
+    if (!this.schema.built()) return undefined;
     const entity = TenantSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -631,6 +632,7 @@ class TenantDomain extends DurableObject<Env> {
     // Once an instance wakes: what its migrations left pending (search's backfill, and the
     // listing's, whose first page goes in now).
     FactsOps.resume(this.context, Date.now());
+    DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
     return this.context;
   }
@@ -666,6 +668,7 @@ class TenantDomain extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       this.context = undefined;
+      this.schema.forget();
       return noContent();
     }
     if (this.initContext() === undefined) return notFound();
@@ -739,7 +742,19 @@ class TenantDomain extends DurableObject<Env> {
       case "listing":
         return key === "GET /agents/listing/rows"
           ? json(ListingOps.rows(access, ListingOps.idsOf(url.searchParams)))
-          : json(ListingOps.list(access, ListingOps.queryOf(url.searchParams)));
+          : key === "GET /agents/incidents"
+            ? json(ListingOps.incidents(access))
+            : key === "GET /agents/spend"
+              ? json(
+                  SpendOps.spend(
+                    access,
+                    SpendOps.boundsOf(url.searchParams, Date.now()),
+                    Date.now(),
+                  ),
+                )
+              : json(
+                  ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
+                );
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":
@@ -828,7 +843,7 @@ class TenantDomain extends DurableObject<Env> {
           ? "Only an organization, with no first owner, is created ownerless."
           : "An organization is created with its first owner, and only an organization.",
       });
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const storage = this.ctx.storage;
     const made = storage.transactionSync(() => {
       if (TenantSql.select(storage.sql) !== undefined)
@@ -926,6 +941,8 @@ class TenantDomain extends DurableObject<Env> {
           return contract("names must be a list of names");
         return json(DirectoryOps.byName(context, reader, body.names, now));
       }
+      case "GET /directory/repos/public":
+        return json(DirectoryOps.publicRepos(context, url.searchParams));
       case "GET /directory/search":
         return json(
           DirectoryOps.search(
@@ -986,6 +1003,25 @@ class TenantDomain extends DurableObject<Env> {
               homeId === null || homeId === ""
                 ? null
                 : requiredIntParam(url, "homeId"),
+            ...(url.searchParams.get("asker") === null
+              ? {}
+              : { asker: requiredIntParam(url, "asker") }),
+          }),
+        );
+      }
+      case "GET /reach/mentioned": {
+        const chain = chainParam(url);
+        if (chain.length > MAX_CHAIN)
+          throw new HttpError({
+            status: 400,
+            type: "chain-too-long",
+            message: "At most " + String(MAX_CHAIN) + " links",
+          });
+        return json(
+          ReachOps.mentioned(access, TenantAuth.principalOf(access), {
+            repoId: requiredIntParam(url, "repoId"),
+            agentId: requiredIntParam(url, "agentId"),
+            chain,
           }),
         );
       }
