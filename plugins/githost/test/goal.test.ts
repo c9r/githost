@@ -190,10 +190,17 @@ void describe("continue or rest", () => {
     await check.stopping({ background: true }, false);
     githost(async () => answer("claim"));
     await check.stopping({ background: false }, false);
+    // An offered goal, or any state this plugin hasn't heard of, waits on its answer the same way.
+    githost(async () => {
+      const a = answer();
+      return { ...a, goal: { ...a.goal, state: "offered" } };
+    });
+    await check.stopping({ background: false }, false);
     const waiting = { version: 3, as: "waiting" };
     assert.deepEqual(rested, [
       { ...waiting, on: ["review"], person_only: true },
       { ...waiting, on: ["review", "background"], person_only: false },
+      { ...waiting, on: ["call"], person_only: false },
       { ...waiting, on: ["call"], person_only: false },
     ]);
   });
