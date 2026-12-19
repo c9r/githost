@@ -378,7 +378,7 @@ function browser(session = "", also = "") {
         },
         redirect: "manual",
       });
-      budget.record("GET", path, res);
+      budget.record("GET", path, res, cookie);
       store(res);
       return {
         status: res.status,
@@ -413,7 +413,7 @@ function browser(session = "", also = "") {
         },
         redirect: "manual",
       });
-      budget.record("POST", path, res);
+      budget.record("POST", path, res, cookie);
       store(res);
       return {
         status: res.status,
