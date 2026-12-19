@@ -615,16 +615,77 @@ function refMoved(
   if (changed === null || !whole)
     requestMeasure(context, ref, command.new, now);
   if (changed === null) return;
+  const next = joined(row, command, changed);
   OverlapsSql.putMeasure(sql, {
     ref,
     baseRef: context.entity.defaultBranch,
     headOid: command.new,
-    ...joined(row, command, changed),
+    ...next,
     pull: null,
     pushedAt: now,
     agentId: write.act.accountId,
     ownerId: write.act.ownerId,
   });
+  recordFound(
+    context,
+    write,
+    ref,
+    command.old === ZERO_OID ? [] : (row?.paths ?? []),
+    next.paths,
+    now,
+  );
+}
+
+/** Shared paths a feed row names at most; pathsTotal says how many there were. */
+const FOUND_PATHS = 20;
+
+/**
+ * The feed's row for a push that newly overlaps others' open work (overlap.found): one per push,
+ * never one per pair, and none for a push that only goes on overlapping what its branch already did.
+ * It says what happened at that push, so it's dated like any feed row and claims nothing about now.
+ * Only paths the push added to its branch's row can begin an overlap, so a push that added none reads
+ * nothing; one that did reads the PAGE most recently pushed branches once (≤ PAGE + 1 rows).
+ * Names the first branch it newly overlaps, newest push first, and how many more.
+ */
+function recordFound(
+  context: Repo.Context,
+  write: Refs.Write,
+  ref: string,
+  before: readonly string[],
+  after: readonly string[],
+  now: number,
+): void {
+  const had = new Set(before);
+  if (after.every((p) => had.has(p))) return;
+  const actor = Acts.actorOf(write.act);
+  const me: Asking = { ref, baseRef: context.entity.defaultBranch };
+  const recent = recentOf(context);
+  const was = new Set(sharing(recent, me, had).map((s) => s.row.ref));
+  const found = sharing(recent, me, new Set(after)).filter(
+    (s) => !was.has(s.row.ref) && othersWork(s.row, actor, now),
+  );
+  const first = found[0];
+  if (first === undefined) return;
+  RecordEvent.event(
+    context,
+    {
+      type: "overlap.found",
+      actor,
+      subject: { kind: "ref", id: ref },
+      payload: {
+        ref,
+        otherRef: first.row.ref,
+        paths: first.paths.slice(0, FOUND_PATHS),
+        pathsTotal: first.paths.length,
+        pull: null,
+        otherPull: first.row.pull,
+        other: { agentId: first.row.agentId, ownerId: first.row.ownerId },
+        more: found.length - 1,
+      },
+    },
+    now,
+    { act: Acts.NOBODY },
+  );
 }
 
 // ---- the watch: a file every agent works by changed on the default branch ----

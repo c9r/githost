@@ -553,6 +553,8 @@ interface SessionCovered {
 /** POST /session/heard. */
 interface SessionHeardBody {
   readonly at: number;
+  /** Nothing has listened for a while, as of `at`; absent: something took its deliveries then. */
+  readonly gone?: true | undefined;
 }
 
 /**

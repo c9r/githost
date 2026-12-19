@@ -2690,6 +2690,27 @@ describe("its items follow their issues", () => {
             .one().next_at,
       );
     expect(await nextAt()).toBeGreaterThan(Date.now() + 60_000);
+    // A change brings the next look to within a minute: what came to match goes then, not hours on.
+    const { item: later } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+        title: "Sized later",
+      }),
+    );
+    expect(await nextAt()).toBeLessThanOrEqual(Date.now() + 60_000);
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(later.itemId), {
+        values: [
+          { fieldId: size.fieldId, value: { optionId: size.options[0]?.id } },
+        ],
+      }),
+    );
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE auto_archive SET next_at = next_at - 60000",
+      );
+    });
+    await runDurableObjectAlarm(P);
+    expect(await live()).toBe(1);
     // One restored stays, however often it looks, until the filter stops matching it; then it can go.
     const look = async () => {
       await runInDurableObject(P, (_o, state: DurableObjectState) => {
