@@ -1097,7 +1097,7 @@ describe("each route's calls, within its row", () => {
     const tenant = ["t" + String(ACCOUNTS.org)];
     const runs: readonly [string, (a: Account.ContextAccess) => unknown][] = [
       ["POST /runners", (a) => RunnerOps.registerRunner(a, body, Date.now())],
-      ["GET /runners", (a) => RunnerOps.listRunners(a)],
+      ["GET /runners", (a) => RunnerOps.listRunners(a, Date.now())],
       ["GET /runners/:id", (a) => RunnerOps.getRunner(a, id)],
       [
         "PUT /runners/:id/capacity",
@@ -1121,7 +1121,7 @@ describe("each route's calls, within its row", () => {
     const person = await seal("person");
     const runs: readonly [string, (a: Account.ContextAccess) => unknown][] = [
       ["POST /runners", (a) => RunnerOps.registerRunner(a, body, Date.now())],
-      ["GET /runners", (a) => RunnerOps.listRunners(a)],
+      ["GET /runners", (a) => RunnerOps.listRunners(a, Date.now())],
       ["GET /runners/:id", (a) => RunnerOps.getRunner(a, id)],
       [
         "PUT /runners/:id/capacity",
