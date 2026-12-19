@@ -1000,7 +1000,7 @@ describe("the owner's listing row", () => {
     expect(result.queued).toContain((d0 + 1) * day + 60_000);
   });
 
-  it("carries the rows a day into each agent's nine days, and lets the table go", async () => {
+  it("carries the rows a day into each agent's nine days, and keeps the table for older code", async () => {
     const day = 86_400_000;
     const today = Math.floor(Date.now() / day);
     const carried = await runInDurableObject(
@@ -1051,12 +1051,12 @@ describe("the owner's listing row", () => {
           first: quarters[0],
           today: quarters[8 * 96 + 4],
           team: SpendSql.team(team, today).quarters.reduce((a, b) => a + b, 0),
-          gone:
+          kept:
             sql
               .exec(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_spend'",
               )
-              .toArray().length === 0,
+              .toArray().length === 1,
         };
       },
     );
@@ -1066,7 +1066,7 @@ describe("the owner's listing row", () => {
       first: 20,
       today: 100,
       team: 120,
-      gone: true,
+      kept: true,
     });
   });
 
