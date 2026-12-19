@@ -669,6 +669,28 @@ void describe("delivery, against githost's wire", () => {
     }
   });
 
+  void test("nothing is taken while githost hasn't said whose session it is", async () => {
+    const s = await stub();
+    s.settle(issue(1), "t1");
+    const session = new Session();
+    const h = host(s, session);
+    const call = h.mcp.call.bind(h.mcp);
+    let refuse = true;
+    h.mcp.call = async (server, tool, args) =>
+      refuse && tool === "session"
+        ? { content: [{ type: "text", text: "rate limited" }], isError: true }
+        : call(server, tool, args);
+    const c = new Courier(port(h));
+    for (let i = 0; i < 3; i++) await c.tick();
+    assert.equal(await c.beside(), undefined);
+    assert.deepEqual(s.taken, []);
+    assert.equal(session.submitted, 0);
+    // Read at last, an agent's session takes what waits.
+    refuse = false;
+    for (let i = 0; i < 70 && session.submitted === 0; i++) await c.tick();
+    assert.equal(session.submitted, 1);
+  });
+
   void test("a long-poll waiting when a subject settles answers with it", async () => {
     const s = await stub();
     const session = new Session();

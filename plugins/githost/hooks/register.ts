@@ -1875,6 +1875,10 @@ export class Courier {
         return;
       // The read may have just found a person's own session.
       if (this.forPerson) return;
+      // Nothing is taken until githost has said whose session this is: a failed read could be a
+      // person's. Thrown, so the loop backs off as for any failure.
+      if (this.session === undefined)
+        throw new Error("the session hasn't been read yet");
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
@@ -2097,6 +2101,7 @@ export class Courier {
     if (
       !this.out &&
       !this.forPerson &&
+      this.session !== undefined &&
       this.begun &&
       !this.goalRefused &&
       this.failures === 0
