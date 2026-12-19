@@ -21,7 +21,7 @@ import { issuePath, pullPath, runPath } from "../format";
 import { SubrequestBudgetExceeded } from "../budget";
 import { agentsSaid, readsOf, type AgentSaid } from "./agents";
 import { orderRepos, readOrders, type Order } from "./order";
-import { issuesReadable } from "./whose";
+import { agentsOwned, issuesReadable } from "./whose";
 import { homeRow, type HomeRow } from "./row";
 import { feedSeen } from "../inbox/read";
 import { people, type People } from "../repo/collab";
@@ -86,6 +86,8 @@ export interface Home {
   readonly agents: readonly AgentSaid[];
   /** A read of the viewer's agents they're entitled to failed: Home says so, never that they're silent. */
   readonly agentsUnread: boolean;
+  /** Agents may have spoken before this that Home didn't read (./agents.ts readBackTo); null where every one was read. */
+  readonly readBackTo: number | null;
   /** The top of the order the work is in (./order.ts); UNREAD where it failed. */
   readonly orders: readonly Order[] | Unread;
   /** Whether any agent's words name an issue: without one, Home can't tell which order the work is in. */
@@ -151,6 +153,9 @@ export async function readHome(s: Services): Promise<Home> {
     ]);
   const told = saying.agents;
   const named = orderRepos(told);
+  const answering = (await teams).owners;
+  const owners =
+    answering === null ? [] : [...answering.ids, ...answering.past];
   const pages: readonly (ReadsClient.ReviewsAnswer | Unread)[] = [
     reviews,
     requested,
@@ -162,7 +167,7 @@ export async function readHome(s: Services): Promise<Home> {
   const listed = [...page(reviews), ...page(requested), ...page(mentioned)];
   const [orders, who, repo, readable] = await Promise.all([
     orUnread(readOrders(s, named)),
-    people(s, [...told.map((a) => a.agentId), ...reviewIds(listed)]),
+    people(s, [...owners, ...told.map((a) => a.agentId), ...reviewIds(listed)]),
     repoNames(s, [...listed.map((e) => e.repoId)]),
     orUnread(
       readableRepos(s, [
@@ -176,8 +181,16 @@ export async function readHome(s: Services): Promise<Home> {
     readable === UNREAD ? new Map<number, string>() : readable,
   );
 
-  // Whom the viewer answers for: every agent whose words they read, silent ones too.
-  const answersFor = new Set<number>(agents.map((a) => a.agentId));
+  // Whom the viewer answers for: every agent whose words they read, silent ones too, and any other
+  // agent of an owner they are that wrote one of these, however many agents that owner has.
+  const answersFor = new Set<number>([
+    ...agents.map((a) => a.agentId),
+    ...agentsOwned(
+      listed.map((e) => e.authorId),
+      (id) => who(id).agent_owner?.login,
+      owners.map((id) => who(id).login),
+    ),
+  ]);
   const rowOf = new Map<Listed, HomeRow>();
   for (const r of reviewRows(listed, who, repo)) {
     const row = homeRow(r);
@@ -220,6 +233,7 @@ export async function readHome(s: Services): Promise<Home> {
     ),
     agents,
     agentsUnread: saying.unread,
+    readBackTo: saying.readBackTo,
     orders,
     named: named.length > 0,
     who,

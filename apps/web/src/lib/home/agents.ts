@@ -98,6 +98,11 @@ export interface AgentsSaid {
    * (githost#135).
    */
   readonly unread: boolean;
+  /**
+   * Where an owner has more agents than PER_OWNER: when the quietest one read last spoke. Others may
+   * have spoken before then, and Home hasn't read them. Null where every agent was read.
+   */
+  readonly readBackTo: number | null;
 }
 
 /** What the agents the viewer answers for said last, where readsOf says to read: at most HOME_OWNERS calls. */
@@ -146,5 +151,12 @@ export async function agentsSaid(
         },
       ];
     });
-  return { agents, unread: unread || pages.some((p) => p.failed) };
+  const cuts = pages.flatMap(({ page }) =>
+    page?.next == null ? [] : [page.agents.at(-1)?.status?.at ?? 0],
+  );
+  return {
+    agents,
+    unread: unread || pages.some((p) => p.failed),
+    readBackTo: cuts.length === 0 ? null : Math.max(...cuts),
+  };
 }

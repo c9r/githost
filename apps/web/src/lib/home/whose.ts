@@ -46,6 +46,19 @@ export function ownersRead(
   };
 }
 
+/** The agents among `authors` whose owner is one of `owners`, the logins of the accounts the person owns. */
+export function agentsOwned(
+  authors: readonly number[],
+  ownerOf: (id: number) => string | undefined,
+  owners: readonly string[],
+): number[] {
+  const own = new Set(owners);
+  return authors.filter((id) => {
+    const owner = ownerOf(id);
+    return owner !== undefined && own.has(owner);
+  });
+}
+
 /**
  * Agents' words with the issue each names only where the viewer reads its repository now, by the
  * name it has now. An agent's home answers its words to people who can't read every repository it

@@ -81,6 +81,8 @@ const agentRows: AgentRow[] = home.agents.flatMap((a) => {
 });
 const active = agentRows.flatMap((r) => (r.said !== null && since(r.said.at) ? [{ ...r, said: r.said }] : [])).sort((a, b) => b.said.at - a.said.at);
 const shown = active.slice(0, AGENTS_SHOWN);
+/** Home read the agents who spoke last; whether others have spoken since, past the last one read. */
+const othersToo = home.readBackTo !== null && home.readBackTo > 0 && since(home.readBackTo);
 const anyAgents = agentRows.length > 0;
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
 const onIt = (c: OrderCard) => agentRows.filter((r) => onCard(r.said, c));
@@ -91,7 +93,7 @@ const issueText = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => (
 const orders = home.orders === UNREAD ? [] : home.orders;
 
 // The lede: since when, and how many of them have said something.
-const newsWords = active.length > 0 ? `${plural(active.length, "agent")} said what ${active.length === 1 ? "it's" : "they're"} on` : "";
+const newsWords = active.length > 0 ? `${othersToo ? "more than " : ""}${plural(active.length, "agent")} said what ${active.length === 1 ? "it's" : "they're"} on` : "";
 // What "I'm caught up" moves the marker to: the newest words this page read. Not offered when some
 // couldn't be read: it would pass over what the page never showed.
 const newest = Math.max(0, ...agentRows.map((r) => r.said?.at ?? 0));
@@ -266,7 +268,7 @@ const filling = totals?.stops.filling ?? [];
         ) : (
           <Blankslate icon="pulse" title="No agents at work yet">When an agent says what it's on, it shows here. <a href="/settings/agents">Make an agent</a> and give it a token.</Blankslate>
         )}
-        {active.length > shown.length && <p class="hint ink-links">{plural(active.length - shown.length, "more agent")} said something. <a href="/agents">See every agent</a>.</p>}
+        {active.length > shown.length && <p class="hint ink-links">{othersToo ? "Many more agents" : plural(active.length - shown.length, "more agent")} said something. <a href="/agents">See every agent</a>.</p>}
       </section>
 
       </div>

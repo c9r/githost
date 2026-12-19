@@ -1,7 +1,11 @@
 // Whose words Home reads (lib/home/whose.ts): an issue shows only to someone who can read it, and the owners totaled are the ones read.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { issuesReadable, ownersRead } from "../src/lib/home/whose.ts";
+import {
+  agentsOwned,
+  issuesReadable,
+  ownersRead,
+} from "../src/lib/home/whose.ts";
 
 void test("an issue in a repository the reader can't see goes, its name with it; the words stay", () => {
   const says = (repoId: number, repo: string) => ({
@@ -41,5 +45,19 @@ void test("the owners totaled are those whose words are read whole; the rest the
       { tenantId: 4, creatorId: 1 },
     ]),
     { ids: [1], past: [] },
+  );
+});
+
+void test("an agent of an owner the person is counts as theirs, whether or not its words were read", () => {
+  const ownerOf = (id: number) =>
+    new Map([
+      [11, "mara"],
+      [12, "ines"],
+      [13, "harbor"],
+    ]).get(id);
+  // 11 and 13 are theirs, 12 another owner's, 14 a person.
+  assert.deepEqual(
+    agentsOwned([11, 12, 13, 14], ownerOf, ["mara", "harbor"]),
+    [11, 13],
   );
 });

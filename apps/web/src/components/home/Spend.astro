@@ -49,7 +49,7 @@ const unread = s.left_out.filter((l) => l.reason === "unread").map((l) => l.owne
           </div>
         )}
       </div>
-      {most !== null && <p class="ink-links"><a href={agentPath(most.agent.login)}>{short(most.agent.login)}</a> and the agents under it spent {usd(most.today_usd)} of it.</p>}
+      {most !== null && <p class="ink-links"><a href={agentPath(most.agent.login)}>{short(most.agent.login)}</a> and any agents under it spent {usd(most.today_usd)} of it.</p>}
       {s.left_usd !== null && <p>{usd(s.left_usd)} left in your agents’ budgets{outWords !== null && <>, {outWords} at the last hour’s pace</>}.</p>}
       {s.unlimited_agents_count > 0 && <p class="ink-links">{plural(s.unlimited_agents_count, "agent")} {s.unlimited_agents_count === 1 ? "has" : "have"} no limit.</p>}
       {unread.length > 0 && <p>Without {unread.join(", ")}, which couldn’t be read just now.</p>}
