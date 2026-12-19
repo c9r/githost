@@ -1365,6 +1365,17 @@ async function tenantSpend(
   ).json<Listing.Spending>();
 }
 
+/** `GET /agents/home?at=`: what `incidents` and `spend` answer, in one call. */
+async function tenantHome(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  bounds: readonly number[],
+): Promise<Listing.Home> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/home?at=" + bounds.join(","))
+  ).json<Listing.Home>();
+}
+
 /** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
 async function tenantListingRows(
   access: Tenant.DomainAccess,
@@ -1808,6 +1819,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantHome as home,
   tenantIncidents as incidents,
   tenantListing as listing,
   tenantSpend as spend,

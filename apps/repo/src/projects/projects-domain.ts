@@ -6,7 +6,7 @@
 // them (the owner's Tenant, an item's Repo, the directory) it reaches in the request, a fixed number
 // of times (projects-routes.ts).
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -128,6 +128,8 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         { tenantId: ownerId },
         make,
       ),
+    joinMany: async (repoId, b) =>
+      ProjectItemsClient.joinMany(await membershipAccess(env, seal), repoId, b),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -234,9 +236,16 @@ class ProjectDomain extends DurableObject<Env> {
    */
   readonly schema: Schema;
 
+  /**
+   * The object's SQL, the same one for its life: what it keeps of its fields and views while it's
+   * awake is kept by it (projects-sql.ts Kept), and `storage.sql` may give a new one each time.
+   */
+  readonly sql: SqlStorage;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     noteUnnamed("Project", ctx.id);
+    this.sql = ctx.storage.sql;
     this.schema = new Schema(ctx.storage, [
       ...AuditSql.migrations,
       ...ProjectsSql.migrations,
@@ -259,7 +268,7 @@ class ProjectDomain extends DurableObject<Env> {
   /** A page of the audit log's copies (projects-audit.ts), and auto-archive when it's due. */
   override async alarm(): Promise<void> {
     if (!this.schema.built()) return;
-    const { sql } = this.ctx.storage;
+    const { sql } = this;
     await ProjectsAudit.sendCopies(this.env, this.ctx.storage);
     try {
       await ProjectsOps.archiveDue(
@@ -276,7 +285,7 @@ class ProjectDomain extends DurableObject<Env> {
 
   /** The alarm, no later than auto-archive is next due. */
   private async schedule(): Promise<void> {
-    const due = ProjectsOps.archiveNext(this.ctx.storage.sql);
+    const due = ProjectsOps.archiveNext(this.sql);
     if (due === null) return;
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > due) await this.ctx.storage.setAlarm(due);
@@ -312,7 +321,7 @@ class ProjectDomain extends DurableObject<Env> {
     { route, params }: Matched,
   ): Promise<Response> {
     const url = new URL(request.url);
-    const sql = this.ctx.storage.sql;
+    const sql = this.sql;
     const now = Date.now();
     const key = route.method + " " + route.path;
     if (key === "POST /") {
@@ -411,6 +420,7 @@ class ProjectDomain extends DurableObject<Env> {
         const gone = await ProjectsOps.remove(ctx);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
+        ProjectsSql.forget(this.sql);
         this.schema.forget();
         return json(gone);
       }
@@ -466,6 +476,14 @@ class ProjectDomain extends DurableObject<Env> {
           await ProjectsOps.addItem(
             ctx,
             ProjectsParse.parseItemAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "POST /items/batch":
+        return json(
+          await ProjectsOps.addItems(
+            ctx,
+            ProjectsParse.parseItemsAdd(await readObject(request)),
           ),
           201,
         );
