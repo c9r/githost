@@ -43,6 +43,7 @@ import * as RepoSql from "../../src/repo/repo-sql.ts";
 import * as WikiSql from "../../src/wiki/wiki-sql.ts";
 import * as OverlapSql from "../../src/overlap/overlap-sql.ts";
 import * as OverlapsSql from "../../src/overlaps/overlaps-sql.ts";
+import * as SubscriptionsSql from "../../src/subscriptions/subscriptions-sql.ts";
 import * as WatchesSql from "../../src/watches/watches-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
@@ -169,6 +170,8 @@ async function withCollab<T>(
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
         ...AuditSql.migrations,
+        // As RepoDomain orders them: later aspects' migrations read it.
+        ...ActsSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
@@ -188,10 +191,10 @@ async function withCollab<T>(
         ...RecordSql.migrations,
         ...SaidSql.migrations,
         ...WatchesSql.migrations,
+        ...SubscriptionsSql.migrations,
         ...OverlapSql.migrations,
         ...OverlapsSql.migrations,
         ...ForksSql.migrations,
-        ...ActsSql.migrations,
         ...PushHooksSql.migrations,
         ...ObjectsSql.migrations,
         ...RetentionSql.migrations,

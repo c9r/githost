@@ -51,6 +51,12 @@ export interface IssueWrites {
    * parent the page showed, with `to` null.
    */
   setParent(to: number | null, from: number | null): Promise<void>;
+  /** Say that issue `other` blocks this one, or that this one blocks it; or, with `on` false, no longer. */
+  changeDependency(
+    side: "blocked_by" | "blocking",
+    other: number,
+    on: boolean,
+  ): Promise<void>;
 }
 
 /** A review verdict, as the forms and GitHub name them. */
@@ -117,6 +123,8 @@ export interface PullWrites {
     title?: string | undefined;
     message?: string | undefined;
     sha?: string | undefined;
+    /** Skip what the viewer may of the base's rule. Otherwise it's refused if anything isn't met. */
+    bypass: boolean;
   }): Promise<{ sha: string }>;
   /** The base branch's name, to say where a merge went. */
   baseRef(): Promise<string>;
@@ -193,7 +201,12 @@ export async function issueAction(
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const c = await w.comment(body);
-      return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
+      // Posted by the merge box's "Ask … to rebase": back to where it was pressed.
+      return {
+        done: COMMENT_POSTED,
+        anchor:
+          formText(form, "at") === "merge" ? "merge" : `issuecomment-${c.id}`,
+      };
     }
     case "close":
     case "close-not-planned": {
@@ -322,6 +335,18 @@ export async function issueAction(
             : `Now a sub-issue of #${raw}.`,
       };
     }
+    case "dependency": {
+      const raw = formText(form, "issue").trim().replace(/^#/, "");
+      const side =
+        formText(form, "side") === "blocking" ? "blocking" : "blocked_by";
+      if (!/^[1-9]\d{0,15}$/.test(raw))
+        throw new ApiError(422, "Name an issue by its number, like #12.");
+      const on = formText(form, "off") === "";
+      await w.changeDependency(side, Number(raw), on);
+      return {
+        done: `${on ? "Marked as" : "No longer"} ${side === "blocking" ? "blocking" : "blocked by"} #${raw}.`,
+      };
+    }
     case "type": {
       const t = formText(form, "type");
       await w.update({ type: t !== "" ? t : null });
@@ -444,6 +469,7 @@ export async function pullAction(
         ...(title !== "" ? { title } : {}),
         ...(message !== "" ? { message } : {}),
         sha: formText(form, "head"),
+        bypass: formText(form, "bypass") === "1",
       });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
       const base = formText(form, "base");
@@ -456,6 +482,7 @@ export async function pullAction(
             : "";
       return {
         done: `Merged${into !== "" ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.`,
+        anchor: "merge",
       };
     }
     case "enqueue": {
@@ -658,6 +685,18 @@ export function failure(e: unknown): string {
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
 }
 
+/** The actions whose forms are in the merge box. */
+/** A comment's outcome. Where it was the merge box's "Ask … to rebase", the box's "You asked …" says it instead. */
+export const COMMENT_POSTED = "Comment posted.";
+
+export const MERGE_BOX: ReadonlySet<string> = new Set([
+  "merge",
+  "enqueue",
+  "dequeue",
+  "ready",
+  "update-branch",
+]);
+
 /** The redirect after a post: back to `here` with the outcome, and to an anchor if given. */
 export function after(
   here: string,
@@ -673,8 +712,14 @@ export function after(
   // again (lib/kept-words.ts), since they were saved.
   if (failed !== "") q.set("failed", failed);
   if (r.done !== undefined && r.done !== "") q.set("done", r.done);
+  // What the merge box did, or wouldn't, is said in the merge box.
+  if (r.anchor === "merge") q.set("at", "merge");
+  const to =
+    r.anchor !== undefined && (failed === "" || r.anchor === "merge")
+      ? r.anchor
+      : "";
   const sep = here.includes("?") ? "&" : "?";
-  return `${here}${sep}${q}${r.anchor !== undefined && r.anchor !== "" && failed === "" ? `#${r.anchor}` : ""}`;
+  return `${here}${sep}${q}${to !== "" ? `#${to}` : ""}`;
 }
 
 /** 1st, 2nd, 3rd, 4th… */

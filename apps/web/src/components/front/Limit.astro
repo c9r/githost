@@ -12,7 +12,7 @@ const budget: Budget = { budget: 2000, spent: 310.4, allotted, headroom: 2000 - 
 ---
 <figure class="panel limit" role="img" aria-label="lead’s page. ines gave it a $2,000 budget. It has spent $310.40, given $1,400 of the rest to the three agents it started, and can write to one repository." data-scene>
   <div inert>
-    <div class="top"><AgentHeader login="lead" short="lead" state={{ state: "running", label: "Working", at: ago(95), live: true, by: null, why: null, session: null, next: "none" }} viewer="ines" creator="ines" person="ines" org="githost" budget={budget} canAct canFund halted={false} revoked={false} retired={false} tokens={null} mayRevoke level={3} /></div>
+    <div class="top"><AgentHeader login="lead" short="lead" state={{ state: "running", label: "Working", at: ago(95), live: true, by: null, why: null, session: null, next: "none" }} viewer="ines" creator="ines" person="ines" org="githost" budget={budget} canAct canFund halted={false} revoked={false} retired={false} tokens={null} mayRevoke level={3}><span slot="since">since <Time at={ago(95)} /></span><Fragment slot="given">$1,400 with the agents it started · $289.60 left</Fragment></AgentHeader></div>
     <ul class="box-rows"><li class="box-row repo"><Icon name="repo" /><span class="box-row-main"><a>{REPO}</a></span><span class="box-row-side role">Writes</span></li></ul>
     <div class="money">
       <ul class="sheet sheet-rows ledger">{GIVEN.map((g, i) => <li class="item-row ledger-row" style={`--i:${i}`}><span>Given to <a>{g.who}</a></span><span class="amt">−{usdRow(g.usd)}</span><span class="when"><Time at={ago(g.at)} /></span></li>)}</ul>

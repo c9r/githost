@@ -1,0 +1,16 @@
+---
+// Who can use a Project (target URL `/orgs/<org>/projects/<n>/settings/access`), GitHub's Manage access
+// (lib/projects/project-access.ts). Its forms post here and redirect back.
+import ProjectAccess from "../../../../../../components/projects/ProjectAccess.astro";
+import { accessPage, accessWrite } from "../../../../../../lib/projects/project-access";
+
+const route = { kind: "orgs" as const, owner: Astro.params.org ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await accessWrite(Astro.locals.services, route, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await accessPage(Astro.locals.services, route);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectAccess page={page} url={Astro.url} />

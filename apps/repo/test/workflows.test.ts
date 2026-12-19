@@ -24,7 +24,7 @@ import { WEBHOOK_EVENTS } from "@githost/github-shapes/webhooks";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import type { Sub } from "@githost/lib/claims";
-import * as OverlapSql from "../src/overlap/overlap-sql.ts";
+import * as OverlapsSql from "../src/overlaps/overlaps-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
@@ -540,7 +540,7 @@ describe("a hook on an issue", () => {
     expect(got.after).toBe(1);
     expect(got.runs[0]).toMatchObject({ hook: "thanks", outcome: "threw" });
     expect(got.runs[0]?.message).toContain(
-      "wren landed register.ts and may not",
+      "wren put register.ts in place and may not",
     );
   });
 
@@ -781,7 +781,7 @@ describe("what register.ts may write", () => {
       w.roles.delete(ADMIN);
     });
     expect(gone.commented).toBe(false);
-    expect(gone.message).toContain("ada landed register.ts and may not");
+    expect(gone.message).toContain("ada put register.ts in place and may not");
   });
 
   it("is nothing as someone removed, though anyone may comment on a public repository", async () => {
@@ -799,7 +799,9 @@ describe("what register.ts may write", () => {
       );
     const [byAda, why] = await as(ADMIN);
     expect(byAda).toBe(0);
-    expect(why).toContain("ada landed register.ts and may not comment here");
+    expect(why).toContain(
+      "ada put register.ts in place and may not comment here",
+    );
     expect((await as(STRANGER))[0]).toBe(1);
   });
 
@@ -1539,7 +1541,7 @@ describe("a draft release", () => {
     expect(await heard(STRANGER, true)).toEqual([
       [
         "skipped",
-        expect.stringContaining("sam, who landed register.ts, can't"),
+        expect.stringContaining("sam, who put register.ts in place, can't"),
       ],
     ]);
     // Published, anyone who reads the repository sees it.
@@ -1798,7 +1800,7 @@ describe("a hook that starts an agent", () => {
       "no one githost knows",
       {},
       { accountId: null, login: null },
-      "doesn't know who landed",
+      "doesn't know who put register.ts in place",
     ],
   ] as const)(
     "starts nothing when register.ts was landed with %s, and the run says why",
@@ -2298,7 +2300,7 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
     });
   };
 
-  /** Pushes within the week, so the work is open (Overlap.OPEN_MS). */
+  /** Pushes within the week, so the work is open (Overlaps.OPEN_MS). */
   const NOW = Date.now() - 60_000;
   /** Branches that exist here, each at `oid`. */
   const branches = (w: World, names: readonly string[]): void => {
@@ -2321,14 +2323,19 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
     paths: readonly string[],
     by: number,
     at: number,
-  ): void =>
-    OverlapSql.upsertPaths(
-      w.access.context.sql,
+    pull: number | null = null,
+  ): boolean =>
+    OverlapsSql.putMeasure(w.access.context.sql, {
       ref,
-      paths,
-      { agentId: by, ownerId: null },
-      at,
-    );
+      baseRef: "main",
+      headOid: C1,
+      paths: [...paths].toSorted(),
+      wide: null,
+      pull,
+      pushedAt: at,
+      agentId: by,
+      ownerId: null,
+    });
 
   /** An open pull request from `flow` into main. */
   const pull = (w: World): number => {
@@ -2370,10 +2377,9 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
       const n = pull(w);
       rows(w, "refs/heads/feat", ["src/a.ts", "src/c.ts"], FIXER, NOW + 100);
       rows(w, "refs/heads/ren", ["src/old.ts"], WRITER, NOW + 200);
-      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, NOW + 300);
-      // ada's own branch, which a landing from it overlaps whole, and a branch since deleted.
+      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, NOW + 300, n);
+      // ada's own branch, which a landing from it overlaps whole.
       rows(w, "refs/heads/mine", ["src/a.ts"], ADMIN, NOW + 400);
-      rows(w, "refs/heads/gone", ["src/a.ts"], WRITER, NOW + 500);
       w.changed.refs = [
         {
           ref: "refs/heads/main",

@@ -247,10 +247,17 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         settings["sandbox"]["filesystem"]["allowWrite"],
         json!([folder.display().to_string(), tmp.display().to_string()])
     );
-    assert_eq!(
-        settings["sandbox"]["filesystem"]["denyWrite"],
-        json!([folder.join(".claude"), folder.join(".mcp.json")])
-    );
+    // And Claude Code's shared scratch, unless githostd's own folder is in it, as it may be here.
+    let shared: Vec<String> = githostd::walls::shared_tmp()
+        .into_iter()
+        .filter(|d| {
+            let d = Path::new(d).canonicalize().unwrap_or_else(|_| d.into());
+            !r.home.canonicalize().unwrap().starts_with(&d)
+        })
+        .collect();
+    let mut deny_write = json!([folder.join(".claude"), folder.join(".mcp.json")]);
+    deny_write.as_array_mut().unwrap().extend(shared.iter().map(|d| json!(d)));
+    assert_eq!(settings["sandbox"]["filesystem"]["denyWrite"], deny_write);
     // It reads its own part of githostd's folder and no more (walls.rs), and leaves the sandbox never.
     let reads = &settings["sandbox"]["filesystem"];
     assert!(
@@ -329,6 +336,8 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         "{row}"
     );
     assert_eq!(row["flags"]["noChrome"], true);
+    // On a person's computer, with no mode set, it's started in acceptEdits.
+    assert_eq!(row["flags"]["permissionMode"], "acceptEdits");
 
     // Asleep: what it left running was stopped, with a record.
     let swept = records(&r)
@@ -1845,6 +1854,55 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
     );
 }
 
+/// On a person's own computer a session is started in acceptEdits whatever `permission_mode` says,
+/// with Claude Code's file-writing tools off, and githostd says so once, in its record and its
+/// report's warnings.
+#[test]
+fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says() {
+    let fake = Fake::start();
+    fake.agent("pm", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "permission_mode": "bypassPermissions" }),
+        json!({}),
+    );
+    fake.push_job(
+        json!({ "id": "p1", "kind": "start", "agent": { "login": "pm" }, "session": "s-pm-1", "transcripts": false }),
+    );
+    let a = ack_of(&fake, "p1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let roster: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("claude/fake/roster.json")).unwrap())
+            .unwrap();
+    let row = &roster[0];
+    assert_eq!(row["flags"]["permissionMode"], "acceptEdits", "{row}");
+    let said: Vec<String> = records(&r)
+        .iter()
+        .filter_map(|x| x["warning"].as_str().map(String::from))
+        .filter(|w| w.contains("acceptEdits") && w.contains("bypassPermissions"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    // Its settings say the same, and refuse a prompt rather than wait for one.
+    let settings: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(r.home.join("sessions/s-pm-1/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["permissions"]["defaultMode"], "acceptEdits");
+    assert_eq!(settings["permissions"]["denyInsteadOfPrompting"], true);
+    // Claude Code's own file-writing tools are off, so every write goes through the sandboxed
+    // shell, and the agent is told so in its first prompt.
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for t in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+        assert!(deny.iter().any(|d| d == t), "{t} in {deny:?}");
+    }
+    let prompt = row["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("Write, Edit and NotebookEdit tools are turned off")
+            && prompt.contains("with your shell"),
+        "{prompt}"
+    );
+}
+
 /// What githost chose is what Claude Code is started on, over the runner's own setting. A wake keeps
 /// it, and a conversation resumed on another choice goes on with the new one.
 #[test]
@@ -2190,4 +2248,326 @@ fn a_session_under_remote_control_says_so_at_each_launch_and_needs_the_plugin() 
         "{}",
         roster(&r)
     );
+}
+
+/// An agent's container: the real binary as the container runs it, its whole home a folder the test
+/// wipes between two of them, and the fake's `/disk` what's kept.
+struct Contained {
+    child: Child,
+    person: PathBuf,
+}
+
+impl Drop for Contained {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.ts"))
+            .arg("reap")
+            .env("CLAUDE_CONFIG_DIR", self.person.join(".claude"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if std::thread::panicking() {
+            let said = std::fs::read_to_string(self.person.with_extension("log"));
+            eprintln!("--- container log ---\n{}", said.unwrap_or_default());
+        }
+        let _ = std::fs::remove_dir_all(&self.person);
+    }
+}
+
+impl Contained {
+    fn start(fake: &Fake, person: &Path) -> Contained {
+        let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.ts");
+        let bin = person.join(".cache/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(claude, bin.join("claude")).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
+            .args(["container", "--home"])
+            .arg(person.join(".githostd"))
+            .env("HOME", person)
+            .env("PATH", path)
+            .env("CLAUDE_CONFIG_DIR", person.join(".claude"))
+            .env("GITHOSTD_TOKEN", &fake.runner_token)
+            .env("GITHOST_URL", &fake.url)
+            .env("GITHOST_GATEWAY", &fake.url)
+            .env("GITHOSTD_PLUGIN_DIR", plugin())
+            .env("GITHOSTD_TICK_SECS", "1")
+            .env("GITHOSTD_IDLE_SECS", "2")
+            // The agents' sandbox refuses to bind Unix sockets.
+            .env("GITHOSTD_HELPER", "tcp:127.0.0.1:0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(person.with_extension("log")).unwrap())
+            .spawn()
+            .unwrap();
+        Contained {
+            child,
+            person: person.into(),
+        }
+    }
+
+    fn folder(&self, login: &str) -> PathBuf {
+        self.person.join(".githostd/agents").join(login)
+    }
+
+    /// It has nothing left to do, so it goes, its home saved; and its disk goes with it.
+    fn sleeps(mut self) -> PathBuf {
+        let until = Instant::now() + Duration::from_secs(60);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < until, "the container never went");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.person.clone()
+    }
+}
+
+/// Agent `login` started in a container with a clone of `work`, its session running `script`, then
+/// asleep and its container gone: where its home was.
+fn asleep_with_its_home_saved(fake: &Fake, login: &str, script: serde_json::Value) -> PathBuf {
+    fake.agent(login, "x");
+    let url = fake.repo("work");
+    let c = Contained::start(fake, &home());
+    let folder = c.folder(login);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(".fake-claude.json"), script.to_string()).unwrap();
+    fake.push_job(json!({ "id": "j1", "kind": "start", "agent": { "login": login, "name": login, "email": "7+a@noreply.githost.test" }, "session": format!("s-{login}"), "repos": [{ "url": url }] }));
+    let a = ack_of(fake, "j1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let state = format!("/api/runner/sessions/s-{login}/state");
+    fake.wait_call(60, |c| c.1 == state && c.2["state"] == "asleep");
+    let person = c.sleeps();
+    assert!(!person.exists(), "its disk is gone");
+    std::fs::create_dir_all(&person).unwrap();
+    person
+}
+
+fn unpushed() -> serde_json::Value {
+    json!({
+        "waitFor": ["work"],
+        "write": { "work/new.txt": "committed\n", "work/scratch.txt": "untracked\n" },
+        "git": [["-C", "work", "add", "new.txt"], ["-C", "work", "commit", "-qm", "unpushed"]],
+        "idleMs": 500
+    })
+}
+
+/// The clone `work` of `login` half way back: its folder beside is there, and its packs are held.
+fn half_way(c: &Contained, login: &str) {
+    let staging = c.folder(login).join(".work.githost-restoring");
+    let until = Instant::now() + Duration::from_secs(30);
+    while !staging.exists() {
+        assert!(Instant::now() < until, "the clone never began coming back");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Every job githost has to give is taken.
+fn all_taken(fake: &Fake) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !fake.state.0.lock().unwrap().jobs.is_empty() {
+        assert!(Instant::now() < until, "a job was never taken");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_sleeping_agent_stopped_or_retired_keeps_the_work_of_a_clone_not_back_yet() {
+    for kind in ["stop", "retire"] {
+        let fake = Fake::start();
+        let person = asleep_with_its_home_saved(&fake, "kim", unpushed());
+        let folder = person.join(".githostd/agents/kim");
+        fake.hold_disk(Some(folder.join(".work.githost-restoring")));
+        // The container comes up for this alone.
+        let job = json!({ "id": "j2", "kind": kind, "agent": { "login": "kim", "name": "kim" }, "session": "s-kim", "by": "owner" });
+        fake.push_job(job.clone());
+        let c = Contained::start(&fake, &person);
+        half_way(&c, "kim");
+        all_taken(&fake);
+        // Its lease lapsed meanwhile, so githost offers it again.
+        fake.push_job(job);
+        all_taken(&fake);
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(
+            fake.calls("/api/runner/jobs/j2/ack").is_empty(),
+            "{kind}: answered before its clone was back"
+        );
+        assert!(!folder.join("work").exists());
+
+        fake.hold_disk(None);
+        let a = ack_of(&fake, "j2", 60);
+        assert_eq!(a["ok"], true, "{kind}: {a}");
+        let kept = a["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 1, "{kind}: {a}");
+        assert_eq!((&kept[0]["repo"], &kept[0]["result"]), (&json!("work"), &json!("kept")), "{a}");
+        let bare = fake.bare("work");
+        let branch = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads/ended/kim"]);
+        assert_eq!(branch.lines().count(), 1, "{kind}: {branch}");
+        for (file, text) in [("new.txt", "committed"), ("scratch.txt", "untracked")] {
+            assert_eq!(git(&bare, &["show", &format!("{branch}:{file}")]), text, "{kind}");
+        }
+        if kind == "retire" {
+            assert!(a["reclaimed"]["bytes"].as_u64().unwrap() > 0, "{a}");
+            assert!(!folder.exists(), "a retired agent's folder goes, and nothing comes back into it");
+        }
+        c.sleeps();
+        assert_eq!(
+            fake.calls("/api/runner/jobs/j2/ack").len(),
+            1,
+            "{kind}: answered once, by the one that did it"
+        );
+    }
+}
+
+/// A container does its job, and goes before githost hears the answer. The one that comes next has
+/// nothing but what was saved of the home: it gives that answer, and doesn't look for a session that's
+/// already ended.
+#[test]
+fn an_answer_lost_with_its_container_is_given_by_the_next_one() {
+    for kind in ["stop", "retire"] {
+        let fake = Fake::start();
+        let person = asleep_with_its_home_saved(&fake, "ona", unpushed());
+        let ack = "/api/runner/jobs/j2/ack";
+        let job = json!({ "id": "j2", "kind": kind, "agent": { "login": "ona", "name": "ona" }, "session": "s-ona", "by": "owner" });
+        fake.state.0.lock().unwrap().lose_acks.insert("j2".into());
+        fake.push_job(job.clone());
+        let c = Contained::start(&fake, &person);
+        fake.wait_call(60, |c| c.0 == "LOST" && c.1 == ack);
+        // Its disk goes with it.
+        drop(c);
+        assert!(!person.exists());
+        // The take it left open would swallow the next job, and nobody would answer that: the fake
+        // holds one for 5 s.
+        std::thread::sleep(Duration::from_secs(6));
+        let first = {
+            let mut g = fake.state.0.lock().unwrap();
+            g.lose_acks.clear();
+            g.calls.iter().find(|c| c.0 == "LOST" && c.1 == ack).unwrap().2.clone()
+        };
+        let kept = first["kept"].as_array().unwrap();
+        assert_eq!((kept.len(), &kept[0]["result"]), (1, &json!("kept")), "{kind}: {first}");
+
+        std::fs::create_dir_all(&person).unwrap();
+        fake.push_job(job);
+        let c = Contained::start(&fake, &person);
+        assert_eq!(ack_heard(&fake, "j2"), first, "{kind}");
+        c.sleeps();
+        let g = fake.state.0.lock().unwrap();
+        let heard = g.calls.iter().filter(|c| c.0 == "POST" && c.1 == ack).count();
+        assert_eq!(heard, 1, "{kind}: answered once");
+        drop(g);
+        let branches = git(&fake.bare("work"), &["for-each-ref", "--format=%(refname)", "refs/heads/ended/ona"]);
+        assert_eq!(branches.lines().count(), 1, "{kind}: {branches}");
+    }
+}
+
+/// Its container is told to stop while a retire waits for a clone: it says nothing, since any answer
+/// would be githost's last word on the agent, and the next container keeps the work.
+#[test]
+fn a_retire_cut_off_by_its_containers_stop_is_left_to_the_next_one() {
+    let fake = Fake::start();
+    let person = asleep_with_its_home_saved(&fake, "pia", unpushed());
+    let folder = person.join(".githostd/agents/pia");
+    fake.hold_disk(Some(folder.join(".work.githost-restoring")));
+    let job = json!({ "id": "j2", "kind": "retire", "agent": { "login": "pia", "name": "pia" }, "session": "s-pia", "by": "owner" });
+    fake.push_job(job.clone());
+    let c = Contained::start(&fake, &person);
+    half_way(&c, "pia");
+    all_taken(&fake);
+    // Long enough to be waiting for the clone.
+    std::thread::sleep(Duration::from_secs(2));
+    unsafe { libc::kill(c.child.id() as i32, libc::SIGTERM) };
+    c.sleeps();
+    let ack = "/api/runner/jobs/j2/ack";
+    assert!(fake.calls(ack).is_empty(), "{:?}", fake.calls(ack));
+
+    fake.hold_disk(None);
+    // The fake holds a take the first container left open for 5 s.
+    std::thread::sleep(Duration::from_secs(6));
+    std::fs::create_dir_all(&person).unwrap();
+    fake.push_job(job);
+    let c = Contained::start(&fake, &person);
+    let a = ack_of(&fake, "j2", 60);
+    assert_eq!((&a["ok"], &a["kept"][0]["result"]), (&json!(true), &json!("kept")), "{a}");
+    let bare = fake.bare("work");
+    let branch = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads/ended/pia"]);
+    assert_eq!(branch.lines().count(), 1, "{branch}");
+    for (file, text) in [("new.txt", "committed"), ("scratch.txt", "untracked")] {
+        assert_eq!(git(&bare, &["show", &format!("{branch}:{file}")]), text);
+    }
+    assert!(!folder.exists(), "kept, so its folder goes");
+    c.sleeps();
+    assert_eq!(fake.calls(ack).len(), 1, "answered once");
+}
+
+#[test]
+fn a_clone_that_cant_come_back_isnt_called_kept() {
+    let fake = Fake::start();
+    let person = asleep_with_its_home_saved(&fake, "ned", unpushed());
+    let folder = person.join(".githostd/agents/ned");
+    fake.hold_disk(Some(folder.join(".work.githost-restoring")));
+    fake.push_job(json!({ "id": "j2", "kind": "retire", "agent": { "login": "ned" }, "session": "s-ned", "by": "owner" }));
+    let c = Contained::start(&fake, &person);
+    half_way(&c, "ned");
+    fake.state.0.lock().unwrap().disk.retain(|n, _| !n.starts_with("pack-"));
+    fake.hold_disk(None);
+    // At once, and not after every try: what was saved of it is gone for good.
+    let a = ack_of(&fake, "j2", 30);
+    assert_eq!(a["ok"], false, "{a}");
+    let k = &a["kept"][0];
+    assert_eq!((&k["repo"], &k["result"]), (&json!("work"), &json!("failed")), "{a}");
+    assert!(k["notes"][0].as_str().unwrap().contains("is missing"), "{a}");
+    assert!(folder.exists(), "its folder stays: not all of its work was kept");
+}
+
+#[test]
+fn an_agent_whose_own_folder_is_a_repository_wakes_with_its_files() {
+    let fake = Fake::start();
+    let script = json!({
+        "waitFor": ["work"],
+        "write": { "notes.txt": "mine\n" },
+        "sh": ["[ -d .git ] || { git init -q . && git add notes.txt && git -c user.name=a -c user.email=a@a commit -qm notes; }", "cat notes.txt work/README.md >> seen.txt"],
+        "idleMs": 500
+    });
+    let person = asleep_with_its_home_saved(&fake, "lou", script);
+    let c = Contained::start(&fake, &person);
+    let folder = c.folder("lou");
+    fake.push_job(json!({ "id": "j2", "kind": "wake", "agent": { "login": "lou" }, "session": "s-lou", "by": "owner" }));
+    ack_of(&fake, "j2", 60);
+    // Before its first turn, whatever became of the launch: all of it, in its own place.
+    let said = |f: &str| std::fs::read_to_string(folder.join(f)).unwrap_or_default();
+    assert_eq!(said("notes.txt"), "mine\n");
+    assert!(said("seen.txt").starts_with("mine\nhello\n"), "{}", said("seen.txt"));
+    assert!(folder.join(".git/HEAD").exists() && folder.join("work/.git/HEAD").exists());
+    assert!(!folder.with_file_name("lou.from-memory").exists());
+}
+
+#[test]
+fn a_clone_removed_before_its_back_stays_gone() {
+    let fake = Fake::start();
+    let person = asleep_with_its_home_saved(&fake, "max", unpushed());
+    let folder = person.join(".githostd/agents/max");
+    fake.hold_disk(Some(folder.join(".work.githost-restoring")));
+    fake.push_job(json!({ "id": "j2", "kind": "remove", "agent": { "login": "max" }, "session": "", "path": "work", "by": "owner" }));
+    let c = Contained::start(&fake, &person);
+    half_way(&c, "max");
+    // Not waited for: the disk may have no room for it.
+    let a = ack_of(&fake, "j2", 60);
+    assert_eq!((&a["ok"], &a["saved"]), (&json!(true), &json!(true)), "{a}");
+    assert!(a["reclaimed"]["bytes"].as_u64().unwrap() > 0, "{a}");
+    fake.hold_disk(None);
+    let person = c.sleeps();
+    // And the next container has none of it, with everything else.
+    std::fs::create_dir_all(&person).unwrap();
+    let c = Contained::start(&fake, &person);
+    let person = {
+        let until = Instant::now() + Duration::from_secs(30);
+        while !folder.join(".fake-claude.json").exists() {
+            assert!(Instant::now() < until, "its home never came back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!folder.join("work").exists());
+        c.sleeps()
+    };
+    let _ = std::fs::remove_dir_all(person);
 }

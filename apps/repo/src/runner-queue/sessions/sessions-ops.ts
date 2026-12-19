@@ -2,6 +2,7 @@
 // reconcile (design/runner-queue.md; the gateway's runner-queue-sql.ts, rekeyed to account ids).
 // Every move the runner made, rather than one githost asked for, is told to the agent's Account
 // through the outbox.
+import type { RanOn } from "@githost/lib/agent-model";
 import { failedCause } from "@githost/lib/failed-turn";
 import * as OutboxActor from "../outbox/outbox-actor.ts";
 import type * as Ctx from "../runner-queue-context.ts";
@@ -27,6 +28,8 @@ interface MoveOptions {
    * ended there (jobs-ops.ts finish). Nothing else leaves stopping but for ended.
    */
   readonly unstop?: boolean | undefined;
+  /** What its newest answer really ran on, as a report said it: told only when it's new. */
+  readonly ran?: RanOn | undefined;
   /** The cause it shares with other moves: one runner report ending several sessions. */
   readonly incident?: string | undefined;
 }
@@ -49,6 +52,7 @@ function tellOf(
       kept: o.kept ?? null,
       until: o.until ?? null,
       remoteControlUrl: s.remoteControlUrl,
+      ran: SessionsSql.ranOfRow(s.ran),
       incident: o.incident ?? null,
     },
     now,
@@ -76,17 +80,20 @@ function moveSession(
     o.remoteControlUrl === undefined
       ? undefined
       : SessionsSql.setRemoteControlUrl(sql, id, o.remoteControlUrl);
+  // So is what it ran on: the row read last has both.
+  const ran =
+    o.ran === undefined ? undefined : SessionsSql.setRan(sql, id, o.ran);
+  const noted = ran ?? linked;
   if (before.state === "stopping" && state !== "ended" && o.unstop !== true) {
     if (o.nativeId !== undefined) {
-      const noted = SessionsSql.setNativeId(sql, id, o.nativeId);
-      if (noted !== undefined && o.quiet !== true)
-        tellOf(context, noted, o, now);
+      const named = SessionsSql.setNativeId(sql, id, o.nativeId);
+      if (named !== undefined && o.quiet !== true)
+        tellOf(context, named, o, now);
     }
     return undefined;
   }
   if (before.state === state && o.nativeId === undefined) {
-    if (linked !== undefined && o.quiet !== true)
-      tellOf(context, linked, o, now);
+    if (noted !== undefined && o.quiet !== true) tellOf(context, noted, o, now);
     return undefined;
   }
   const after = SessionsSql.updateState(
@@ -341,6 +348,7 @@ function reconcile(
             // Said again each report: only a new one is a move.
             nativeId: s.native_id === mine.nativeId ? undefined : s.native_id,
             remoteControlUrl: s.remote_control_url,
+            ran: s.ran,
           });
     if (m !== undefined) moved.push(m);
   }

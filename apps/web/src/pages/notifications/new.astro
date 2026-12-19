@@ -3,10 +3,11 @@
  * A new message to an agent, from the Inbox (program#379): the Inbox answered only what an agent
  * sent first. Name the agent and write; it hears it in its running session, or wakes for it. The
  * box says, before anything is sent, who else reads it (components/agents/NoteBox.astro). The
- * agent's Inbox decides who may: its person, its chain, an organization's owner, anyone who works
- * with it in a repository. ?to=owner/name fills the name in, as an agent's page links here.
+ * agent's Inbox decides who may. With the agent already named (?to=owner/name), this goes to the box
+ * on the agent's own page (components/agents/WriteBox.astro), which has what it's working on beside
+ * it and can comment there too.
  *
- * Calls: the send (2: the directory's name, then the agent's Inbox).
+ * Calls: the send (2: the directory's name, then the agent's Inbox); none with ?to.
  */
 import Flash from "../../components/Flash.astro";
 import Breadcrumbs from "../../components/Breadcrumbs.astro";
@@ -21,6 +22,7 @@ const s = Astro.locals.services;
 if (s.viewerId === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search })}`, 303);
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}\/[A-Za-z0-9][A-Za-z0-9._-]{0,98}$/;
 let named = Astro.url.searchParams.get("to") ?? "";
+if (Astro.request.method === "GET" && AGENT.test(named)) return Astro.redirect(`${accountPath(named, "agent")}#write`, 303);
 let draft = "";
 let refused: string | null = null;
 if (Astro.request.method === "POST") {
@@ -34,8 +36,8 @@ if (Astro.request.method === "POST") {
       await Inbox.message(s, { login: named }, draft);
       return Astro.redirect(`${accountPath(named, "agent")}?${new URLSearchParams({ done: `Sent to ${named.slice(named.indexOf("/") + 1)}.` })}`, 303);
     } catch (e) {
-      if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      refused = e.status === 404 ? `There's no agent ${named} that you can reach.` : e.message;
+      if (!(e instanceof HttpError)) throw e;
+      refused = e.status >= 500 ? "Something went wrong here, and it may not have gone. What you wrote is still below." : e.status === 404 ? `There's no agent ${named} that you can reach.` : e.message;
     }
   Astro.response.status = 422;
 }

@@ -15,6 +15,7 @@ const factsPolicies: Queue.Policies<FactsMessage> = {
     kind: "must-not-be-lost",
     why: "The only way a repository's search facts reach its fact store: a lost one leaves the marks waiting for the next change. A failed write throws, and the drain tries it again; the marks stay until a write clears them.",
     cost: 2,
+    rows: { read: 40, written: 6 },
   },
 };
 

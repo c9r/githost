@@ -16,7 +16,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-/** Tenant calls a page of watches or mutes makes at most, each for up to 20 of one Tenant's repositories. */
+/** Tenant calls a page of watches, subscriptions or mutes makes at most, each for up to 20 of one Tenant's repositories. */
 const MAX_ROLE_CALLS = 10;
 /** A list's check of which repositories its owner reads: the directory's Tenants, then the calls. */
 const READABLE_CALLS = 1 + MAX_ROLE_CALLS;
@@ -107,6 +107,7 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
+    rows: { read: 30, written: 26 },
   },
   {
     aspect: "decisions",
@@ -123,7 +124,8 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary:
-      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&cursor=&limit=).",
+      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&ready=&cursor=&limit=).",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "threads",
@@ -172,6 +174,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary: "Mark subjects read (a page the principal looked at).",
+    rows: { read: 20, written: 6 },
   },
   {
     aspect: "threads",
@@ -181,6 +184,7 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 5,
     summary:
       "A message from the principal to this Inbox's owner, as a Message thread: anyone may message anyone (githost#105), a person or an agent, or its own account as a handover to its next session. An agent whose other acts are refused (suspended, its grant not home, a fine-grained token) may still message its owner and up its chain: the directory says whether this account is one (1) and its own Inbox counts the send (1), and the message and answer say why it's held. Mutes apply. The directory says whether this account can hear (1): an organization or a revoked agent is 404. To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
+    rows: { read: 40, written: 37 },
   },
   {
     aspect: "threads",
@@ -199,6 +203,7 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The agent's take channel: a Hibernatable WebSocket upgrade. 'ready' frames carry takeable deliveries; taking stays leased in slots.",
+    rows: { read: 70, written: 15 },
   },
   {
     aspect: "threads",
@@ -217,6 +222,7 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). ?turn=1: a turn is starting, so what waits for one comes too. Within a narrowed token's repositories.",
+    rows: { read: 20, written: 11 },
   },
   {
     aspect: "slots",
@@ -225,6 +231,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary: "Ack a taken delivery. Idempotent.",
+    rows: { read: 70, written: 26 },
   },
   {
     aspect: "wake",
@@ -234,6 +241,7 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The agent's session went asleep (from the session/moved consumer in auth).",
+    rows: { read: 20, written: 10 },
   },
   {
     aspect: "wake",
@@ -252,6 +260,15 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 1 + READABLE_CALLS,
     summary:
       "The principal's watches, paged: those of repositories they read now (the directory's Tenants, then at most 10 calls to them; the page ends where an eleventh would start).",
+  },
+  {
+    aspect: "subscriptions",
+    method: "GET",
+    path: "/subscriptions",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 1 + READABLE_CALLS,
+    summary:
+      "The repositories the principal watches and reads now, by id, paged (asked as GET /watches asks).",
   },
   {
     aspect: "decisions",

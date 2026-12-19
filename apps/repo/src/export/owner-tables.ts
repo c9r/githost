@@ -92,6 +92,8 @@ const TENANT_TABLES: OwnerTables = {
     repo_counts: "derived: how many repositories there are",
     archived_backfill: "work in flight: a backfill's place",
     accounts: "a copy of the directory's: made again with the accounts",
+    account_chain_since:
+      "since when each account above an agent reads its messages: none of those messages is restored, and whoever the agent is made under again reads what's said from then",
     logins: "a copy of the directory's logins for its members",
     member_logins_state: "when those are next read again",
     reviews:
@@ -129,6 +131,8 @@ const TENANT_TABLES: OwnerTables = {
     feed_events:
       "derived: the recent events of its repositories, whose own logs (repo_events) are exported; pruned with age",
     feed_window: "where that feed starts now",
+    mention_asked:
+      "derived from that feed: whom an agent mentioned and hasn't heard from, for a day at most",
     feed_replaced:
       "where each ref's history was last taken back, in that feed's own numbering",
     retention_state: "when the next pruning is due",
@@ -181,6 +185,12 @@ const PROJECT_TABLES: OwnerTables = {
     views: "its views: layout, filter, sorting and grouping",
     collaborators: "who may read or change it besides its owner",
     workflows: "its workflows: which are on, and what each sets",
+    charts: "its insights charts: what each counts, by what, and its filter",
+    auto_adds:
+      "its auto-adds: which repositories' new issues and pulls it takes, by what filter, and who set each up",
+    auto_archive: "its auto-archive: whether it's on, and its filter",
+    auto_archive_kept:
+      "the items somebody restored that auto-archive leaves alone until its filter stops matching them",
     ...AUDIT.missing,
   },
   leftOut: {

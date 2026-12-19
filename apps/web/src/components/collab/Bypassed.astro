@@ -1,0 +1,15 @@
+---
+/**
+ * What a merge skipped of its base's rule, after the merge it's about: ", bypassing the rule on
+ * `main`: failing check `test`". The words are repo's (bypassParts), as everywhere a merge is read.
+ *
+ * @example <Bypassed bypass={e.bypass} />
+ */
+import { bypassParts } from "@githost/repo/merge-bypass";
+import type * as Issues from "@githost/repo/issues";
+interface Props {
+  bypass: Issues.Bypass;
+}
+const { bypass } = Astro.props;
+---
+<>, <strong>bypassing the rule{bypass.pattern !== null && <> on <code>{bypass.pattern.replace(/^refs\/heads\//, "")}</code></>}</strong>: {bypassParts(bypass).map((p, i) => <>{i > 0 && ", "}{p.split("`").map((t, j) => (j % 2 === 1 ? <code>{t}</code> : t))}</>)}</>

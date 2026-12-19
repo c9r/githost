@@ -15,8 +15,9 @@
  * `full` (the /agents/tree page) shows the words whole, when they were said and the issue they
  * name. Where the page doesn't hold those an agent started, "started N" under it leads to them.
  *
- * @example <AgentTreeList nodes={nestTeam(team.agents)} owner="ada" landed={landedBy} top />
+ * @example <AgentTreeList nodes={nestTeam(team.agents)} owner="ada" top />
  */
+import StatusText from "./StatusText.astro";
 import Time from "./Time.astro";
 import type { TeamAgent, TeamNode } from "../lib/account/team";
 import { UNHEARD } from "../lib/account/agent-state";
@@ -41,7 +42,7 @@ const { nodes, owner, landed = new Map<number, number>(), full = false, teams = 
 
 type Mark = "working" | "idle" | "unheard" | "stopped" | "chosen" | "revoked";
 /** The mark's shape and the state in words, where it isn't simply working. */
-/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (hasn't heard you). */
+/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (not getting messages). */
 function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean | "attention" } {
   if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
   const s = a.condition;
@@ -65,14 +66,16 @@ const live = (a: TeamAgent) => a.condition.state === "running" || a.condition.st
 const hot = (a: TeamAgent) => a.condition.state === "exhausted" || (a.spent !== null && a.budget !== null && a.budget > 0 && a.spent >= a.budget * 0.9);
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login }).toString()}`;
-/** One agent's team on /agents: what's ready, going wrong and landed below it. */
-const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: login }).toString()}`;
+/** The part of the tree below one agent. */
+const teamHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login }).toString()}`;
 ---
 <ul class:list={["at", { "at-top": top, "at-full": full }]}>
   {nodes.map(({ agent: a, below }) => {
     const l = look(a);
     const n = landed.get(a.id) ?? 0;
-    const issue = full && a.said !== null ? a.said.issue : null;
+    // Its issue, where its words don't name it already (linked in them).
+    const on = a.said?.issue ?? null;
+    const issue = full && a.said !== null && on !== null && !("number" in on ? new RegExp(`#${String(on.number)}(?!\\d)`).test(a.said.text) : a.said.text.includes(on.path)) ? on : null;
     return (
       <li class:list={["at-item", { "at-parent": below.length > 0 || a.started > 0 }]}>
         <div class="at-row">
@@ -83,22 +86,22 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
           </p>
           <p class="at-fig">
             {n > 0 && <span class="at-landed">{n} landed</span>}
-            {a.spent !== null && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
+            {a.spent !== null && a.spent > 0 && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
             {teams && a.started > 0 && <a class="at-team" href={teamHref(a.login)}>Its team<span class="sr-only">: {agentShown(a.login, owner)}'s</span></a>}
           </p>
           <p class="at-on">
             {why(a) !== null ? (
               <>
                 <span class:list={["at-why", { "at-chosen": a.condition.chosen }]}>{capital(why(a)!)}</span>
-                {a.said !== null && <> · last said <Time at={a.said.at} format="words" />: {a.said.text}</>}
+                {a.said !== null && <> · last said <Time at={a.said.at} format="words" />: {full ? <StatusText text={a.said.text} home={a.said.issue?.repo} /> : a.said.text}</>}
               </>
             ) : a.said !== null && live(a) ? (
-              <span>{a.said.text}</span>
+              <span>{full ? <StatusText text={a.said.text} home={a.said.issue?.repo} /> : a.said.text}</span>
             ) : a.said !== null ? (
               // Not working: its words are its last, said with their age, so they don't read as now.
-              <span class="at-old"><span class="at-age">Last said <Time at={a.said.at} format="words" />:</span> {a.said.text}</span>
+              <span class="at-old"><span class="at-age">Last said <Time at={a.said.at} format="words" />:</span> {full ? <StatusText text={a.said.text} home={a.said.issue?.repo} /> : a.said.text}</span>
             ) : (
-              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : "No status yet"}</span>
+              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : full ? "It hasn't said anything yet." : "No status yet"}</span>
             )}
             {full && a.said !== null && live(a) && why(a) === null && <span class="at-old"> · <Time at={a.said.at} /></span>}
             {issue !== null && (

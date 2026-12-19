@@ -39,6 +39,17 @@ async function exchangeConnectorToken(
   return response.json<Connector.Tokens>();
 }
 
+/** `POST /connector/revoke`: a client gives back its access or refresh token (`access.token`). */
+async function revokeConnectorToken(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Connector.RevokeBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/connector/revoke", {
+    json: body,
+  });
+}
+
 /** `GET /connector/grants`: the clients the person has authorized. */
 async function listConnectorGrants(
   access: Client.AccountAccess,
@@ -74,4 +85,5 @@ export {
   exchangeConnectorToken,
   listConnectorGrants,
   revokeConnectorGrant,
+  revokeConnectorToken,
 };

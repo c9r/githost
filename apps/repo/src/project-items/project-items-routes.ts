@@ -20,6 +20,18 @@ const READ = [anonymous, principal, job, service(FRONTS, "collab")];
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   {
     aspect: "project-items",
+    method: "POST",
+    path: "/project-items/batch",
+    accepts: [PROJECT_ITEMS],
+    // can() for issues and for pull requests, 2 each at most; the org's issue types 2.
+    subrequests: 6,
+    summary:
+      "A Project adding up to MAX_BATCH_ADD issues and pull requests here at once (Projects.BatchJoin {projectId, items: [{number, itemId, status}]}): each is read as the person may read it (issues:read or pulls:read), and its membership recorded with its Status, in one transaction; to a folder's Project, the person's paths must cover its folder (the path rule; 403 for the whole batch). Projects.BatchJoinAnswer: those joined, and the numbers that aren't there, are issue files, or the person can't read, together.",
+    // Three issues measured 25 read and 6 written, about 3 and 2 an issue: so for MAX_BATCH_ADD, 50.
+    rows: { read: 240, written: 150 },
+  },
+  {
+    aspect: "project-items",
     method: "GET",
     path: "/project-items/:number(\\d+)",
     accepts: READ,
@@ -56,6 +68,24 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A Project deleting its item for the issue or pull request: the membership ends. From a folder's Project, the person's paths must cover its folder (the path rule; 403). 204, whether or not there was one.",
+  },
+  {
+    aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/auto/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    // can() 4: issues:read and pulls:read, 2 each.
+    subrequests: 4,
+    summary:
+      "A Project adding from here by itself (GitHub's auto-add), as the person who sets it reads the issues and pull requests here (issues:read, pulls:read); to a folder's Project, their paths must cover its folder. From then on each issue or pull request opened or changed is offered to it (project-items/offer). 204; 422 past 20 Projects.",
+  },
+  {
+    aspect: "project-items",
+    method: "DELETE",
+    path: "/project-items/auto/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    subrequests: 0,
+    summary: "A Project no longer adding from here by itself. 204.",
   },
   {
     aspect: "project-items",

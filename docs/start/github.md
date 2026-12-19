@@ -73,10 +73,6 @@ If you depend on one of these, githost can't replace it today.
 - Git LFS. Files kept in it arrive as pointers, without their contents.
 - Checking commit signatures. Nothing shows as Verified.
 
-**Pull requests**
-- The button, and the API call, that bring a branch up to date with its base. Merge or rebase it
-  yourself and push.
-
 **The API**
 - Rulesets that cover several branch patterns, exclude some, or aren't active. One for a single pattern
   works, as that pattern's branch protection ([Branch rules](../api/repositories.md)).

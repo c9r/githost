@@ -778,25 +778,34 @@ function selectHeadlines(
   );
 }
 
-/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+/** Each of `numbers`' title and how it stands, in one read. An issue file's number has no row here. */
 function selectTitles(
   sql: SqlStorage,
   numbers: readonly number[],
 ): {
   readonly number: number;
   readonly title: string;
-  readonly open: boolean;
+  readonly isPull: boolean;
+  readonly state: "open" | "closed" | "merged";
 }[] {
   return sql
-    .exec<{ number: number; title: string; state: string }>(
-      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+    .exec<{
+      number: number;
+      title: string;
+      isPull: number;
+      state: string;
+      mergedAt: number | null;
+    }>(
+      "SELECT number, title, is_pull AS isPull, state, merged_at AS mergedAt FROM issues WHERE number IN (SELECT value FROM json_each(?))",
       JSON.stringify(numbers),
     )
     .toArray()
     .map((r) => ({
       number: r.number,
       title: r.title,
-      open: r.state === "open",
+      isPull: r.isPull === 1,
+      state:
+        r.mergedAt !== null ? "merged" : r.state === "open" ? "open" : "closed",
     }));
 }
 
@@ -1102,6 +1111,29 @@ function hasDependency(
       )
       .toArray().length > 0
   );
+}
+
+/**
+ * Whether `from` blocks `to`, directly or through other issues: so `to` blocking `from` would make a
+ * loop. One query, which follows what each issue blocks, breadth first, until it has reached `most`
+ * issues; past them it answers "unknown", so the rows it reads can't grow with the repository.
+ */
+function blocksThrough(
+  sql: SqlStorage,
+  from: number,
+  to: number,
+  most: number,
+): "yes" | "no" | "unknown" {
+  const rows = sql
+    .exec<{ n: number }>(
+      "WITH RECURSIVE reach(n) AS (SELECT ? UNION SELECT d.blocked FROM issue_dependencies d " +
+        "JOIN reach ON d.blocking = reach.n LIMIT ?) SELECT n FROM reach",
+      from,
+      most + 1,
+    )
+    .toArray();
+  if (rows.some((r) => r.n === to)) return "yes";
+  return rows.length > most ? "unknown" : "no";
 }
 
 /** Link them, counted on both. The caller has checked it isn't there. */
@@ -3600,6 +3632,7 @@ export {
   selectSubIssueNumbers,
   selectFamily,
   hasDependency,
+  blocksThrough,
   insertDependency,
   deleteDependency,
   selectBlockedNumbers,

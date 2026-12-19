@@ -5,7 +5,8 @@
 //
 // Bounds, in subrequests: invitationsTo 3 (the org by login, the Tenant's invitations, the
 // directory's names); invitationsToRepo 3, or 4 for an agent's repository (the repository by name,
-// its agent's person, the Tenant's invitations, the names); answerInvitation 2 and
+// its agent's person, the Tenant's invitations, the names); waitingInvitations 2 (the viewer's home
+// Tenant, the names), 1 with none; answerInvitation 2 and
 // answerRepoInvitation 2 or 3 (the org or the repository by name, an agent's person, the Tenant).
 
 import * as Tenant from "@githost/repo/tenant";
@@ -109,6 +110,57 @@ export async function invitationsTo(
     })),
     more: p.more,
   };
+}
+
+/** An organization that has asked the viewer to join. */
+export interface WaitingInvitation {
+  readonly id: number;
+  readonly org: string;
+  readonly inviter: string | null;
+  readonly owner: boolean;
+  readonly createdAt: number;
+}
+
+/**
+ * The organizations the viewer is invited to join, newest first, from their home Tenant, which keeps
+ * what they've received. Their agents' aren't here: an agent doesn't join by invitation.
+ */
+export async function waitingInvitations(
+  s: Services,
+): Promise<WaitingInvitation[]> {
+  const viewer = s.viewerId;
+  if (viewer === null || isAgentId(viewer)) return [];
+  const { invitations } = await s.withSeal(async (on) => {
+    s.budget.spend("tenant received invitations");
+    return Tenant.receivedInvitations(await tenantAccess(s, on), {
+      tenantId: viewer,
+    });
+  });
+  const mine = invitations.filter(
+    (i) => i.kind === "org" && i.inviteeId === viewer,
+  );
+  if (mine.length === 0) return [];
+  s.budget.spend("directory names by id");
+  const n = await namedByIds(
+    await s.directory(),
+    mine.flatMap((i) => [i.tenantId, i.invitedBy]),
+  );
+  return mine
+    .flatMap((i) => {
+      const org = n.accounts.get(i.tenantId)?.login;
+      return org === undefined
+        ? []
+        : [
+            {
+              id: i.inviteId,
+              org,
+              inviter: n.accounts.get(i.invitedBy)?.login ?? null,
+              owner: i.role === "owner",
+              createdAt: i.createdAt,
+            },
+          ];
+    })
+    .toSorted((a, b) => b.createdAt - a.createdAt);
 }
 
 /** The pending invitations to `owner/name` the viewer may answer: their own and their agents'. */

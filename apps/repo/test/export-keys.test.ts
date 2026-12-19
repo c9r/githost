@@ -12,6 +12,8 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import type * as KeyPlace from "@githost/lib/key-place";
 import { describe, expect, it } from "vitest";
+import { openBox } from "@githost/lib/sealed-box";
+import * as Codespaces from "../src/codespaces/codespaces.ts";
 import type { Manifest } from "../src/export/export.ts";
 import type * as Keys from "../src/keys/keys.ts";
 import type { KeysDomain } from "../src/keys/keys-domain.ts";
@@ -87,6 +89,14 @@ async function repository(
   return { name, repoId };
 }
 
+/** api's claim for a site administrator, as it signs one once auth has said they are. */
+const operatorClaim = (id: number): Promise<string> =>
+  testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "admin", for: id },
+  });
+
 async function exportClaim(who: Principal): Promise<string> {
   return testSeal({
     iss: "api",
@@ -108,6 +118,7 @@ async function service(
   path: string,
   body?: unknown,
   who: Principal = owner,
+  operator = false,
 ): Promise<Response> {
   const bytes =
     body === undefined
@@ -119,7 +130,9 @@ async function service(
       {
         method,
         headers: {
-          authorization: "Bearer " + (await exportClaim(who)),
+          authorization:
+            "Bearer " +
+            (await (operator ? operatorClaim(who.id) : exportClaim(who))),
           ...(bytes === undefined
             ? {}
             : { "content-length": String(bytes.length) }),
@@ -372,5 +385,257 @@ describe("a repository's keys in its export and restore (program#364)", () => {
     ).toBe(404);
     const { send } = await restoreInto(OWNER, out);
     expect((await send("other", [])).status).toBe(404);
+  });
+});
+
+describe("a repository's Codespaces secrets in its export and restore", () => {
+  /** The keys object's codespaces routes, as Repo or api calls them. */
+  async function secrets(
+    repoId: number,
+    iss: "repo" | "api",
+    purpose: string,
+    method: string,
+    path: string,
+    json?: unknown,
+    object = "r" + String(repoId),
+  ): Promise<Response> {
+    const token = await testSeal({
+      iss,
+      key: iss === "repo" ? TEST_KEYS.repoPrivate : TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose, for: OWNER_ID },
+    });
+    return env.KeysDomain.getByName(object).fetch(
+      "https://keys.local/codespaces" + path,
+      {
+        method,
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+        ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+      },
+    );
+  }
+  const PLAIN = "made-up-plain-value";
+  const HELD = "made-up-held-value";
+  const set = (repoId: number, name: string, json: unknown) =>
+    secrets(repoId, "repo", "codespaces", "PUT", "/secrets/" + name, json);
+  const start = async (repoId: number) =>
+    (
+      await body<Codespaces.StartAnswer>(
+        await secrets(repoId, "api", "codespaces-start", "POST", "/start", {
+          repoId,
+          private: false,
+          agentId: AGENT_ID,
+        }),
+      )
+    ).secrets;
+  const use = async (repoId: number, name: string) =>
+    await body<Codespaces.UseAnswer>(
+      await secrets(repoId, "api", "codespaces-start", "POST", "/use", {
+        repoId,
+        private: false,
+        agentId: AGENT_ID,
+        name,
+      }),
+    );
+
+  async function secretsOut() {
+    await directory();
+    const src = await repository();
+    for (const [name, value, place] of [
+      ["PLAIN", PLAIN, undefined],
+      ["HELD", HELD, WHERE],
+    ] as const)
+      expect(
+        (
+          await set(src.repoId, name, {
+            by: OWNER_ID,
+            value: { value },
+            ...(place === undefined ? {} : { place }),
+          })
+        ).status,
+      ).toBe(201);
+    const m = await body<Manifest>(
+      await service("export", OWNER, src.name, "POST", ""),
+      201,
+    );
+    const page = await body<Codespaces.ExportedSecrets<string | null>>(
+      await service("export", OWNER, src.name, "GET", `/${m.id}/keys/secrets`),
+    );
+    return { src, m, page };
+  }
+
+  async function into(
+    owner: Principal,
+    out: Awaited<ReturnType<typeof secretsOut>>,
+    operator = true,
+  ) {
+    const dst = await repository(owner);
+    const { id } = await body<{ id: string }>(
+      await service(
+        "restore",
+        owner,
+        dst.name,
+        "POST",
+        "",
+        { manifest: out.m },
+        owner,
+        operator,
+      ),
+      201,
+    );
+    const send = (rows: unknown) =>
+      service(
+        "restore",
+        owner,
+        dst.name,
+        "POST",
+        `/${id}/keys/secrets`,
+        { rows },
+        owner,
+        operator,
+      );
+    return { dst, send };
+  }
+
+  it("go out sealed and come back opening as the exported repository's, until they're set again", async () => {
+    const out = await secretsOut();
+    expect(out.page).toMatchObject({
+      rows: [
+        { name: "HELD", updatedBy: "kacme", place: WHERE, sealedAs: null },
+        { name: "PLAIN", updatedBy: "kacme", place: null, sealedAs: null },
+      ],
+      next: null,
+    });
+    expect(JSON.stringify(out.page)).not.toContain("made-up-");
+
+    const { dst, send } = await into(OWNER, out);
+    const { rows } = out.page;
+    const done = { restored: 2, skipped: 0, dropped: [] };
+    expect(await body<Restored>(await send(rows))).toEqual(done);
+    // A restore retried replaces what it brought.
+    expect(await body<Restored>(await send(rows))).toEqual(done);
+
+    const from = Codespaces.scopeName({
+      kind: "repository",
+      repoId: out.src.repoId,
+    });
+    const open = (scope: string, name: string, box: string) =>
+      openBox(
+        TEST_KEYS.boxPrivate,
+        "codespace-secret " + scope + " " + name,
+        box,
+      );
+    const [held, plain] = await start(dst.repoId);
+    expect(held).toMatchObject({ name: "HELD", box: null, place: WHERE });
+    expect(plain).toMatchObject({ name: "PLAIN", sealedAs: from });
+    expect(await open(from, "PLAIN", plain?.box ?? "")).toBe(PLAIN);
+    const used = await use(dst.repoId, "HELD");
+    if (!used.may) throw new Error(used.message);
+    expect(used.sealedAs).toBe(from);
+    expect(await open(from, "HELD", used.box)).toBe(HELD);
+
+    // Set again: sealed for this repository, and a restore's no longer.
+    await set(dst.repoId, "PLAIN", { by: OWNER_ID, value: { value: "new" } });
+    const again = (await start(dst.repoId)).find((s) => s.name === "PLAIN");
+    expect(again?.sealedAs).toBeUndefined();
+    expect(
+      await open("r" + String(dst.repoId), "PLAIN", again?.box ?? ""),
+    ).toBe("new");
+    // So the restore no longer replaces it, and leaves everything else as it is too.
+    const refused = await send(rows);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ type: "secrets-here" });
+  });
+
+  it("come back in a site administrator's restore, not in the repository administrator's own", async () => {
+    const out = await secretsOut();
+    const { dst, send } = await into(OWNER, out, false);
+    const refused = await send(out.page.rows);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ type: "operators-restore" });
+    expect(await start(dst.repoId)).toEqual([]);
+  });
+
+  it("come back a second time, from the export of a repository that was itself restored", async () => {
+    const out = await secretsOut();
+    const first = await into(OWNER, out);
+    await body<Restored>(await first.send(out.page.rows));
+    const m = await body<Manifest>(
+      await service("export", OWNER, first.dst.name, "POST", ""),
+      201,
+    );
+    const page = await body<Codespaces.ExportedSecrets<string | null>>(
+      await service(
+        "export",
+        OWNER,
+        first.dst.name,
+        "GET",
+        `/${m.id}/keys/secrets`,
+      ),
+    );
+    const from = "r" + String(out.src.repoId);
+    expect(page.rows.map((r) => r.sealedAs)).toEqual([from, from]);
+    const second = await into(OWNER, { src: first.dst, m, page });
+    expect(await body<Restored>(await second.send(page.rows))).toEqual({
+      restored: 2,
+      skipped: 0,
+      dropped: [],
+    });
+    const used = await use(second.dst.repoId, "HELD");
+    if (!used.may) throw new Error(used.message);
+    expect(used.sealedAs).toBe(from);
+    expect(
+      await openBox(
+        TEST_KEYS.boxPrivate,
+        "codespace-secret " + from + " HELD",
+        used.box,
+      ),
+    ).toBe(HELD);
+    // Only a repository's own level: an account's secrets are in no backup.
+    expect(
+      (
+        await second.send(
+          page.rows.map((r) => ({ ...r, sealedAs: "a" + String(OWNER_ID) })),
+        )
+      ).status,
+    ).toBeGreaterThanOrEqual(400);
+  });
+
+  it("come back only under the owner the export's repository had", async () => {
+    const out = await secretsOut();
+    const { dst, send } = await into(OTHER, out);
+    const refused = await send(out.page.rows);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ type: "keys-elsewhere" });
+    expect(await start(dst.repoId)).toEqual([]);
+  });
+
+  it("are a repository's alone: an account's never leave, and no other claim reads a box", async () => {
+    const { repoId } = await repository();
+    const account = "a" + String(OWNER_ID);
+    for (const [iss, purpose, object] of [
+      ["repo", "keys-export", account],
+      ["repo", "codespaces", undefined],
+      ["api", "codespaces-start", undefined],
+    ] as const)
+      expect([401, 403]).toContain(
+        (
+          await secrets(
+            repoId,
+            iss,
+            purpose,
+            "GET",
+            "/export",
+            undefined,
+            object,
+          )
+        ).status,
+      );
+    // And the export's own claim reads nothing else here.
+    expect([401, 403]).toContain(
+      (await secrets(repoId, "repo", "keys-export", "GET", "/secrets")).status,
+    );
   });
 });
