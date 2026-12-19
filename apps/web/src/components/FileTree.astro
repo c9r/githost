@@ -29,7 +29,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
   <div class="ftree-head">
     <p class="ftree-title">{counted(total, "file")} changed{note}</p>
     {/* The sums are the listed files': past them, the line says so rather than pass for the whole change. */}
-    <p class="ftree-sum"><LineCounts adds={adds} dels={dels} grouped />{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
+    <p class="ftree-sum">{adds + dels > 0 ? <LineCounts adds={adds} dels={dels} grouped /> : "No lines changed"}{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
     <slot name="more" />
   </div>
   {/* On a phone the list folds under its summary (a few files stay open): the diffs come first.

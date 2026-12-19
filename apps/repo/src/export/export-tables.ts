@@ -240,6 +240,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
   costs:
     "what each agent spent here, on each issue and for each rule that started it (githost#114): shown only to whoever may read that agent's budget, so never copied out",
+  cost_days:
+    "the same spend of a rule by day, for this week's: shown only to whoever may read that agent's budget, so never copied out",
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",
@@ -341,6 +343,15 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   commits_fts_data: "FTS5's own table for commits_fts",
   commits_fts_docsize: "FTS5's own table for commits_fts",
   commits_fts_idx: "FTS5's own table for commits_fts",
+  wiki_pages:
+    "a wiki's pages for its search: read again from git by the first search",
+  wiki_indexed: "the commit wiki_pages is whole at: derived with it",
+  wiki_pages_fts:
+    "the wiki search's FTS index over wiki_pages: derived with it",
+  wiki_pages_fts_config: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_data: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_docsize: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_idx: "FTS5's own table for wiki_pages_fts",
 
   // Issues: marks, work in flight, derived counts.
   issues_sweep:

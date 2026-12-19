@@ -4,9 +4,11 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Spend from "./spend.ts";
 import migration0001 from "../../migrations/costs/0001-costs.sql";
+import migration0002 from "../../migrations/costs/0002-days.sql";
 
 const costsMigrations: readonly Migration[] = [
   { aspect: "costs", version: 1, name: "costs", sql: migration0001 },
+  { aspect: "costs", version: 2, name: "days", sql: migration0002 },
 ];
 
 /** A kept row: an agent's spend on one thing here from one budget. */
@@ -19,6 +21,14 @@ type CostRow = {
   readonly microUsd: number;
   readonly at: number;
 };
+
+const DAY_MS = 86_400_000;
+/** A week: today (UTC) and the six days before it. */
+const WEEK_DAYS = 7;
+
+/** The first day of the week `now` is in the last day of, counted from 1970. */
+const weekFrom = (now: number): number =>
+  Math.floor(now / DAY_MS) - WEEK_DAYS + 1;
 
 /**
  * Keep what an agent has spent on `subject` from one budget: the larger of what's kept and what's told,
@@ -41,6 +51,55 @@ function put(
     told.microUsd,
     told.at,
   );
+}
+
+/**
+ * put, for what a rule here started: what the sum grew by is today's too, and this rule's days before
+ * this week go. All by the row's own key. In the caller's transaction or one synchronous turn.
+ */
+function putRule(
+  sql: SqlStorage,
+  subject: string,
+  agentId: number,
+  told: Spend.Told,
+  now: number,
+): void {
+  const key = [subject, agentId, told.budgetId] as const;
+  const had = sql
+    .exec<{ microUsd: number }>(
+      "SELECT micro_usd AS microUsd FROM costs WHERE subject = ? AND agent_id = ? AND budget_id = ?",
+      ...key,
+    )
+    .toArray()[0];
+  const grew = told.microUsd - (had?.microUsd ?? 0);
+  put(sql, subject, agentId, told);
+  if (grew <= 0) return;
+  sql.exec(
+    "INSERT INTO cost_days (subject, agent_id, budget_id, day, micro_usd) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT (subject, agent_id, budget_id, day) DO UPDATE SET micro_usd = micro_usd + excluded.micro_usd",
+    ...key,
+    weekFrom(now) + WEEK_DAYS - 1,
+    grew,
+  );
+  sql.exec(
+    "DELETE FROM cost_days WHERE subject = ? AND agent_id = ? AND budget_id = ? AND day < ?",
+    ...key,
+    weekFrom(now),
+  );
+}
+
+/** What a rule's row grew by this week: at most a week's rows, by key. */
+function selectWeek(sql: SqlStorage, row: CostRow, now: number): number {
+  return sql
+    .exec<{ microUsd: number }>(
+      "SELECT coalesce(sum(micro_usd), 0) AS microUsd FROM cost_days " +
+        "WHERE subject = ? AND agent_id = ? AND budget_id = ? AND day >= ?",
+      row.subject,
+      row.agentId,
+      row.budgetId,
+      weekFrom(now),
+    )
+    .one().microUsd;
 }
 
 /** Keep that this funding of a budget is used up; false when this repository had heard already. */
@@ -106,7 +165,9 @@ export type { CostRow };
 export {
   costsMigrations as migrations,
   put,
+  putRule,
   putSpent,
   selectSubject,
   selectTop,
+  selectWeek,
 };

@@ -74,6 +74,8 @@ interface SpendRuleBody extends SpendTold {
 /** One agent's spend in one rule's sessions from one budget, as GET /spend/rules answers them. */
 interface SpendRuleRow extends SpendRuleBody {
   readonly agentId: number;
+  /** Of it, what it spent in the last 7 days (UTC), today among them. */
+  readonly weekMicroUsd: number;
 }
 
 /**
