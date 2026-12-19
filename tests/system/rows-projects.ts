@@ -100,8 +100,9 @@ export async function projectActions({
   await tool(me, "project_set_item", { ...at, item: shelved, archived: true });
   const items = `/api/v3/users/${me.name}/projectsV2/${String(number)}/items`;
   // Issues to add three at a time, fresh each time: a batch prices adding, not finding them there.
+  // Only as many as the warm-up and REPEAT runs take: a person's writes are capped per minute.
   const pool: number[] = [];
-  for (let i = 0; i < 30; i++)
+  for (let i = 0; i < 3 * (Number(process.env.REPEAT ?? "3") + 1); i++)
     pool.push(
       Number(
         field(
