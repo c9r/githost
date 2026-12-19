@@ -1,21 +1,20 @@
 ---
 /**
  * Start an agent (program design picture start-agent.html): what it should do, where it runs, and the
- * most it may spend, in that order. Where: githost's containers on its owner's Claude key, first, or a
- * computer of the owner's, an online one before an offline one, which says so; the viewer's last
- * choice is remembered. With no key yet, whoever may give one is asked for it right here ("Save the key
- * and start"), and anyone else is told whose it is to give. The spend is always asked for, because an
- * agent with no budget runs unlimited, and the button names it. After a refusal, everything typed but
- * the key comes back. The POST is lib/account/start.ts startPost.
+ * most it may spend, in that order. Where: githost's containers on its owner's Claude credential (a
+ * Codespaces secret, or a Claude key given in Settings › Where agents run), first, or a computer of the owner's, an online one before an offline one, which says so;
+ * the viewer's last choice is remembered. With none kept, the form says where to set one, to whoever may, in a
+ * tab of its own so what's typed here stays; one that isn't for this agent is named. The spend is always asked
+ * for, because an agent with no budget runs unlimited, and the button names it. After a refusal, everything
+ * typed comes back. The POST is lib/account/start.ts startPost.
  *
  * @example <StartForm short="builder-7" action="/agents/ines/builder-7?tab=sessions" … />
  */
 import Button from "../Button.astro";
 import RunsOnFields from "../agents/RunsOnFields.astro";
-import KeyPaste from "../keys/KeyPaste.astro";
 import type { NextRunsOn } from "../../lib/runs-on";
 import { online, type Runner } from "../../lib/sessions";
-import { amountWords, centsUp, dollars, ON_GITHOST, type ClaudeKeyState, type StartRefusal, type StartValues } from "../../lib/account/start";
+import { amountWords, centsUp, claudeKeyPath, dollars, ON_GITHOST, secretPath, type ClaudeHere, type StartRefusal, type StartValues } from "../../lib/account/start";
 
 interface Props {
   /** Its short name, for sentences. */
@@ -24,10 +23,10 @@ interface Props {
   owner: { login: string; org: boolean; mine: boolean };
   /** The owner's computers, as the page read them. */
   runners: readonly Runner[];
-  /** The owner's Claude key; null where it can't be read here. */
-  claude: ClaudeKeyState | null;
-  /** Whether the viewer may give the owner a key: the person themselves, or an org's owner, signed in. */
-  mayGiveKey: boolean;
+  /** Whether it could run in githost's containers now; null where that can't be read here. */
+  claude: ClaudeHere | null;
+  /** Whether the viewer may set the owner's secrets: the person themselves, or an org's owner, signed in. */
+  maySet: boolean;
   /** What's left of a budget of its own, in dollars; null with none. */
   left: number | null;
   /** Where the viewer last started an agent: "githost" or a computer's id. */
@@ -39,24 +38,24 @@ interface Props {
   action: string;
   cancel: string;
 }
-const { short, owner, runners, claude, mayGiveKey, left, remembered, runsOn, values, refused, action, cancel } = Astro.props;
+const { short, owner, runners, claude, maySet, left, remembered, runsOn, values, refused, action, cancel } = Astro.props;
 const now = Date.now();
 const computers = runners
   .filter((r) => r.kind !== "container")
   .map((r) => ({ r, on: online(r, now) }))
   .sort((x, y) => Number(y.on) - Number(x.on));
 const containers = claude?.containers === true;
-const hasKey = containers && claude?.has === true;
-// githost is a choice when there's a key, or the viewer may give one here.
-const githost = containers && (hasKey || mayGiveKey);
-const asksKey = githost && !hasKey;
-// Nobody's asked to type a key who can't give it: they're told whose it is.
-const keyWhose = owner.mine ? "You have" : `${owner.login} has`;
-const noKeyNote = containers && !hasKey && !mayGiveKey;
-const keyBilled = `At Anthropic’s prices, billed to ${owner.mine ? "your" : `${owner.login}’s`} key. It stops there with its work saved, and you can give it more.`;
+const state = claude?.credential?.state ?? null;
+// githost is a choice when a start there would go, or when the viewer can make it go in another tab first: the start
+// decides afresh, so this form needn't be loaded again.
+const unset = containers && state === "none";
+const notFor = containers && claude?.credential?.state === "not-chosen" ? claude.credential.secret : null;
+const githost = containers && (state === "kept" || state === "unsure" || ((unset || notFor !== null) && maySet));
+const whose = owner.mine ? "your" : `${owner.login}’s`;
+const credentialBilled = `At Anthropic’s prices, billed to ${whose} Claude credential. It stops there with its work saved, and you can give it more.`;
 const computerBilled = (n: string) => `At Anthropic’s prices, billed to whoever ${n}’s Claude is signed in as. It stops there with its work saved, and you can give it more.`;
 const choices: { value: string; label: string; detail: string; on: boolean; spend: string }[] = [
-  ...(githost ? [{ value: ON_GITHOST, label: "On githost", detail: hasKey ? `With ${owner.mine ? "your" : `${owner.login}’s`} Claude key. Nothing to keep running.` : "With a Claude API key, pasted below. Nothing to keep running.", on: true, spend: keyBilled }] : []),
+  ...(githost ? [{ value: ON_GITHOST, label: "On githost", detail: unset ? `Once ${whose} Claude API key is set, below. Nothing to keep running.` : notFor !== null ? `Once ${notFor} is for it, below. Nothing to keep running.` : `On ${whose} Claude credential. Nothing to keep running.`, on: true, spend: credentialBilled }] : []),
   ...computers.map(({ r, on }) => ({ value: r.id, label: `On ${r.name}`, detail: on ? `With the Claude Code signed in there. Connected now, up to ${r.capacity} at once.` : `Offline. It starts when ${r.name} next connects.`, on, spend: computerBilled(r.name) })),
 ];
 const valid = (v: string | null | undefined) => v !== null && v !== undefined && choices.some((c) => c.value === v);
@@ -64,13 +63,11 @@ const valid = (v: string | null | undefined) => v !== null && v !== undefined &&
 const chosen = valid(values?.where) ? values!.where : valid(remembered) ? remembered! : (choices.find((c) => c.value === ON_GITHOST) ?? choices.find((c) => c.on) ?? choices[0])?.value ?? null;
 const canStart = choices.length > 0;
 const startingAt = left !== null && left > 0 ? centsUp(left) : 20;
-const amountShown = values?.amount ?? String(startingAt);
+const amountShown = values?.amount ?? amountWords(startingAt);
 const amountNow = Number.isFinite(dollars(amountShown)) ? dollars(amountShown) : startingAt;
-const keyFirst = asksKey && chosen === ON_GITHOST;
-const label = (n: number, withKey: boolean) => `${withKey ? "Save the key and start" : "Start"}, up to ${amountWords(n)}`;
-const keyPage = owner.org ? `/orgs/${encodeURIComponent(owner.login)}/settings/runners#claude` : "/settings/runners#claude";
+const label = (n: number) => `Start, up to ${amountWords(n)}`;
 const computersPage = owner.org ? `/orgs/${encodeURIComponent(owner.login)}/settings/runners?new=1` : "/settings/runners?new=1";
-const spendHint = choices.find((c) => c.value === chosen)?.spend ?? keyBilled;
+const spendHint = choices.find((c) => c.value === chosen)?.spend ?? credentialBilled;
 const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? refused.why : undefined);
 ---
 <form method="post" action={action} class="set-sheet sf" aria-labelledby="start-h" data-start-form>
@@ -110,19 +107,16 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
       </>
     )}
 
-    {asksKey && (
-      <div class="sf-key stack-sm" data-sf-key>
-        {choices.length <= 1 && <p class="sf-plain">It runs on githost, with {owner.mine ? "your" : `${owner.login}’s`} Claude API key. Anthropic bills {owner.mine ? "you" : owner.login} for what it uses.</p>}
-        <input type="hidden" name="asked" value="1" />
-        <KeyPaste id="start-key" label="Claude API key" why={at("key")} required={choices.length <= 1} focus={at("key") !== undefined}>
-          <Fragment slot="hint"><a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Make a key at Anthropic</a>; it opens beside this page. It’s kept for {owner.mine ? "your" : `${owner.login}’s`} agents on githost and never shown again, to you or to them. <a href={keyPage}>Where it’s used, and how to take it back</a></Fragment>
-        </KeyPaste>
-      </div>
+    {unset && maySet && (
+      <p class="sf-plain">To run on githost it needs {whose} Claude API key, which githost never shows to an agent. <a href={claudeKeyPath(owner)} target="_blank" rel="noopener">Set it</a> (it opens beside this page), then start {short} here. Anthropic bills {owner.mine ? "you" : owner.login} for what it uses.</p>
     )}
-    {noKeyNote && (
-      <p class="sf-plain">{keyWhose} no Claude key yet, so {owner.mine ? "your" : "its"} agents can’t run on githost. {owner.org ? <a href={`/orgs/${encodeURIComponent(owner.login)}/people`}>Ask {owner.login}’s owners</a> : <>Sign in yourself to give one; a token isn’t enough.</>}</p>
+    {unset && !maySet && (
+      <p class="sf-plain">{owner.mine ? "You keep" : `${owner.login} keeps`} no Claude credential yet, so {owner.mine ? "your" : "its"} agents can’t run on githost. {owner.org ? <a href={`/orgs/${encodeURIComponent(owner.login)}/people`}>Ask {owner.login}’s owners</a> : <>Sign in yourself to set one; a token isn’t enough.</>}</p>
     )}
-    {!canStart && !noKeyNote && (
+    {notFor !== null && (
+      <p class="sf-plain">{short} can’t run on githost yet: <code>{notFor}</code> isn’t for it. {owner.mine ? <><a href={secretPath(notFor)} target="_blank" rel="noopener">Choose it under “Which of your agents”</a> (it opens beside this page), then start {short} here.</> : `${owner.login} can choose it, on that secret in their settings.`}</p>
+    )}
+    {!canStart && !unset && notFor === null && (
       <p class="sf-plain">{owner.mine ? <>You have no computer connected yet. <a href={computersPage}>Connect one</a> to run {short}.</> : <>No computer of {owner.login}’s is readable here.</>}</p>
     )}
 
@@ -142,33 +136,28 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
   </div>
   <div class="set-foot sf-foot">
     {choices.length <= 1 && (githost || !containers) && canStart && (
-      <span class="sf-on">{hasKey ? <>On githost, with {owner.mine ? "your" : `${owner.login}’s`} Claude key. </> : null}{githost && <a href={computersPage}>Run it on your own computer instead</a>}</span>
+      <span class="sf-on">{state === "kept" ? <>On githost, on {whose} Claude credential. </> : null}{githost && <a href={computersPage}>Run it on your own computer instead</a>}</span>
     )}
-    {noKeyNote && <span class="sf-on">What you wrote is kept.{owner.mine ? <> <a href={computersPage}>Run it on your own computer instead</a></> : null}</span>}
+    {(unset || notFor !== null) && !canStart && owner.mine && <span class="sf-on"><a href={computersPage}>Run it on your own computer instead</a></span>}
     <Button href={cancel}>Cancel</Button>
-    <Button type="submit" variant="primary" name="action" value="start" disabled={!canStart} data-sf-go>{canStart ? label(amountNow, keyFirst) : "Start"}</Button>
+    <Button type="submit" variant="primary" name="action" value="start" disabled={!canStart} data-sf-go>{canStart ? label(amountNow) : "Start"}</Button>
   </div>
 </form>
 
 <script>
-  // The button names the amount and whether the key is saved first, as the fields change.
+  // The button names the amount, as the fields change.
   const words = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
   for (const form of document.querySelectorAll<HTMLFormElement>("form[data-start-form]")) {
     const go = form.querySelector<HTMLButtonElement>("[data-sf-go]");
     const amount = form.querySelector<HTMLInputElement>("#start-amount");
-    const key = form.querySelector<HTMLElement>("[data-sf-key]");
     if (go === null || amount === null) continue;
     const update = () => {
       const t = amount.value.trim().replace(/^\$/, "");
       const n = /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : null;
-      const where = form.querySelector<HTMLInputElement>("input[name=where]:checked")?.value ?? form.querySelector<HTMLInputElement>("input[name=where]")?.value ?? "githost";
-      const withKey = key !== null && where === "githost";
-      if (key !== null) key.hidden = where !== "githost";
       const spend = form.querySelector<HTMLInputElement>("input[name=where]:checked")?.dataset.spend;
       const said = form.querySelector<HTMLElement>("[data-sf-spend]");
       if (spend !== undefined && said !== null) said.textContent = spend;
-      const head = withKey ? "Save the key and start" : "Start";
-      go.textContent = n === null || n <= 0 ? head : `${head}, up to ${words(n)}`;
+      go.textContent = n === null || n <= 0 ? "Start" : `Start, up to ${words(n)}`;
     };
     amount.addEventListener("input", update);
     for (const r of form.querySelectorAll<HTMLInputElement>("input[name=where]")) r.addEventListener("change", update);
@@ -194,5 +183,4 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
   .sf-amount > input { flex: 1; min-width: 0; }
   .sf-foot { flex-wrap: wrap; }
   .sf-on { margin-right: auto; color: var(--fg-muted); font-size: var(--text-sm); }
-  .sf-key[hidden] { display: none; }
 </style>

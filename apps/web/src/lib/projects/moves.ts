@@ -79,7 +79,20 @@ export function keyName(field: FieldVal | undefined, key: string): string {
   if (option !== undefined) return option.name;
   const iteration = field.iteration?.iterations.find((i) => i.id === key);
   if (iteration !== undefined) return iteration.title;
+  if (/^d:\d{4}-\d{2}-\d{2}$/.test(key)) return dayName(key.slice(2));
   return /^[tnd]:/.test(key) ? key.slice(2) : key;
+}
+
+/** A date value as people say it: "Dec 17", with the year when it isn't this one ("Jan 4, 2027"). */
+export function dayName(iso: string, now: Date = new Date()): string {
+  const day = new Date(iso + "T00:00:00Z");
+  const sameYear = day.getUTCFullYear() === now.getUTCFullYear();
+  return day.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }
 
 /** An item's title: its issue's or pull request's, or a draft's own; a redacted item says it's one. */
@@ -137,7 +150,9 @@ export interface RawSet {
 /**
  * `op=set`, as roadmap-ux's RoadmapLayout and a table's cell post it: one `value:<fieldId>` per
  * field (a date YYYY-MM-DD, an option's or iteration's id, a number, text; empty clears it), and
- * `clear=1` to clear every field the form names.
+ * `clear=1` to clear every field the form names. A form that shows several fields may say what each
+ * held as it was drawn, `was:<fieldId>`: a value posted unchanged is left out, so the write and its
+ * outcome name only what the person changed (unless nothing changed, when every value stays).
  */
 export interface SetForm {
   readonly op: "set";
@@ -547,6 +562,15 @@ export function writeFormOf(
       sets.push({ fieldId, raw: clear || raw === "" ? null : raw });
     }
     if (sets.length === 0) return { bad: "the form sets nothing" };
+    const was = (fieldId: number): string | undefined => {
+      const w = form.get(`was:${fieldId}`);
+      return typeof w === "string" ? w.trim() : undefined;
+    };
+    const changed = clear
+      ? sets
+      : sets.filter((x) => was(x.fieldId) !== (x.raw ?? ""));
+    if (changed.length > 0 && changed.length < sets.length)
+      sets.splice(0, sets.length, ...changed);
     if (sets.length > MAX_VALUES)
       return { bad: "the form sets too many values" };
     return {

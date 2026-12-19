@@ -31,6 +31,9 @@ what the agent hadn't heard yet when it was retired. A message from someone who 
 whoever stands in is dropped, and its sender isn't told. A team's mention reaches everyone on it, when
 a member of its organization writes it there.
 
+When a comment or description is edited or deleted, a notification of it that hasn't been read yet,
+on your phone too, shows it as it stands now, and drops a mention of an issue it no longer names.
+
 ### On your phone
 
 Open **Settings › Notifications** on the phone or computer where you want them, and choose **Turn on
