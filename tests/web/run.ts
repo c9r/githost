@@ -2133,9 +2133,9 @@ jobs:
       expect(done(on) === "The wiki is on.", "it didn't turn on");
       const back = await b.get(at);
       expect(
-        // What it said before (the edit check adds "streaming"; run alone, it isn't there).
+        // What it said before, in words every version of the page keeps (the edit check rewrites the rest).
         back.status === 200 &&
-          back.html.includes("The parser is quote-aware.") &&
+          back.html.includes("It reads RFC 4180.") &&
           !back.html.includes("Words nobody should lose."),
         `on again, the page isn't as it was: ${back.status}`,
       );
