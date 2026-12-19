@@ -138,7 +138,7 @@ function agentAccount(s: Sent): Answer | undefined {
         session: { id: "s-1", state: "stopping" },
       } satisfies Session.Stopped,
     };
-  if (path === "/session/model" && s.method === "PUT")
+  if (path === "/session/model")
     return { status: 200, body: { model: null, effort: "high" } };
   if (path === "/remove" && s.method === "POST")
     return { status: 200, body: { job: "job-9" } };

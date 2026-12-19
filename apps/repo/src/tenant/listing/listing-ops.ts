@@ -162,8 +162,8 @@ function machineListed(
 }
 
 /**
- * A page's rows as their reader sees them: what each is on (goalReader), each status withheld unless they read the agent's
- * statuses, and for an organization, whether the person each chain starts from left it (one members
+ * A page's rows as their reader sees them: what each is on (goalReader), each status and the goal it was
+ * given withheld unless they read the agent's, and for an organization, whether the person each chain starts from left it (one members
  * read per distinct person on the page, never per row).
  */
 function listedOf(
@@ -189,6 +189,7 @@ function listedOf(
       ...row,
       machine: machineListed(row.machine, reads, reader),
       status: reads ? row.status : null,
+      held: reads ? row.held : null,
       statusWithheld: !reads,
       goal: knows ? row.goal : null,
       goalWithheld: !knows,

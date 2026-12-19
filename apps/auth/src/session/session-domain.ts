@@ -135,6 +135,11 @@ async function putModel(
   return AccountOps.json(await SessionOps.setModel(access, body, Date.now()));
 }
 
+/** GET /session/model. */
+async function getModel(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.chosen(access));
+}
+
 /** GET /session/runs-on. */
 function getRunsOn(access: Account.ContextAccess): Response {
   return AccountOps.json(SessionOps.runsOn(access));
@@ -366,6 +371,7 @@ export {
   getReach,
   getSession,
   getEnds,
+  getModel,
   getRunsOn,
   getStartOf,
   putModel,

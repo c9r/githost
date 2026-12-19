@@ -539,7 +539,7 @@ export function listedShape(
         : b !== null && b.exhaustedAt !== null
           ? {
               at: iso(b.exhaustedAt),
-              cause: "budget-spent" as const,
+              cause: "budget" as const,
               by: null,
               reason: null,
             }

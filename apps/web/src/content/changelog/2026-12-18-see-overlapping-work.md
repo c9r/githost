@@ -1,7 +1,7 @@
 ---
 title: "See who else is changing the same files"
 date: "2026-12-18"
-order: 4
+order: 5
 docs:
   label: "Overlaps"
   href: "/docs/using/pull-requests#overlaps-who-else-is-changing-these-files"

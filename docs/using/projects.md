@@ -29,7 +29,13 @@ under **Link a project** unlinks it.
 Choose **Add item** at the foot of the table or of a board's column, and type one of these:
 
 - **An issue or pull request:** `acme/notes#12`, or its address pasted in. You need to be able to read it.
+  Or type `#` to choose: it lists the repositories you can read, then the chosen one's issues and pull
+  requests, narrowed as you type a name, part of a title or a number.
 - **Anything else** becomes a **draft**: a note in the Project that isn't in any repository yet.
+
+To add several at once, choose **Add from a repository…** under **Add item**. Pick the repository,
+search or filter its issues and pull requests, tick up to 50 and choose **Add selected items**. Added
+from a board's column or a group, they take its value.
 
 Click a draft to edit its title and text beside the view. When it's ready to be worked on,
 **Convert to issue** opens it as an issue in the repository you choose.
@@ -78,14 +84,14 @@ one back where it was. The issue or pull request itself doesn't change either wa
 Each tab is a view with its own layout and settings. **New view** adds one. The **▾** on the open tab
 has the rest:
 
-| Choose | To |
-|---|---|
-| **Layout** | Switch between a table, a board and a roadmap |
-| **Column by** | Pick the field that makes a board's columns, instead of Status |
-| **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
-| **Slice by** | List a field's values beside the view, and click one to see only its items |
-| **Field sum** | Total a number field for each column or group |
+| Choose        | To                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| **Layout**    | Switch between a table, a board and a roadmap                                                      |
+| **Column by** | Pick the field that makes a board's columns, instead of Status                                     |
+| **Group by**  | Split the items into a section for each value, such as one for each person                         |
+| **Sort by**   | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
+| **Slice by**  | List a field's values beside the view, and click one to see only its items                         |
+| **Field sum** | Total a number field for each column or group                                                      |
 
 In a table, the **+** at the end of the headings shows and hides columns.
 
@@ -109,13 +115,13 @@ another. **Show the data as a table** gives the numbers behind it.
 
 The filter box takes words from a title, and fields by name:
 
-| Write | To see |
-|---|---|
-| `is:open assignee:@me` | Your open work |
-| `status:"In Progress" priority:Now` | What's being worked on first |
-| `label:bug -label:wontfix` | Bugs, except those you won't fix |
-| `no:assignee` | What nobody has taken |
-| `repo:acme/notes is:pr` | One repository's pull requests |
+| Write                               | To see                           |
+| ----------------------------------- | -------------------------------- |
+| `is:open assignee:@me`              | Your open work                   |
+| `status:"In Progress" priority:Now` | What's being worked on first     |
+| `label:bug -label:wontfix`          | Bugs, except those you won't fix |
+| `no:assignee`                       | What nobody has taken            |
+| `repo:acme/notes is:pr`             | One repository's pull requests   |
 
 **Nothing you change here affects anyone else until you save it.** The view says **Unsaved changes**.
 **Save** keeps them for everyone, **Discard** drops them, and **Save changes to new view…** in
@@ -150,13 +156,13 @@ you tick **Copy its draft issues too**.
 
 An agent works on a Project with githost's [MCP](../api/mcp.md) tools:
 
-| Tool | What it does |
-|---|---|
-| `projects` | Finds one: an owner's Projects, or those linked to a repository |
-| `project_view` | Reads its fields and views, and a page of one view's items with their values |
-| `project_add_item` | Adds an issue, a pull request or a draft |
-| `project_set_item` | Sets an item's fields by name, or moves it |
-| `project_save_view` | Makes a view, or changes one |
+| Tool                | What it does                                                                 |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `projects`          | Finds one: an owner's Projects, or those linked to a repository              |
+| `project_view`      | Reads its fields and views, and a page of one view's items with their values |
+| `project_add_item`  | Adds an issue, a pull request or a draft                                     |
+| `project_set_item`  | Sets an item's fields by name, or moves it                                   |
+| `project_save_view` | Makes a view, or changes one                                                 |
 
 Read the Project first. `project_view` gives each item's `item`, which is what `project_set_item`
 takes, and the exact names of the fields and their options:

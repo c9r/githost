@@ -197,10 +197,24 @@ it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 githost looks for its own tokens (they start `ghp_`, `gho_`, `ghu_`, `ghr_`, `ghc_`, `gha_` or `ghn_`
 and end with a version and an account number) where they shouldn't be, and ends them itself:
 
-- **In a push.** A push that holds one, in any file, file name or commit message, is refused whole and
-  nothing of it is kept. The refusal names the commits and files, never whose token it is or whether
-  it works. If it's live, it's being revoked. Take it out of those commits (rewrite them), then push
-  again.
+- **In a push.** This is GitHub's push protection. A push that holds one, in any file, file name or
+  commit message, is refused whole and nothing of it is kept. The refusal is worded as GitHub's: `GH013`,
+  "push declined due to repository rule violations", and a block for each token with its commit and
+  `path:line`. It never says whose token it is or whether it works. If it's live, it's being revoked.
+  Take it out of those commits (rewrite them), then push again.
+
+  If it's a test fixture or isn't a real token, follow the URL under its block
+  (`/<owner>/<repo>/security/secret-scanning/unblock-secret/<id>`). Only you, the one who pushed, can
+  open it. Choose why (it's used in tests, it's a false positive, or you'll fix it later) and **Allow me
+  to push this secret**. The same push then goes through for the next three hours. The API does the
+  same: `POST /api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses` with
+  `{reason, placeholder_id}`. Allowing one is written to the repository's audit log.
+
+  A repository's administrators can turn push protection off under **Settings › Code security**, or with
+  `security_and_analysis` (below). Then a push holding a token goes through, and the token is still
+  revoked. Whether you allowed a token or push protection is off, a push holding one lands only once its
+  revocation is on its way, and a push holding more than 32 of them is always refused.
+
 - **In anything else written to a repository:** a commit made through the API (`commit_files`, the
   contents API, an applied suggestion), a merge or squash githost writes (its message), a fork's sync,
   and an object made through the git database API. The write is refused the same way, says where the

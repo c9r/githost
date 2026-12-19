@@ -466,6 +466,8 @@ class AccountDomain extends DurableObject<Env> {
         return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
+      case "GET /session/model":
+        return await SessionDomain.getModel(access);
       case "PUT /session/model":
         return await SessionDomain.putModel(access, request);
       case "GET /session/runs-on":

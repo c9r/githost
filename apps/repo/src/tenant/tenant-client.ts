@@ -609,7 +609,7 @@ async function listTenantTeams(
   ).json<Reach.TeamsAnswer>();
 }
 
-/** `PUT /reach/teams/:teamId` (an org owner). */
+/** `PUT /reach/teams/:teamId` (an org owner, or the team's maintainer). */
 async function putTenantTeam(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -630,22 +630,32 @@ async function deleteTenantTeam(
   await callTenant(access, ref, "DELETE", "/reach/teams/" + seg(teamId));
 }
 
-/** `PUT /reach/teams/:teamId/members/:accountId`. 422 `not-a-member`. */
+/**
+ * `PUT /reach/teams/:teamId/members/:accountId` (an owner, or the team's maintainer): onto the team
+ * as `role`, or its role set; no role adds a member, or keeps the role it has. The role it has now.
+ * 422 `not-a-member`.
+ */
 async function putTenantTeamMember(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   teamId: number,
   accountId: number,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "PUT",
-    "/reach/teams/" + seg(teamId) + "/members/" + seg(accountId),
-  );
+  role?: Reach.TeamRole,
+): Promise<Reach.TeamRole> {
+  const body: Reach.TeamMemberPut = role === undefined ? {} : { role };
+  const answer = await (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/teams/" + seg(teamId) + "/members/" + seg(accountId),
+      body,
+    )
+  ).json<Required<Reach.TeamMemberPut>>();
+  return answer.role;
 }
 
-/** `DELETE /reach/teams/:teamId/members/:accountId`. */
+/** `DELETE /reach/teams/:teamId/members/:accountId` (an owner, or the team's maintainer). */
 async function deleteTenantTeamMember(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -945,7 +955,7 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Def,
+  body: Status.Saying,
 ): Promise<Status.Val> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
@@ -963,7 +973,7 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
-/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and where it named. */
+/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and in every repository given a copy. */
 async function removeTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -972,7 +982,7 @@ async function removeTenantStatus(
   await callTenant(access, ref, "DELETE", "/statuses/" + seg(id));
 }
 
-/** The same from the repository it named (repo `status`), which has judged it: only at the home. */
+/** The same from a repository given a copy (repo `status`), which has judged it: everywhere but there. */
 async function removeTenantStatusFrom(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1609,24 +1619,33 @@ async function createTenantTeam(
   ).json<Reach.Team>();
 }
 
-/** `GET /reach/teams/:teamId/members` (a principal). */
+/** `GET /reach/teams/:teamId/members` (a principal), with their roles; `role` keeps those with it alone. */
 async function listTenantTeamMembers(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   teamId: number,
   q: Reach.PageQuery,
+  role?: Reach.TeamRole,
 ): Promise<Reach.TeamMembersAnswer> {
   return (
     await callTenant(
       access,
       ref,
       "GET",
-      "/reach/teams/" + seg(teamId) + "/members" + pageOf(q),
+      "/reach/teams/" +
+        seg(teamId) +
+        "/members" +
+        query({
+          after: q.after,
+          limit: q.limit,
+          skip: skipOf(q),
+          role: role ?? null,
+        }),
     )
   ).json<Reach.TeamMembersAnswer>();
 }
 
-/** `GET /reach/teams/by-slug/:slug` (a principal inside): the team, and whether `accountId` is on it. */
+/** `GET /reach/teams/by-slug/:slug` (a principal inside): the team, and whether `accountId` is on it and as what. */
 async function tenantTeamNamed(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,

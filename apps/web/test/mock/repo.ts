@@ -1497,6 +1497,7 @@ const started = (
   retiredAt: null,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -4312,6 +4313,7 @@ const teamRow = (
   goalWithheld: false,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -4793,7 +4795,14 @@ const TENANTS: Record<
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
-      return json({ accountIds: [101, 102], next: null });
+      return json({
+        accountIds: [101, 102],
+        members: [
+          { accountId: 101, role: "maintainer" },
+          { accountId: 102, role: "member" },
+        ],
+        next: null,
+      });
     // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
     if (
       method === "GET" &&
@@ -4840,6 +4849,12 @@ const TENANTS: Record<
     }
     if (method === "POST" && url.pathname === "/reach/teams")
       return json({ teamId: 3, slug: "triage", name: "Triage", members: 0 });
+    // A team member added: the role they have now.
+    if (
+      method === "PUT" &&
+      /^\/reach\/teams\/\d+\/members\/\d+$/.test(url.pathname)
+    )
+      return json({ role: "member" });
     if (
       (method === "PUT" || method === "DELETE") &&
       /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(

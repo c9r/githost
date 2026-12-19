@@ -173,7 +173,7 @@ function overdue(view: LifeView, at: number, now: number): string | undefined {
   if (past(view.revokedAt, 0)) return "revoked";
   if (past(view.retiredAt, FINISH_MS)) return "retired";
   if (past(view.stoppedAt, FINISH_MS)) return "stopped";
-  if (past(view.spentAt, SPENT_MS)) return "budget-spent";
+  if (past(view.spentAt, SPENT_MS)) return "budget";
   return undefined;
 }
 
