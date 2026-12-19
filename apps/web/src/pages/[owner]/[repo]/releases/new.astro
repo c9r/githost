@@ -35,7 +35,6 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) =>
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name));
 ---
 <Layout title={`New release · ${name}`} repo={{ name, tab: "code", code: "releases", detail: repo, openPulls: found.openPulls }}>
-  <p class="small"><a href={releasesPath(name)}>← Releases</a></p>
   <PageHeader title="New release" />
   {branches.length === 0 ? (
     <p class="blankslate inline">A release names a commit, and there are none here yet. Push one first.</p>
