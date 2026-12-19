@@ -77,7 +77,8 @@ function merged(
       out.set(s.name, {
         name: s.name,
         level,
-        scope: name,
+        // What its box opens for: another repository's level, for a secret a restore brought back.
+        scope: s.sealedAs ?? name,
         box: s.place === null ? s.box : null,
         standIn:
           s.place === null

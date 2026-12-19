@@ -412,6 +412,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
   overlap_branches:
     "derived: each open branch's paths, measured again by its pull request's next merge/compute",
+  overlaps_backfill:
+    "derived: whether this object queued its overlaps backfill",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",

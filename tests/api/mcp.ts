@@ -1049,6 +1049,13 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: save_wiki_page makes the wiki on its first page, which reads as owner/name.wiki; a reader can't write it",
     async () => {
+      const { out: yet } = await tool<{ pages: unknown[] }>(rd, "wiki_pages", {
+        repo,
+      });
+      expect(
+        yet.isError !== true && yet.structuredContent.pages.length === 0,
+        "a repository with no wiki yet has no pages",
+      );
       const { out: s1 } = await tool<{
         saved: boolean;
         blob: string;
@@ -1194,12 +1201,13 @@ export async function run(t: Helpers): Promise<void> {
         ],
         "wiki_pages lists each page by name, with its file and blob, to a reader",
       );
-      const { out: none } = await tool<{ pages: unknown[] }>(w, "wiki_pages", {
+      const { out: none } = await tool<ToolError>(w, "wiki_pages", {
         repo: repo + "-none",
       });
-      expect(
-        none.isError !== true && none.structuredContent.pages.length === 0,
-        "a repository with no wiki has no pages",
+      eq(
+        [none.isError, none.structuredContent.status],
+        [true, 404],
+        "no repository has no wiki to list",
       );
       const { out: s3 } = await tool<ToolError>(rd, "save_wiki_page", {
         repo,
