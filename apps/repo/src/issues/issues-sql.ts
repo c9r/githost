@@ -3176,6 +3176,29 @@ function hasCrossReference(
   );
 }
 
+/**
+ * The text by which `sourceNumber` in `sourceRepoId` first named issue `number` (the comment, or null
+ * for its body): the one its line was told from. Undefined when it never named it here. A source in
+ * another repository is recorded without it, so it's null.
+ */
+function selectCrossReferenceText(
+  sql: SqlStorage,
+  number: number,
+  sourceRepoId: number,
+  sourceNumber: number,
+): number | null | undefined {
+  const [row] = sql
+    .exec<{ commentId: number | null }>(
+      "SELECT json_extract(data, '$.sourceComment') AS commentId FROM issue_events WHERE event = 'cross-referenced' " +
+        "AND number = ? AND json_extract(data, '$.sourceRepoId') = ? AND json_extract(data, '$.sourceNumber') = ? LIMIT 1",
+      number,
+      sourceRepoId,
+      sourceNumber,
+    )
+    .toArray();
+  return row === undefined ? undefined : (row.commentId ?? null);
+}
+
 /** One page of an issue's timeline events, oldest first, after event `after`. */
 function selectEvents(
   sql: SqlStorage,
@@ -4010,6 +4033,7 @@ export {
   deleteReaction,
   insertEvent,
   hasCrossReference,
+  selectCrossReferenceText,
   selectEvents,
   selectEvent,
   selectOwnReactions,
