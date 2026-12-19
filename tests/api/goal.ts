@@ -207,6 +207,11 @@ export async function run(t: Helpers): Promise<void> {
           },
         },
       );
+      await ok(
+        "PUT",
+        `${repo}/collaborators/${encodeURIComponent(agent.login)}`,
+        { ...as(owner.token), body: { permission: "push" } },
+      );
       const s = await session(t.BASE, agent.token);
       const seen: Record<string, unknown>[] = [];
       const tool = async (name: string, args: Record<string, unknown>) => {
@@ -266,10 +271,9 @@ export async function run(t: Helpers): Promise<void> {
           ...as(agent.token),
           body: {
             branch: "index",
-            base: "main",
-            expect: null,
+            from: "main",
             message: "Index",
-            edits: [{ path: "index.md", content: "# Index\n" }],
+            edits: [{ path: "index.md", content: "# Index\n", base: null }],
           },
         });
         const pull = await ok<{ number: number }>("POST", `${repo}/pulls`, {
@@ -282,7 +286,10 @@ export async function run(t: Helpers): Promise<void> {
         });
         await waitsOn([{ on: "review", person: true }]);
         eq(await stop(), undefined, "a review pending: it rests");
-        await ok("PUT", `${repo}/pulls/${pull.number}/merge`, as(owner.token));
+        await ok("PUT", `${repo}/pulls/${pull.number}/merge`, {
+          ...as(owner.token),
+          body: {},
+        });
         await waitsOn([]);
         expect((await stop()) !== undefined, "merged: nothing pending again");
         const rests = seen
