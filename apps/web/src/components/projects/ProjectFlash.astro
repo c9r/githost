@@ -24,8 +24,8 @@ interface Props {
   field: number | undefined;
 }
 const { outcome: o, action, field } = Astro.props;
-const variant = o === undefined ? "default" : o.kind === "conflict" ? "attention" : o.kind === "refused" ? "danger" : "quiet";
-const title = o?.kind === "conflict" ? "Someone changed this meanwhile." : o?.kind === "refused" ? "Not done." : undefined;
+const variant = o === undefined ? "default" : o.kind === "conflict" || o.kind === "stood" ? "attention" : o.kind === "refused" ? "danger" : "quiet";
+const title = o?.kind === "conflict" ? "Someone changed this meanwhile." : o?.kind === "stood" ? "It had changed already." : o?.kind === "refused" ? "Not done." : undefined;
 ---
 <div class="pj-flash" data-pj-flash>
   {o !== undefined && (

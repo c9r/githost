@@ -506,13 +506,13 @@ async function runQueue(name: string): Promise<void> {
       (_: InboxDomain, state: DurableObjectState) => {
         const at = now();
         const { sql } = state.storage;
-        const next = QueueSql.nextDue(sql, at);
+        const next = QueueSql.nextDue(sql);
         const retry = sql
           .exec<{ at: number | null }>(
-            "SELECT MIN(scheduled) AS at FROM actor_queue WHERE claimedAt IS NULL AND attempts > 0",
+            "SELECT MIN(scheduled) AS at FROM actor_queue WHERE attempts > 0",
           )
           .one().at;
-        const claimed = QueueSql.oldestClaim(sql) !== null;
+        const claimed = QueueSql.memory(sql).running !== undefined;
         return { due: next !== null && next <= at, retry, claimed, now: at };
       },
     );

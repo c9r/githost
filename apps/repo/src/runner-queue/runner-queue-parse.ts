@@ -2,7 +2,12 @@
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
+import { isEffortName, isModelName } from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
+import {
+  jobDevcontainerOf,
+  type JobDevcontainer,
+} from "@githost/lib/devcontainer";
 import { HttpError } from "@githost/lib/http-error";
 import {
   contract,
@@ -146,6 +151,13 @@ function reposOf(
   });
 }
 
+/** A start's devcontainer, as lib's devcontainer.ts made it. */
+function devcontainerOf(v: unknown): JobDevcontainer | undefined {
+  if (v === undefined) return undefined;
+  const d = jobDevcontainerOf(v);
+  return typeof d === "string" ? contract("spec." + d) : d;
+}
+
 function kitOf(v: unknown): JobKit | undefined {
   if (v === undefined) return undefined;
   if (
@@ -210,6 +222,9 @@ function specOf(v: unknown): JobSpec {
       budget: a.budget !== false,
       // Only true turns it on: anything else is a job that runs as any other.
       ...(a.remote_control === true ? { remote_control: true as const } : {}),
+      // Arguments to the harness, so only what can't be read as a flag.
+      ...(isModelName(a.model) ? { model: a.model } : {}),
+      ...(isEffortName(a.effort) ? { effort: a.effort } : {}),
     },
     session: v.session,
     ends: optStr(v, "ends"),
@@ -222,6 +237,7 @@ function specOf(v: unknown): JobSpec {
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
     kit: kitOf(v.kit),
+    devcontainer: devcontainerOf(v.devcontainer),
     path: v.kind === "remove" ? removePathOf(v.path) : undefined,
     by_id:
       v.kind === "remove" && typeof v.by_id === "number" && isCount(v.by_id)
@@ -244,12 +260,15 @@ function containerOf(v: unknown): ContainerDef | undefined {
     return contract("container.size must be one of " + agentSizesSaid());
   if (v.image !== undefined && !isAgentImage(v.image))
     return contract("container.image must be one of " + agentImagesSaid());
+  if (v.sizeAtLeast !== undefined && !isAgentSize(v.sizeAtLeast))
+    return contract("container.sizeAtLeast must be one of " + agentSizesSaid());
   return {
     runnerId: v.runnerId,
     ownerType: v.ownerType,
     name: v.name,
     ...(v.size === undefined ? {} : { size: v.size }),
     ...(v.image === undefined ? {} : { image: v.image }),
+    ...(v.sizeAtLeast === undefined ? {} : { sizeAtLeast: v.sizeAtLeast }),
   };
 }
 

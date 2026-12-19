@@ -29,6 +29,10 @@ const VIEW: Session.View = {
   waitsUntil: null,
   remoteControl: false,
   remoteControlUrl: null,
+  model: null,
+  effort: null,
+  modelFrom: null,
+  effortFrom: null,
   failed: null,
   goalSetAt: 1000,
   goalSetBy: 101,
@@ -71,6 +75,7 @@ function sessionAccount(s: Sent): Answer | undefined {
       body: {
         sessions: [DETAIL],
         next: 1000,
+        chosen: { model: null, effort: null },
         prunedBefore: null,
       } satisfies Session.List,
     };
@@ -98,6 +103,8 @@ function sessionAccount(s: Sent): Answer | undefined {
       status: 200,
       body: { ...VIEW, goalVersion: 1 } satisfies Session.View,
     };
+  if (path === "/session/model")
+    return { status: 200, body: { model: null, effort: "high" } };
   if (path === "/session/role")
     return {
       status: 202,

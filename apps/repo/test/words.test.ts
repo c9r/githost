@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DecisionsOps from "../src/decisions/decisions-ops.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
-import { withoutWords } from "../src/events/words.ts";
+import { withoutSentence, withoutWords } from "../src/events/words.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -261,6 +261,19 @@ describe("words taken back leave every copy", () => {
       kept: [],
       note: "Say more",
       left: [],
+    });
+  });
+
+  it("a mention's sentence goes from an old export, and from a feed event an older Repo sent", () => {
+    const mention = { sourceRepoId: 1, sourceNumber: 2, from: "here" };
+    expect([
+      withoutWords({ ...mention, sentence: SECRET }),
+      withoutWords({ ...mention, sourceSentence: SECRET }),
+      withoutSentence({ ...mention, sentence: SECRET }),
+    ]).toEqual([mention, mention, mention]);
+    // The feed's own excerpt stays: it follows its comment.
+    expect(withoutSentence({ excerpt: { text: "Hi" } })).toEqual({
+      excerpt: { text: "Hi" },
     });
   });
 

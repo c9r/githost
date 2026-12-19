@@ -142,6 +142,8 @@ async function listTenantRepos(
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),
+          privacy: q.privacy ?? null,
+          fork: q.fork === undefined ? null : String(q.fork),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -158,18 +160,32 @@ async function tenantReposByName(
   ).json<Directory.ByNameAnswer>();
 }
 
-/** `GET /directory/repos/public` (repo `public`): which of at most 100 repositories are public now. */
-async function publicTenantRepos(
+/** `GET /directory/repos/shown` (repo `shown`): which of at most 100 repositories are public, and which of those show everyone what agents say about them. */
+async function shownTenantRepos(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   ids: readonly number[],
+): Promise<Directory.ShownAnswer> {
+  const path = "/directory/repos/shown?ids=" + ids.join(",");
+  return await (
+    await callTenant(access, ref, "GET", path)
+  ).json<Directory.ShownAnswer>();
+}
+
+/** `GET /directory/repos/:repoId/agents` (repo `shown`): which of at most 100 agents have a role there. */
+async function tenantAgentsWithRole(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  ids: readonly number[],
 ): Promise<readonly number[]> {
-  const path = "/directory/repos/public?ids=" + ids.join(",");
+  const path =
+    "/directory/repos/" + String(repoId) + "/agents?ids=" + ids.join(",");
   return (
     await (
       await callTenant(access, ref, "GET", path)
-    ).json<Directory.PublicAnswer>()
-  ).public;
+    ).json<Directory.WithRoleAnswer>()
+  ).agents;
 }
 
 /** `GET /directory/search` (a principal). */
@@ -1815,7 +1831,8 @@ export {
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
-  publicTenantRepos as publicRepos,
+  shownTenantRepos as shownRepos,
+  tenantAgentsWithRole as withRole,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

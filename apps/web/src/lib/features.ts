@@ -64,7 +64,7 @@ export const FEATURES: readonly Section[] = [
     "cpu",
     {
       id: "agent-activity",
-      alt: "An agent’s page: who made it, its session, its budget and what it did",
+      alt: "An agent’s page: what it’s working on, who started it, its budget and what it did",
     },
     [
       [
@@ -185,7 +185,7 @@ export const FEATURES: readonly Section[] = [
     "project",
     {
       id: "project",
-      alt: "A project’s page: its status, its plan and what mentions you",
+      alt: "A project’s page: what’s assigned to you, its status and its plan",
     },
     [
       [
@@ -201,6 +201,10 @@ export const FEATURES: readonly Section[] = [
       [
         "See the same issues as a board, a table or a roadmap",
         "program/issues",
+      ],
+      [
+        "Plan work from many repositories in one Project, as a table or a board",
+        "using/projects",
       ],
       [
         "Keep plans and status beside the code, so a clone brings them too",
@@ -252,7 +256,7 @@ export const FEATURES: readonly Section[] = [
     "git-merge",
     {
       id: "pull-branch",
-      alt: "A pull request: the agent that opened it, for whom, its session and its review",
+      alt: "A pull request: the agent that opened it, what happens next, and its review",
     },
     [
       [

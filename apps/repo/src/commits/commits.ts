@@ -54,6 +54,16 @@ interface Committed {
    * its tip, `old` the same, and nothing was written.
    */
   readonly already?: true | undefined;
+  /**
+   * The other open branches changing the files this commit's branch changes, as a push's `remote:`
+   * lines say them (overlaps, §5): absent when there are none. `link.path` is under the repository.
+   */
+  readonly overlaps?:
+    | {
+        readonly lines: readonly string[];
+        readonly link: { readonly text: string; readonly path: string } | null;
+      }
+    | undefined;
 }
 
 /** A file that changed since the caller read it: its blob now (null: no file there now). */
@@ -62,7 +72,63 @@ interface CommitConflict {
   readonly blob: Repo.Oid | null;
 }
 
+/** POST /commits/file: one text file from an editor, at the blob it opened (commits-save.ts). */
+interface FileSave {
+  readonly branch: string;
+  /** A new branch starts here, as a CommitRequest's. The file is compared with the one there. */
+  readonly from?: string | undefined;
+  readonly path: string;
+  /** The path it was opened at, when the save renames it. */
+  readonly was?: string | undefined;
+  /** The blob the editor opened (null: a new file). */
+  readonly base: Repo.Oid | null;
+  /** Its new text, UTF-8, at most MAX_BYTES. */
+  readonly content: Uint8Array;
+  readonly message: string;
+}
+
+/** A passage both edits changed: as the base had it, as it is now, and as this save has it. */
+interface FilePassage {
+  /** Its first line in the file as it is now (1-based). */
+  readonly line: number;
+  /** Its first line in the draft (1-based), and how many lines it has there (this save's). */
+  readonly draftLine: number;
+  readonly draftLines: number;
+  readonly base: string;
+  readonly theirs: string;
+  readonly ours: string;
+}
+
+/** What a save did: landed (merged when the file had changed), or nothing, with what to reopen on. */
+type FileSaved =
+  | {
+      readonly saved: true;
+      readonly path: string;
+      readonly commit: Repo.Oid;
+      /** The file's blob now: the next save's base. */
+      readonly blob: Repo.Oid;
+      /** Someone else's edit landed since `base`, and this one was merged with it. */
+      readonly merged: boolean;
+    }
+  | {
+      readonly saved: false;
+      readonly path: string;
+      /** changed: the passages overlap. gone: deleted since. binary: no longer text. */
+      readonly reason: "changed" | "gone" | "binary";
+      /** The file as it is now, where it's there and is text. */
+      readonly current: {
+        readonly blob: Repo.Oid;
+        readonly content: string;
+      } | null;
+      /** Both edits merged as far as they go, each passage as this save has it; no conflict markers. */
+      readonly draft: string;
+      readonly passages: readonly FilePassage[];
+    };
+
 export type {
+  FilePassage as Passage,
+  FileSave as Save,
+  FileSaved as Saved,
   CommitEdit as Edit,
   CommitRequest as Request,
   Committed,

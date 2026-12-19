@@ -145,19 +145,32 @@ function movedSaid(form: MoveForm, now: FramedItem): string {
   return `Moved ${title}${where === "" ? "" : " " + where}${set}.`;
 }
 
-/** Someone changed the item since the page was drawn (the flash's title says so): nothing changed, and how it is now. */
-function conflictSaid(
+/**
+ * The item changed since the page was drawn (the flash's title says so): this write changed nothing,
+ * and how the item is now. Sent again after a lost answer, the first try may be what changed it, so
+ * it doesn't say it was someone else, or that nothing happened.
+ */
+function conflictOf(
   now: FramedItem,
+  form: MoveForm | SetForm,
   verb: "moved" | "changed",
   ids: readonly number[],
-): string {
+): Outcome {
   const fields = fieldsOf(now.fields);
   const shown = ids.filter((id) => fields.has(id));
   const is =
     shown.length === 0
-      ? " The view shows it as it is now."
-      : ` Its ${holds(now.item, fields, shown, "is")} now.`;
-  return `“${itemTitle(now.item)}” wasn't ${verb}.${is}`;
+      ? "The view shows it as it is now."
+      : `Its ${holds(now.item, fields, shown, "is")} now.`;
+  const title = `“${itemTitle(now.item)}”`;
+  return {
+    kind: form.again ? "stood" : "conflict",
+    item: form.item,
+    said: form.again
+      ? `${title} was changed by your first try, or by someone else. ${is}`
+      : `${title} wasn't ${verb}. ${is}`,
+    undo: undefined,
+  };
 }
 
 async function move(
@@ -185,13 +198,7 @@ async function move(
       ...form.values.map((x) => x.fieldId),
     ]),
   ];
-  if ("conflict" in w)
-    return {
-      kind: "conflict",
-      item: form.item,
-      said: conflictSaid(w.conflict, "moved", ids),
-      undo: undefined,
-    };
+  if ("conflict" in w) return conflictOf(w.conflict, form, "moved", ids);
   return {
     kind: "moved",
     item: form.item,
@@ -279,13 +286,7 @@ async function set(
     ),
   );
   const ids = form.values.map((x) => x.fieldId);
-  if ("conflict" in w)
-    return {
-      kind: "conflict",
-      item: form.item,
-      said: conflictSaid(w.conflict, "changed", ids),
-      undo: undefined,
-    };
+  if ("conflict" in w) return conflictOf(w.conflict, form, "changed", ids);
   const now = w.changed;
   const cleared = form.values.every((x) => x.raw === null);
   const names = ids.map((id) => byId.get(id)?.name ?? "a field").join(" and ");
@@ -318,14 +319,21 @@ async function add(
       return refused(
         `Nothing was added: there's no repository ${owner}/${repo} you can see.`,
       );
-    made = await onProject(s, "project item add", (a) =>
-      ProjectsClient.addItem(a, projectId, {
-        repoId: found.id,
-        owner: found.owner,
-        repo: found.name,
-        number,
-      }),
-    );
+    try {
+      made = await onProject(s, "project item add", (a) =>
+        ProjectsClient.addItem(a, projectId, {
+          repoId: found.id,
+          owner: found.owner,
+          repo: found.name,
+          number,
+        }),
+      );
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 404) throw e;
+      return refused(
+        `Nothing was added: there's no issue or pull request ${owner}/${repo}#${String(number)} you can see.`,
+      );
+    }
   } else {
     made = await onProject(s, "project draft add", (a) =>
       ProjectsClient.addDraft(a, projectId, { title: what.draft, body: "" }),
@@ -373,24 +381,42 @@ async function add(
   }
 }
 
-/** A date field, made: the roadmap uses it from the next read, so it says what to do next. */
-async function newField(
+/** A roadmap's date fields, made: it uses them from the next read, so it says what to do next. */
+async function newFields(
   s: Services,
   projectId: number,
   form: FieldForm,
 ): Promise<Outcome> {
-  await onProject(s, "project field create", (a) =>
-    ProjectsClient.createField(a, projectId, {
-      name: form.name,
-      dataType: "DATE",
-      options: [],
-      iteration: null,
-    }),
-  );
+  const made: string[] = [];
+  // One after the other (two at most), so they're in the order the form names them.
+  for (const name of form.names) {
+    try {
+      await onProject(s, "project field create", (a) =>
+        ProjectsClient.createField(a, projectId, {
+          name,
+          dataType: "DATE",
+          options: [],
+          iteration: null,
+        }),
+      );
+    } catch (e) {
+      const first = made[0];
+      if (first === undefined || !(e instanceof HttpError) || e.status >= 500)
+        throw e;
+      return refused(
+        `Added the date field “${first}”, but not “${name}”: ${e.message.replace(/\.$/, "")}.`,
+      );
+    }
+    made.push(name);
+  }
+  const names = made.map((n) => `“${n}”`).join(" and ");
   return {
     kind: "added",
     item: undefined,
-    said: `Added the date field “${form.name}”. Give an item a date on its row.`,
+    said:
+      made.length === 1
+        ? `Added the date field ${names}. Give an item a date on its row.`
+        : `Added the date fields ${names}. Give an item its dates on its row.`,
     undo: undefined,
   };
 }
@@ -550,6 +576,16 @@ async function viewWrite(
     );
     return said(href.with({}), `Renamed the view “${view.name}”.`);
   }
+  if (form.op === "view-move") {
+    // Saved at once, as GitHub's: the order is the Project's, not an unsaved change of this view.
+    const { view } = await onProject(s, "project view move", (a) =>
+      ProjectsClient.patchView(a, projectId, form.view, {
+        ...PATCH_NONE,
+        after: { viewNumber: form.after },
+      }),
+    );
+    return said(href.with({}), `Moved the view “${view.name}”.`);
+  }
   if (form.op === "view-delete") {
     const { view } = await onProject(s, "project view delete", (a) =>
       ProjectsClient.deleteView(a, projectId, n),
@@ -635,7 +671,7 @@ export async function projectWrite(
           : form.op === "set"
             ? await set(s, found.id, form)
             : form.op === "field"
-              ? await newField(s, found.id, form)
+              ? await newFields(s, found.id, form)
               : form.op === "add"
                 ? await add(s, found.id, form)
                 : refused("Nothing changed: the form names no view.");

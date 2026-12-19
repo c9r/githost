@@ -342,6 +342,7 @@ function rowOf(
       stateReason: null,
       merged: false,
       draft: false,
+      blocked: false,
       issueType: null,
       assignees: i.content.draft.assignees,
       labels: [],
@@ -363,6 +364,7 @@ function rowOf(
       stateReason: null,
       merged: false,
       draft: false,
+      blocked: false,
       issueType: null,
       assignees: [],
       labels: [],
@@ -384,6 +386,7 @@ function rowOf(
     stateReason: f.stateReason,
     merged: f.merged,
     draft: f.draft ?? false,
+    blocked: f.state === "open" && f.blocked === true,
     issueType: f.type,
     assignees: f.assignees,
     labels: f.labels.map((l) => ({ name: l.name, color: l.color })),
@@ -591,10 +594,16 @@ function build(input: GridInput): {
     sums: sumsOf(columnItems.get(h.key) ?? []),
   }));
   const shown = columns.filter((c) => !c.hidden);
-  const groupHeads =
+  // "No <field>" is a group only when an item is in it, or when there'd be no group at all (a new
+  // item needs one to be added in). An option or an iteration is a group whether or not it's empty.
+  const allHeads =
     rowField === undefined
       ? [heading(ALL, view.name)]
       : headingsOf(rowField, items, input.now);
+  const groupHeads =
+    allHeads.length === 1 || cells.has(NONE)
+      ? allHeads
+      : allHeads.filter((h) => h.key !== NONE);
   const perCell = Math.max(1, Math.min(Projects.MAX_PER_CELL, query.perCell));
   const cellOf = (g: string, c: string, from: number): Projects.GridCell => {
     const all = cells.get(g)?.get(c) ?? [];
@@ -649,7 +658,13 @@ function build(input: GridInput): {
     const h = groupHeads.find((x) => x.key === page.cell.group);
     if (h === undefined || !shown.some((c) => c.key === page.cell.column))
       return {
-        grid: { ...base, groups: [], groupsAfter: null, groupsMore: 0 },
+        grid: {
+          ...base,
+          groups: [],
+          groupsAfter: null,
+          groupsBefore: 0,
+          groupsMore: 0,
+        },
         cells,
       };
     return {
@@ -661,13 +676,27 @@ function build(input: GridInput): {
           ]),
         ],
         groupsAfter: null,
+        groupsBefore: 0,
         groupsMore: 0,
       },
       cells,
     };
   }
-  const from = offsetOf("G", page.groups.after);
-  const heads = groupHeads.slice(from, from + Projects.MAX_GROUPS);
+  // A page the groups no longer reach (a filter, or a group gone since) is the first one.
+  const start = offsetOf("G", page.groups.after);
+  const from = start < groupHeads.length ? start : 0;
+  const firstRows = (g: string): number =>
+    shown.reduce(
+      (n, c) => n + Math.min(perCell, cells.get(g)?.get(c.key)?.length ?? 0),
+      0,
+    );
+  const heads: Projects.Heading[] = [];
+  let rows = 0;
+  for (const h of groupHeads.slice(from, from + Projects.MAX_GROUPS)) {
+    rows += firstRows(h.key);
+    if (heads.length > 0 && rows > Projects.MAX_GROUP_ROWS) break;
+    heads.push(h);
+  }
   const next = from + heads.length;
   return {
     grid: {
@@ -679,6 +708,7 @@ function build(input: GridInput): {
         ),
       ),
       groupsAfter: next < groupHeads.length ? cursorOf("G", next) : null,
+      groupsBefore: from,
       groupsMore: groupHeads.length - next,
     },
     cells,
@@ -718,8 +748,8 @@ const dayAt = (e: Projects.RoadmapEnd, last: boolean): string | undefined =>
         : e.iteration.startDate;
 
 /**
- * The date fields a roadmap uses when its view names none, as GitHub "will attempt to use existing
- * date and iteration fields": a date field named for a start (Start, Begin) and one named for a target
+ * The date fields a roadmap uses for an end its view doesn't name, as GitHub "will attempt to use
+ * existing date and iteration fields": a date field named for a start (Start, Begin) and one named for a target
  * (Target, Due, End, Finish, Deadline); a lone date field left over is the target; with no date field
  * at all, a lone iteration field is both. In field order, so the guess is stable.
  */
@@ -756,12 +786,9 @@ function roadmap(
   input: Omit<GridInput, "query"> & { readonly query: Projects.RoadmapQuery },
 ): Projects.Roadmap {
   const { view, fields, query } = input;
-  // The address's, else the view's; a view that names neither uses the fields it would guess.
-  const unset =
-    view.roadmap.startField === null && view.roadmap.targetField === null;
-  const guess = unset
-    ? datesGuessed(fields)
-    : { startField: null, targetField: null };
+  // The address's, else the view's, else the one it would guess. Each end is guessed by itself, so
+  // naming a start never takes away the target the roadmap was already drawing.
+  const guess = datesGuessed(fields);
   const startId =
     query.startField ?? view.roadmap.startField ?? guess.startField;
   const targetId =
@@ -770,7 +797,7 @@ function roadmap(
   const win = query.window;
   const { grid: g, cells } = build({
     ...input,
-    view: { ...view, layout: "roadmap" },
+    // The query says the layout; the view stays as saved, so the page knows it's an unsaved change.
     query: { ...query, layout: "roadmap" },
   });
   const fieldOf = (id: number | null) =>

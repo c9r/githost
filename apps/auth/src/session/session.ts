@@ -3,6 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type { AgentImage } from "@githost/lib/agent-image";
+import type { ModelChoice, RunsOnFrom } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
@@ -77,9 +78,8 @@ interface SessionRest {
   /** People are all it waits for. */
   readonly personOnly: boolean;
   readonly at: number;
-  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  /** When it asked to be woken, at the earliest; null: it didn't. */
   readonly wakeAt: number | null;
-  readonly wakeMessage: number | null;
 }
 
 /**
@@ -180,6 +180,14 @@ interface SessionView {
    * runs on, the one person it opens for (session-ops.ts withLink). Null for anyone else, or without one.
    */
   readonly remoteControlUrl: string | null;
+  /**
+   * The model it runs on and its effort, as it was started, and where each came from. Null until its
+   * start is prepared, and for one from before githost recorded them.
+   */
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelFrom: RunsOnFrom | null;
+  readonly effortFrom: RunsOnFrom | null;
   /**
    * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
    * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
@@ -308,6 +316,19 @@ interface SessionStartBody {
    * it's stopped.
    */
   readonly remoteControl?: boolean | undefined;
+  /**
+   * The model it runs on and how hard it thinks, from this start on, in its harness's own words (lib's
+   * agent-model.ts). Left out, each keeps what was chosen for it; with nothing chosen, its role's
+   * file's, else its maker's, else githost's default.
+   */
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
+}
+
+/** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
+interface SessionModelBody {
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
 }
 
 /** What a start or recast still has to do from the agent's queue: its role's guide to read, its runner's job to queue. */
@@ -351,10 +372,11 @@ interface SessionReach {
     readonly refs: readonly string[] | null;
     readonly paths: readonly string[] | null;
   } | null;
-  /** Its live session's state and goal; null when none is live. */
+  /** Its live session's state and goal, and whether it's on a person's own machine; null when none is live. */
   readonly session: {
     readonly state: SessionState;
     readonly goal: SessionGoal | null;
+    readonly machine: boolean;
   } | null;
   /** Its budget is spent: nothing reaches it until it's funded. */
   readonly exhausted: boolean;
@@ -431,6 +453,8 @@ interface SessionDetail extends SessionView {
 
 interface SessionList {
   readonly sessions: readonly SessionDetail[];
+  /** The model and effort chosen for it, which its next session starts on; null where nobody chose. */
+  readonly chosen: ModelChoice;
   readonly next: number | null;
   /** Retention let sessions started at or before this go (KEEP_SESSIONS); null while none has. */
   readonly prunedBefore: number | null;
@@ -498,6 +522,9 @@ interface SessionJobAgent {
   readonly budget: boolean;
   /** Its sessions run under Remote Control (SessionStartBody.remoteControl); absent: they don't. */
   readonly remote_control?: true | undefined;
+  /** What its session runs on, in its harness's own words; absent: the runner's own setting. */
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
 }
 
 /** POST /session/wake-check's answer. */
@@ -695,13 +722,6 @@ type TranscriptWholeState =
       readonly failed: string | null;
     };
 
-/** A download link's key for a session's whole transcript, open until `until` (program#390). */
-interface TranscriptWholeLink {
-  readonly key: string;
-  readonly until: number;
-  readonly state: TranscriptWholeState;
-}
-
 /** A session's address: its agent and its id. */
 interface SessionRef {
   readonly accountId: number;
@@ -721,6 +741,8 @@ interface SessionDef extends SessionRef {
   readonly cause?: SessionCause | null | undefined;
   /** githost's own door counts its calls to Claude. */
   readonly metered: boolean;
+  /** What was chosen for it; what wasn't is filled in as its start is prepared (fillRunsOn). */
+  readonly chosen?: ModelChoice | undefined;
 }
 
 /** The SQL row (migrations/session/0001-initial.sql), its guide's columns joined, `g`-prefixed. */
@@ -762,6 +784,10 @@ type SessionRow = {
   readonly activitySince: number | null;
   readonly activityAt: number | null;
   readonly metered: number;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelFrom: string | null;
+  readonly effortFrom: string | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -983,6 +1009,11 @@ function fromSessionRow(row: SessionRow): SessionVal {
     remoteControl: row.remoteControlUrl !== null,
     remoteControlUrl: null,
     link: row.remoteControlUrl,
+    model: row.model,
+    effort: row.effort,
+    // The table's CHECK keeps these to RunsOnFrom.
+    modelFrom: row.modelFrom as RunsOnFrom | null,
+    effortFrom: row.effortFrom as RunsOnFrom | null,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -1041,6 +1072,10 @@ function viewOfSession(session: SessionVal): SessionView {
     waitsUntil: session.waitsUntil,
     remoteControl: session.remoteControl,
     remoteControlUrl: session.remoteControlUrl,
+    model: session.model,
+    effort: session.effort,
+    modelFrom: session.modelFrom,
+    effortFrom: session.effortFrom,
     failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
@@ -1193,6 +1228,7 @@ export type {
   SessionStarted as Started,
   SessionPending as Pending,
   SessionGoalBody as GoalBody,
+  SessionModelBody as ModelBody,
   SessionRoleBody as RoleBody,
   SessionLine as Line,
   SessionUndoBody as UndoBody,
@@ -1230,7 +1266,6 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
-  TranscriptWholeLink,
   TranscriptWholeState,
 };
 

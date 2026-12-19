@@ -67,7 +67,7 @@ fields with `... on Issue` or `... on PullRequest`.
 
 **Not served here:**
 
-- `search`, Projects (always empty `projectItems`), dependencies (empty), an organization's list
+- `search`, Projects (always empty `projectItems`), an organization's list
   of issue types (use REST's `GET /orgs/{org}/issue-types`), and the sub-issue mutations (use REST's `…/sub_issues`);
 - reactions' users (counts only);
 - `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);

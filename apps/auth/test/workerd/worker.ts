@@ -240,6 +240,18 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         );
       return new Response(null, { status: 204 });
     }
+    // A repository's devcontainer.json, as a start reads it: what a test stored (`devcontainer`), else
+    // none. `devcontainerFor` keeps whom it was read for.
+    if (request.method === "GET" && url.pathname === "/record/devcontainer") {
+      await this.ctx.storage.put("devcontainerFor", {
+        owner: url.searchParams.get("owner"),
+        agent: url.searchParams.get("agent"),
+        agentOwner: url.searchParams.get("agentOwner"),
+      });
+      return Response.json(
+        (await this.ctx.storage.get<unknown>("devcontainer")) ?? null,
+      );
+    }
     if (request.method === "GET" && url.pathname === "/record/guide") {
       if ((await this.ctx.storage.get<boolean>("down")) === true) {
         await this.ctx.storage.delete("down");
@@ -273,6 +285,7 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         cut: false,
         text,
         kit: (await this.ctx.storage.get<unknown>("kit")) ?? null,
+        runsOn: await this.ctx.storage.get<unknown>("runsOn"),
       });
     }
     // An Inbox's open work, from what a test stored (`openWork`: {repoId, key}), paged by ?limit=,

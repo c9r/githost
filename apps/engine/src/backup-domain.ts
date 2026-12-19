@@ -38,7 +38,7 @@ import type {
   InstanceDeploy,
   InstanceDeployBody,
 } from "@githost/lib/backup-run";
-import { verifiedAfter } from "@githost/lib/backup-run";
+import { endedByReport, verifiedAfter } from "@githost/lib/backup-run";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
 import {
   backupStart,
@@ -106,9 +106,13 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     this.held = true;
   }
 
-  /** The latest run, for an operator's look (wrangler, a test). */
+  /** The latest run: ended as its report says, when it's over and this object wasn't there to see it. */
   last(): Run | null {
-    return this.ctx.storage.kv.get<Run>(LAST) ?? null;
+    const { kv } = this.ctx.storage;
+    const run = kv.get<Run>(LAST);
+    if (run === undefined) return null;
+    if (this.ctx.container?.running === true) return run;
+    return endedByReport(run, kv.get<BackupReport>(REPORT) ?? null);
   }
 
   /** Whether a run is going, the latest, and the report it sent, for a site administrator (EngineService /backup). */

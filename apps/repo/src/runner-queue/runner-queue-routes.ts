@@ -92,6 +92,15 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
       "The runner's take channel: a Hibernatable WebSocket upgrade. Reconnecting sends what's ready.",
   },
   {
+    aspect: "link",
+    method: "GET",
+    path: "/socket",
+    accepts: [runner],
+    subrequests: 0,
+    summary:
+      "A self-hosted runner's own socket (MECHANISMS.md §8): a Hibernatable WebSocket its jobs are pushed down, held while it's connected; open is online, and its close or silence past the watch is how a silent death is seen. Connecting writes nothing but a lease per job handed. 409 for a container.",
+  },
+  {
     aspect: "jobs",
     method: "POST",
     path: "/jobs/take",

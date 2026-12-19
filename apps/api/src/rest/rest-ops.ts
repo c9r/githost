@@ -30,7 +30,7 @@ import {
   type JobClaims,
 } from "../caller/job-caller.ts";
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
-import { chargeAddress } from "@githost/lib/shed";
+import { chargeAddress, chargeNow, NOW_LIMIT } from "@githost/lib/shed";
 import { exportReader } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { exportTokenReader } from "../admin/export-token.ts";
@@ -135,6 +135,26 @@ function badCredentials(message = "Bad credentials"): HttpError {
     type: "bad_credentials",
     message,
   });
+}
+
+/**
+ * Whether the request carries no credential, charged then to its address's limit for Agents pages
+ * (NowLimiter) instead of its 60 a minute: 403 past it, as callerOf's. A request with one is
+ * callerOf's to charge.
+ */
+async function strangerWatching(call: RestCall): Promise<boolean> {
+  const { env, request } = call;
+  if (request.headers.has("authorization")) return false;
+  const ok = await chargeNow(
+    env.NowLimiter,
+    request.headers.get("cf-connecting-ip"),
+  );
+  enforceRate(
+    request,
+    { kind: "anonymous" },
+    anonymousRate(ok, Date.now(), NOW_LIMIT),
+  );
+  return true;
 }
 
 /**
@@ -654,6 +674,7 @@ export {
   WRITE_METER,
   bodyOf,
   callerOf,
+  strangerWatching,
   depsFor,
   depsOf,
   getMeta,

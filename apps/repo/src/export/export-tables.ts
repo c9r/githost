@@ -52,6 +52,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   },
   labels: {},
   issue_labels: {},
+  issue_dependencies: {},
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
@@ -408,6 +409,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
   overlap_branches:
     "derived: each open branch's paths, measured again by its pull request's next merge/compute",
+  overlaps_backfill:
+    "derived: whether this object queued its overlaps backfill",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",

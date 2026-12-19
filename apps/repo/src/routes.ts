@@ -51,7 +51,7 @@ import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
 import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
-import { OVERLAP_ROUTES } from "./overlap/overlap-routes.ts";
+import { OVERLAPS_ROUTES } from "./overlaps/overlaps-routes.ts";
 import {
   WEBHOOKS_CONSUMERS,
   WEBHOOKS_ROUTES,
@@ -83,7 +83,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...RELEASES_ROUTES,
     ...DEPLOYMENTS_ROUTES,
     ...WATCHES_ROUTES,
-    ...OVERLAP_ROUTES,
+    ...OVERLAPS_ROUTES,
     ...FORKS_ROUTES,
     ...WIKI_ROUTES,
     ...WEBHOOKS_ROUTES,
