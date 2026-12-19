@@ -445,9 +445,15 @@ describe("a Project's backup", () => {
       const owner = await sealOf(OWNER);
       const P = projectOf(project.id);
       // A fourth item, archived: three in its views, four in all.
-      const { item } = await ok<Projects.FramedItem>(P, owner, "POST", "/drafts", {
-        title: "Shelved",
-      });
+      const { item } = await ok<Projects.FramedItem>(
+        P,
+        owner,
+        "POST",
+        "/drafts",
+        {
+          title: "Shelved",
+        },
+      );
       await ok(P, owner, "PATCH", `/items/${String(item.itemId)}`, {
         archived: true,
       });
@@ -485,9 +491,9 @@ describe("a Project's backup", () => {
               },
             },
           };
-      expect(
-        copy.tables["project"]?.columns.includes("items_open"),
-      ).toBe(eleven);
+      expect(copy.tables["project"]?.columns.includes("items_open")).toBe(
+        eleven,
+      );
       await ok(P, owner, "DELETE", "/");
       const back = await bringBack(copy, []);
       const counts = await runInDurableObject(
@@ -495,15 +501,13 @@ describe("a Project's backup", () => {
         (_o, state: DurableObjectState) =>
           state.storage.sql
             .exec<{ all: number; open: number; n: number; m: number }>(
-              "SELECT items_all AS \"all\", items_open AS open, (SELECT count(*) FROM items) AS n, " +
+              'SELECT items_all AS "all", items_open AS open, (SELECT count(*) FROM items) AS n, ' +
                 "(SELECT count(*) FROM items WHERE archived_at IS NULL) AS m FROM project",
             )
             .one(),
       );
       expect(counts).toEqual({ all: 4, open: 3, n: 4, m: 3 });
-      expect(
-        (await projectById(reads(env.directory), back.id))?.items,
-      ).toBe(3);
+      expect((await projectById(reads(env.directory), back.id))?.items).toBe(3);
     },
   );
 
