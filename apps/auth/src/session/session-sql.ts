@@ -21,6 +21,7 @@ import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
 import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
 import woken0001 from "../../migrations/session-woken/0001-woken-from.sql";
+import canceled0001 from "../../migrations/session-canceled/0001-stopping-at.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -57,6 +58,12 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session-stopped", version: 1, name: "stopped", sql: stopped0001 },
   // A column of Session, its own aspect likewise.
   { aspect: "session-woken", version: 1, name: "woken-from", sql: woken0001 },
+  {
+    aspect: "session-canceled",
+    version: 1,
+    name: "stopping-at",
+    sql: canceled0001,
+  },
 ];
 
 const COLUMNS =
@@ -139,6 +146,22 @@ function selectOpen(
     )
     .toArray()[0];
   return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/** When someone asked this ended session to stop; when it ended, for one stopped before that was kept. */
+function selectStoppedAt(
+  sql: SqlStorage,
+  ref: Session.Ref,
+): number | undefined {
+  return (
+    sql
+      .exec<{ at: number | null }>(
+        "SELECT coalesce(stoppingAt, endedAt) AS at FROM Session WHERE accountId = ? AND id = ?",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray()[0]?.at ?? undefined
+  );
 }
 
 /** The agent's newest session, of those kept, whatever its state. */
@@ -416,7 +439,8 @@ function moveSession(
         "nativeId = coalesce(?, nativeId), workdir = coalesce(?, workdir), " +
         "endedAt = CASE WHEN ? = 'ended' THEN ? ELSE endedAt END, " +
         "endedWhy = CASE WHEN ? = 'ended' THEN ? ELSE endedWhy END, " +
-        "endedBy = coalesce(endedBy, ?), kept = coalesce(?, kept) " +
+        "endedBy = coalesce(endedBy, ?), kept = coalesce(?, kept), " +
+        "stoppingAt = CASE WHEN ? = 'stopping' THEN coalesce(stoppingAt, ?) ELSE stoppingAt END " +
         "WHERE accountId = ? AND id = ? RETURNING id",
       to,
       to,
@@ -430,6 +454,8 @@ function moveSession(
       move.why ?? null,
       move.by ?? null,
       kept,
+      to,
+      now,
       ref.accountId,
       ref.id,
     )
@@ -538,7 +564,9 @@ function markWoken(
     sql
       .exec(
         "UPDATE Session SET wokenBy = ?, wokenAt = ?, wokenFrom = ? WHERE accountId = ? AND id = ? " +
-          "AND state IN ('running', 'asleep') RETURNING id",
+          "AND state IN " +
+          LIVE +
+          " RETURNING id",
         by,
         now,
         from === null ? null : JSON.stringify(from),
@@ -625,7 +653,7 @@ function revertSession(
 ): void {
   sql
     .exec(
-      "UPDATE Session SET state = ?, since = ?, endedBy = NULL WHERE accountId = ? AND id = ? " +
+      "UPDATE Session SET state = ?, since = ?, endedBy = NULL, stoppingAt = NULL WHERE accountId = ? AND id = ? " +
         "AND state = 'stopping' RETURNING id",
       state,
       since,
@@ -1104,6 +1132,7 @@ export {
   revertSession as revert,
   selectLastEnded,
   selectNewest,
+  selectStoppedAt,
   selectNewestOnRunner,
   selectLastGoal,
   selectLastRan,
