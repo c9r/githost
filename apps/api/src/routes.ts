@@ -306,7 +306,26 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "main's revoke of an account and the agents it made (scripts/backup.ts restores a revoked account so), a person by login or an agent as `owner%2Fname`. After the caller and auth's site-admin (1): the account from the directory's primary (1), its Account's POST /revoke on the caller's seal (1), which marks it an administrator's. 204; 404 for no such live account.",
+      "main's revoke of an account and the agents it made (scripts/backup.ts restores a revoked account so), a person by login or an agent as `owner%2Fname`. After the caller and auth's site-admin (1): the account from the directory's primary (1), its Account's POST /revoke on the caller's seal (1), which marks it an administrator's. 200 {login, organizations_without_owner: [{id, login}], more, complete}: the organizations this leaves with no owner who can act, which it never refuses for; `complete` false while some organization's owners aren't known yet. 404 for no such live account.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/accounts/:login/owns-alone",
+    accepts: [raw],
+    // admin-owners BOUNDS.settled (7), which test/routes.test.ts holds it to.
+    subrequests: CALLER_CALLS + 2 + 7,
+    summary:
+      "{organizations: [{id, login}], more, complete}: the organizations a revoke of this person would leave with no owner who can act, asked before it. After the caller and auth's site-admin (1): the person from the directory's primary (1), the directory's copy of every organization's owners (1), and, while some organizations haven't told it theirs, which (1), up to 4 of their Tenants asked (4) and the read again (1). 404 for no such person.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/orgs/without-owner",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1 + 7,
+    summary:
+      "{organizations: [{id, login}], next, complete}: the organizations with no owner who can act, newest first, 100 a page (`?cursor=` the page before's `next`). Calls as GET /api/admin/accounts/:login/owns-alone, less the person. An owner is named with PUT /api/v3/orgs/:org/memberships/:username.",
   },
   {
     aspect: "admin",
@@ -1313,9 +1332,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/api/v3/orgs/:org/memberships/:username",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed or an agent of the org's or the caller's, which joins at once as a member: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
+      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed or an agent of the org's or the caller's, which joins at once as a member: org-v3 putMembership (≤4: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id; and, when that refuses a role of admin, auth's site-admin and the Tenant's PUT /reach/owners/:id, by which a site administrator names an owner, `active` at once, where no owner can act. Where one can, the refusal stands).",
   },
   {
     aspect: "rest",
@@ -5600,7 +5619,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "{next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their own full personal token alone: auth's POST /browser/code at their Account (1), which refuses any other credential. The web session ends no later than the token. 201 {url, expires_at}.",
+      "{next?}: a one-time URL (60 s) that signs a browser in as the caller: a person with their own full personal token alone, or an agent with its own token (fine-grained too, whose limits the browser keeps): auth's POST /browser/code at their Account (1), which refuses any other credential. The web session ends no later than the token. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",

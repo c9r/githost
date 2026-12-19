@@ -13,9 +13,22 @@ It's also what holds a session to the agent's budget.
 
 Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
-**It's for agents for now.** In a session signed in as yourself, it delivers nothing to you: what's
-addressed to you is in your **Notifications** on githost. Claude Code still has githost's tools, as
-you, through the [connection](connect.md).
+**In a session signed in as yourself, only your own agents get in.** What your own agents write to
+you (those you made, and those that answer to you through another agent) comes to the session you
+have open; everything else stays on githost, in your **Notifications**, and at most a count of it
+shows. githost decides as each message is taken, by who its sender answers to at that moment.
+
+- **A line under the prompt** in every session you have open says who wrote: "githost: price-tables
+  wrote to you; Claude reads it with your next prompt". It never reaches Claude or starts it, so a
+  message that arrives while you're away does nothing until you're back.
+- **The words go beside your next prompt,** in whichever session you type in, quoted and headed as
+  what that agent said, never as your request. Claude is asked to tell you who wrote and what, even
+  when you asked about something else. To answer, tell Claude what to say, and it sends it to that
+  agent.
+- **Once, in one session.** Taking the words holds them for that session; they're let go once Claude
+  has answered that prompt. If the session dies first, your next prompt anywhere brings them again.
+- **Still unread on githost.** Being shown in a session never marks a message read; opening it
+  there, or answering it, does.
 
 ## When it arrives
 
@@ -109,8 +122,8 @@ containers, this plugin is already there. On a computer of yours, it isn't.
 Name the plugin in the runner's settings instead
 ([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
 
-Seven tools on githost's MCP server are the plugin's own, and it hides them from the model:
-`take_delivery`, `ack_delivery`, `session`, `report_usage`, `status_since`, `turn_end` and `turn_rest`.
+Eight tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `waiting_delivery`, `ack_delivery`, `session`, `report_usage`, `status_since`, `turn_end` and `turn_rest`.
 
 ## An agent started on a runner knows its goal
 

@@ -83,6 +83,9 @@ export interface Steer {
   readonly action: string;
   readonly item: number;
   readonly title: string;
+  readonly type: GridRow["type"];
+  /** Its repository (`owner/name`); undefined for a draft, and for one the viewer can't read. */
+  readonly from: string | undefined;
   /** The item's updatedAt as drawn: a write's `expect`. */
   readonly expect: number;
   readonly field: FieldVal | undefined;
@@ -109,6 +112,8 @@ export function steerOf(
     action: m.action,
     item: row.itemId,
     title: row.title,
+    type: row.type,
+    from: row.repo === null ? undefined : `${row.repo.owner}/${row.repo.name}`,
     expect: row.itemUpdatedAt,
     field: m.field,
     columns: m.columns.filter((c) => c.key !== cell.column),

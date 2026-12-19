@@ -1508,6 +1508,7 @@ const started = (
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
   ...more,
 });
@@ -4322,6 +4323,7 @@ const teamRow = (
   revokedAt: null,
   retiredAt: null,
   goalWithheld: false,
+  mayCall: false,
   run: { state: "none", since: null, session: null },
   goal: null,
   held: null,
