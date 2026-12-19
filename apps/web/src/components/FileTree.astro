@@ -7,6 +7,7 @@
  *
  * @example <FileTree files={[{ path: "src/a.ts", status: "modified", additions: 3, deletions: 1 }]} />
  */
+import LineCounts from "./LineCounts.astro";
 import Icon from "./Icon.astro";
 import { counted } from "../lib/format";
 export interface TreeFile { path: string; status: string; additions: number; deletions: number; threads?: number }
@@ -28,7 +29,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
   <div class="ftree-head">
     <p class="ftree-title">{counted(total, "file")} changed{note}</p>
     {/* The sums are the listed files': past them, the line says so rather than pass for the whole change. */}
-    <p class="ftree-sum">{adds > 0 && <span class="adds">+{adds.toLocaleString("en-US")}<span class="sr-only"> lines added</span></span>} {dels > 0 && <span class="dels">−{dels.toLocaleString("en-US")}<span class="sr-only"> lines removed</span></span>}{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
+    <p class="ftree-sum"><LineCounts adds={adds} dels={dels} grouped />{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
     <slot name="more" />
   </div>
   {/* On a phone the list folds under its summary (a few files stay open): the diffs come first.
