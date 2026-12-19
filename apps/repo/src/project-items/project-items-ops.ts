@@ -145,8 +145,8 @@ function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
   queueFacts(sql, number, now);
   // A new title is its sub-issues' parent title too (extrasOf): at most Issues.MAX_SUB_ISSUES.
   if (event.type === "issues.edited" && retitled(event))
-    for (const child of IssuesSql.selectSubIssueNumbers(sql, number))
-      queueFacts(sql, child, now);
+    for (const child of IssuesSql.selectSubKeys(sql, number))
+      if (child.repoId === null) queueFacts(sql, child.number, now);
   if (CHANGES_OTHERS.has(event.type)) {
     const parent = IssuesSql.selectRow(sql, number)?.parent ?? null;
     if (parent !== null) queueFacts(sql, parent, now);

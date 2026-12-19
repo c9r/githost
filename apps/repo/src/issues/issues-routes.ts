@@ -33,6 +33,8 @@ const COLLAB = service(FRONTS, "collab");
 
 /** Another Repo telling this one of a cross-reference (issues-xref.ts): S(repo, cross-reference). */
 const CROSS_REFERENCE = service(["repo"], "cross-reference");
+/** Another Repo, the other end of a sub-issue link it dropped (issues-subs.ts): S(repo, sub-issue-link). */
+const SUB_ISSUE_LINK = service(["repo"], "sub-issue-link");
 /** An agent's Inbox telling this one it heard the comments that mentioned it: S(repo, mention-heard). */
 const MENTION_HEARD = service(["repo"], "mention-heard");
 
@@ -265,7 +267,61 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 16,
     summary:
-      "{sub_issue_id, after_id | before_id}: a sub-issue moved just after or before a sibling (triage), the parent after.",
+      "{sub_issue_id, after_id | before_id, and sub_issue_repo, after_repo, before_repo for one in another repository}: a sub-issue moved just after or before a sibling (triage), the parent after.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/parent-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number, replace_parent?}: the sub-issue's end of a link to a parent in another repository (triage; issues-subs.ts). Refuses a pull request, a parent it has without replace_parent, and a sub-issue elsewhere below it. {below}: the levels that hang from it, itself included.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/parent-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number}: the sub-issue's end of its link to that parent dropped, if it names it (triage), and the parent's end told. 204 either way.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/sub-issues-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number, below}: the parent's end of a link to a sub-issue in another repository, made its last (triage), once that end has taken this parent; the parent after (201). Refuses a pull request, a parent with Issues.MAX_SUB_ISSUES, a chain above that crosses already, and nesting past Issues.MAX_SUB_DEPTH.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/sub-issues-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number}: that sub-issue in another repository no longer this one's (triage), and its end told; the parent after. 404 if it isn't one.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/sub-issue-of",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "?repo_id=&number=: this issue, whole, if its end lists that issue in another repository as a sub-issue; 404 otherwise. How a reader checks the parent a sub-issue's end names.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/sub-issue-link",
+    accepts: [SUB_ISSUE_LINK],
+    subrequests: 2,
+    summary:
+      "{end, repo_id, number}, from the other end of a sub-issue link that dropped it: this end drops its own if it still names that one (`parent`: its listing of that sub-issue; `sub`: its naming of that parent). 204; 404 for no such issue.",
   },
   {
     aspect: "issues",
