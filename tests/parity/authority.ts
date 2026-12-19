@@ -2500,7 +2500,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:2085",
+      system: "apps/auth/src/session/session-ops.ts:2169",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2749,7 +2749,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:3322",
+      system: "apps/auth/src/session/session-ops.ts:3406",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -6348,7 +6348,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:778",
       check:
         "GET board (api.ts:778), legacy record/conversation (:834), decisions/<path> decision file (:849), projects list and page (:871) and legacy record summary (:898) each require contents:read (need()).",
-      system: "apps/repo/src/record/record-http.ts:637",
+      system: "apps/repo/src/record/record-http.ts:653",
       anchor: ': await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6360,7 +6360,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:814",
       check:
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
-      system: "apps/repo/src/record/record-http.ts:637",
+      system: "apps/repo/src/record/record-http.ts:653",
       anchor: ': await can(access, "contents:read")',
       status: "same",
       how: "Same since rev-git's collab-counts-1: api serves GET /api/repos/:o/:r/issues/schema and /issues/counts (rest getIssueSchema, getValueCounts), and the Repo's GET /record/schema and /record/counts decide contents:read at the one can() every record read passes. Counts come from the issue index in one bounded DO SQL read of the project's first 2,000 issue files (issues_complete false past that), where main counted every issue from tables it kept; keys and values capped at 50 as main's were.",
@@ -6372,7 +6372,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:779",
       check:
         "GET /conversations/:subject on a file subject (an issue file's thread) requires contents:read, else 404.",
-      system: "apps/repo/src/record/record-http.ts:637",
+      system: "apps/repo/src/record/record-http.ts:653",
       anchor: ': await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6384,7 +6384,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:766",
       check:
         "GET /conversations?similar= (titles of open issue files) answers an empty list unless the caller has contents:read.",
-      system: "apps/repo/src/record/record-http.ts:637",
+      system: "apps/repo/src/record/record-http.ts:653",
       anchor: ': await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6516,7 +6516,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:1057",
+      system: "apps/repo/src/record/record-http.ts:1082",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -7047,7 +7047,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:251",
       check:
         "The legacy /api/repos/:repo mount first requires metadata:read on the repository (401 anonymous / 404 otherwise) for every collab call.",
-      system: "apps/repo/src/record/record-http.ts:637",
+      system: "apps/repo/src/record/record-http.ts:653",
       anchor: ': await can(access, "contents:read");',
       status: "different",
       how: "No mount-level gate; each Repo handler's own can() (contents:read and up) implies the repository is visible, and can() answers 404 when the role is null (apps/repo/src/repo/can.ts:671).",

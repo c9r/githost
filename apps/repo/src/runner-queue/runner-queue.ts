@@ -9,6 +9,7 @@
 
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
+import type { JobDevcontainer } from "@githost/lib/devcontainer";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -160,6 +161,12 @@ interface Job {
   readonly cut?: string | undefined;
   /** A start's, renew's or resume's in a role whose program gives one. */
   readonly kit?: JobKit | undefined;
+  /**
+   * A start's, renew's or resume's whose goal's repository has a devcontainer.json (lib's
+   * devcontainer.ts), read as it was asked: githostd applies it in the container, and keeps it with the
+   * agent's folder for the wakes after.
+   */
+  readonly devcontainer?: JobDevcontainer | undefined;
   readonly lease_until: number;
 }
 
@@ -187,6 +194,11 @@ interface ContainerDef extends RunnerQueueRef {
   readonly size?: AgentSize | undefined;
   /** The image its start asked for, kept from then on; absent keeps what it has. */
   readonly image?: AgentImage | undefined;
+  /**
+   * The least size its start needs (a devcontainer's hostRequirements): the size it has, or `size`, is
+   * raised to it, and never lowered by it.
+   */
+  readonly sizeAtLeast?: AgentSize | undefined;
 }
 
 type EnqueueRefusal =
