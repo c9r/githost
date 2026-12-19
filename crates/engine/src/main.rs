@@ -60,6 +60,7 @@ mod pathgrant;
 mod make;
 mod markdown;
 mod rawdiff;
+mod linediff;
 mod session;
 mod overlap;
 mod pushhooks;
