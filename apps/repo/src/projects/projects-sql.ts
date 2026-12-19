@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
+import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -36,6 +37,7 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
+  { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
 ];
 
 // ---- the Project ----
@@ -342,13 +344,17 @@ function insertField(
   },
   at: number,
 ): number {
+  // Last, after the kept fields: a max over the table would read every field (fields.position has
+  // no index), and a field's own read is what the kept copy is for.
+  const position = Math.max(0, ...keptFields(sql).map((k) => k.position)) + 1;
   const [row] = sql
     .exec<{ field_id: number }>(
       "INSERT INTO fields (name, name_lc, data_type, position, config, created_at, updated_at) " +
-        "VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM fields), ?, ?, ?) RETURNING field_id",
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING field_id",
       f.name,
       f.name.toLowerCase(),
       f.dataType,
+      position,
       f.iteration === null
         ? null
         : JSON.stringify({
@@ -855,21 +861,30 @@ function itemOfContent(
     .toArray()[0]?.item_id;
 }
 
+/**
+ * Its counts set from its items, every one read: for a restore, whose rows went in with counts of
+ * their own as well as the triggers' (projects-restore.ts commit). Nothing else needs it.
+ */
+function recountItems(sql: SqlStorage): void {
+  sql.exec(
+    "UPDATE project SET items_all = (SELECT count(*) FROM items), " +
+      "items_open = (SELECT count(*) FROM items WHERE archived_at IS NULL)",
+  );
+}
+
+/** Its items, archived or not: kept on its row (migration 0011's triggers), one row read. */
 function countItems(sql: SqlStorage): number {
   return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM items").toArray()[0]
+    sql.exec<{ n: number }>("SELECT items_all AS n FROM project").toArray()[0]
       ?.n ?? 0
   );
 }
 
-/** Its items not archived (GitHub's items totalCount by default). */
+/** Its items not archived (GitHub's items totalCount by default): kept on its row, one row read. */
 function countOpenItems(sql: SqlStorage): number {
   return (
-    sql
-      .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
-      )
-      .toArray()[0]?.n ?? 0
+    sql.exec<{ n: number }>("SELECT items_open AS n FROM project").toArray()[0]
+      ?.n ?? 0
   );
 }
 
@@ -1631,6 +1646,7 @@ export {
   countFields,
   countItems,
   countOpenItems,
+  recountItems,
   deleteField,
   deleteItem,
   fieldNamed,

@@ -1,0 +1,73 @@
+---
+// An org's agents to manage (/orgs/<org>/settings/agents), its owners' alone: list, create (`?new=1`;
+// its first token is shown once, in this response), revoke and restore, the same panel as your own
+// (Settings › Agents, AgentsPanel). What they're doing is the org's Agents tab (../agents.astro). On
+// the org's Account's agents (auth, through lib/account/agents.ts), after readOrg (who you are in
+// it); auth decides who may manage them.
+import AgentsPanel from "../../../../components/AgentsPanel.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { agentsAction, listOwned, type ShownToken } from "../../../../lib/account/agents";
+import { readOrg } from "../../../../lib/account/orgs";
+import { exactly, keyAt, keyLinks, keyQuery, nameKey } from "../../../../lib/paging";
+import { orgAgentsPath, orgAgentsSettingsPath, settingsPath } from "../../../../lib/format";
+import { flash } from "../../../../lib/page";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = orgAgentsSettingsPath(o.login);
+const tokensFor = (login: string, q: Record<string, string> = {}) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login, ...q })}`;
+
+let formError: string | null = null;
+let shown: ShownToken | null = null;
+if (Astro.request.method === "POST") {
+  const r = await agentsAction(services, await Astro.request.formData(), { owner: o, here });
+  if (r !== null && "redirect" in r) return Astro.redirect(r.redirect, 303);
+  if (r !== null && "formError" in r) formError = r.formError;
+  if (r !== null && "shown" in r) shown = r.shown;
+}
+
+const at = keyAt(Astro.url, nameKey);
+const agents = await listOwned(services, o, at.after, { stats: true });
+const links = keyLinks(Astro.url, at, agents.next);
+const q = Astro.url.searchParams;
+const showForm = q.get("new") === "1" || formError !== null;
+const note = flash(Astro.url);
+---
+<SettingsLayout org={{ login: o.login, name: o.name }} title="Agents" current="agents">
+  <div class="stack-lg">
+    <div class="org-agents-head">
+      <div>
+        <h1 class="org-agents-h">Agents</h1>
+        <p class="muted">Agents started in {o.login}. Each has its own login, tokens and history; it reaches what its grant allows here, and the repositories and teams you add it to. What they're doing is on <a href={orgAgentsPath(o.login)}>{o.login}'s Agents tab</a>.</p>
+      </div>
+      {!showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <AgentsPanel
+      agents={agents.items}
+      total={exactly(agents.total)}
+      mints
+      previous={links.previous}
+      following={links.next}
+      at={keyQuery(at)}
+      shown={shown}
+      here={here}
+      tokensFor={tokensFor}
+      manage
+      heading={`${o.login}'s agents`}
+      showForm={showForm}
+      formError={formError}
+      confirm={q.get("confirm")}
+      confirmLogin={q.get("login")}
+      empty={`No agents yet. Create one per job ${o.login} runs (reviewing, deploying, triage), so each has its own tokens and history.`}
+    />
+  </div>
+</SettingsLayout>
+<style>
+  .org-agents-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+  .org-agents-head p { margin: var(--space-1) 0 0; max-width: 60ch; }
+  .org-agents-h { margin: 0; font-size: var(--text-xl); font-weight: var(--fw-semibold); }
+</style>
