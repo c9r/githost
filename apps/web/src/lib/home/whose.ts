@@ -24,3 +24,29 @@ export function orgReads(
       })),
   ];
 }
+
+/**
+ * Agents' words with the issue each names only where the viewer reads its repository now, by the
+ * name it has now. An agent's home answers its words to people who can't read every repository it
+ * works in, and the issue would tell them a private one's name.
+ */
+export function issuesReadable<
+  A extends {
+    readonly said: {
+      readonly issue: { readonly repoId: number; readonly repo: string } | null;
+    } | null;
+  },
+>(agents: readonly A[], readable: ReadonlyMap<number, string>): A[] {
+  return agents.map((a) => {
+    const issue = a.said?.issue ?? null;
+    if (a.said === null || issue === null) return a;
+    const repo = readable.get(issue.repoId);
+    return {
+      ...a,
+      said: {
+        ...a.said,
+        issue: repo === undefined ? null : { ...issue, repo },
+      },
+    };
+  });
+}

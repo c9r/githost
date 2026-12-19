@@ -10,10 +10,9 @@
 // Bounds, in subrequests: 6 first (the open pull requests, those requesting the viewer's review, the
 // open items mentioning them, events, the marker, and whose agents they answer for), then each owner's
 // newest words (at most HOME_OWNERS) beside each owner's totals (at most MAX_OWNERS) and the owners'
-// names (1), then
-// which Projects the named issues are on (at most ORDER_REPOS) and the orders shown (at most
-// ORDERS_SHOWN), beside the people and repositories (2), plus 1 on a first run (the viewer's
-// repositories), asked only when nothing is ready for them and they have no agents; then the feed's
+// names (1), then which Projects the named issues are on (at most ORDER_REPOS) and the orders shown
+// (at most ORDERS_SHOWN), beside the people and repositories (2) and which of the repositories the
+// agents name the viewer reads (1), plus 1 on a first run (the viewer's repositories), asked only when nothing is ready for them and they have no agents; then the feed's
 // older page back toward the marker (./feed.ts), only if the page's budget leaves room after what's
 // still to come. The depth gives way, never the budget.
 
@@ -38,6 +37,7 @@ import {
   readOrders,
   type Order,
 } from "./order";
+import { issuesReadable } from "./whose";
 import { homeRow, type HomeRow } from "./row";
 import { feedSeen } from "../inbox/read";
 import { people, type People } from "../repo/collab";
@@ -179,10 +179,11 @@ export async function readHome(s: Services): Promise<Home> {
   // Without the marker, what's new can't be told from what isn't: the feed reads as unread.
   const first = marker === UNREAD ? UNREAD : newestPage;
   const seen = marker === UNREAD ? undefined : marker;
-  const agents = saying.agents;
-  const named = orderRepos(agents);
-  // Still to come once the feed is read: the orders, the people and repositories, and a first run's one.
-  const after = ORDER_REPOS + ORDERS_SHOWN + 2 + 1;
+  const told = saying.agents;
+  const named = orderRepos(told);
+  // Still to come once the feed is read: the orders, the people and repositories, which of the
+  // repositories the agents' words name the viewer reads, and a first run's one.
+  const after = ORDER_REPOS + ORDERS_SHOWN + 2 + 1 + 1;
   const feed =
     first === UNREAD
       ? UNREAD
@@ -204,10 +205,10 @@ export async function readHome(s: Services): Promise<Home> {
   const page = (p: ReadsClient.ReviewsAnswer | Unread) =>
     p === UNREAD ? [] : p.reviews;
   const listed = [...page(reviews), ...page(requested), ...page(mentioned)];
-  const [orders, who, repo] = await Promise.all([
+  const [orders, who, repo, readable] = await Promise.all([
     orUnread(readOrders(s, named)),
     people(s, [
-      ...agents.map((a) => a.agentId),
+      ...told.map((a) => a.agentId),
       ...reviewIds(listed),
       ...eventIds(kept),
     ]),
@@ -215,7 +216,17 @@ export async function readHome(s: Services): Promise<Home> {
       ...listed.map((e) => e.repoId),
       ...kept.map((e) => e.repoId),
     ]),
+    orUnread(
+      readableRepos(s, [
+        ...new Set(told.flatMap((a) => a.said?.issue?.repoId ?? [])),
+      ]),
+    ),
   ]);
+  // Unread, no issue is named: the words still show.
+  const agents = issuesReadable(
+    told,
+    readable === UNREAD ? new Map<number, string>() : readable,
+  );
 
   // Whom the viewer answers for: every agent whose words they read, silent ones too.
   const answersFor = new Set<number>(agents.map((a) => a.agentId));
