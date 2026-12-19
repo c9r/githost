@@ -3,6 +3,7 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { JobKit } from "../runner-queue/runner-queue.ts";
@@ -145,6 +146,8 @@ interface Guide {
   readonly text: string;
   /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
   readonly kit: JobKit | null;
+  /** The `model` and `effort` the role's file names in its front matter; null where it names none. */
+  readonly runsOn?: ModelChoice | undefined;
 }
 
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
@@ -587,11 +590,6 @@ interface Board {
   readonly columnsEditable: boolean;
 }
 
-/** GET /record/similar?title=: open issue files whose titles share words with it. */
-interface Similar {
-  readonly items: readonly RecordFile[];
-}
-
 /** POST /record/issues: an issue file in `project`'s issue folder. */
 interface NewIssue {
   readonly project: string;
@@ -805,15 +803,13 @@ interface IssuesWritten {
   readonly issues: readonly Written[];
 }
 
-/** Cards a board column lists; unlisted states with columns of their own; similar issues scanned and returned. */
+/** Cards a board column lists; unlisted states with columns of their own. */
 const PAGE_CARDS = 50;
 const OUTSIDE_COLUMNS = 20;
-const SIMILAR_SCAN = 500;
 /** Issue files a board reads, at most: its queries' work stays bounded however many there are. */
 const BOARD_SCAN = 2_000;
 /** Cards a list layout's page shows, at most. */
 const LIST_CARDS = 200;
-const SIMILAR_MAX = 5;
 /** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
 const PAGE_PROJECTS = 100;
 /** A project page's activity, at most (the gateway's PAGE_ACTIVITY). */
@@ -955,7 +951,6 @@ export type {
   Column,
   Board,
   Schema,
-  Similar,
   NewIssue,
   NewComment,
   IssueEdit,
@@ -985,10 +980,8 @@ export {
   CARD_MOVES,
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
-  SIMILAR_SCAN,
   BOARD_SCAN,
   LIST_CARDS,
-  SIMILAR_MAX,
   PAGE_PROJECTS,
   PAGE_ACTIVITY,
   PAGE_COMMENTS,

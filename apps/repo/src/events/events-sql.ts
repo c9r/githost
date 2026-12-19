@@ -5,14 +5,16 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/events/0001-events.sql";
 import migration0002 from "../../migrations/events/0002-words.sql";
-import migration0003 from "../../migrations/events/0003-tenant.sql";
+import migration0003 from "../../migrations/events/0003-mention-words.sql";
+import migration0004 from "../../migrations/events/0004-tenant.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Events from "./events.ts";
 
 const eventsMigrations: readonly Migration[] = [
   { aspect: "events", version: 1, name: "events", sql: migration0001 },
   { aspect: "events", version: 2, name: "words", sql: migration0002 },
-  { aspect: "events", version: 3, name: "tenant", sql: migration0003 },
+  { aspect: "events", version: 3, name: "mention-words", sql: migration0003 },
+  { aspect: "events", version: 4, name: "tenant", sql: migration0004 },
 ];
 
 type EventRow = {

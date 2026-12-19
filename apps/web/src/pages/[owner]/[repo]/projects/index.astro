@@ -12,6 +12,7 @@ import Icon from "../../../../components/Icon.astro";
 import Menu from "../../../../components/Menu.astro";
 import MenuFilter from "../../../../components/MenuFilter.astro";
 import NewProject from "../../../../components/projects/NewProject.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
 import ProjectList from "../../../../components/projects/ProjectList.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { ownerProjectsPath, repoParam } from "../../../../lib/format";
@@ -37,7 +38,7 @@ const howTo =
   linkable !== undefined && open > 0 ? `${owner} has ${linkable.more ? `${open}+` : open} open ${open === 1 ? "project" : "projects"} to link: choose one under Link a project${tab.canCreate ? ", or start one with New project" : ""}.`
   : tab.canCreate ? "Start one with New project."
   : linkable !== undefined ? `${owner} has no open projects to link yet.`
-  : "A project's admin can link one here.";
+  : "Projects that plan work in this repository show here once they're linked to it.";
 const actions = linkable !== undefined || tab.canCreate;
 const folderOf = (p: Parameters<typeof folderHere>[0]) => {
   const folder = folderHere(p, found.repoId);
@@ -45,12 +46,12 @@ const folderOf = (p: Parameters<typeof folderHere>[0]) => {
 };
 ---
 <Layout title={`Projects · ${name}`} repo={{ name, tab: "projects", detail: repo, openPulls: found.openPulls }}>
-  <h1 class="sr-only">Projects</h1>
+  <PageHeader title="Projects" />
   <ProjectList path={projectsPath(name)} search={q} page={page} at={tab.at} whose="the linked" owners extra={folderOf}>
     {actions && <Fragment slot="actions">
       {linkable !== undefined && (
         <Menu label="Link a project" caret align="end" class="rp-link" open={linkable.q !== ""}>
-          <p class="menu-head" id="link-project">Projects linked to this repository</p>
+          <p class="menu-head" id="link-project">{linkable.projects.some((p) => p.linked) ? "Projects linked to this repository" : "Link a project to this repository"}</p>
           {(linkable.q !== "" || linkable.more) && <MenuFilter name="link_q" value={linkable.q} label="Find a project" shown={linkable.projects.length} total={linkable.more ? atLeast(linkable.projects.length) : exactly(linkable.projects.length)} noun={["project", "projects"]} hash="link-project" focus={linkable.q !== ""} />}
           {linkable.projects.length === 0 ? <p class="menu-note">{linkable.q !== "" ? "No project matches." : `${owner} has no open projects to link.`}</p> : (
             <ul class="menu-list">
@@ -75,7 +76,7 @@ const folderOf = (p: Parameters<typeof folderHere>[0]) => {
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </Fragment>
     <Blankslate slot="none" level={2} icon="table" title="No projects linked to this repository">
-      {howTo} <a href={ownersList}>See all of {owner}'s projects</a>.
+      {`${howTo} `}<a href={ownersList}>See all of {owner}'s projects</a>.
     </Blankslate>
   </ProjectList>
   {page.open + page.closed > 0 && <p class="rp-all"><a href={ownersList}>All of {owner}'s projects</a></p>}

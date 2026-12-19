@@ -25,6 +25,12 @@ pub struct Agent {
     /// the owner's own Claude login rather than through the door (claude_login.rs).
     #[serde(default)]
     pub remote_control: bool,
+    /// The model its session runs on and how hard it thinks, as githost chose them, in the harness's
+    /// own words. Not said (an older githost, or a session taken back): this runner's own setting.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 fn yes() -> bool {

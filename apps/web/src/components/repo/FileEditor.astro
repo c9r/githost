@@ -1,0 +1,79 @@
+---
+/**
+ * Editing a file on the repository's pages, as GitHub's editor sets it: the path as a breadcrumb
+ * whose last part is the file's name, in a field (typing "/" in it makes folders; changing it
+ * renames the file), "in <branch>" beside it, then the file's text. A Markdown file has its
+ * Preview, rendered by the page from what was typed (`preview`). The CommitBox follows, in the
+ * same form, which the page draws around both.
+ *
+ * @example <FileEditor repo={name} branch="main" dir="docs" name="README.md" content={text} />
+ */
+import { treePath } from "../../lib/format";
+interface Props {
+  repo: string;
+  branch: string;
+  /** The folder the file is in, "" at the root. */
+  dir: string;
+  /** The file's name as shown in its field ("" for a new file). */
+  name: string;
+  content: string;
+  /** Markdown, rendered: the Preview tab's content, shown in place of the text. */
+  preview?: string | undefined;
+  /** Whether Preview is offered (a Markdown file). */
+  markdown?: boolean;
+}
+const { repo, branch, dir, name, content, preview, markdown = false } = Astro.props;
+const parts = dir === "" ? [] : dir.split("/");
+const short = repo.slice(repo.indexOf("/") + 1);
+// A textarea drops one leading newline: a file that starts with one keeps it by having two.
+const shown = content.startsWith("\n") ? `\n${content}` : content;
+const lines = content.split("\n").length;
+---
+<div class="fe-where">
+  <nav class="fe-path" aria-label="Where the file goes">
+    <ol>
+      <li><a href={treePath(repo, branch)}>{short}</a></li>
+      {parts.map((p, i) => <li><a href={treePath(repo, branch, parts.slice(0, i + 1).join("/"))}>{p}</a></li>)}
+      <li class="fe-name-li">
+        <label for="fe-name" class="sr-only">File name</label>
+        <input id="fe-name" name="name" type="text" class="mono fe-name" value={name} placeholder="Name your file…" required autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="fe-name-hint" />
+      </li>
+    </ol>
+  </nav>
+  <span class="fe-in">in <span class="ref"><span class="ref-t">{branch}</span></span></span>
+  <span class="hint sr-only" id="fe-name-hint">Type “/” to put it in a new folder.</span>
+</div>
+<input type="hidden" name="dir" value={dir} />
+<div class="fe-box">
+  {markdown && (
+    <div class="fe-tabs" role="group" aria-label="View">
+      <button type="submit" name="view" value="edit" class="fe-tab" aria-pressed={preview === undefined ? "true" : "false"} formnovalidate>Edit</button>
+      <button type="submit" name="view" value="preview" class="fe-tab" aria-pressed={preview !== undefined ? "true" : "false"} formnovalidate>Preview</button>
+    </div>
+  )}
+  {preview !== undefined && <div class="fe-preview markdown body-text" set:html={preview} />}
+  <label for="fe-content" class="sr-only">Contents of the file</label>
+  <textarea id="fe-content" name="content" class="fe-content" rows={Math.min(40, Math.max(14, lines + 2))} spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" hidden={preview !== undefined}>{shown}</textarea>
+</div>
+<style>
+  .fe-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-2); min-width: 0; }
+  .fe-path { min-width: 0; flex: 0 1 auto; }
+  .fe-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) 0; font-size: var(--text-md); }
+  .fe-path li { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; }
+  .fe-path li + li::before { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .fe-path a { color: var(--fg-accent); text-decoration: none; }
+  .fe-path li:first-child a { font-weight: var(--fw-semibold); }
+  .fe-path a:hover { text-decoration: underline; }
+  .fe-name { width: 16rem; max-width: 100%; }
+  .fe-name-li { flex: 0 1 16rem; }
+  .fe-in { color: var(--fg-muted); font-size: var(--text-sm); white-space: nowrap; }
+  .fe-box { border: 1px solid var(--border-default); border-radius: var(--radius-container); overflow: hidden; background: var(--bg-canvas); }
+  .fe-tabs { display: flex; gap: var(--space-1); padding: var(--space-2); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .fe-tab { font: inherit; font-size: var(--text-sm); padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; min-height: var(--control-sm); }
+  .fe-tab[aria-pressed="true"] { background: var(--bg-canvas); border-color: var(--border-default); color: var(--fg-default); font-weight: var(--fw-semibold); }
+  .fe-tab:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -1px; }
+  /* The text, as the file view shows it: monospace, no wrapping, no box of its own inside the box. */
+  .fe-content { display: block; border: 0; border-radius: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; tab-size: 4; padding: var(--space-3); min-height: 18rem; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+  .fe-content:focus-visible { outline-offset: -2px; }
+  .fe-preview { padding: var(--space-4) var(--sheet-inset, var(--space-4)); min-height: 18rem; }
+</style>
