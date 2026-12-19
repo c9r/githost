@@ -21,6 +21,7 @@ import * as LinkActor from "../src/runner-queue/link/link-actor.ts";
 import * as LinkOps from "../src/runner-queue/link/link-ops.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
+import { portsFromEnv } from "../src/runner-queue/runner-queue-ports.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
 import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
 import * as Queue from "@githost/lib/queue";
@@ -3571,6 +3572,37 @@ describe("a container runner", () => {
       [409, "own-computer"],
       [401, "unauthenticated"],
     ]);
+  });
+
+  it("carries a file's digest to the container, and the container's answer back as it came", async () => {
+    const digest = "sha-256=:EUvRUfj7DFhkLSFw2krn18V5dyYKwsyJBTBsq2sqyrw=:";
+    const sent: (string | null)[] = [];
+    const ContainerDomain = {
+      getByName: () => ({
+        fetch: async (_url: string, init: RequestInit) => {
+          sent.push(new Headers(init.headers).get("content-digest"));
+          return Response.json(
+            { type: "damaged" },
+            { status: 422, headers: { "content-digest": digest } },
+          );
+        },
+      }),
+    };
+    // Only the container's binding is a stand-in: the port and its seal are the Worker's own.
+    const ports = portsFromEnv(Object.assign({}, env, { ContainerDomain }));
+    const res = await ports.machine(
+      { runnerId: "c0ffee", agentId: 901 },
+      "file",
+      new Request("https://queue.local/machine/file?path=x", {
+        method: "PUT",
+        body: "2x4",
+        headers: { "content-digest": digest },
+      }),
+    );
+    expect(sent).toEqual([digest]);
+    expect(res.status).toBe(422);
+    expect(res.headers.get("content-digest")).toBe(digest);
+    expect(await res.json()).toEqual({ type: "damaged" });
   });
 
   it("never boots for a registered computer", async () => {

@@ -1252,7 +1252,7 @@ jobs:
         "History of main",
       ],
     ],
-    ["/acceptance/atlas/log", ["builder"]],
+    ["/acceptance/atlas/activity", ["builder"]],
     [
       "/acceptance/atlas/settings",
       ["General", "Default branch", "Repository settings"],
@@ -1966,7 +1966,10 @@ jobs:
         (await b.get(`${at}/_edit`)).html,
       )?.[1];
       expect(base !== undefined, "the editor has no base");
-      const off = await b.post(settings, { action: "wiki" });
+      const off = await b.post(settings, {
+        action: "wiki",
+        has_wiki_was: "on",
+      });
       expect(
         done(off).startsWith("The wiki is off."),
         `turning it off: ${off.status} ${off.location ?? ""}`,
@@ -1990,7 +1993,11 @@ jobs:
           late.html.includes("Words nobody should lose."),
         `a save with the wiki off lost its text: ${late.status} ${late.location ?? ""}`,
       );
-      const on = await b.post(settings, { action: "wiki", has_wiki: "on" });
+      const on = await b.post(settings, {
+        action: "wiki",
+        has_wiki: "on",
+        has_wiki_was: "off",
+      });
       expect(done(on) === "The wiki is on.", "it didn't turn on");
       const back = await b.get(at);
       expect(
@@ -3526,7 +3533,7 @@ jobs:
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "No commits yet"],
-        ["/acceptance/blank/log", "No branch or tag updates"],
+        ["/acceptance/blank/activity", "No branch or tag updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         // Projects lists the linked Projects: none yet, and how one is linked.
@@ -3704,6 +3711,7 @@ jobs:
       const on = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "3",
         "q-minMerge": "1",
@@ -3722,6 +3730,7 @@ jobs:
       const bad = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "0",
         "q-minMerge": "1",
@@ -3733,7 +3742,7 @@ jobs:
         bad.status === 200 && bad.html.includes("a whole number from 1 to 100"),
         `queue out of range: status ${bad.status}`,
       );
-      const off = await b.post(path, { action: "queue" });
+      const off = await b.post(path, { action: "queue", queue_was: "on" });
       expect(off.status === 303, `queue off: status ${off.status}`);
       const after = await b.get(path);
       expect(
@@ -4420,7 +4429,7 @@ jobs:
         "gone's kept tip",
       );
 
-      const history = "/acceptance/keep/log?ref=refs%2Fheads%2Ftips";
+      const history = "/acceptance/keep/activity?ref=refs%2Fheads%2Ftips";
       const h = await b.get(history);
       expect(
         h.status === 200 &&
@@ -4493,7 +4502,10 @@ jobs:
       );
 
       // Remove a commit: asking only starts a look, so the repository is left as it was.
-      const removals = "/acceptance/keep/log/removals";
+      const removals = "/acceptance/keep/activity/removals";
+      // Where it used to be, which pushes' messages and comments link to: sent on.
+      const was = await b.get("/acceptance/keep/log/removals");
+      expect(was.status === 301, `the old address: ${was.status}`);
       const form = await b.get(removals);
       expect(
         form.status === 200 && form.html.includes("First, change the secret"),
@@ -7375,25 +7387,16 @@ jobs:
         },
       );
 
-      // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
-      // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
-      // once it's been read.
+      // Agents: guide's words are on /agents, newest first, and builder, an agent of someone else's,
+      // isn't. What's ready for her review is Home's to say, not this page's.
       const agents = await until(
         () => b.get("/agents"),
-        (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
-        "the pull request ready for ada on /agents",
+        (x) => x.html.includes("Reading the ferry"),
+        "guide's status on /agents",
       );
-      const readyGroup = agents.html.slice(
-        agents.html.indexOf('id="needs-h"'),
-        agents.html.indexOf('id="wrong-h"'),
-      );
-      const teamPart = agents.html.slice(agents.html.indexOf('id="team-h"'));
       expect(
-        readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">Add the ferry times</a>") &&
-          teamPart.includes("Reading the ferry") &&
-          !teamPart.includes("Drawing the"),
-        `guide, ready for her: ${readyGroup.slice(0, 600)}`,
+        !agents.html.includes("Drawing the"),
+        "builder, someone else's agent, is on ada's /agents",
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));
@@ -9147,6 +9150,7 @@ jobs:
         action: "policy",
         join: "domains",
         domains: "example.com",
+        verifiedEmail_was: "off",
       });
       expect(
         saved.status === 303 && saved.location!.includes("done="),
@@ -10049,12 +10053,22 @@ jobs:
         new RegExp(`name="${name}"[^>]*>([^<]*)</textarea>`).exec(
           edit.html,
         )?.[1] ?? "";
+      const was = {
+        permission_was: "push",
+        patterns_was: field("patterns"),
+        paths_was: field("paths"),
+      };
+      expect(
+        edit.html.includes('name="permission_was" value="push"'),
+        "the change form doesn't say what it started from",
+      );
       await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "maintain",
         patterns: field("patterns"),
         paths: field("paths"),
+        ...was,
       });
       const kept = rowOf((await b.get(page)).html);
       expect(
@@ -10065,12 +10079,30 @@ jobs:
       );
       v = await audit(`${page}?edit=ada%2Fada-bot`, edit.html);
       expect(v.length === 0, v.join("\n    "));
+      // A tab still open from before that: its own new role is refused, and comes back beside the one there is.
+      const old = await b.post(page, {
+        action: "change",
+        login: "ada/ada-bot",
+        permission: "pull",
+        patterns: field("patterns"),
+        paths: field("paths"),
+        ...was,
+      });
+      expect(
+        old.status === 409 &&
+          old.html.includes("Maintain now") &&
+          old.html.includes('name="permission_was" value="maintain"') &&
+          /value="pull" checked/.test(old.html),
+        `an old tab's change: ${old.status}`,
+      );
       const ch = await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
         paths: "",
+        ...was,
+        permission_was: "maintain",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -11208,7 +11240,7 @@ jobs:
       for (const path of [
         "/activity",
         "/repos",
-        "/acceptance/atlas/log",
+        "/acceptance/atlas/activity",
         "/agents/acceptance-agents/builder",
       ]) {
         const r = await b.get(path);
@@ -11277,7 +11309,7 @@ jobs:
         [`${R}/commit/${oid}`, ["Add a note"]],
         [`${R}/branches`, ["feature"]],
         [`${R}/tags`, []],
-        [`${R}/log`, ["ada"]],
+        [`${R}/activity`, ["ada"]],
         [`${R}/issues`, ["A public question"]],
         [
           `${R}/issues/${issue.number}`,
@@ -11554,6 +11586,9 @@ jobs:
       const agent = await b.post("/settings/agents", {
         action: "create",
         login: "ada-runs",
+        // Chosen as it is made; the effort is left as it is.
+        model: "claude-sonnet-5-5",
+        effort: "",
       });
       expect(agent.status === 200, `create ada-runs: ${agent.status}`);
       const tab = "/agents/ada/ada-runs?tab=sessions";
@@ -11571,6 +11606,12 @@ jobs:
       expect(
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
+      );
+      expect(
+        (await b.get(`${tab}&start=1`)).html.includes(
+          "Model: Sonnet 5.5, medium effort",
+        ),
+        "the Start form doesn't say the model chosen for it",
       );
       // A refusal is said beside its field, with what was written kept. Words are a goal; one word with
       // a # is an issue mistyped.
@@ -11705,8 +11746,8 @@ jobs:
           `${path}: ${c.status} ${v.join("\n    ")}`,
         );
       }
-      const agents = await b.get("/agents");
-      // On the team (AgentTreeList), running: no state word, only "working" for a screen reader (or,
+      const agents = await b.get("/agents/tree");
+      // Who started whom (AgentTreeList), running: no state word, only "working" for a screen reader (or,
       // still coming up, "starting"); any other state is said in words.
       const runsRow =
         /<a class="at-name[^"]*" href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(
@@ -12887,6 +12928,20 @@ jobs:
         `a refused name lost the description: ${kept.status}`,
       );
       inBudget(here, kept);
+      // An old tab sends what it was given and this person left alone: it puts back nobody's change.
+      to = await post({
+        action: "about",
+        title: "Tools",
+        title_was: "Tools",
+        short_description: "What we build next. And why.",
+        short_description_was: "As it was then.",
+      });
+      landed = await b.get(to);
+      expect(
+        landed.html.includes('value="Tools 2027"') &&
+          landed.html.includes('value="What we build next. And why."'),
+        "an old tab's save put back a name since changed, or lost its own change",
+      );
       const over = await b.post(here, {
         action: "readme",
         readme: "# Mine, long in the writing",
@@ -12924,14 +12979,71 @@ jobs:
       to = await post({ action: "template", template: "true" });
       landed = await b.get(to);
       expect(
-        shows(landed.html, "Tools 2027 is a template") &&
-          shows(landed.html, "Stop offering it"),
+        shows(landed.html, "Tools 2027 is marked as a template") &&
+          shows(landed.html, "Stop using as a template"),
         "not made a template",
       );
       const view = await b.get(`${base}/views/1`);
       expect(
         shows(view.html, "What we build next."),
         "the description isn't under the title",
+      );
+      expect(
+        view.html.includes("<h2>Tools</h2>") && shows(view.html, "Ask ada."),
+        "the README isn't on the Project's page",
+      );
+
+      // Manage access: what members get, someone given a role, changed and removed.
+      const accessAt = `${here}/access`;
+      const give = async (fields: Record<string, string>): Promise<string> => {
+        const r = await b.post(accessAt, fields);
+        expect(r.status === 303, `${fields.action}: ${r.status}`);
+        inBudget(accessAt, r);
+        return (
+          await b.get(must(r.location ?? undefined, "the access redirect"))
+        ).html;
+      };
+      const ac = await b.get(accessAt);
+      expect(
+        ac.status === 200 &&
+          shows(ac.html, "Base role") &&
+          shows(ac.html, "ada"),
+        `${accessAt}: ${ac.status}`,
+      );
+      inBudget(accessAt, ac);
+      v = await audit(accessAt, ac.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        shows(await give({ action: "base", role: "read" }), "can read it"),
+        "the base role wasn't set",
+      );
+      expect(
+        shows(
+          await give({
+            action: "add",
+            login: "no-such-login-pt",
+            role: "write",
+          }),
+          "no user or agent no-such-login-pt",
+        ),
+        "an unknown login wasn't named",
+      );
+      expect(
+        shows(
+          await give({ action: "add", login: "ada", role: "write" }),
+          "ada has the Write role here.",
+        ),
+        "a role wasn't changed",
+      );
+      const asks = `${accessAt}?confirm=remove&login=ada`;
+      v = await audit(asks, (await b.get(asks)).html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        shows(
+          await give({ action: "remove", login: "ada" }),
+          "No user or agent has a role of their own here.",
+        ),
+        "a role wasn't taken away",
       );
 
       // The item panel: a draft's title opens it.
@@ -13081,6 +13193,176 @@ jobs:
         `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`,
       );
 
+      // Auto-add from a repository: set, refused, changed, deleted.
+      const flow = async (fields: Record<string, string>): Promise<string> => {
+        const r = await b.post(flows, fields);
+        expect(r.status === 303, `${fields.op}: ${r.status}`);
+        inBudget(flows, r);
+        return (
+          await b.get(must(r.location ?? undefined, "the workflow's redirect"))
+        ).html;
+      };
+      let flowPage = await flow({
+        op: "add-new",
+        repo: "pt-tools/nowhere",
+        filter: "is:pr draft",
+      });
+      expect(
+        shows(flowPage, "no repository pt-tools/nowhere") &&
+          flowPage.includes('value="pt-tools/nowhere"') &&
+          flowPage.includes('value="is:pr draft"'),
+        "an unknown repository wasn't named, or what was typed is lost",
+      );
+      flowPage = await flow({
+        op: "add-new",
+        repo: "pt-tools/work",
+        filter: "is:issue auto",
+      });
+      expect(shows(flowPage, "are added from now on."), "auto-add wasn't made");
+      v = await audit(flows, flowPage);
+      expect(v.length === 0, v.join("\n    "));
+      await api("POST", "/api/v3/repos/pt-tools/work/issues", {
+        body: { title: "Auto-added one" },
+      });
+      let arrived = false;
+      for (let i = 0; i < 60 && !arrived; i++) {
+        arrived = JSON.stringify(
+          await api("GET", `${rest}/items?per_page=100`),
+        ).includes("Auto-added one");
+        if (!arrived) await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(arrived, "the issue wasn't added by itself");
+      flowPage = await flow({
+        op: "add-save",
+        number: "1",
+        filter: "is:issue",
+      });
+      expect(
+        shows(flowPage, "Auto-add from pt-tools/work is off."),
+        "auto-add wasn't turned off",
+      );
+      flowPage = await flow({ op: "add-delete", number: "1" });
+      expect(
+        shows(flowPage, "Deleted the workflow.") &&
+          !flowPage.includes('id="auto-add-1"'),
+        "auto-add wasn't deleted",
+      );
+
+      // Insights: the default chart by Status; grouped and filtered from the query; saved, renamed, deleted.
+      const charts = `${base}/insights`;
+      const ip = await b.get(charts);
+      expect(
+        ip.status === 200 &&
+          shows(ip.html, "Items by Status") &&
+          shows(ip.html, "saved yet."),
+        `${charts}: ${ip.status}`,
+      );
+      inBudget(charts, ip);
+      v = await audit(charts, ip.html);
+      expect(v.length === 0, v.join("\n    "));
+      const statusId = must(
+        /<option value="(\d+)"[^>]*>Status</.exec(ip.html)?.[1],
+        "the Status field",
+      );
+      const repoField = must(
+        /<option value="(\d+)"[^>]*>Repository</.exec(ip.html)?.[1],
+        "the Repository field",
+      );
+      for (const layout of [
+        "column",
+        "bar",
+        "stacked_column",
+        "stacked_bar",
+        "line",
+      ]) {
+        const at = `${charts}?layout=${layout}&xField=${statusId}&groupField=${repoField}&sumField=none&filter=`;
+        const drawn = await b.get(at);
+        expect(
+          drawn.status === 200 &&
+            shows(drawn.html, "grouped by Repository") &&
+            shows(drawn.html, "pt-tools/work"),
+          `${at}: ${drawn.status}`,
+        );
+        inBudget(at, drawn);
+        v = await audit(at, drawn.html);
+        expect(v.length === 0, v.join("\n    "));
+      }
+      const undrawable = `${charts}?xField=999999`;
+      const fell = await b.get(undrawable);
+      expect(
+        fell.status === 200 && shows(fell.html, "Items by Status"),
+        `${undrawable}: ${fell.status}`,
+      );
+      inBudget(undrawable, fell);
+      const none = await b.get(
+        `${charts}?filter=${encodeURIComponent("no-such-words-here")}`,
+      );
+      expect(
+        shows(none.html, "No item matches the filter."),
+        "an empty chart doesn't say why",
+      );
+      const chartPost = async (
+        fields: Record<string, string>,
+      ): Promise<Page> => {
+        const r = await b.post(charts, fields);
+        expect(r.status === 303, `${fields.action}: ${r.status}`);
+        inBudget(charts, r);
+        return b.get(must(r.location ?? undefined, "the chart's redirect"));
+      };
+      landed = await chartPost({
+        action: "new",
+        name: "By repository",
+        layout: "bar",
+        xField: repoField,
+      });
+      expect(
+        shows(landed.html, "Saved By repository.") &&
+          !shows(landed.html, "This chart has changes"),
+        "the chart wasn't saved",
+      );
+      landed = await chartPost({
+        action: "save",
+        chart: "1",
+        layout: "stacked_bar",
+        xField: statusId,
+        groupField: repoField,
+      });
+      expect(
+        shows(landed.html, "Items by Status, grouped by Repository"),
+        "the chart's changes weren't saved",
+      );
+      const emptied = await b.get(
+        `${charts}?chart=1&layout=stacked_bar&xField=${statusId}&groupField=${repoField}&sumField=none&filter=`,
+      );
+      expect(
+        !shows(emptied.html, "This chart has changes"),
+        "an unchanged chart with no filter reads as changed",
+      );
+      const narrowed = await b.get(
+        `${charts}?chart=1&filter=${encodeURIComponent("is:open")}`,
+      );
+      expect(
+        shows(narrowed.html, "This chart has changes"),
+        "a saved chart's new filter doesn't read as a change",
+      );
+      landed = await chartPost({
+        action: "rename",
+        chart: "1",
+        name: "Where it stands",
+      });
+      expect(shows(landed.html, "Where it stands"), "the chart wasn't renamed");
+      for (const q of ["rename=1", "confirm=delete"]) {
+        const at = `${charts}?chart=1&${q}`;
+        v = await audit(at, (await b.get(at)).html);
+        expect(v.length === 0, v.join("\n    "));
+      }
+      landed = await chartPost({ action: "delete", chart: "1" });
+      expect(
+        shows(landed.html, "Deleted the chart.") &&
+          !shows(landed.html, "Where it stands"),
+        "the chart wasn't deleted",
+      );
+
       // Make a copy: the copy's name, owner and drafts; it lands on the copy, with the views.
       const copyAt = `${base}/copy`;
       const cp = await b.get(copyAt);
@@ -13164,9 +13446,18 @@ jobs:
       const hw = await b.get(`${home}/workflows`);
       expect(hw.status === 200, `${home}/workflows: ${hw.status}`);
       inBudget(`${home}/workflows`, hw);
+      const hi = await b.get(`${home}/insights`);
+      expect(hi.status === 200, `${home}/insights: ${hi.status}`);
+      inBudget(`${home}/insights`, hi);
       const hc = await b.get(`${home}/copy`);
       expect(hc.status === 200, `${home}/copy: ${hc.status}`);
       inBudget(`${home}/copy`, hc);
+      const ha = await b.get(`${home}/settings/access`);
+      expect(
+        ha.status === 200 && !shows(ha.html, "Base role"),
+        `${home}/settings/access: ${ha.status}`,
+      );
+      inBudget(`${home}/settings/access`, ha);
       const hs = await b.get(`${home}/settings`);
       expect(
         hs.status === 200 && shows(hs.html, "Desk"),
@@ -13986,6 +14277,8 @@ jobs:
         200,
       );
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      // Add item's # picker at its most: a repository's issues by words (the repository, then them).
+      await asked("/-/read/pick?text=acceptance%2Fatlas%23fix", 200);
       // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
       await asked("/agents/ada/ada-runs/codespace", 200);
       // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its

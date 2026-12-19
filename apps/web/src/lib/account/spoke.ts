@@ -143,8 +143,6 @@ export async function readSpoke(
 export interface Stopped {
   readonly owner: string;
   readonly cause: string;
-  /** The agent it's about; null for a computer, a person or an organization. */
-  readonly agent: string | null;
   readonly agents: number;
   readonly until: number | null;
 }
@@ -166,7 +164,6 @@ export async function readStopped(s: Services): Promise<StoppedNow | null> {
         stops: r.incidents.map((i) => ({
           owner: i.owner,
           cause: i.cause,
-          agent: i.about.type === "Bot" ? i.about.login : null,
           agents: i.agents_count,
           until: ms(i.until),
         })),

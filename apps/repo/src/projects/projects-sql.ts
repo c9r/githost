@@ -10,6 +10,9 @@ import migration0004 from "../../migrations/projects/0004-collaborators.sql";
 import migration0005 from "../../migrations/projects/0005-workflows.sql";
 import migration0006 from "../../migrations/projects/0006-template.sql";
 import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
+import migration0008 from "../../migrations/projects/0008-charts.sql";
+import migration0009 from "../../migrations/projects/0009-automations.sql";
+import migration0010 from "../../migrations/projects/0010-archived.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -30,6 +33,9 @@ const projectsMigrations: readonly Migration[] = [
     name: "no-issue-text",
     sql: migration0007,
   },
+  { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
+  { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
+  { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
 ];
 
 // ---- the Project ----
@@ -123,6 +129,14 @@ function updateProject(
     p.template ? 1 : 0,
     at,
   );
+}
+
+function setBaseRole(
+  sql: SqlStorage,
+  role: Projects.ProjectRole | "none",
+  at: number,
+): void {
+  sql.exec("UPDATE project SET base_role = ?, updated_at = ?", role, at);
 }
 
 function touchProject(sql: SqlStorage, at: number): void {
@@ -563,7 +577,7 @@ function selectContentRefs(
 function selectArchivedRepos(sql: SqlStorage): number[] {
   return sql
     .exec<{ repo_id: number }>(
-      "SELECT repo_id FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
+      "SELECT repo_id FROM items INDEXED BY items_archived WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
       Projects.MAX_STANDING_REPOS,
     )
     .toArray()
@@ -1180,6 +1194,85 @@ function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
     .map(collaboratorOf);
 }
 
+// ---- charts ----
+
+type ChartRow = {
+  number: number;
+  name: string;
+  layout: Projects.ChartLayout;
+  x_field: number;
+  group_field: number | null;
+  sum_field: number | null;
+  filter: string | null;
+};
+
+const chartOf = (r: ChartRow): Projects.ChartVal => ({
+  number: r.number,
+  name: r.name,
+  layout: r.layout,
+  xField: r.x_field,
+  groupField: r.group_field,
+  sumField: r.sum_field,
+  filter: r.filter,
+});
+
+function selectCharts(sql: SqlStorage): Projects.ChartVal[] {
+  return sql
+    .exec<ChartRow>(
+      "SELECT number, name, layout, x_field, group_field, sum_field, filter FROM charts ORDER BY number",
+    )
+    .toArray()
+    .map(chartOf);
+}
+
+function insertChart(
+  sql: SqlStorage,
+  c: Projects.ChartSave,
+  at: number,
+): number {
+  return sql
+    .exec<{ number: number }>(
+      "INSERT INTO charts (number, name, layout, x_field, group_field, sum_field, filter, created_at, updated_at) " +
+        "VALUES ((SELECT coalesce(max(number), 0) + 1 FROM charts), ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
+      c.name,
+      c.layout,
+      c.xField,
+      c.groupField,
+      c.sumField,
+      c.filter,
+      at,
+      at,
+    )
+    .one().number;
+}
+
+function updateChart(
+  sql: SqlStorage,
+  number: number,
+  c: Projects.ChartSave,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE charts SET name = ?, layout = ?, x_field = ?, group_field = ?, sum_field = ?, filter = ?, updated_at = ? WHERE number = ?",
+    c.name,
+    c.layout,
+    c.xField,
+    c.groupField,
+    c.sumField,
+    c.filter,
+    at,
+    number,
+  );
+}
+
+function deleteChart(sql: SqlStorage, number: number): void {
+  sql.exec("DELETE FROM charts WHERE number = ?", number);
+}
+
+function countCharts(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM charts").one().n;
+}
+
 // ---- workflows ----
 
 type WorkflowRow = {
@@ -1231,6 +1324,127 @@ function setWorkflow(
   );
 }
 
+/** Auto-archive as someone set it; undefined where nobody has. */
+function selectAutoArchive(
+  sql: SqlStorage,
+): (Projects.AutoArchiveVal & { readonly nextAt: number | null }) | undefined {
+  return sql
+    .exec<{
+      enabled: number;
+      filter: string;
+      updated_at: number;
+      next_at: number | null;
+    }>("SELECT enabled, filter, updated_at, next_at FROM auto_archive")
+    .toArray()
+    .map((r) => ({
+      enabled: r.enabled === 1,
+      filter: r.filter,
+      updatedAt: r.updated_at,
+      nextAt: r.next_at,
+    }))[0];
+}
+
+/** Auto-archive set: on, it looks at once; off, not at all. */
+function setAutoArchive(
+  sql: SqlStorage,
+  a: Projects.AutoArchiveSave,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO auto_archive (id, enabled, filter, updated_at, next_at) VALUES (1, ?, ?, ?, ?) " +
+      "ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled, filter = excluded.filter, " +
+      "updated_at = excluded.updated_at, next_at = excluded.next_at",
+    a.enabled ? 1 : 0,
+    a.filter,
+    at,
+    a.enabled ? at : null,
+  );
+}
+
+function setArchiveNext(sql: SqlStorage, nextAt: number): void {
+  sql.exec("UPDATE auto_archive SET next_at = ?", nextAt);
+}
+
+/** The items auto-archive leaves alone: someone restored them, and its filter has matched them since. */
+function selectArchiveKept(sql: SqlStorage): Set<number> {
+  return new Set(
+    sql
+      .exec<{ item_id: number }>("SELECT item_id FROM auto_archive_kept")
+      .toArray()
+      .map((r) => r.item_id),
+  );
+}
+
+function keepFromArchive(sql: SqlStorage, itemId: number): void {
+  sql.exec(
+    "INSERT INTO auto_archive_kept (item_id) VALUES (?) ON CONFLICT DO NOTHING",
+    itemId,
+  );
+}
+
+function dropArchiveKept(sql: SqlStorage, itemId: number): void {
+  sql.exec("DELETE FROM auto_archive_kept WHERE item_id = ?", itemId);
+}
+
+type AutoAddRow = {
+  number: number;
+  repo_id: number;
+  owner: string;
+  repo: string;
+  filter: string;
+  enabled: number;
+  by_id: number;
+  by_login: string;
+  by_type: Projects.ProjectPerson["type"];
+  updated_at: number;
+};
+
+function selectAutoAdds(sql: SqlStorage): Projects.AutoAddVal[] {
+  return sql
+    .exec<AutoAddRow>(
+      "SELECT number, repo_id, owner, repo, filter, enabled, by_id, by_login, by_type, updated_at FROM auto_adds ORDER BY number",
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      repoId: r.repo_id,
+      owner: r.owner,
+      repo: r.repo,
+      filter: r.filter,
+      enabled: r.enabled === 1,
+      by: { id: r.by_id, login: r.by_login, type: r.by_type },
+      updatedAt: r.updated_at,
+    }));
+}
+
+/** An auto-add made, or changed under its number. */
+function putAutoAdd(
+  sql: SqlStorage,
+  a: Omit<Projects.AutoAddVal, "updatedAt">,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO auto_adds (number, repo_id, owner, repo, filter, enabled, by_id, by_login, by_type, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET filter = excluded.filter, " +
+      "enabled = excluded.enabled, by_id = excluded.by_id, by_login = excluded.by_login, " +
+      "by_type = excluded.by_type, updated_at = excluded.updated_at",
+    a.number,
+    a.repoId,
+    a.owner,
+    a.repo,
+    a.filter,
+    a.enabled ? 1 : 0,
+    a.by.id,
+    a.by.login,
+    a.by.type,
+    at,
+  );
+}
+
+function deleteAutoAdd(sql: SqlStorage, number: number): void {
+  sql.exec("DELETE FROM auto_adds WHERE number = ?", number);
+}
+
 /** Each set: a role given or changed, or "none" taking it away. */
 function setCollaborators(
   sql: SqlStorage,
@@ -1255,6 +1469,7 @@ function setCollaborators(
 
 export {
   selectCollaboratorRole,
+  setBaseRole,
   selectCollaborators,
   setCollaborators,
   selectArchived,
@@ -1289,9 +1504,23 @@ export {
   selectItems,
   selectProject,
   setArchived,
+  selectArchiveKept,
+  keepFromArchive,
+  dropArchiveKept,
   setDraft,
   setFacts,
   selectWorkflows,
+  selectAutoArchive,
+  setAutoArchive,
+  setArchiveNext,
+  selectAutoAdds,
+  putAutoAdd,
+  deleteAutoAdd,
+  selectCharts,
+  insertChart,
+  updateChart,
+  deleteChart,
+  countCharts,
   selectDrafts,
   setWorkflow,
   convertItem,

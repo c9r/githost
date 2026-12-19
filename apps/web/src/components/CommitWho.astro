@@ -54,7 +54,7 @@ const linked = Astro.locals.me !== null;
       pushed by {linked ? <a href={profilePath(by)} title={by}>{agentShown(by, owner)}</a> : agentShown(by, owner)}{byFor !== undefined && <> for {linked ? <a href={profilePath(byFor)}>{byFor}</a> : byFor}</>}
     </span>
   )}
-  {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
+  {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the repository's Activity names who pushed it.">within a push</span>}
   {session && sessionUrl && <Session url={sessionUrl} commit={c.oid} />}
 </span>
 <style>

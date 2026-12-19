@@ -1,7 +1,7 @@
 ---
 /**
  * A Project's view page (VIEWS.md): the app's frame at its full page width, as the current board
- * has it; the Project's title and short description; the views and the filter (ViewBar); then the
+ * has it; the Project's title, short description and README (folded); the views and the filter (ViewBar); then the
  * view in its layout, drawn from the page's one read (lib/projects/project-page.ts). A layout reads
  * nothing. Above the view, what the viewer's last write did (ProjectFlash); for someone who may
  * write, the drag (ProjectDrag). An empty Project still draws its layout for them, to add to.
@@ -24,6 +24,7 @@ import ProjectDrag from "./ProjectDrag.astro";
 import ItemPane from "./ItemPane.astro";
 import { itemAction, reposOf, type Pane, type PaneRefused } from "../../lib/projects/item-pane";
 import { flash } from "../../lib/page";
+import { readmeHtml } from "../../lib/projects/readme";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
 import type { Grid } from "@githost/repo/projects";
@@ -44,6 +45,7 @@ const at = refused?.back ?? Astro.url;
 const paneRepos = pane === undefined || p.grid === undefined ? [] : reposOf(p.grid.groups.flatMap((g) => g.cells.flatMap((c) => c.rows)));
 const { project, view, frame } = p;
 const owner = project.ownerLogin;
+const readme = readmeHtml(project.readme);
 const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p.href, can: p.can, gap: p.gap, marked: p.outcome?.item });
 // The board's column field, which the outcome names an item's place by (a table's one column has none).
 const columnField = p.grid === undefined || p.grid.columns.some((c) => c.key === "all") ? undefined : p.grid.applied.verticalGroupBy[0];
@@ -61,6 +63,7 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
       {Astro.locals.me !== null && (
       <Menu label="Project options" icon="kebab-horizontal" align="end">
         <ul class="menu-list">
+          <li><a href={`${base}/insights`}><Icon name="pulse" />Insights</a></li>
           {p.can.write && <li><a href={`${base}/workflows`}><Icon name="sync" />Workflows</a></li>}
           {p.can.write && <li><a href={`${base}/settings`}><Icon name="gear" />Settings</a></li>}
           <li><a href={`${base}/archive`}><Icon name="archive" />Archived items</a></li>
@@ -70,6 +73,12 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
       )}
       </div>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
+      {readme !== undefined && (
+        <details class="pj-readme">
+          <summary>README</summary>
+          <div class="markdown pj-readme-text" set:html={readme} />
+        </details>
+      )}
     </header>
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
@@ -103,4 +112,9 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
   .pj-head-line { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
   .pj-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
   .pj-desc { margin: 0; }
+  .pj-readme { font-size: var(--text-sm); }
+  .pj-readme summary { cursor: pointer; width: fit-content; color: var(--fg-muted); font-weight: var(--fw-medium); }
+  .pj-readme-text { max-width: 48rem; margin-top: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .pj-readme-text > :global(:first-child) { margin-top: 0; }
+  .pj-readme-text > :global(:last-child) { margin-bottom: 0; }
 </style>

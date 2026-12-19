@@ -11,7 +11,8 @@
 // - `?after=&limit=`, oldest first: acceptance's complete record (api's `acceptance` seal), or a reader
 //   catching up.
 // - `?before=&limit=`, newest first: the API's and web's history (`contents:read`, as the gateway's
-//   `GET /log`), with `?ref=` for one ref's. Each update says whether the tip it replaced is kept.
+//   `GET /log`), with `?ref=` for one ref's. Each update says whether the tip it replaced is kept,
+//   and the pull request that proposed the commit it moved to, if one did.
 //
 // `GET /refs/kept` and `POST /refs/kept/:seq/restore`: kept tips (refs-sql.ts), the undo for a
 // deletion or a force push, for RESTORE_WINDOW_DAYS. `POST /refs/kept/expire` (api's `kept-expire`
@@ -37,6 +38,7 @@ import {
   LOG_LIMIT_DEFAULT,
   LOG_LIMIT_MAX,
 } from "./refs.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
@@ -193,8 +195,15 @@ async function routeLog(
       ? updates
       : without;
   const last = items.at(-1);
+  const proposed = PullsSql.selectProposedAt(
+    access.context.sql,
+    items.map((u) => u.new),
+  );
   const page: Repo.Page<Repo.RefUpdate> = {
-    items,
+    items: items.map((u) => {
+      const pull = proposed.get(u.new);
+      return pull === undefined ? u : { ...u, pull };
+    }),
     next:
       items.length === q.limit && last !== undefined ? String(last.seq) : null,
   };
@@ -489,6 +498,27 @@ async function routeRefs(
       type: "contract",
       message: `limit must be 1 to ${String(MAX_PAGE)}`,
     });
+  if (url.searchParams.get("order") === "recent") {
+    if (url.searchParams.has("after") || url.searchParams.has("skip"))
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "order=recent is one page: after and skip don't apply",
+      });
+    const { sql, entity } = access.context;
+    const found = RefsSql.selectRecent(
+      sql,
+      url.searchParams.get("prefix") ?? "",
+      "refs/heads/" + entity.defaultBranch,
+      limit + 1,
+    );
+    const listed = found.slice(0, limit);
+    const page: Repo.Page<Refs.Val> = {
+      items: listed,
+      next: found.length > limit ? (listed.at(-1)?.name ?? null) : null,
+    };
+    return Response.json(page);
+  }
   const items = RefsSql.selectMany(access.context.sql, {
     prefix: url.searchParams.get("prefix") ?? "",
     after: url.searchParams.get("after") ?? "",

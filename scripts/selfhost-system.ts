@@ -116,8 +116,10 @@ import {
   GUARD_EVERY_MS,
   checkSignedIn,
   guardSignIn,
+  afterPartial,
   rollBack,
   rolledBackWhy,
+  staysWhy,
   wayBack,
   type Before,
   type RolledBack,
@@ -164,6 +166,7 @@ import {
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import {
   childArgs,
+  cantGoBack,
   floorProblem,
   gitIn,
   liveFloorProblems,
@@ -599,6 +602,16 @@ if (keepLive) {
     );
 }
 
+/** Workers a rollback leaves on this deploy, each with the migrations that keep it there (ref.ts cantGoBack). */
+let stays: ReadonlyMap<string, readonly string[]> = new Map();
+/** Each Worker's folder, whose migrations are its own. */
+const folders = new Map(
+  WORKERS.map((w) => [
+    workerName(w.role),
+    relative(root, resolve(root, w.dir)),
+  ]),
+);
+
 // The rollback floor (config/rollback-floor.ts, scripts/selfhost/ref.ts): this commit must contain the
 // declared floor, and every destructive migration a live Worker's commit has applied. Going below
 // either runs code on tables it doesn't know.
@@ -631,8 +644,23 @@ step("The rollback floor");
       `nothing was uploaded: this commit is below what's live.\n  ${problems.join("\n  ")}\nDeploy a commit that has them (land the change that carries them on main, or base the branch on what's live). Only if earlier code reads such a migration's tables as before, list it in config/rollback-floor.ts's readable, saying why.`,
     );
   say(
-    `  ${here.slice(0, 12)} holds ${ROLLBACK_FLOOR.commit.slice(0, 12)} and every destructive migration of the ${new Set(tags.map((t) => t.tag)).size} live commit(s)`,
+    `  ${here.slice(0, 12)} holds ${ROLLBACK_FLOOR.commit.slice(0, 12)} and every one-way migration of the ${new Set(tags.map((t) => t.tag)).size} live commit(s)`,
   );
+  stays = cantGoBack(
+    git,
+    here,
+    tags.filter((t) => only === undefined || workerName(only) === t.worker),
+    folders,
+    ROLLBACK_FLOOR.readable,
+  );
+  for (const [worker, migrations] of stays)
+    say(
+      `  !! ${worker} can't go back once it's uploaded: ${staysWhy(migrations)}`,
+    );
+  if (stays.size > 0)
+    say(
+      "  !! if sign-in breaks, only the other Workers go back by themselves: have whoever can fix it forward at hand",
+    );
 }
 
 // --keep-live --account: a token that can't read zones can't list queues or a zone's routes either,
@@ -1588,13 +1616,25 @@ const pushWatch =
 // The way back if sign-in stops working (scripts/selfhost/token-guard.ts): each Worker's version
 // now, read before anything is uploaded, and the deploying agent's token to ask with. A Worker on
 // two versions at once has no one version to go back to, and is left as it is.
-const guardToken = cf.dryRun ? undefined : gitToken(host);
+// The token has to work before the upload: one already refused (an account suspended, a token revoked) would
+// read as the deploy breaking sign-in, and roll back a deploy that broke nothing.
+const tokenFound = cf.dryRun ? undefined : gitToken(host);
+const tokenBefore =
+  tokenFound === undefined
+    ? undefined
+    : await guardSignIn(
+        { probe: () => checkSignedIn(host, tokenFound), say },
+        { forMs: 0, everyMs: GUARD_EVERY_MS },
+      );
+const guardToken = tokenBefore === undefined ? tokenFound : undefined;
 const before = new Map<string, Before>();
 if (guardToken === undefined)
   say(
     cf.dryRun
       ? "  (a dry run: sign-in isn't guarded)"
-      : `  !! git has no credential for https://${host}: sign-in isn't guarded, and nothing rolls back by itself`,
+      : tokenFound === undefined
+        ? `  !! git has no credential for https://${host}: sign-in isn't guarded, and nothing rolls back by itself`
+        : `  !! the deploying agent's token is refused before anything is uploaded (${tokenBefore!.name}, ${tokenBefore!.detail}): sign-in isn't guarded, and nothing rolls back by itself. If nobody can sign in now, that isn't this deploy's doing.`,
   );
 else
   for (const s of await Promise.all(
@@ -1614,8 +1654,9 @@ const rollBackTo = async (workers: readonly string[]): Promise<RolledBack> => {
       const r = await run(args);
       return { code: r.code, said: said(r) };
     },
+    stays,
   );
-  ending = rolledBackEnding(rolled.stayed);
+  ending = rolledBackEnding(rolled);
   return rolled;
 };
 
@@ -1687,14 +1728,16 @@ if (guardToken !== undefined) {
   );
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
+    const after = await afterPartial(back, () => askOnce(guardToken));
     say(
       `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `${rolledBackWhy(`Sign-in stopped working during the changeover (${failing.name}, ${failing.detail})`, back)}${asked}` })}`,
     );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
-        "Rolled back, the last uploaded first:",
+        "Rolling back, the last uploaded first:",
         ...back.lines.map((l) => `  ${l}`),
+        ...(after === undefined ? [] : [after]),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
@@ -1938,6 +1981,14 @@ async function endCheck(
   });
 }
 
+/** Whether sign-in works now: asked once, and again after 10 s if that failed. */
+function askOnce(token: string): Promise<Checked | undefined> {
+  return guardSignIn(
+    { probe: () => checkSignedIn(host, token), say },
+    { forMs: 0, everyMs: 10_000 },
+  );
+}
+
 /**
  * Shows this deploy as a deployment on the deploys repository, when there is one: begun here (or, with
  * --resume, found as the cut deploy began it), and ended with `ending` as this process exits, however it
@@ -1983,6 +2034,8 @@ async function resume(): Promise<void> {
     `Resuming the deploy of ${target}${only !== undefined ? `, --only ${workerName(only)}` : ""}`,
   );
   const order = deployOrder().filter(inScope);
+  /** The commit each Worker served before this one. */
+  const served: LiveTag[] = [];
   const standings = await Promise.all(
     order.map(async (role) => {
       const worker = workerName(role);
@@ -2018,6 +2071,9 @@ async function resume(): Promise<void> {
         past.push({ createdOn: d.created_on, version: one, tag });
         if (tag !== undefined && tag !== target) break;
       }
+      const earlier = past.find((d) => d.tag !== target);
+      if (earlier !== undefined)
+        served.push({ worker, tag: earlier.tag ?? null });
       return standingOf(worker, past, target);
     }),
   );
@@ -2034,11 +2090,15 @@ async function resume(): Promise<void> {
   ending = ENDINGS.partway;
   await showDeployment(true);
   const rollBackUploaded = async () => {
-    const rolled = await rollBack(plan.uploaded, async (args) => {
-      const r = await run(args);
-      return { code: r.code, said: said(r) };
-    });
-    ending = rolledBackEnding(rolled.stayed);
+    const rolled = await rollBack(
+      plan.uploaded,
+      async (args) => {
+        const r = await run(args);
+        return { code: r.code, said: said(r) };
+      },
+      cantGoBack(gitIn(root), "HEAD", served, folders, ROLLBACK_FLOOR.readable),
+    );
+    ending = rolledBackEnding(rolled);
     return rolled;
   };
   if (plan.missing.length > 0) {
@@ -2050,11 +2110,13 @@ async function resume(): Promise<void> {
     );
     if (failing !== undefined) {
       const back = await rollBackUploaded();
+      const after = await afterPartial(back, () => askOnce(token));
       fail(
         [
           `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
-          "Rolled back, the last uploaded first:",
+          "Rolling back, the last uploaded first:",
           ...back.lines.map((l) => `  ${l}`),
+          ...(after === undefined ? [] : [after]),
         ].join("\n"),
       );
     }
@@ -2071,11 +2133,13 @@ async function resume(): Promise<void> {
   );
   if (failing !== undefined) {
     const back = await rollBackUploaded();
+    const after = await afterPartial(back, () => askOnce(token));
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
-        "Rolled back, the last uploaded first:",
+        "Rolling back, the last uploaded first:",
         ...back.lines.map((l) => `  ${l}`),
+        ...(after === undefined ? [] : [after]),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );

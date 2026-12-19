@@ -96,6 +96,12 @@ function parseTokenBody(body: unknown): Connector.TokenBody {
   };
 }
 
+/** POST /connector/revoke's body. */
+function parseRevokeBody(body: unknown): Connector.RevokeBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  return { clientId: text(body["clientId"], "clientId", 2000) };
+}
+
 /** Only a person who can sign in holds connections. */
 function requirePerson(context: Account.Context): void {
   const { entity } = context;
@@ -456,6 +462,47 @@ function revoke(context: Account.Context, id: string, now: number): void {
     });
 }
 
+/**
+ * POST /connector/revoke (RFC 7009): a client gives back an access or refresh token of its own, and
+ * its connection ends, as ending it in Settings → Connections does: every token the grant issued
+ * with it. A token githost doesn't know, or one already ended, changes nothing and answers the same,
+ * so the answer doesn't say which tokens exist. Another client's token is refused (invalid_client),
+ * and stands.
+ */
+async function giveBack(
+  context: Account.Context,
+  bearer: string,
+  body: Connector.RevokeBody,
+  now: number,
+): Promise<void> {
+  const parsed = Credential.parse(bearer);
+  if (
+    parsed === undefined ||
+    parsed.version !== Credential.VERSION ||
+    (parsed.kind !== "u" && parsed.kind !== "r") ||
+    parsed.accountId !== context.entity.accountId
+  )
+    return;
+  const hash = await Credential.hash(bearer);
+  const kind = parsed.kind === "u" ? "access" : "refresh";
+  const refusal = context.storage.transactionSync((): HttpError | undefined => {
+    const { sql } = context;
+    const token = ConnectorSql.selectToken(sql, hash, kind);
+    if (token === undefined) return undefined;
+    const grant = ConnectorSql.selectGrant(sql, token.grantId);
+    if (grant === undefined) return undefined;
+    if (grant.clientId !== body.clientId)
+      return new HttpError({
+        status: 401,
+        type: "invalid_client",
+        message: "the token was issued to another client",
+      });
+    ConnectorSql.revokeGrant(sql, grant.id, now);
+    return undefined;
+  });
+  if (refusal !== undefined) throw refusal;
+}
+
 export type { Standing };
 export {
   ACCESS_MS,
@@ -466,11 +513,13 @@ export {
   REFRESH_GRACE_MS,
   SCOPES,
   exchange,
+  giveBack,
   grants,
   issueCode,
   mcpResource,
   namesMcp,
   parseCodeBody,
+  parseRevokeBody,
   parseTokenBody,
   revoke,
   s256,
