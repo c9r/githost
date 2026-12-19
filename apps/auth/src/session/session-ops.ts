@@ -5266,9 +5266,9 @@ async function wakeCheck(
 
 /**
  * Its last session was canceled, or stopped by a suspension since lifted, which leaves the agent
- * reachable: something addressed to it after that, by a person or an agent above it, starts it
- * again, going on with the same conversation. Checks, what it follows and what agents beside or
- * below it say wait for it, or a cancel wouldn't hold.
+ * reachable: something addressed to it after that, by its owner or someone in its chain, starts it
+ * again, going on with the same conversation. Checks, what it follows and what anyone else writes
+ * to it wait until it runs, or a cancel wouldn't hold.
  *
  * It starts on the standing of whoever started the canceled session, as they stand now, since the
  * conversation ran on their terms: whoever canceled it only wanted it to stop. They may no longer be
@@ -5357,11 +5357,9 @@ function goesOnAfter(
   if (StopOps.markOf(context) !== undefined) return undefined;
   if (SessionSql.selectOpen(sql, entity.accountId) !== undefined)
     return undefined;
-  if (
-    isAgentId(asked.by) &&
-    AgentsSql.selectTree(sql, entity.accountId)?.chain.includes(asked.by) !==
-      true
-  )
+  // Only who it answers to, as its chain is now: anyone else may write to it, and mustn't undo a cancel.
+  const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
+  if (asked.by !== entity.ownerId && !chain.includes(asked.by))
     return undefined;
   const last = resumable(sql, entity.accountId, { runner: null, resume: true });
   if (last === undefined || last.endedBy === null) return undefined;

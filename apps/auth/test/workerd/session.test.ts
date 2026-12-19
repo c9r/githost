@@ -4445,13 +4445,14 @@ describe("an agent whose session was canceled", () => {
     ).toEqual([]);
   });
 
-  it("stays canceled for what came before, what nobody addressed to it, and an agent beside it", async () => {
+  it("stays canceled for what came before, what nobody addressed to it, a stranger, and an agent beside it", async () => {
     await world();
     const before = Date.now() - 1000;
     await canceled();
     expect(await wakeCheck({})).toEqual(none);
     expect(await asking(ACCOUNTS.person, before)).toEqual(none);
     expect(await asking(AGENT + 7)).toEqual(none);
+    expect(await asking(ACCOUNTS.stranger)).toEqual(none);
     expect(await newest()).toMatchObject({ state: "ended" });
   });
 

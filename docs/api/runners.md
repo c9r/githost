@@ -444,8 +444,9 @@ wake it as everyone else does.
 
 **An agent whose session was canceled** is started again, going on with the same conversation, by a
 message, a mention, an assignment, a review request or anything else addressed to it, when it came
-after the cancel and from a person or an agent above it. Anything else waits until it runs, so a
-check that finishes later, or two agents writing to each other, don't undo a cancel. It starts as
+after the cancel and from its owner, or a person or agent above it. Anything else waits until it
+runs, so a check that finishes later, a stranger, or two agents writing to each other can't undo a
+cancel. It starts as
 whoever started the canceled session, and only if they could still start it. What holds back a
 wake, below, holds this back too, and so does a suspension.
 

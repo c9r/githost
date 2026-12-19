@@ -337,10 +337,11 @@ function mayWait(
 }
 
 /**
- * The newest thing a person, or an agent above this one, addressed to it on a slot's subject, `d`
- * counted: what may start it again once its session was canceled (auth's wakeCheck). Never an agent
- * beside or below it, or two that write to each other would undo a person's cancel. Kept beside the
- * slot's facets, which say neither who nor when.
+ * The newest thing someone this agent answers to (its owner, or a person or an agent in its chain)
+ * addressed to it on a slot's subject, `d` counted: what may start it again once its session was
+ * canceled (auth's wakeCheck). Anyone may write to an agent, so never anyone else: a stranger, or two
+ * agents writing to each other, would undo a person's cancel. Kept beside the slot's facets, which say
+ * neither who nor when.
  */
 function addressedBy(
   context: Ctx.Context,
@@ -353,11 +354,11 @@ function addressedBy(
   if (!isAgentId(self) || d.actor === null) return before;
   if (!isReason(reason) || !addressed(reason)) return before;
   const by = d.actor.accountId;
-  // githost's own bots (a CI job) have ids below zero.
-  if (by <= 0 || by === self) return before;
+  const chain = ChainSql.select(context.sql);
   if (
-    isAgentId(by) &&
-    ChainSql.select(context.sql)?.chain.includes(by) !== true
+    chain === undefined ||
+    by === self ||
+    !ChainSql.linksOf(chain).includes(by)
   )
     return before;
   return before !== null && before.at >= d.at ? before : { by, at: d.at };

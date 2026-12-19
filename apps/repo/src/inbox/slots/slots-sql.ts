@@ -96,7 +96,7 @@ interface SlotWrite {
   readonly admin: boolean;
   /** How the pending change asks to be heard. */
   readonly reach: Inbox.ReachChoice | null;
-  /** The newest a person, or an agent above it, addressed to the agent here (slots-ops.ts askedOf). */
+  /** The newest the agent's owner, or someone in its chain, addressed to it here (slots-ops.ts askedOf). */
   readonly asked: Inbound.WakeAsked | null;
   readonly firstAt: number;
   readonly due: number;

@@ -5098,7 +5098,7 @@ describe("who's asking", () => {
     expect(fake.wakes.some((m) => "from" in m)).toBe(false);
   });
 
-  it("says in a wake what a person or an agent above it last addressed to it, and nothing else", async () => {
+  it("says in a wake what its owner or someone in its chain last addressed to it, and nothing else", async () => {
     const asked = (): unknown => {
       const w = fake.wakes.findLast((m) => m.kind === "wake");
       return w?.kind === "wake" ? w.asked : "no wake";
@@ -5108,30 +5108,37 @@ describe("who's asking", () => {
       kind: "Bot",
       ownerId: A.person,
     });
-    const on = String(REPOS.personRepo) + ":";
+    const owner: Inbox.ActorRef = {
+      accountId: A.person,
+      kind: "User",
+      ownerId: null,
+    };
+    const stranger: Inbox.ActorRef = { ...owner, accountId: A.stranger };
     const beside = A.agent + 7;
     const name = await gone();
-    fake.roles.set(on + String(beside), "write");
-    // An agent beside it, then its own build: both wake a sleeper, and neither undoes a cancel.
-    await deliver(name, delivery(1, { event: "b1", actor: bot(beside) }));
-    await deliver(
-      name,
-      delivery(2, { event: "c1", reason: "ci_activity", actor: member }),
-    );
+    // Each of these wakes a sleeper, and none undoes a cancel: a stranger, let in by a budget that
+    // covers the agent; an agent beside it; its own build.
+    fake.covered = true;
+    await deliver(name, delivery(1, { event: "s1", actor: stranger }));
     await settle(name);
     expect(asked()).toBeUndefined();
-
-    const first = delivery(3, { event: "p1", actor: member });
-    await deliver(name, first);
+    await deliver(name, delivery(2, { event: "b1", actor: bot(beside) }));
+    await deliver(
+      name,
+      delivery(4, { event: "c1", reason: "ci_activity", actor: owner }),
+    );
     await settle(name, 2 * 60_000);
-    expect(asked()).toEqual({ by: A.member, at: first.at });
-    // What comes later on the same subject, from others, doesn't make that any newer.
+    expect(asked()).toBeUndefined();
+
+    // A stranger who joins a line of its owner's that's still settling makes it no newer.
+    const first = delivery(3, { event: "p1", actor: owner });
+    await deliver(name, first);
     await deliver(name, {
-      ...delivery(3, { event: "b2", actor: bot(beside) }),
+      ...delivery(3, { event: "s2", actor: stranger }),
       at: first.at + 500,
     });
     await settle(name, 2 * 60_000);
-    expect(asked()).toEqual({ by: A.member, at: first.at });
+    expect(asked()).toEqual({ by: A.person, at: first.at });
 
     // An agent above it counts.
     fake.wakes = [];

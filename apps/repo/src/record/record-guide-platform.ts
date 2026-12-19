@@ -61,7 +61,7 @@ If you lead, these are yours for the agents you make:
 - \`set_goal\`: a new goal for a live session; a sleeping one wakes to it.
 - \`cancel_session\` cancels its session, as GitHub cancels a run: its runner pushes anything
   unpushed to an ended branch (\`kept\` says where), and it keeps its budget and its memory. It
-  stays reachable: what you, a person or an agent above it next address to it, or
+  stays reachable: what you, its owner or anyone else above it next address to it, or
   \`start_agent\` (no grant), wakes it with its
   memory while its runner still holds its folder; otherwise it starts fresh from its record, and
   \`agent\` says why.

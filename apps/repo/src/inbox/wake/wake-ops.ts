@@ -152,7 +152,7 @@ function waiting(context: Ctx.Context): {
    * agent itself wrote there. That cause leads `authors`, so the session names who wrote it.
    */
   readonly from: Inbound.WakeFrom | undefined;
-  /** The newest of it that a person or an agent above it addressed to it. */
+  /** The newest of it that its owner or someone in its chain addressed to it. */
   readonly asked: Inbound.WakeAsked | undefined;
   readonly reasons: string[];
   /** When the newest waiting line's event happened. */
