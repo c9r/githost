@@ -16,7 +16,7 @@
 //   nothing one changes reaches the next, and one that fails or runs past WALK_MS doesn't stop the others. Their
 //   lines and pictures start with the walk's file name. `export const as = "harbor/lead"` in a walk signs it in as
 //   someone other than --as.
-// - LOOK_OUT=<folder> writes the pictures there instead of printing them.
+// - LOOK_OUT=<folder> writes the pictures there, each as it's taken, instead of printing them.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   cpSync,
@@ -31,7 +31,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type BrowserContext, chromium, type Page } from "playwright-core";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  type Page,
+} from "playwright-core";
 
 /** What a walk works with. */
 export interface Walk {
@@ -199,11 +204,23 @@ const WALK_MS = 10 * 60_000;
 /** The tallest picture, in pixels. */
 const PIECE = 1800;
 const pictures: { file: string; webp: Buffer }[] = [];
+const dir = process.env.LOOK_OUT ?? "";
+if (dir !== "") mkdirSync(dir, { recursive: true });
+/** The browser at `endpoint`. A busy machine can take minutes to start one, and the seeding is already paid for. */
+async function connect(endpoint: string): Promise<Browser> {
+  for (let left = 2; ; left--)
+    try {
+      return await chromium.connectOverCDP(endpoint, { timeout: 180_000 });
+    } catch (e) {
+      if (left === 0) throw e;
+      console.error(`look: no browser yet: ${String(e).slice(0, 200)}`);
+    }
+}
 try {
   const browser =
     process.env.PROGRAM_BROWSER !== undefined &&
     process.env.PROGRAM_BROWSER !== ""
-      ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER)
+      ? await connect(process.env.PROGRAM_BROWSER)
       : await chromium.launch({ channel: "chrome" });
   const blank = await browser.newPage();
   /**
@@ -229,10 +246,10 @@ try {
     urls.forEach((url: unknown, i) => {
       if (typeof url !== "string" || !url.startsWith("data:image/webp"))
         throw new Error("look: the browser made no WebP");
-      pictures.push({
-        file: `${name}${urls.length > 1 ? `.${String(i + 1)}` : ""}.webp`,
-        webp: Buffer.from(url.slice(url.indexOf(",") + 1), "base64"),
-      });
+      const file = `${name}${urls.length > 1 ? `.${String(i + 1)}` : ""}.webp`;
+      const webp = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+      pictures.push({ file, webp });
+      if (dir !== "") writeFileSync(join(dir, file), webp);
     });
   };
   const open = async (
@@ -366,13 +383,7 @@ try {
   await down();
 }
 
-const dir = process.env.LOOK_OUT ?? "";
-if (dir !== "") mkdirSync(dir, { recursive: true });
-for (const p of pictures) {
-  if (dir !== "") {
-    writeFileSync(join(dir, p.file), p.webp);
-    continue;
-  }
+for (const p of dir === "" ? pictures : []) {
   const b = p.webp.toString("base64");
   for (let i = 0; i < b.length; i += 8000)
     console.log(`LOOK ${p.file} ${b.slice(i, i + 8000)}`);
