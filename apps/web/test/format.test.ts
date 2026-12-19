@@ -3,12 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  accountPath,
   clock,
   dayOf,
   longDate,
   longDay,
   moment,
   momentDay,
+  profilePath,
   setZoneSource,
   shortDate,
   refName,
@@ -17,6 +19,14 @@ import {
   relativeWords,
   shortRef,
 } from "../src/lib/format.ts";
+
+void test("an owned agent's link is its page, whether or not the caller knows it's an agent's", () => {
+  assert.equal(profilePath("ines/planner"), "/agents/ines/planner");
+  assert.equal(accountPath("ines/planner"), "/agents/ines/planner");
+  assert.equal(accountPath("ines/planner", "user"), "/agents/ines/planner");
+  assert.equal(accountPath("ines", "user"), "/ines");
+  assert.equal(accountPath("builder", "agent"), "/agents/builder");
+});
 
 const dec3 = Date.UTC(2026, 11, 3, 14, 3);
 

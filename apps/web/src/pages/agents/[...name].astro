@@ -330,8 +330,10 @@ const who = short;
 const halt = a?.halt ?? null;
 // Its codespace (program#394): a person who may steer it looks into its folder and opens a shell there,
 // while it has a session to open: running, or asleep (the codespace page wakes the machine, not the agent).
+// Not where its runner is a computer of someone's, which has no codespace; a runner the viewer can't list
+// keeps the way in, and the codespace page says which it is.
 // Where it runs on someone else's Claude login, auth refuses and the codespace page says why.
-const codespace = a !== null && canAct && !revoked && signedIn && halt === null && live !== undefined && (live.state === "running" || live.state === "asleep");
+const codespace = a !== null && canAct && !revoked && signedIn && halt === null && live !== undefined && (live.state === "running" || live.state === "asleep") && runners.find((r) => r.id === live.runner)?.kind !== "local";
 // The "On" card (OnCard): its newest status, and the notes sent since its status before that, with
 // that status in gray under them; the stream after it leaves out what the card shows.
 const on = a === null || a.stream === null ? null : (() => {
@@ -366,6 +368,8 @@ const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind ===
 // Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
 const mayWrite = a !== null && !revoked && retired === null && !isSelf;
 const writeTo = !mayWrite || a.writeTo === null || (a.writeTo.kind === "open" && a.writeTo.repos.length === 0) ? null : a.writeTo;
+// Words another page wrote for them to send (the codespace page's "Tell it…"): filled in, never sent.
+const writeDraft = (Astro.url.searchParams.get("draft") ?? "").slice(0, 16384);
 const writeTab = Astro.url.searchParams.get("write") === "comment" ? "comment" : "message";
 // The thread's title, from what the page already read of it.
 const writeTitle = writeTo?.kind !== "thread" ? null : (() => {
@@ -471,10 +475,10 @@ const haltRunner = live === undefined ? null : (() => {
       {on !== null && (
         <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} comments={a.saidTo ?? []} before={on.before} live={live}>
           {a.saidTo === null && <p class="pf-quiet">What you said to {short} in comments couldn't be read just now.</p>}
-          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} waits={waits} inCard />}
+          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} waits={waits} inCard />}
         </OnCard>
       )}
-      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} waits={waits} />}
+      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} waits={waits} />}
       {asks.length > 0 && (
         <section aria-labelledby="asks-h" class="pf-sec">
           <div class="pf-head"><h2 id="asks-h">Said to you</h2><span class="pf-sub">in comments, newest first</span></div>
