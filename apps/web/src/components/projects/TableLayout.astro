@@ -141,8 +141,10 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                             <th scope="row" class="pj-t-title">
                               <span class="pj-t-line">
                                 <ItemState row={r} />
-                                <a href={paneHref(href, r.itemId)}><TitleText text={r.title} /></a>
-                                {ref !== "" && <span class="small muted pj-t-ref">{ref}</span>}
+                                <span class="pj-t-text">
+                                  <a href={paneHref(href, r.itemId)}><TitleText text={r.title} /></a>
+                                  {ref !== "" && <span class="small muted pj-t-ref">{ref}</span>}
+                                </span>
                               </span>
                             </th>
                           );
@@ -265,8 +267,12 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-row { background: var(--bg-canvas); }
   .pj-row:hover { background: var(--bg-hover-subtle, var(--bg-subtle)); }
   .pj-t-title { min-width: 16rem; width: 40%; }
-  .pj-t-line { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
-  .pj-t-line > :global(.pj-state) { align-self: center; }
+  /* The icon sits on the first line; the number follows the title's last word, as it does on GitHub,
+     rather than standing apart at the cell's edge when the title wraps. */
+  .pj-t-line { display: inline-flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+  .pj-t-line > :global(.pj-state) { height: 1lh; }
+  .pj-t-text { min-width: 0; }
+  .pj-t-ref { margin-inline-start: var(--space-2); }
   .pj-t-title a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
   .pj-t-title a:hover { text-decoration: underline; }
   .pj-t-ref, .pj-t-nowrap { white-space: nowrap; }
