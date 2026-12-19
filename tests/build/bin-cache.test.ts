@@ -358,7 +358,10 @@ void test("only this user's own directory: made private, and refused when others
 });
 
 void test("a cached binary others can rewrite is a miss: rebuilt and replaced", async () => {
-  const { o, out } = setup({ "githost-engine": "e1", "githost-job-runner": "r1" });
+  const { o, out } = setup({
+    "githost-engine": "e1",
+    "githost-job-runner": "r1",
+  });
   const count = { n: 0 };
   const first = await cachedBuild(
     o,
