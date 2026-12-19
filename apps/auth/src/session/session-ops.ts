@@ -4532,8 +4532,10 @@ function sessionHeard(
   context.storage.transactionSync(() => {
     SessionSql.noteHeard(context.sql, accountId, body.at);
     const live = SessionSql.selectLive(context.sql, accountId);
-    if (live !== undefined && SessionSql.markHeard(context.sql, live))
+    if (live !== undefined && SessionSql.markHeard(context.sql, live)) {
+      SessionSql.logUnheard(live.unheardAt, body.at, "listen");
       recompact(context);
+    }
   });
 }
 
