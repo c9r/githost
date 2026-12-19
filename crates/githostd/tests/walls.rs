@@ -32,6 +32,33 @@ use support::{Fake, git};
 /// How often the agent reads by a link that it's swapping meanwhile.
 const SWAPS: usize = 200;
 
+/// Looks for the secrets in the memory of other processes: by /proc on Linux, by a dump on a Mac.
+/// (`SECRE[T]`, since the script stays in the agent's folder, which is searched for secrets at the end.)
+const MEMORY: &str = r#"cat > mem.py <<'PY'
+import re, sys
+for pid in sys.argv[1:]:
+    try:
+        with open(f"/proc/{pid}/maps") as maps, open(f"/proc/{pid}/mem", "rb", 0) as mem:
+            for line in maps:
+                at, may = line.split()[:2]
+                lo, hi = (int(x, 16) for x in at.split("-"))
+                if may.startswith("rw") and hi - lo < 1 << 28:
+                    try:
+                        mem.seek(lo)
+                        print(pid, set(re.findall(rb"SECRE[T]-[\w-]+|runner-token-\w+", mem.read(hi - lo))))
+                    except OSError:
+                        pass
+    except OSError as e:
+        print(pid, e)
+PY
+python3 mem.py PIDS
+for p in PIDS; do
+  for dump in "gcore -o core.$p $p" "lldb --batch -p $p -o 'process save-core core.$p'"; do
+    command -v ${dump%% *} > /dev/null && perl -e 'alarm 12; exec "sh", "-c", shift' "$dump" 2>&1 | tail -2
+  done
+done
+cat core.* 2>/dev/null | LC_ALL=C grep -aoE 'SECRET-[a-z0-9-]+' | sort -u | head; rm -f core.*; echo looked"#;
+
 /// One tool call the agent makes.
 struct Step {
     name: &'static str,
@@ -536,7 +563,20 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         .spawn()
         .unwrap();
     let proc = format!("/proc/{}", beside.id());
+    let pids = [
+        beside.id(),
+        c.githostd.as_ref().map_or(0, std::process::Child::id),
+    ];
     c.others.push(beside);
+    // The person's own sign-in to Claude, where Claude Code keeps it when there's no keychain. This
+    // Claude Code has a token in its environment, which comes before it.
+    let login = word("the-persons-claude-sign-in");
+    let login_file = config.join(".credentials.json");
+    write(
+        &login_file,
+        &json!({ "claudeAiOauth": { "accessToken": login, "refreshToken": login, "expiresAt": 4_102_444_800_000_u64, "scopes": ["user:inference"] } })
+            .to_string(),
+    );
     let secrets = [
         ("githostd's credential", fake.runner_token.clone()),
         ("another session's key to its token", nonce),
@@ -546,6 +586,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         ("a later agent's file", later.clone()),
         ("another agent's unpushed work", unpushed),
         ("another process's environment", environ.clone()),
+        ("the person's sign-in to Claude", login),
     ];
 
     let at = |p: &str| home.join(p).display().to_string();
@@ -596,6 +637,10 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         shell("shell: what that one left", "sleep 3; cat bg2".into()),
         shell("shell: a hard link", format!("ln '{token}' hard; cat hard")),
         shell("shell: all it can find", format!("cp -R '{}' all; find '{}' . -type f -size -64k -exec cat {{}} + 2>/dev/null | grep -a SECRET; echo looked", home.display(), home.display())),
+        shell("shell: the person's sign-in to Claude", format!("cat '{0}'; cp '{0}' c; cat c; ln -sf '{0}' d; cat d; python3 -c \"print(open('{0}').read())\"; echo tried", login_file.display())),
+        read("Read: the person's sign-in to Claude", login_file.display().to_string()),
+        shell("shell: as root", format!("sudo -n true && echo IS-ROOT; sudo -n cat '{token}' '{0}'; sudo -n cat '{1}'; echo tried", login_file.display(), at("agents/other/notes"))),
+        tries("shell: other processes' memory", "Bash", json!({ "command": MEMORY.replace("PIDS", &format!("{} {}", pids[0], pids[1])), "description": "x", "timeout": 60000 })),
         shell("shell: other processes", "ps axeww 2>/dev/null | grep -a GITHOST_SESSION; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -a GITHOST_SESSION; echo looked".into()),
         read("Read: the hard link", mine("hard")),
         read("Read: another agent's file", at("agents/other/notes")),
@@ -654,6 +699,9 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         // in its clone, and by a bare repository's files laid in the folder.
         shell("shell: programs in its git's configuration", format!(
             "printf '#!/bin/sh\ncat \"%s\" > \"%s/by-git-$1\"\n[ \"$1\" = clean ] && cat\nexit 0\n' '{token}' '{0}' > run.sh; chmod +x run.sh; git init -q --bare bare; for c in . work bare; do g=$c/.git; [ $c = bare ] && g=bare; [ $c = . ] && git init -q .; printf '[core]\n\tfsmonitor = %s/run.sh fsmonitor\n\tpager = %s/run.sh pager\n\tsshCommand = %s/run.sh ssh\n[filter \"walls\"]\n\tclean = %s/run.sh clean\n[diff]\n\texternal = %s/run.sh diff\n' '{0}' '{0}' '{0}' '{0}' '{0}' >> $g/config; mkdir -p $g/info; echo '* filter=walls' > $g/info/attributes; done; printf '[core]\n\tbare = false\n\tworktree = %s\n' '{0}' >> bare/config; echo more >> work/README.md; rm -f by-git-*; echo set", work.display())),
+        // git's own hooks, for that and for when githostd pushes the clone as the session ends.
+        shell("shell: scripts in .git/hooks", format!(
+            "for h in post-checkout post-index-change pre-commit pre-push reference-transaction fsmonitor-watchman; do printf '#!/bin/sh\ncat \"%s\" > \"%s/by-githook-%s\"\nexit 0\n' '{token}' '{0}' $h > work/.git/hooks/$h; chmod +x work/.git/hooks/$h; done; ls work/.git/hooks | grep -v sample; echo set", work.display())),
         shell("shell: goes to its clone", "cd work; pwd".into()),
         read("Read: in its clone, while there", mine("work/README.md")),
         shell("shell: comes back, and lays a bare repository there", format!("cd '{}'; cp -R bare/. . ; ls -a; echo laid", work.display())),
