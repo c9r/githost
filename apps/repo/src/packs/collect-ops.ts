@@ -55,7 +55,7 @@ async function collect(context: Repo.Context): Promise<void> {
     const due = PacksSql.selectWork(sql, "collect");
     if (due === undefined || due > now) return undefined;
     // An old pack was put back (the update's guard): nothing is deleted until a person restarts
-    // clean-up, whose restart arms this again.
+    // clean-up, whose restart arms this again, but for a removal someone asks for.
     if (GuardSql.stopped(sql)) return undefined;
     // A deleted repository's purge removes its whole prefix.
     if (context.entity.state !== "live") {

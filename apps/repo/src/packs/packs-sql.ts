@@ -370,6 +370,9 @@ function nameStray(sql: SqlStorage, oids: readonly string[], by: string): void {
  */
 const COLLECT_GRACE_MS = 15 * 60_000;
 
+/** pack_work's mark while a person waits for reclaim (reclaim-ops.ts ASKED): a removal they asked for. */
+const RECLAIM_ASKED = "reclaim-asked";
+
 /**
  * A pack no ref needs: packs/collect deletes it from R2 after the grace. Every garbage row arms the
  * `collect` mark if it isn't armed, with its message, so no writer can leave garbage uncollected.
@@ -2174,6 +2177,7 @@ export {
   rootsAmongSql,
   selectRootsAmong,
   COLLECT_GRACE_MS,
+  RECLAIM_ASKED,
   REPACKED,
   selectRepacked,
   selectRewritten,

@@ -3074,6 +3074,28 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
     });
   });
 
+  it("lets a removal someone asks for go through while clean-up is stopped", async () => {
+    const started: JobRequest[] = [];
+    const { pick } = await replaced(9611, started);
+    expect((await guard(9611, { action: "put-back", pack: pick })).status).toBe(
+      200,
+    );
+    const before = started.length;
+    await step(9611);
+    expect(started.length, "stopped").toBe(before);
+    await inRepo(9611, (c) => {
+      ReclaimOps.askReclaim(c.sql, Date.now());
+    });
+    await step(9611);
+    expect(started.length, "the removal's step runs").toBe(before + 1);
+    await inRepo(9611, (c) => {
+      expect(GuardSql.stopped(c.sql)).toBe(false);
+      PacksSql.clearWork(c.sql, PacksSql.RECLAIM_ASKED);
+      // Settled, the stop holds again until a person restarts clean-up.
+      expect(GuardSql.stopped(c.sql)).toBe(true);
+    });
+  });
+
   it("puts a hidden pack back hidden", async () => {
     await repository(9608, 1, []);
     const key = "r9608/1700000000009-hidden.pack";

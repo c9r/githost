@@ -4,6 +4,7 @@
 // back. Read and written by reclaim-ops.ts (the rewrite's swap), jobs-ops.ts (the repack's),
 // collect-ops.ts, and the administrator's POST /packs/guard.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as PacksSql from "./packs-sql.ts";
 
 /** A pack listed at the update (pack_guard). */
 interface GuardedPack {
@@ -223,9 +224,16 @@ function restart(sql: SqlStorage): boolean {
   );
 }
 
-/** Whether clean-up is stopped here. */
+/**
+ * Whether clean-up waits here for a person: stopped, and no removal asked for. A removal goes through
+ * all the same (a secret mustn't wait on a pause someone may forget to lift), and the stop holds again
+ * once it's settled; a pack put back is refused anything removed after it was replaced.
+ */
 function stopped(sql: SqlStorage): boolean {
-  return selectState(sql)?.stoppedAt != null;
+  return (
+    selectState(sql)?.stoppedAt != null &&
+    PacksSql.selectWork(sql, PacksSql.RECLAIM_ASKED) === undefined
+  );
 }
 
 /**

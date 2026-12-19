@@ -730,7 +730,7 @@ function stepAt(sql: SqlStorage, at: number): void {
  * them says nothing about what was just removed. Compared, never ordered: two things in one
  * millisecond have no order by the clock.
  */
-const ASKED = "reclaim-asked";
+const ASKED = PacksSql.RECLAIM_ASKED;
 const SCANNED = "scanned";
 
 /** ASKED's cursor. */
@@ -917,8 +917,8 @@ async function reclaim(context: Repo.Context): Promise<void> {
     stepAt(sql, wanted);
     return;
   }
-  // An old pack was put back (the update's guard): nothing more until a person restarts clean-up.
-  // The mark stays, and the restart sends this again.
+  // An old pack was put back (the update's guard): nothing more until a person restarts clean-up,
+  // but a removal someone asks for. The mark stays, and the restart sends this again.
   if (GuardSql.stopped(sql)) return;
   // Before the copy: a running rewrite's swap reads the roots it was started with.
   if (PacksSql.selectJobRunning(sql)) return;
