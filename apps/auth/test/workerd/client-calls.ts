@@ -692,6 +692,16 @@ const CALLS = {
     ),
   "POST /machine/wake": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.wakeMachine(account(f, sent), refOf(f)),
+  "GET /codespace": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getCodespace(account(f, sent), refOf(f)),
+  "GET /codespace/relay": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceRelay(machineAccount(f, sent), refOf(f), "ght1.x.y"),
+  "POST /codespace/tunnel": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceTunnel(account(f, sent), refOf(f), "ght1.x.y"),
+  "POST /codespace/start": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceAct(account(f, sent), refOf(f), "start"),
+  "POST /codespace/stop": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceAct(account(f, sent), refOf(f), "stop"),
   "POST /session/wake": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -799,6 +809,10 @@ const CALLS = {
     f: Fixture<Inbound.RunnerDiskMessage, unknown>,
     sent: Sent[],
   ) => SessionClient.runnerDisk(account(f, sent), refOf(f), f.body),
+  "POST /session/codespace": (
+    f: Fixture<Inbound.RunnerMachineMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerMachine(account(f, sent), refOf(f), f.body),
   "POST /session/wake-check": (
     f: Fixture<Session.WakeCheckBody, unknown>,
     sent: Sent[],

@@ -116,7 +116,7 @@ async function wakeOne(
   }
 }
 
-/** One githost-session-moved message: its agent's Account applies it, a move or a disk's mark. */
+/** One githost-session-moved message: its agent's Account applies it, a move, a disk's mark, its machine's state or a remove's answer. */
 async function moveOne(env: Env, message: RunnerMessage): Promise<void> {
   const access = {
     AccountDomain: env.AccountDomain,
@@ -125,6 +125,8 @@ async function moveOne(env: Env, message: RunnerMessage): Promise<void> {
   const ref = { accountId: message.agentId };
   if (message.kind === "runner/disk")
     await SessionClient.runnerDisk(access, ref, message);
+  else if (message.kind === "runner/machine")
+    await SessionClient.runnerMachine(access, ref, message);
   else if (message.kind === "runner/removed")
     await SessionClient.runnerRemoved(access, ref, message);
   else await SessionClient.sessionMoved(access, ref, message);
@@ -134,11 +136,13 @@ async function moveOne(env: Env, message: RunnerMessage): Promise<void> {
 type RunnerMessage =
   | Inbound.SessionMovedMessage
   | Inbound.RunnerDiskMessage
+  | Inbound.RunnerMachineMessage
   | Inbound.RunnerRemovedMessage;
 
 const isRunnerMessage = (v: unknown): v is RunnerMessage =>
   Inbound.isSessionMovedMessage(v) ||
   Inbound.isRunnerDiskMessage(v) ||
+  Inbound.isRunnerMachineMessage(v) ||
   Inbound.isRunnerRemovedMessage(v);
 
 const RETRY_DELAYS = [2, 10, 30];
