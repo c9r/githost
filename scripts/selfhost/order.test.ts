@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { WorkerSpec } from "../../config/workers.ts";
+import type { Role, WorkerSpec } from "../../config/workers.ts";
 import { WORKERS } from "../../config/workers.ts";
 import { afterFirst, against, deployOrder, first } from "./order.ts";
 
-const spec = (role: string, binds: WorkerSpec["binds"]): WorkerSpec =>
-  ({ role, binds }) as unknown as WorkerSpec;
+/** A real Worker's spec with its bindings replaced. */
+function spec(role: Role, binds: WorkerSpec["binds"]): WorkerSpec {
+  const w = WORKERS.find((x) => x.role === role);
+  if (w === undefined) throw new Error(`no Worker ${role}`);
+  return { ...w, binds };
+}
 
 void describe("deployOrder", () => {
   void it("puts each Worker after what it binds, but by engine → api", () => {
@@ -24,8 +28,8 @@ void describe("deployOrder", () => {
     assert.throws(
       () =>
         deployOrder([
-          spec("a", [{ to: "b", classes: [] }] as never),
-          spec("b", [{ to: "a", classes: [] }] as never),
+          spec("web", [{ to: "mcp", classes: [] }]),
+          spec("mcp", [{ to: "web", classes: [] }]),
         ]),
       /binding cycle/,
     );
