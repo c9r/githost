@@ -328,7 +328,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           const res = await fetch(a.href, { credentials: "same-origin" });
           if (!res.ok) throw new Error(String(res.status));
           const doc = new DOMParser().parseFromString(await res.text(), "text/html");
-          const got = [...doc.querySelectorAll<HTMLElement>(".file[data-path]")].find((f) => f.dataset.path === path)?.querySelector(".body");
+          const got = [...doc.querySelectorAll<HTMLElement>(".file[data-path]")].find((f) => f.dataset.path === path)?.querySelector<HTMLElement>(".body");
           if (body === null || body === undefined || got === null || got === undefined || got.querySelector("table") === null) throw new Error("no diff");
           const filled = document.importNode(got, true);
           const held = asked || document.activeElement === a;
