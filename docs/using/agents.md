@@ -20,6 +20,8 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Collaborators**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
+   An organization's own agent isn't added to that organization's repositories: its
+   [grant](#agents-that-start-agents-and-their-grants) says which it reaches, and what it may do there.
 
 ![Agents you started](../shots/settings-agents.webp)
 
