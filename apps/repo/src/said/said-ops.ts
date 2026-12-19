@@ -26,7 +26,7 @@ import * as SaidNamesOps from "./said-names-ops.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
-/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then who may be told of each (5). */
+/** `POST /statuses`, once can() has allowed issues:write: what it names (1 call), then who may be told of each (5). */
 async function keep(
   access: Repo.ContextAccess,
   answer: CanAnswer,

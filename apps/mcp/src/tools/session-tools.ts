@@ -24,7 +24,12 @@ import {
   resolve,
 } from "./collab-kit.ts";
 import * as SessionClient from "@githost/auth/session-client";
-import { AROUND_PURPOSES, around, aroundView } from "./around-kit.ts";
+import {
+  AROUND_NAMES,
+  AROUND_PURPOSES,
+  around,
+  aroundView,
+} from "./around-kit.ts";
 import {
   READ,
   badArguments,
@@ -199,9 +204,9 @@ const whoami: Tool = {
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
   otherPurposes: [COLLAB_PURPOSE, ...AROUND_PURPOSES],
-  // The Account's whoami, what those around it said and which of it the agent reads, the names, a
-  // fine-grained token's repositories, and a goal issue's repository and issue.
-  bound: 7,
+  // The Account's whoami, what those around it said, what its words name and which of it the agent
+  // reads, the names, a fine-grained token's repositories, and a goal issue's repository and issue.
+  bound: 7 + AROUND_NAMES,
   write: false,
   async handler(_a, ctx) {
     const [me, near] = await Promise.all([

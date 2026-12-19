@@ -12731,7 +12731,7 @@ jobs:
         op: "draft",
         back: paneAt,
         title: "Sketch the item panel",
-        body: "Notes, edited.",
+        body: "Notes, **edited**.",
       });
       expect(
         edit.status === 303 &&
@@ -12744,7 +12744,7 @@ jobs:
       );
       expect(
         shows(landed.html, "Sketch the item panel") &&
-          shows(landed.html, "Notes, edited."),
+          shows(landed.html, "Notes, **edited**."),
         "the draft wasn't edited",
       );
       const converted = await b.post(itemAt, {
@@ -12761,6 +12761,11 @@ jobs:
         shows(landed.html, "Converted to an issue as pt-tools/work#"),
         `not converted: ${converted.location}`,
       );
+      expect(
+        landed.html.includes("<strong>edited</strong>"),
+        "the issue's Markdown isn't formatted in the panel",
+      );
+      inBudget(paneAt, landed);
       const issues = await api<{ title: string }[]>(
         "GET",
         "/api/v3/repos/pt-tools/work/issues",

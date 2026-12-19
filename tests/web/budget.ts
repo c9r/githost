@@ -194,16 +194,17 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/projects/index.astro": 7,
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
-  "orgs/[org]/projects/[n]/views/[v].astro": 6,
+  "orgs/[org]/projects/[n]/views/[v].astro": 9,
   "users/[user]/projects/[n]/index.astro": 4,
-  "users/[user]/projects/[n]/views/[v].astro": 6,
+  "users/[user]/projects/[n]/views/[v].astro": 9,
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
   "users/[user]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
   // An item's writes from its panel (lib/projects/item-pane.ts): the shell's 2, the directory's
   // number (1), a draft's PATCH (1); a convert names the repository (1) and converts (1). A view with
-  // the panel open reads the item (1) in place of a Load more's cell, so its ceiling holds.
+  // the panel open reads the item (1) and, for an issue or pull request, its text (1) as HTML (3),
+  // in place of a Load more's cell.
   "orgs/[org]/projects/[n]/items/[item].astro": 5,
   "users/[user]/projects/[n]/items/[item].astro": 5,
   // A Project's workflows (lib/projects/project-workflows.ts): the shell's 2, the directory's number
