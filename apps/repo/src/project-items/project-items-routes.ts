@@ -17,6 +17,9 @@ const PROJECT_ITEMS = service(["repo"], "project-items");
 /** A reader of the issue, as GET /issues/:n takes one. */
 const READ = [anonymous, principal, job, service(FRONTS, "collab")];
 
+/** A Project brought back from a backup, telling a repository restored with it (projects-restore.ts). */
+const RESTORED = service(["repo"], "project-restored");
+
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   {
     aspect: "project-items",
@@ -29,6 +32,15 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
       "A Project adding up to MAX_BATCH_ADD issues and pull requests here at once (Projects.BatchJoin {projectId, items: [{number, itemId, status}]}): each is read as the person may read it (issues:read or pulls:read), and its membership recorded with its Status, in one transaction; to a folder's Project, the person's paths must cover its folder (the path rule; 403 for the whole batch). Projects.BatchJoinAnswer: those joined, and the numbers that aren't there, are issue files, or the person can't read, together.",
     // Three issues measured 25 read and 6 written, about 3 and 2 an issue: so for MAX_BATCH_ADD, 50.
     rows: { read: 240, written: 150 },
+  },
+  {
+    aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/restored/:projectId(\\d+)",
+    accepts: [RESTORED],
+    subrequests: 0,
+    summary:
+      "A restored Project's items here {items: [{number, itemId, status}], folder}, at most a Project's: the memberships recorded, and the folder it's the board of. A number with no issue or pull request here is passed over. 204.",
   },
   {
     aspect: "project-items",

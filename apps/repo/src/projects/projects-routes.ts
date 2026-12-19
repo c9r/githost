@@ -38,6 +38,9 @@ function underMcp(opened: OpenedClaims | undefined) {
   return purpose === "projects" && acting.kind === "on" ? acting : undefined;
 }
 
+/** api for a site administrator, or for the instance's backup acting as one: a Project's export and restore. */
+const ADMIN = service(["api"], "admin");
+
 const READ = [anonymous, principal, MCP];
 const WRITE = [principal, MCP];
 
@@ -509,6 +512,98 @@ const PROJECTS_ROUTES: readonly Route[] = [
       "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
     rows: { read: 180, written: 0 },
   },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/export",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "A snapshot of the Project started for the instance's backup, any open one replaced (projects-export.ts). 201 its manifest. The directory: the repositories it's linked to (1), its owner's login (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/export/:export",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary: "The open snapshot's manifest, held longer. 404 once it's gone.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/export/:export/tables/:table",
+    accepts: [ADMIN],
+    subrequests: 1,
+    summary:
+      "?after=: a page of a table at the snapshot's moment {columns, rows, next}; `people` and `repositories` name the accounts and repositories its rows hold, from the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/export/:export",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary: "The snapshot ended. 204.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary:
+      "{id, owner, manifest}, from RepoService once the directory has numbered it (projects-service.ts): a restore begun in this new object (projects-restore.ts). 201 {id}; 409 for a Project that's made already, or an export this githost can't restore.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/tables/:table",
+    accepts: [ADMIN],
+    subrequests: 3,
+    summary:
+      "{columns, rows}: a page staged, its ids made this instance's → {staged}. The directory, for a page of `people` (3) or of `repositories` (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/commit",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "The staged rows made the Project, private → {rows, repositories}. The directory's row (1) and counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/repositories/:repoId(\\d+)",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "One repository restored with it told its issues that are items here (1), and linked again if it was (the directory, 1). 204.",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/restore/:restore",
+    accepts: [ADMIN],
+    subrequests: 1,
+    summary:
+      "The restore over. One not committed gives its number back (the directory, 1) and the object is emptied. 204.",
+  },
 ];
 
-export { CONSTRUCT, PROJECTS_ROUTES, underMcp };
+/** RepoService's, before a restored Project has an object (projects-service.ts). */
+const PROJECTS_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/projects/restore",
+    accepts: [ADMIN],
+    subrequests: 4,
+    summary:
+      "{manifest}: a backup's Project numbered in the directory as it was, under the owner's login (2), and its restore begun in its new object (1); the number given back if that refuses (1). 201 {id, restore}; 404 no such owner; 409 the number is taken.",
+  },
+];
+
+export { CONSTRUCT, PROJECTS_ROUTES, PROJECTS_SERVICE_ROUTES, underMcp };
