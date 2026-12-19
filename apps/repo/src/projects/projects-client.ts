@@ -787,6 +787,7 @@ async function viewItems(
 
 export type { ItemWrite };
 export {
+  gridParams,
   gridOf as grid,
   pageOf as page,
   accessOf as access,
