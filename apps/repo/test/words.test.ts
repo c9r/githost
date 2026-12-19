@@ -182,6 +182,61 @@ describe("words taken back leave every copy", () => {
     expect(left).toEqual({ tables: [], inboxes: 0 });
   });
 
+  it("what asked someone: their Inbox's copy follows, whoever changes it, and nobody else is sent it", async () => {
+    const out = await withCollab((access) => {
+      const number = openIssue(access);
+      // The last words each Inbox is sent of the comment that mentions PERSON.
+      const last = (id: number): Record<string, string> => {
+        const sent: Record<string, string> = {};
+        for (const r of ReplicationOps.pending(access.context)) {
+          if (!r.dest.startsWith("inbox:")) continue;
+          const delivery: unknown = Reflect.get(
+            Object(JSON.parse(r.event)),
+            "delivery",
+          );
+          const asked: unknown = Reflect.get(Object(delivery), "asked");
+          if (Reflect.get(Object(asked), "from") === "comment:" + String(id))
+            sent[r.dest] = String(Reflect.get(Object(asked), "words"));
+        }
+        return sent;
+      };
+      const ask = () =>
+        IssuesOps.commentOn(
+          access,
+          owner,
+          { number, body: SECRET, mentions: [PERSON] },
+          T0 + 1,
+        ).commentId;
+      const admin = acting(PERSON, "admin");
+      const edited = ask();
+      const asked = last(edited);
+      IssuesOps.editComment(
+        access,
+        owner,
+        { commentId: edited, body: "never mind", mentions: [] },
+        T0 + 2,
+      );
+      const byWriter = ask();
+      IssuesOps.deleteComment(access, owner, byWriter, T0 + 3);
+      // The one asked takes it back themselves: their own copy goes too.
+      const byAsked = ask();
+      IssuesOps.deleteComment(access, admin, byAsked, T0 + 4);
+      return {
+        asked,
+        edited: last(edited),
+        byWriter: last(byWriter),
+        byAsked: last(byAsked),
+      };
+    });
+    const person = "inbox:" + String(PERSON);
+    expect(out).toEqual({
+      asked: { [person]: SECRET },
+      edited: { [person]: "never mind" },
+      byWriter: { [person]: "" },
+      byAsked: { [person]: "" },
+    });
+  });
+
   it("a line comment and a review", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;

@@ -509,25 +509,22 @@ function itemDelivery(
 }
 
 /**
- * Words that were asking someone changed: whoever may have been asked by them, but the actor and those
- * `told` already, hears only that, so the copy their Inbox keeps follows the original.
+ * Words that were asking someone changed: each of `accounts`, who may have been asked by them, hears
+ * only that, so the copy their Inbox keeps follows the original.
  */
 function reword(
-  sql: Repo.Context["sql"],
-  event: Events.Val,
-  row: IssuesSql.IssueRow,
+  accounts: Iterable<number>,
+  at: number,
   base: Inbox.Delivery,
   edited: Inbox.Asked,
   outbox: Notify.Outbox,
-  told: Notify.Recipients,
 ): void {
-  for (const accountId of NotifyAsked.askedOn(sql, row))
-    if (!told.has(accountId) && accountId !== event.actor?.accountId)
-      outbox.put(Notify.inboxDest(accountId), {
-        type: "inbox/delivery",
-        at: event.at,
-        delivery: { ...base, involved: null, asked: edited },
-      });
+  for (const accountId of accounts)
+    outbox.put(Notify.inboxDest(accountId), {
+      type: "inbox/delivery",
+      at,
+      delivery: { ...base, involved: null, asked: edited },
+    });
 }
 
 /** An event that tells no one of itself (a comment edited), where its words had asked someone. */
@@ -543,14 +540,13 @@ function recordReword(
   if (number === null || row === undefined) return;
   const edited = NotifyAsked.edited(sql, event, row);
   if (edited !== null)
+    // Whoever changed them too, if they were asked: nothing else reaches them of it.
     reword(
-      sql,
-      event,
-      row,
+      NotifyAsked.askedOn(sql, row),
+      event.at,
       itemDelivery(entity, event, row, number),
       edited,
       outbox,
-      new Map(),
     );
 }
 
@@ -630,6 +626,9 @@ function deliver(
       reason,
     );
   const edited = NotifyAsked.edited(sql, event, row);
+  // Changed words go only to whoever the item may have asked: nobody else's Inbox keeps a copy.
+  const mayAsk =
+    edited === null ? new Set<number>() : NotifyAsked.askedOn(sql, row);
   for (const [accountId, reason] of recipients) {
     if (only !== null && reason !== only) continue;
     if (already?.has(accountId) === true) continue;
@@ -643,12 +642,21 @@ function deliver(
         reach: choiceFor(event, accountId),
         asked:
           NotifyAsked.asked(sql, event, row, reason, accountId === named) ??
-          edited,
+          (mayAsk.has(accountId) ? edited : null),
       },
     });
   }
   if (edited !== null && pass.kind === "all")
-    reword(sql, event, row, base, edited, outbox, recipients);
+    reword(
+      // Those told above, and the actor below, have them already.
+      [...mayAsk].filter(
+        (id) => !recipients.has(id) && id !== event.actor?.accountId,
+      ),
+      event.at,
+      base,
+      edited,
+      outbox,
+    );
   // The actor's own change is a look: their thread on the item is read up to it. Not a reference
   // from another repository: its writer acted there, and may not read here (issues-xref.ts).
   if (
@@ -665,7 +673,7 @@ function deliver(
       delivery: {
         ...base,
         look: true,
-        asked: edited,
+        asked: mayAsk.has(event.actor.accountId) ? edited : null,
         state: NotifyState.stateFor(
           event,
           base.event,
