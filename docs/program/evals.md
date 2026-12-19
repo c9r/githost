@@ -113,7 +113,7 @@ Link to what githost recorded itself, not to what anyone wrote about it:
 
 - **a commit,** by its SHA, at `/<owner>/<repo>/commit/<sha>`. Its page shows who pushed it, for
   whom, and its session; the API adds the chain of agents above them;
-- **a ref update,** from the repository's log (`/<owner>/<repo>/log`), for a landing: who
+- **a ref update,** from the repository's Activity (`/<owner>/<repo>/activity`), for a landing: who
   moved which ref, from what to what, and how (a push, a merge, a bypass);
 - **a line,** by blame at a commit, for a claim in a status or plan;
 - **a pull request, a review or a decision,** by its URL.

@@ -33,6 +33,7 @@ import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
 import type * as Timeline from "./timeline/timeline.ts";
 import type * as Views from "./views/views.ts";
+import type * as Waiting from "./waiting/waiting.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -693,7 +694,8 @@ async function deleteTenantTeamGrant(
 
 /**
  * `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant, a limit left out kept
- * as it is. Answers the grant in force.
+ * as it is, and with `was`, refused (409 `access-changed`) where someone else changed the same part
+ * since. Answers the grant in force.
  */
 async function putTenantAccess(
   access: Tenant.DomainAccess,
@@ -1032,6 +1034,16 @@ async function statusSinceOfAgent(
   ).json<Status.Since>();
 }
 
+/** `GET /waiting` (mcp, for the agent acting), at its home: what it's waiting on there. */
+async function waitingOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Waiting.Waiting> {
+  return (
+    await callTenant(access, ref, "GET", "/waiting")
+  ).json<Waiting.Waiting>();
+}
+
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
 async function statusesBesideAgent(
   access: Tenant.DomainAccess,
@@ -1351,6 +1363,17 @@ async function tenantSpend(
   return (
     await callTenant(access, ref, "GET", "/agents/spend?at=" + bounds.join(","))
   ).json<Listing.Spending>();
+}
+
+/** `GET /agents/home?at=`: what `incidents` and `spend` answer, in one call. */
+async function tenantHome(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  bounds: readonly number[],
+): Promise<Listing.Home> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/home?at=" + bounds.join(","))
+  ).json<Listing.Home>();
 }
 
 /** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
@@ -1796,6 +1819,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantHome as home,
   tenantIncidents as incidents,
   tenantListing as listing,
   tenantSpend as spend,
@@ -1830,6 +1854,7 @@ export {
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
+  waitingOfAgent as waiting,
   tenantReposByName as reposByName,
   shownTenantRepos as shownRepos,
   tenantAgentsWithRole as withRole,

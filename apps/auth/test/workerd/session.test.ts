@@ -45,6 +45,7 @@ import type { Caller } from "../../src/route-guard.ts";
 import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import * as Session from "../../src/session/session.ts";
+import * as SessionClient from "../../src/session/session-client.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
@@ -2462,6 +2463,65 @@ describe("goal and role", () => {
       await choose({ effort: null });
       await start({ fresh: true, goal: null, message: "again" });
       expect(await ranOn()).toMatchObject({ effort: "medium" });
+      // A start says it too, in its own body.
+      await start({ fresh: true, goal: null, message: "max", effort: "max" });
+      expect(await ranOn()).toMatchObject({ effort: "max" });
+      await start({ fresh: true, goal: null, message: "max", effort: null });
+      expect(await ranOn()).toMatchObject({
+        effort: "medium",
+        from: ["default", "default"],
+      });
+    });
+
+    it("tells its home each change of what's chosen, and again when its owner asks", async () => {
+      await world();
+      const told = async (): Promise<unknown[]> => {
+        await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+        return (
+          await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+        ).flatMap((s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/model");
+        });
+      };
+      const said = {
+        accountId: AGENT,
+        model: null,
+        effort: "high",
+        modelsAllowed: null,
+        effortMax: null,
+      };
+      await choose({ effort: "high" });
+      await choose({ effort: "high" });
+      expect(await told()).toMatchObject([said]);
+      await started({ model: "claude-sonnet-5-5" });
+      const both = { ...said, model: "claude-sonnet-5-5" };
+      expect(await told()).toMatchObject([said, both]);
+      const asked = await call(
+        AGENT,
+        await serviceSeal("auth", "retell", { for: ACCOUNTS.person }),
+        "POST",
+        "/session/retell",
+        null,
+      );
+      expect(asked.status).toBe(204);
+      expect(await told()).toMatchObject([said, both, both]);
+    });
+
+    it("keeps what it really ran on beside what was chosen, its last turn's included", async () => {
+      await world();
+      const id = await started({ effort: "hihg" });
+      expect(await newest()).toMatchObject({ effort: "hihg", ran: null });
+      const ran = { model: "claude-opus-5-5", effort: "medium" };
+      await move(moveOf(id, 1, "running", { ran }));
+      expect(await newest()).toMatchObject({ effort: "hihg", ran });
+      // A move that doesn't say changes nothing.
+      await move(moveOf(id, 2, "asleep"));
+      expect(await newest()).toMatchObject({ ran });
+      const last = { model: "claude-haiku-4-5", effort: null };
+      await move(moveOf(id, 3, "ended", { ran: last }));
+      expect(await newest()).toMatchObject({ state: "ended", ran: last });
     });
 
     it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {
@@ -5361,6 +5421,7 @@ async function counted(
       InboxDomain: counting(context.env.InboxDomain, calls),
       RepoDomain: counting(context.env.RepoDomain, calls),
       RunnerQueueDomain: counting(context.env.RunnerQueueDomain, calls),
+      KeysDomain: counting(context.env.KeysDomain, calls),
     };
     await run({
       context: { ...context, env: countedEnv },
@@ -5719,6 +5780,30 @@ describe("an agent's machine (program#394)", () => {
     );
     expect(after).toHaveLength(1);
     expect(JSON.stringify(after)).not.toContain("secret");
+  });
+
+  it("carries a file's digest from the page to the runner's queue, so the door can check the bytes", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const digest = "sha-256=:EUvRUfj7DFhkLSFw2krn18V5dyYKwsyJBTBsq2sqyrw=:";
+    const res = await SessionClient.machine(
+      { AccountDomain: env.AccountDomain, token: await seal("person") },
+      { accountId: AGENT },
+      "file",
+      new Request("https://web/-/machine/file?path=x", {
+        method: "PUT",
+        body: "234",
+        headers: { "content-digest": digest },
+      }),
+    );
+    expect(res.status).toBe(204);
+    const put = (await sentTo(env.RunnerQueueDomain, "rr1")).filter((s) =>
+      s.path.startsWith("/machine/file"),
+    );
+    expect(put.map((s) => [s.method, s.body, s.digest])).toEqual([
+      ["PUT", "234", digest],
+    ]);
   });
 
   it("opens for a person in its chain, never a site administrator; on someone's Claude login, only for them", async () => {

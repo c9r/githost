@@ -977,13 +977,13 @@ async function readable(
 /**
  * `POST /reads/named`: the issues and pull requests the references point to, as they stand. Which
  * repositories the reader reads is the readable read's to say; each of the first MAX_NAMED_REPOS then
- * answers for its own on the reader's seal (1 call each). A repository that refuses the reader, one
+ * answers for its own on the reader's seal (1 call each). A stranger reads public ones. A repository that refuses the reader, one
  * they can't see and an issue that isn't there all leave the reference out, alike.
  */
 async function named(
   env: Env,
   ports: ReadsPorts,
-  reader: Reader,
+  reader: Reader | null,
   { refs }: Reads.NamedBody,
 ): Promise<Reads.NamedAnswer> {
   const keyOf = (r: { readonly owner: string; readonly name: string }) =>
@@ -1011,7 +1011,7 @@ async function named(
       });
     else ask.refs.push(i);
   });
-  const token = asks.size === 0 ? "" : await onSeal(env, reader, "named");
+  const token = asks.size === 0 ? "" : await sealFor(env, reader, "named");
   const issueOf = (i: number) => {
     const r = refs[i];
     return r === undefined
@@ -1569,7 +1569,7 @@ async function routeReadsService(
     return json(await readable(env, ports, reader, readableBodyOf(body)));
   }
   if (segment === "named" && method === "POST") {
-    const reader = readerOf(opened, FRONTS, "reads");
+    const reader = readerOrStranger(opened, FRONTS, "reads");
     const body: unknown = await request.json();
     return json(await named(env, ports, reader, namedBodyOf(body)));
   }

@@ -37,6 +37,8 @@ import { routeDeployments } from "../deployments/deployments-http.ts";
 import * as DeploymentsSql from "../deployments/deployments-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
+import { routeSubscriptions } from "../subscriptions/subscriptions-http.ts";
+import * as SubscriptionsSql from "../subscriptions/subscriptions-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import { routeWiki } from "../wiki/wiki-http.ts";
@@ -122,6 +124,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -152,6 +155,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReleasesSql.migrations,
   ...DeploymentsSql.migrations,
   ...WatchesSql.migrations,
+  ...SubscriptionsSql.migrations,
   ...OverlapSql.migrations,
   ...OverlapsSql.migrations,
   ...ForksSql.migrations,
@@ -220,6 +224,8 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   deployments: routeDeployments,
   environments: routeDeployments,
   watches: routeWatches,
+  subscription: routeSubscriptions,
+  subscribers: routeSubscriptions,
   overlaps: routeOverlaps,
   forks: routeForks,
   wiki: routeWiki,
@@ -277,6 +283,7 @@ class RepoDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Repo", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS, {
@@ -367,11 +374,6 @@ class RepoDomain extends DurableObject<Env> {
   portsOf(): Repo.Ports {
     this.ports ??= portsFromEnv(this.env, Reflect.get(this.ctx, "exports"));
     return this.ports;
-  }
-
-  /** This object's audience name. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(routing: Routing<Env>): Promise<Response> {

@@ -122,6 +122,24 @@ describe("REST v3 agent sessions", () => {
     expect(again.body).toMatchObject({ state: "starting", pending: [] });
   });
 
+  it("starts on githost's own container when asked by name, and refuses a runner that isn't one", async () => {
+    const w = world();
+    const r = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { runner: "githost" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
+      runner: "githost",
+    });
+    const bad = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { runner: "laptop" },
+    });
+    expect(bad.status).toBe(422);
+    expect(toAccount(w)).toEqual([["POST", "/session"]]);
+  });
+
   it("passes a size and an image on to the start", async () => {
     const w = world();
     const r = await call(w, "POST", AGENT, {
@@ -133,6 +151,21 @@ describe("REST v3 agent sessions", () => {
       size: "standard-4",
       image: "web",
     });
+  });
+
+  it("passes a model and an effort on to a start and a renew, null with them, and refuses what isn't a name", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const bad = await call(w, "POST", AGENT, { auth, body: { effort: 3 } });
+    expect(bad.status).toBe(422);
+    const body = { model: null, effort: "high" };
+    for (const path of [AGENT, `${AGENT}/${SESSION}/renew`]) {
+      const r = await call(w, "POST", path, { auth, body });
+      expect(r.status, JSON.stringify(r.body)).toBe(202);
+    }
+    expect(
+      w.sent.filter((s) => s.path === "/session" && s.method === "POST"),
+    ).toMatchObject([{ body }, { body }]);
   });
 
   it("passes remote_control on to the start, and refuses one that isn't true or false", async () => {

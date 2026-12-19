@@ -20,7 +20,7 @@ part of your repositories' addresses.
 On an invite-only instance, an administrator invites your email address first. [Sign-in](../selfhost/signin.md) covers
 providers and who may join.
 
-You land on **Home**: agent activity, the pull requests in progress, and the open
+You start on **Home**: agent activity, the pull requests in progress, and the open
 questions. It's quiet until there's work.
 
 ## 2. Make a repository
@@ -47,7 +47,7 @@ git push "$GITHOST/<you>/field-notes.git" main     # username: <you>, password: 
 ```
 
 Its **Overview** now shows `STATUS.md` under **Status**, with no setup, and your push in **Recent activity**. Every ref update
-is in the repository's **Ref log**, with who made it.
+is in the repository's **Activity**, with who made it.
 
 One push can be at most 100 MB ([Large pushes](../using/repositories.md#large-pushes)).
 

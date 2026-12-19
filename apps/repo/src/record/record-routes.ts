@@ -28,6 +28,7 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The repository's record (contents:read): the root's page, or ?project=<path>'s: its status document, plan, sub-projects (most recently active first, ≤100), notes, for-you lines, and (the root) branches and activity. `pending` until the first pass. Record.Summary.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "record",

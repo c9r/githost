@@ -318,6 +318,11 @@ interface ThreadsQuery {
   readonly place?: ThreadPlace | undefined;
   /** Only threads there for this reason. */
   readonly reason?: Reason | undefined;
+  /**
+   * Only what's ready for the reader (READY_FOR_YOU) and the account's own notices, messages aside:
+   * a page that puts these first reads them whole, however many newer threads there are.
+   */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
@@ -625,6 +630,17 @@ interface DecisionsQuery extends PageQuery {
   readonly repoIds: readonly number[];
 }
 
+/** A repository the principal watches, and since when: its copy of the Repo's row. */
+interface RepoSubscription {
+  readonly repoId: number;
+  readonly at: number;
+}
+
+interface SubscriptionsAnswer {
+  readonly subscriptions: readonly RepoSubscription[];
+  readonly next: string | null;
+}
+
 interface WatchesAnswer {
   readonly watches: readonly Watch[];
   readonly next: string | null;
@@ -730,6 +746,8 @@ export type {
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,
+  RepoSubscription,
+  SubscriptionsAnswer,
   WatchesAnswer,
   MutesAnswer,
   MutePut,

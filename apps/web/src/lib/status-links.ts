@@ -1,8 +1,8 @@
 // What the statuses on a page point to: the title and state of each issue and pull request they name,
 // in one read (repo's POST /reads/named), however many agents the page lists.
 //
-// Bounds, in subrequests: 1, or none with no reference or no one signed in. Whoever isn't signed in
-// has the links by name alone.
+// Bounds, in subrequests: 1, or none with no reference. Someone who isn't signed in has what public
+// repositories' point to.
 import * as ReadsClient from "@githost/repo/reads";
 import type { Services } from "./services/request";
 import {
@@ -14,19 +14,23 @@ import {
   type StatusRef,
 } from "./status-refs.ts";
 
-/** What `said` point to, looked up in their order: the first MAX_NAMED, so put the newest first. */
+/**
+ * What `said` point to, looked up in their order: the first MAX_NAMED, so put the newest first. `as`
+ * is who it's read for: the viewer, or anyone, for a page that says the same to everyone.
+ */
 export async function readStatusLinks(
   s: Services,
   said: readonly SaidStatus[],
+  { as = "viewer" }: { readonly as?: "viewer" | "anyone" } = {},
 ): Promise<RefsNow> {
   const refs = [
     ...new Map(said.flatMap(statusRefs).map((r) => [refKey(r), r])).values(),
   ].slice(0, ReadsClient.MAX_NAMED);
-  if (refs.length === 0 || s.viewerId === null) return new Map();
+  if (refs.length === 0) return new Map();
   const answer = await s
     .withSeal(async (on) => {
       s.budget.spend("repo reads named");
-      const { reads } = await s.rest(on);
+      const { reads } = await s.rest(as === "anyone" ? null : on);
       return ReadsClient.named(reads, { refs: refs.map(asked) });
     })
     .catch((e: unknown) => {

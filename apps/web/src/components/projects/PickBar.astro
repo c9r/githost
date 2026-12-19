@@ -1,0 +1,66 @@
+---
+/**
+ * The bar for the items checked in a Project's list (a table's rows, the archive's): one form, its
+ * checkboxes tied to it by `form={id}`, that archives them or brings them back together. It shows at
+ * the foot of the window while any is checked, so nothing under the pointer moves; CSS alone shows
+ * it, and Clear is the form's own reset, so it all works without JavaScript. With it, the button
+ * says how many, and `[data-pick-all]` checks every one shown.
+ *
+ * Markup: `<input type="checkbox" name="item" value={id} form={id} data-pick>` for each item, and
+ * optionally one `<input type="checkbox" class="pick-all" data-pick-all form={id}>`.
+ *
+ * @example <PickBar id="pj-picks" action={moves.action} op="archive" />
+ */
+import Icon from "../Icon.astro";
+
+interface Props {
+  id: string;
+  action: string;
+  op: "archive" | "restore";
+}
+const { id, action, op } = Astro.props;
+const verb = op === "archive" ? "Archive" : "Restore";
+---
+<form id={id} method="post" action={action} class="pick-bar" data-pj-op={op}>
+  <input type="hidden" name="op" value={op} />
+  <button type="submit" class="btn btn-sm"><Icon name={op === "archive" ? "archive" : "undo"} /><span data-pick-verb={verb}>{verb} selected</span></button>
+  <button type="reset" class="btn btn-sm btn-invisible">Clear<span class="sr-only"> the selection</span></button>
+</form>
+<style>
+  .pick-bar { position: fixed; z-index: 30; inset-inline: 0; bottom: var(--space-4); width: max-content; max-width: calc(100vw - 2 * var(--space-4)); margin: 0 auto; display: none; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-overlay); }
+  :global(html:has([data-pick]:checked)) .pick-bar { display: flex; }
+  /* The row in focus stays clear of the bar (WCAG 2.4.11). */
+  :global(html:has([data-pick]:checked)) { scroll-padding-bottom: 5rem; }
+  :global(html:has([data-pick]:checked) body) { padding-bottom: 5rem; }
+  /* Checking every one takes JavaScript. */
+  :global(.pick-all) { visibility: hidden; }
+  :global(html.pick-js .pick-all) { visibility: visible; }
+  :global(:is([data-pick], .pick-all)) { flex: none; inline-size: 16px; block-size: 16px; margin: 4px; }
+  @media (pointer: coarse) { :global(:is([data-pick], .pick-all)) { inline-size: 20px; block-size: 20px; margin: 12px; } .pick-bar .btn { min-height: 44px; } }
+</style>
+<script>
+  // How many are checked, on the button; and the one box that checks them all.
+  document.documentElement.classList.add("pick-js");
+  const picks = (form: HTMLFormElement) =>
+    [...form.elements].filter((x): x is HTMLInputElement => x instanceof HTMLInputElement && x.matches("[data-pick]"));
+  function count(form: HTMLFormElement) {
+    const all = picks(form);
+    const n = all.filter((x) => x.checked).length;
+    const verb = form.querySelector<HTMLElement>("[data-pick-verb]");
+    if (verb !== null) verb.textContent = `${verb.dataset.pickVerb ?? ""} ${n === 1 ? "1 item" : `${n} items`}`;
+    const every = [...form.elements].find((x): x is HTMLInputElement => x instanceof HTMLInputElement && x.matches("[data-pick-all]"));
+    if (every === undefined) return;
+    every.checked = n > 0 && n === all.length;
+    every.indeterminate = n > 0 && n < all.length;
+  }
+  document.addEventListener("change", (e) => {
+    const box = e.target;
+    if (!(box instanceof HTMLInputElement) || box.form === null || !box.matches("[data-pick], [data-pick-all]")) return;
+    if (box.matches("[data-pick-all]")) for (const x of picks(box.form)) x.checked = box.checked;
+    count(box.form);
+  });
+  // A page come back to (Back) keeps its checks: say them.
+  addEventListener("pageshow", () => {
+    for (const form of document.querySelectorAll<HTMLFormElement>("form.pick-bar")) if (picks(form).some((x) => x.checked)) count(form);
+  });
+</script>

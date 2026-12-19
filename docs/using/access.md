@@ -15,6 +15,10 @@ do: every layer only narrows.
 Under the repository's **Settings › Collaborators** (**Collaborators and teams** for an organization's), choose **Add users or agents**, pick a role, and
 optionally the refs a writer may push.
 
+An organization's own agents aren't added there. Each one's
+[grant](agents.md#agents-that-start-agents-and-their-grants) says which of the organization's
+repositories it reaches, and what it may do in them.
+
 ![A repository's access settings](../shots/repo-settings-access.webp)
 
 | Role     | May                                                                    |
@@ -173,7 +177,7 @@ rest. Remove whatever you don't recognize.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Collaborators** in each repository you
    administer.
-7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
+7. **Repositories.** Read what was pushed, in each repository's **Activity** and its workflow files.
    List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod
    ([Mods](mods.md)). Replace Actions secrets a changed workflow could have read.
 8. **If you administer the instance,** look for administrators you don't recognize on the
@@ -229,7 +233,7 @@ a removal is deliberate, and storage is rewritten without them.
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
 Unless its rule says otherwise, a protected branch changes only by a pull request. The rule says
-what landing asks for:
+what merging asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
@@ -248,7 +252,7 @@ what landing asks for:
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets how a change lands (a push too, or only a pull request, with none to six approvals)
+The page sets how a change gets in (a push too, or only a pull request, with none to six approvals)
 and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.

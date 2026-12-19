@@ -6,7 +6,7 @@
 // them (the owner's Tenant, an item's Repo, the directory) it reaches in the request, a fixed number
 // of times (projects-routes.ts).
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -40,6 +40,7 @@ import { PROJECTS_ROUTES, underMcp } from "./projects-routes.ts";
 const CONSTRUCT_SEAL = { iss: ["repo"], purpose: "projects" } as const;
 import * as ProjectsSql from "./projects-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -127,6 +128,8 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         { tenantId: ownerId },
         make,
       ),
+    joinMany: async (repoId, b) =>
+      ProjectItemsClient.joinMany(await membershipAccess(env, seal), repoId, b),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -140,6 +143,13 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         repoId,
         projectId,
         path,
+      ),
+    autoAdd: async (repoId, projectId, on) =>
+      ProjectItemsClient.autoAdd(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        on,
       ),
     folderWrites: async (repoId, projectId) =>
       ProjectItemsClient.writes(
@@ -226,8 +236,16 @@ class ProjectDomain extends DurableObject<Env> {
    */
   readonly schema: Schema;
 
+  /**
+   * The object's SQL, the same one for its life: what it keeps of its fields and views while it's
+   * awake is kept by it (projects-sql.ts Kept), and `storage.sql` may give a new one each time.
+   */
+  readonly sql: SqlStorage;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Project", ctx.id);
+    this.sql = ctx.storage.sql;
     this.schema = new Schema(ctx.storage, [
       ...AuditSql.migrations,
       ...ProjectsSql.migrations,
@@ -247,10 +265,30 @@ class ProjectDomain extends DurableObject<Env> {
     }
   }
 
-  /** Copies of the audit log, a page an alarm (projects-audit.ts). */
+  /** A page of the audit log's copies (projects-audit.ts), and auto-archive when it's due. */
   override async alarm(): Promise<void> {
     if (!this.schema.built()) return;
+    const { sql } = this;
     await ProjectsAudit.sendCopies(this.env, this.ctx.storage);
+    try {
+      await ProjectsOps.archiveDue(
+        sql,
+        portsOf(this.env, undefined).indexCounts,
+        Date.now(),
+      );
+    } catch (error) {
+      // What it archived stays; the directory's counts catch up with the Project's next change.
+      console.error("project auto-archive:", error);
+    }
+    await this.schedule();
+  }
+
+  /** The alarm, no later than auto-archive is next due. */
+  private async schedule(): Promise<void> {
+    const due = ProjectsOps.archiveNext(this.sql);
+    if (due === null) return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > due) await this.ctx.storage.setAlarm(due);
   }
 
   private async route(request: Request): Promise<Response> {
@@ -270,8 +308,10 @@ class ProjectDomain extends DurableObject<Env> {
       return await this.answer(request, opened, matched);
     } finally {
       // What a change left to copy is sent from the alarm; a deleted Project has nothing left.
-      if (matched.route.method !== "DELETE" || matched.route.path !== "/")
+      if (matched.route.method !== "DELETE" || matched.route.path !== "/") {
         await ProjectsAudit.ensureSending(this.ctx.storage);
+        await this.schedule();
+      }
     }
   }
 
@@ -281,7 +321,7 @@ class ProjectDomain extends DurableObject<Env> {
     { route, params }: Matched,
   ): Promise<Response> {
     const url = new URL(request.url);
-    const sql = this.ctx.storage.sql;
+    const sql = this.sql;
     const now = Date.now();
     const key = route.method + " " + route.path;
     if (key === "POST /") {
@@ -293,7 +333,13 @@ class ProjectDomain extends DurableObject<Env> {
           message: "This Project is made already",
         });
       const made = ProjectsParse.parseCreate(await readObject(request));
-      if (this.ctx.id.name !== Projects.projectName(made.id))
+      if (
+        !isNamed(
+          this.env.ProjectDomain,
+          this.ctx.id,
+          Projects.projectName(made.id),
+        )
+      )
         throw new HttpError({
           status: 400,
           type: "wrong-project",
@@ -374,6 +420,7 @@ class ProjectDomain extends DurableObject<Env> {
         const gone = await ProjectsOps.remove(ctx);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
+        ProjectsSql.forget(this.sql);
         this.schema.forget();
         return json(gone);
       }
@@ -413,11 +460,30 @@ class ProjectDomain extends DurableObject<Env> {
         return json(
           await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
         );
+      case "GET /archive":
+        return json(
+          await ProjectsOps.archive(ctx, ProjectsParse.parseArchiveQuery(url)),
+        );
+      case "POST /archive":
+        return json(
+          await ProjectsOps.setArchived(
+            ctx,
+            ProjectsParse.parseArchiveSet(await readObject(request)),
+          ),
+        );
       case "POST /items":
         return json(
           await ProjectsOps.addItem(
             ctx,
             ProjectsParse.parseItemAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "POST /items/batch":
+        return json(
+          await ProjectsOps.addItems(
+            ctx,
+            ProjectsParse.parseItemsAdd(await readObject(request)),
           ),
           201,
         );
@@ -454,6 +520,34 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseWorkflowPatch(await readObject(request)),
           ),
         );
+      case "GET /insights":
+        return json(
+          await ProjectsOps.insights(
+            ctx,
+            ProjectsParse.parseInsightsQuery(url),
+          ),
+        );
+      case "POST /charts":
+        return json(
+          {
+            number: await ProjectsOps.createChart(
+              ctx,
+              ProjectsParse.parseChartSave(await readObject(request)),
+            ),
+          },
+          201,
+        );
+      case "PATCH /charts/:chartNumber(\\d+)":
+        return json({
+          number: await ProjectsOps.patchChart(
+            ctx,
+            Number(params["chartNumber"]),
+            ProjectsParse.parseChartPatch(await readObject(request)),
+          ),
+        });
+      case "DELETE /charts/:chartNumber(\\d+)":
+        await ProjectsOps.deleteChart(ctx, Number(params["chartNumber"]));
+        return noContent();
       case "POST /items/:itemId(\\d+)/convert":
         return json(
           await ProjectsOps.convertDraft(
@@ -514,6 +608,15 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseGridQuery(url),
           ),
         );
+      case "GET /access":
+        return json(await ProjectsOps.access(ctx));
+      case "PUT /base-role":
+        return json(
+          await ProjectsOps.setBaseRole(
+            ctx,
+            ProjectsParse.parseBaseRole(await readObject(request)),
+          ),
+        );
       case "PUT /collaborators":
         return json(
           await ProjectsOps.updateCollaborators(
@@ -543,6 +646,40 @@ class ProjectDomain extends DurableObject<Env> {
             ctx,
             viewNumber,
             ProjectsParse.parseViewItemsQuery(url),
+          ),
+        );
+      case "PUT /workflows/auto-archive":
+        return json(
+          await ProjectsOps.setAutoArchive(
+            ctx,
+            ProjectsParse.parseAutoArchive(await readObject(request)),
+          ),
+        );
+      case "POST /workflows/auto-add":
+        return json(
+          await ProjectsOps.createAutoAdd(
+            ctx,
+            ProjectsParse.parseAutoAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "PATCH /workflows/auto-add/:autoAddNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchAutoAdd(
+            ctx,
+            Number(params["autoAddNumber"]),
+            ProjectsParse.parseAutoAddPatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /workflows/auto-add/:autoAddNumber(\\d+)":
+        return json(
+          await ProjectsOps.deleteAutoAdd(ctx, Number(params["autoAddNumber"])),
+        );
+      case "PUT /items/offer":
+        return json(
+          await ProjectsOps.offered(
+            ctx,
+            ProjectsParse.parseFactsTold(await readObject(request)),
           ),
         );
       case "PUT /items/facts":

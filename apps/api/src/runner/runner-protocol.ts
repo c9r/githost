@@ -47,9 +47,11 @@ import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as Credential from "@githost/auth/credential";
 import { namedByIds, reads } from "@githost/directory/read";
+import { ranOnOf } from "@githost/lib/agent-model";
 import { HttpError } from "@githost/lib/http-error";
 import { chargeVerify } from "@githost/lib/shed";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
+import { notForAgent } from "@githost/lib/secret-names";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -211,9 +213,7 @@ async function claude(call: ProtocolCall): Promise<Response> {
       return answer({
         may: false,
         why: "no-key",
-        message:
-          secret.notChosen +
-          " isn't for this agent: its person can choose it under the secret's agents, in their Codespaces settings",
+        message: notForAgent(secret.notChosen),
       });
     if (noKey !== undefined)
       return answer({ may: false, why: "no-key", message: noKey });
@@ -607,6 +607,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
         state,
         native_id: str(o["native_id"]),
         remote_control_url: linkOf(o["remote_control_url"]),
+        ran: ranOnOf(o["ran"]),
         why: str(o["why"], 500),
       };
     }),

@@ -270,15 +270,17 @@ as "Started by staleStatus, a rule in githost/program". GitHub has no session to
 but a rule's start is a run an event triggered, so it takes a run's names.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
-422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
-Claude key. `runner` left out, a helper started by an agent running on one of the owner's computers
+422 `no-container` saying why it can't: this githost runs no containers, its owner
+keeps no Claude credential (a Codespaces secret named `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`,
+or a Claude key), or that secret isn't for this agent. If githost can't check, it answers 503 and
+starts nothing. `runner` left out, a helper started by an agent running on one of the owner's computers
 starts beside it while that computer has room; otherwise the agent runs in its own container when its
-owner has given a Claude key. Without one, githost picks one of the owner's machines: an online one (it called in the last
+owner keeps a Claude credential for it. Without one, githost picks one of the owner's machines: an online one (it called in the last
 3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
 not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",
 "name", "online", "seen_at", "sessions", "capacity"}`, so the starter knows whether the session
 starts now or waits (`sessions` counts the owner's live sessions on it, this one not yet). Only an
-owner with neither a key nor a machine is refused, with both ways to fix it.
+owner with neither a credential nor a machine is refused, with both ways to fix it.
 
 `repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
 folder, on a start or a renew; left out, it's the goal's repository. Each goes in a folder of the
@@ -322,7 +324,8 @@ the session ends. The session's page shows it.
 Whoever starts an agent chooses the model it runs on and how hard it thinks, as `model` and `effort`
 on a start or a renew, in its harness's own words (for Claude Code, `claude-opus-5-5` and `high`).
 githost passes them to the harness as they are, so a word the harness doesn't know fails there. Each
-is kept from start to start until someone chooses again. What nobody chose comes, in order, from:
+is kept from start to start until someone chooses again, and `null` chooses none. What nobody chose
+comes, in order, from:
 
 1. `model` and `effort` in the front matter of its role's file (`roles/<role>.md`), read anew at each
    start, so an edit reaches the agents that have the role;
@@ -337,8 +340,13 @@ list of sessions has them in `chosen`.
 Each session says what it runs on in `model` and `effort`, and where each came from in `model_from`
 and `effort_from`: `chosen`, `role`, `creator` or `default`. They're null until its start has been
 prepared, and for a session from before githost kept them. A role's file whose `model` or `effort`
-isn't a word a harness could take ends the start `failed`, naming the file. There's no limit yet on
-what an agent may choose for the agents it starts.
+isn't a word a harness could take ends the start `failed`, naming the file.
+There's no limit yet on what an agent may choose for the agents it starts.
+
+`ran` is what its newest answer really ran on, `{"model", "effort"}`, which can differ: Claude Code runs
+an effort it doesn't know at `medium`, and one its model lacks at the next level down, and says neither.
+Its runner reads it from the conversation as a turn ends. An `effort` of `null` there means the model has
+no effort setting; `ran` itself is `null` until a turn has said.
 
 The agent's **compact state** is `starting`, `running`, `unheard`, `asleep`, `stopping` or `none`, and
 `since` says since when. The lists of agents don't have it.
@@ -500,7 +508,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good or githost refused its model call at its [budget](#budgets), or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                                                                                                                                                                                                                                                                                  |
-| `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below. Each session is `{"session", "agent", "state", "native_id"?, "why"?, "remote_control_url"?}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below. Each session is `{"session", "agent", "state", "native_id"?, "why"?, "remote_control_url"?, "ran"?: {"model", "effort"}}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `POST /api/runner/sessions/<id>/token`                                      | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes)   | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -688,7 +696,9 @@ every 30 seconds in a long turn, and closes it when the session ends:
 
 Only the agent itself, its person and anyone in its chain read it, with a full credential: never
 an administrator, a fine-grained token, someone signed out, or anyone because the repository is
-public. Anyone else is answered 404, as if there were no such session. gh's device-flow token is fine-grained, so
+public. Anyone else is answered 404, as if there were no such session, and so is
+someone who [adopted](accounts.md#adopting-an-agent) it, or was handed it, for a session started before
+that, or one that goes on with a conversation from before it. gh's device-flow token is fine-grained, so
 it reads none: to read transcripts with gh, set `GH_TOKEN` to a full-access token. They read it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?offset=N`, from
 byte `N` (0 if left out), and with `&limit=B` at most `B` bytes. The answer is a page of what's stored, up to eight appends, as
 `application/x-ndjson`. `Link: <…?offset=M>; rel="next"` follows while there's more.
@@ -713,7 +723,7 @@ The goal's repository decides only when it belongs to the agent's owner: whoever
 decides whether it's recorded, so a goal in anyone else's repository keeps the default, as does a
 session started without a goal. `transcripts: false` is `off`, and any other value is a warning in the
 record's `config_warnings`. The setting is read once, as the
-session starts (a push that changes it counts a moment after it lands), and a renew without a new
+session starts (a push that changes it counts a moment after it arrives), and a renew without a new
 goal keeps its session's. Turning it off stops nothing already running and deletes nothing already
 kept: renew a live session to stop recording it. A session that resumes one that kept none keeps none
 either, since its log holds that conversation. A runner can also turn uploads off for its own machine,
@@ -888,7 +898,7 @@ or narrow its grant.
   (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
   stands. It's never set below what it has spent and handed on: asked for less, it's set to that
   (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
-  still lands and is counted, so it can end up one request over. The agent hears who set it and
+  still goes through and is counted, so it can end up one request over. The agent hears who set it and
   what it has left
   (reason `budget`) if its session is up, or if the change ends a spent budget; one asleep with budget
   left isn't woken for it, and reads its budget when it next wakes; its plugin's own warning, when only a few steps
