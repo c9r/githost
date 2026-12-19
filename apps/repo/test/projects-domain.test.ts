@@ -2998,7 +2998,7 @@ describe("its items follow their issues", () => {
     await ok(call(R, owner, "GET", "/issues/" + String(issue)));
     await runDurableObjectAlarm(R);
     expect((await factsOf(issueItem)).linkedPulls).toHaveLength(1);
-    expect((await factsOf(pullItem)).reviewers).toHaveLength(1);
+    expect((await factsOf(pullItem)).reviewers).toHaveLength(2);
   });
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
