@@ -7,7 +7,8 @@
 //
 // Bounds, in subrequests: forkOf none for a repository that isn't a fork, else 3 together (the
 // parent's row in the directory, the parent's answer, the fork's standing); syncFork 1; forksOf 4
-// (rest's listForks).
+// (rest's listForks); makeFork 7 (rest's createFork: the parent's row, the organization, repo's
+// POST /forks, the fork's Repo and its parent's, the new row and a source further back).
 
 import { reposByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -122,6 +123,61 @@ export async function forksOf(
 }
 
 export const FORKS_PAGE = 30;
+
+/**
+ * Forks `owner/name` (`handle`, as a page names it) into `into` (the viewer, or an organization), as
+ * `name`: GitHub's POST /repos/{owner}/{repo}/forks, the same code REST runs. Answers the fork's
+ * `owner/name`. Its refusals (422 a name taken, 403 another's account or over the limit, 404 a
+ * parent the viewer can't read, 409 retry) come back as the HttpErrors they are.
+ */
+export async function makeFork(
+  s: Services,
+  me: string,
+  handle: string,
+  b: {
+    readonly into: string;
+    readonly name: string;
+    readonly defaultBranchOnly: boolean;
+  },
+): Promise<string> {
+  const [owner = "", name = ""] = (
+    handle.includes("/") ? handle : `${ACCEPTANCE}/${handle}`
+  ).split("/");
+  const made = await s.withSeal(async (on) => {
+    const deps = await s.rest(on);
+    for (const what of [
+      "parent",
+      "organization",
+      "create",
+      "fork",
+      "parent's",
+      "row",
+      "source",
+    ])
+      s.budget.spend(`rest fork ${what}`);
+    return Forks.createFork(
+      deps,
+      async (fork) =>
+        ForksClient.createFork(
+          {
+            RepoService: (await s.env()).RepoService,
+            token: await s.claimOn("repo", "create", on),
+          },
+          fork,
+        ),
+      owner,
+      name,
+      {
+        ...(b.into.toLowerCase() === me.toLowerCase()
+          ? {}
+          : { organization: b.into }),
+        name: b.name,
+        default_branch_only: b.defaultBranchOnly,
+      },
+    );
+  });
+  return made.repository.full_name;
+}
 
 /** A forks cursor, as a paging key (lib/paging.ts keyAt). */
 export const forksKey = (k: string): boolean => /^[\w-]{1,200}$/.test(k);
