@@ -1033,6 +1033,18 @@ class GraphqlData {
     return await failing(this.named(v, [], issueIds(v)));
   }
 
+  /** `lockLockable` and `unlockLockable`: the Repo's PUT or DELETE /issues/:n/lock (1), then the issue (1) and its names (1). */
+  async lock(
+    r: GraphqlRepo,
+    number: number,
+    lock: Issues.Lock,
+  ): Promise<Named<Issues.Val>> {
+    const { collab } = this.deps;
+    await failing(IssuesClient.lock(collab, r.dir.id, number, lock));
+    const v = await failing(IssuesClient.get(collab, r.dir.id, number));
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
   /** `addLabelsToLabelable`: the Repo's POST /issues/:n/labels (1) and its names (1). */
   async addLabels(
     r: GraphqlRepo,
