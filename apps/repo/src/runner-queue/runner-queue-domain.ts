@@ -437,6 +437,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
                 sessions: [],
                 folders: [],
                 budgets: context.entity.budgets ?? true,
+                conditions: context.entity.conditions,
               },
               now,
             ).moved,

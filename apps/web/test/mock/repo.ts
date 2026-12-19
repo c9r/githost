@@ -5722,6 +5722,7 @@ export class RunnerQueueDomain {
         revokedAt: null,
         seenAt: now - H,
         diskFree: 120e9,
+        conditions: [],
       },
       sessions: [
         {

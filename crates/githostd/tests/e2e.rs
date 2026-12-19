@@ -1823,8 +1823,8 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
 }
 
 /// On a person's own computer a session is started in acceptEdits whatever `permission_mode` says,
-/// with Claude Code's file-writing tools off, and githostd says so once, in its record and its
-/// report's warnings.
+/// with Claude Code's file-writing tools off, and githostd says so: once in its record, and in its
+/// reports' conditions, which githost's page for the computer shows.
 #[test]
 fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says() {
     let fake = Fake::start();
@@ -1850,6 +1850,15 @@ fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says()
         .filter(|w| w.contains("acceptEdits") && w.contains("bypassPermissions"))
         .collect();
     assert_eq!(said.len(), 1, "{said:?}");
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/report"
+            && c.2["conditions"].as_array().is_some_and(|a| {
+                a.iter().any(|w| {
+                    w.as_str()
+                        .is_some_and(|w| w.contains("acceptEdits") && w.contains("bypassPermissions"))
+                })
+            })
+    });
     // Its settings say the same, and refuse a prompt rather than wait for one.
     let settings: serde_json::Value = serde_json::from_slice(
         &std::fs::read(r.home.join("sessions/s-pm-1/settings.json")).unwrap(),

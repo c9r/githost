@@ -57,6 +57,11 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly leftAt: number | null;
   /** How it left then: githostd said it was shutting down, or the socket dropped or went silent. */
   readonly leftHow: LeftHow | null;
+  /**
+   * What stands on a self-hosted runner, as githostd last said it, a sentence each: a permission mode
+   * it replaced, say, or a folder Claude Code doesn't trust. Empty when nothing does or it hasn't said.
+   */
+  readonly conditions: readonly string[];
 }
 
 /** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
@@ -327,6 +332,8 @@ interface Report {
   readonly disk_total?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
+  /** What stands on it, a sentence each (RunnerQueueVal's `conditions`); left out, none. */
+  readonly conditions?: readonly string[] | undefined;
 }
 
 /**
