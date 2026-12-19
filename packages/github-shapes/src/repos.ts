@@ -45,6 +45,8 @@ export interface RepoShaping {
   readonly cloneUrl: string;
   /** Our addition: protected ref patterns, when the route shows them. */
   readonly protectedRefs?: readonly string[] | undefined;
+  /** Its public forks, where the facts come with them (the Repo's view); else 0. */
+  readonly forksCount?: number | undefined;
 }
 
 /** A repository's web page. */
@@ -101,7 +103,7 @@ const repoLinks = (api: string) => ({
  */
 export function repoUnscopedShape(
   r: RepoFacts,
-  s: Pick<RepoShaping, "origin" | "owner" | "cloneUrl">,
+  s: Pick<RepoShaping, "origin" | "owner" | "cloneUrl" | "forksCount">,
 ) {
   const full = s.owner.login + "/" + r.name;
   const api = s.origin + "/api/v3/repos/" + full;
@@ -130,9 +132,9 @@ export function repoUnscopedShape(
     size: 0,
     stargazers_count: 0,
     watchers_count: 0,
-    forks_count: 0,
+    forks_count: s.forksCount ?? 0,
     open_issues_count: 0,
-    forks: 0,
+    forks: s.forksCount ?? 0,
     open_issues: 0,
     watchers: 0,
     license: null,

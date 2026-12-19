@@ -64,6 +64,8 @@ export interface World {
   readonly push: () => Promise<void>;
   /** One save of the wiki's Home by the writer, so the wiki's history grows. */
   readonly saveWiki: () => Promise<void>;
+  /** Add `items` drafts with values to the person's Project, so its open items grow. */
+  readonly growProject: (items: number) => Promise<void>;
   readonly tool: (who: Agent, name: string, args: unknown) => Promise<unknown>;
   /** A new acceptance agent, with nothing addressed to it. */
   readonly agent: (name: string) => Promise<Agent>;
@@ -608,7 +610,7 @@ export async function startWorld(): Promise<World> {
         act: () =>
           rest("POST", `/api/runner/sessions/${worker.session}/token`, runner),
       },
-      ...projects,
+      ...projects.actions,
       ...held,
     ];
     return {
@@ -619,6 +621,7 @@ export async function startWorld(): Promise<World> {
       reader,
       push,
       saveWiki,
+      growProject: projects.grow,
       tool,
       agent,
       actions,

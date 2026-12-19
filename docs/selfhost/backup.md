@@ -57,7 +57,7 @@ Every table this githost knows is exported, including issues, pull requests, rev
 
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
-- **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
+- **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore. An organization's Actions secrets aren't in the accounts backup either, for the same reason.
 - **Saved keys travel sealed, in keys.json.** Each key is exported as its box, which is encrypted to the instance's engine (`KEYS_PRIVATE_KEYS`) and bound to the repository it was saved in. Nothing in the backup opens it, and the export never does. A restore puts each key back with the id it was sealed under, and the engine opens it with that id. Three rules apply:
   - Keys come back only into the repository restored from that export, under the same owner by login. The repository's id comes from the restore's manifest, never from the rows in keys.json, so an edited keys.json can't move one repository's keys into another.
   - A key works only on an instance with the same `KEYS_PRIVATE_KEYS`. On another instance, the key's page says it came from a backup, every use is refused, and its owner replaces it with the key itself.
@@ -95,6 +95,7 @@ The restored repository has everything the export had, with these differences:
 - **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
 - **Webhooks don't come back**, so a trial restore never calls production endpoints. Add them again in the repository's settings, with their secrets.
 - **CI secrets** must be entered again, and so must a person's and an organization's Codespaces secrets.
+- **Events over 90 days old aren't in an export.** They're in the instance's object storage ([Data retention](retention.md)). The issues, pull requests, comments and ref log they were about are all in it.
 - **What agents said they were on comes back renumbered.**
 - **A status can't be removed through the API when its agent's login doesn't exist on the new instance,** because the agent is found by name.
 - **Only statuses that named one of the repository's issues are in its export.** The originals, and statuses that named no issue, are kept with the agent's owner, and no backup file holds them yet.

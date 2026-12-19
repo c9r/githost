@@ -70,6 +70,8 @@ const TABLE = join(import.meta.dirname, "rows.json");
 const PLANS = join(import.meta.dirname, "rows-plans.json");
 /** Pushes and issues between the two rounds: history a use mustn't scale with. */
 const HISTORY = 24;
+/** Drafts with values added to the Project each step of history: 288 open items by the grown round. */
+const PROJECT_ITEMS = 12;
 /** How long the receiver's long-poll waits for nothing, in the round (the plugin's waits 25 s). */
 const LONG_POLL_S = 2;
 /** The idle listens held to 0 written (MECHANISMS.md §6), each a long-poll of LONG_POLL_S. */
@@ -159,12 +161,13 @@ void describe("rows read and written per use", () => {
         markdown: `history ${String(i)}`,
       });
       await w.saveWiki();
+      await w.growProject(PROJECT_ITEMS);
     }
     await alarmsQuiet(w.base);
     grownUses = (await measure(w, 3)).held;
     grown = summarize(ownCost(grownUses));
     console.log(
-      `fresh repository:\n${table(fresh)}\n\nafter ${String(HISTORY)} pushes, issues, comments and wiki saves:\n${table(grown)}`,
+      `fresh repository:\n${table(fresh)}\n\nafter ${String(HISTORY)} pushes, issues, comments and wiki saves, and ${String(HISTORY * PROJECT_ITEMS)} Project items:\n${table(grown)}`,
     );
     console.log(`routes declaring rows:\n${declaredRoutes().join("\n")}`);
     if (process.env.ROWS_CEILINGS === "1")

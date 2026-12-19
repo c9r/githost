@@ -167,9 +167,15 @@ export async function workflowsWrite(
       }),
     );
     const w = now.workflows.find((x) => x.number === Number(n));
+    // What it does now, whichever of the two changed: "Item closed is on and sets Done."
+    const sets = now.fields
+      .flatMap((f) => f.options)
+      .find((o) => o.id === w?.optionId)?.name;
     return back(
       "done",
-      w === undefined ? "Saved." : `${w.name} is ${w.enabled ? "on" : "off"}.`,
+      w === undefined
+        ? "Saved."
+        : `${w.name} is ${w.enabled ? "on" : "off"} and ${sets === undefined ? "sets nothing" : `sets ${sets}`}.`,
       `workflow-${n}`,
     );
   } catch (e) {

@@ -18,6 +18,7 @@ import { MAX_PAGE_ASKS } from "../src/merge-queue/merge-queue-routes.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { OWNER, acting, queued, withCollab } from "./fixtures/collab-world.ts";
 import * as Rules from "./fixtures/rules.ts";
@@ -215,22 +216,19 @@ function said(
 
 /** What the agent's Inbox is sent of merges turned off: each notice's pull and what changed. */
 function heard(access: Repo.ContextAccess): unknown[] {
-  return access.context.sql
-    .exec<{ event: string }>("SELECT event FROM replication_out ORDER BY seq")
-    .toArray()
-    .flatMap((r) => {
-      const e: unknown = JSON.parse(r.event);
-      if (Reflect.get(Object(e), "type") !== "inbox/delivery") return [];
-      const d: unknown = Reflect.get(Object(e), "delivery");
-      const state: unknown = Reflect.get(Object(d), "state");
-      const now: unknown = Reflect.get(Object(state), "now");
-      const keys = Object.keys(
-        typeof now === "object" && now !== null ? now : {},
-      );
-      if (!keys.some((k) => k.startsWith("merge_off:"))) return [];
-      const subject: unknown = Reflect.get(Object(d), "subject");
-      return [[Reflect.get(Object(subject), "number"), now]];
-    });
+  return ReplicationOps.pending(access.context).flatMap((r) => {
+    const e: unknown = JSON.parse(r.event);
+    if (Reflect.get(Object(e), "type") !== "inbox/delivery") return [];
+    const d: unknown = Reflect.get(Object(e), "delivery");
+    const state: unknown = Reflect.get(Object(d), "state");
+    const now: unknown = Reflect.get(Object(state), "now");
+    const keys = Object.keys(
+      typeof now === "object" && now !== null ? now : {},
+    );
+    if (!keys.some((k) => k.startsWith("merge_off:"))) return [];
+    const subject: unknown = Reflect.get(Object(d), "subject");
+    return [[Reflect.get(Object(subject), "number"), now]];
+  });
 }
 
 interface Calls {

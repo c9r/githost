@@ -10,6 +10,7 @@ import {
   writerOrJob,
 } from "../issues/issues-http.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as ProjectsParse from "../projects/projects-parse.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -26,6 +27,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
 import * as RecordDevcontainer from "./record-devcontainer.ts";
+import * as RecordGridRead from "./record-grid-read.ts";
 import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
@@ -752,6 +754,25 @@ async function routeRecord(
             columnPage(url),
           ),
         ),
+      );
+    }
+    case "GET /record/board/grid": {
+      // `@me` as the board reads it: one directory read only when the filter asks and the seal doesn't carry it.
+      const id = reader.subject.accountId;
+      const filter = url.searchParams.get("filter") ?? "";
+      const me =
+        reader.subject.login ??
+        (/@me\b/i.test(filter) && id !== null
+          ? (await access.context.ports.directory.logins([id])).get(id)
+          : undefined);
+      return json(
+        await RecordGridRead.fileGrid(access, reader, {
+          project: projectParam(url),
+          view: url.searchParams.get("view"),
+          query: ProjectsParse.parseViewPageQuery(url),
+          me: me ?? undefined,
+          now: Date.now(),
+        }),
       );
     }
     case "GET /record/schema":
