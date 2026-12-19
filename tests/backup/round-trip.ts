@@ -14,6 +14,7 @@ import {
   exportRepo,
   localPath,
   regrant,
+  repoPages,
   restoreAll,
   restoreRepo,
   verifyExport,
@@ -221,13 +222,16 @@ const pageOf = (repo: string): string => `The page of ${repo}\n`;
 const wikiPage = (repo: string): string =>
   `/api/v3/repos/hal/${repo}.wiki/contents/Home.md`;
 
-/** Each of WIKIS made by hal, its wiki holding a page that names it. */
+/** hal's repository deleted with its wiki before the backup, and brought back after it (deletedWiki). */
+const DELETED = "wiki-deleted";
+
+/** Each of WIKIS made by hal, its wiki holding a page that names it, and DELETED the same, then deleted. */
 async function makeWikis(
   base: string,
   admin: ReturnType<typeof client>,
   hal: ReturnType<typeof client>,
 ): Promise<void> {
-  for (const [name, then] of Object.entries(WIKIS)) {
+  for (const [name, then] of Object.entries({ ...WIKIS, [DELETED]: {} })) {
     await hal.json("POST", "/api/v3/user/repos", {
       body: { name, private: true },
     });
@@ -243,12 +247,91 @@ async function makeWikis(
     if (Object.keys(then).length > 0)
       await hal.json("PATCH", `/api/v3/repos/hal/${name}`, { body: then });
   }
+  const gone = await hal.req("DELETE", `/api/v3/repos/hal/${DELETED}`, {
+    ok: [204],
+  });
+  await gone.arrayBuffer();
+  await untilListed(admin, `hal/${DELETED}`, false);
   await hal.json("POST", "/api/v3/user/repos", { body: { name: PLAIN } });
   const open = await readOnce(base, "wiki-public", undefined, 200);
   if (open.status !== 200)
     throw new Error(
       `the original's public wiki answers ${String(open.status)} signed out`,
     );
+}
+
+/** Until the list a backup reads has `name`, or no longer has it, within 15 s: a delete settles in seconds. */
+async function untilListed(
+  admin: ReturnType<typeof client>,
+  name: string,
+  listed: boolean,
+): Promise<void> {
+  const t0 = Date.now();
+  for (;;) {
+    const names: string[] = [];
+    for await (const page of repoPages(admin, "/api/admin/repos?limit=500"))
+      names.push(...page);
+    if (names.includes(name) === listed) return;
+    if (Date.now() - t0 > 15_000)
+      throw new Error(
+        `${name} is ${listed ? "not listed" : "listed still"} after 15 s`,
+      );
+    await new Promise((d) => setTimeout(d, 250));
+  }
+}
+
+/**
+ * A repository deleted with its wiki is in no backup, and fails none (`first`, taken since); brought
+ * back, both are in the next, the wiki's page with it.
+ */
+async function deletedWiki(
+  admin: ReturnType<typeof client>,
+  hal: ReturnType<typeof client>,
+  first: Awaited<ReturnType<typeof backupAll>>,
+  work: string,
+): Promise<string[]> {
+  const problems: string[] = [];
+  const both = [`hal/${DELETED}`, `hal/${DELETED}.wiki`];
+  for (const name of both)
+    if (first.done.includes(name) || first.gone.includes(name))
+      problems.push(`deleted: ${name} was still listed for the backup`);
+  const kept = await hal.json<{ id: number; name: string }[]>(
+    "GET",
+    "/api/v3/user/deleted-repos",
+  );
+  const id = kept.find((r) => r.name === DELETED)?.id;
+  if (id === undefined)
+    return [...problems, `deleted: ${DELETED} isn't there to bring back`];
+  await hal.json("POST", `/api/v3/deleted-repos/${String(id)}/restore`);
+  await untilListed(admin, `hal/${DELETED}`, true);
+  const dir = join(work, "backup-brought-back");
+  const next = await backupAll(admin, dir);
+  for (const f of next.failed)
+    problems.push(`brought back: ${f.repo} failed: ${f.error}`);
+  for (const name of both) {
+    if (!next.done.includes(name)) {
+      problems.push(`brought back: ${name} isn't in the next backup`);
+      continue;
+    }
+    for (const p of await verifyExport(join(dir, ...name.split("/"))))
+      problems.push(`brought back: ${name}: ${p}`);
+  }
+  if (!next.done.includes(`hal/${DELETED}.wiki`)) return problems;
+  await restoreRepo(
+    admin,
+    join(dir, "hal", `${DELETED}.wiki`),
+    "hal/wiki-brought-back",
+  );
+  const page = await hal.json<{ content: string }>(
+    "GET",
+    "/api/v3/repos/hal/wiki-brought-back/contents/Home.md",
+  );
+  const text = Buffer.from(page.content, "base64").toString("utf8");
+  if (text !== pageOf(DELETED))
+    problems.push(
+      `brought back: the wiki's page in the backup is ${JSON.stringify(text)}`,
+    );
+  return problems;
 }
 
 /** hal's repository with no wiki, whose `.wiki` name an ordinary private repository has in the backup. */
@@ -598,6 +681,8 @@ export async function exportRestoreCheck({
   if ((b.accounts ?? 0) === 0) problems.push("backup: no accounts exported");
   // After the instance's backup, whose own wikis are makeWikis'.
   problems.push(...(await wikiCopied(base, c, hal.token, work)));
+
+  problems.push(...(await deletedWiki(c, halC, b, work)));
 
   addNamedBefore(all);
 

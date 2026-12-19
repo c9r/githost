@@ -1904,7 +1904,10 @@ export async function exportFresh(
 }
 
 /** The full names a repository listing answers, a page at a time; a full page links the next (Link: rel="next"). */
-async function* repoPages(c: Client, first: string): AsyncGenerator<string[]> {
+export async function* repoPages(
+  c: Client,
+  first: string,
+): AsyncGenerator<string[]> {
   for (let path: string | null = first; path !== null;) {
     const r = await c.req("GET", path);
     const repos = (await r.json()) as { full_name?: string; name: string }[];
