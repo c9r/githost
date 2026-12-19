@@ -281,6 +281,8 @@ export interface SessionPage {
   readonly transcript: TranscriptChunk | null;
   /** With no transcript: the agent answers to the viewer, and only since the conversation began. */
   readonly answersSince: boolean;
+  /** With no transcript: a person deleted it for good. */
+  readonly transcriptDeleted: boolean;
   readonly runners: readonly Runner[];
   readonly events: readonly GitEvent[];
 }
@@ -314,6 +316,7 @@ export async function sessionPage(
         );
   // Its budget is the agent's, shown on its current session: live and not renewed.
   const live = d.state !== "ended" && d.renewedBy === null;
+  let deleted = false;
   const [older, resumed, budget, transcript, runners, feed] = await Promise.all(
     [
       byId(d.renews),
@@ -326,6 +329,11 @@ export async function sessionPage(
       transcriptPage(s, agent.id, id, from).catch(
         (e: unknown): TranscriptChunk | null => {
           if (e instanceof HttpError && e.status === 404) return null;
+          // Deleted for good by a person (requirements §7): said as that, not as unreadable.
+          if (e instanceof HttpError && e.status === 410) {
+            deleted = true;
+            return null;
+          }
           throw e;
         },
       ),
@@ -343,6 +351,7 @@ export async function sessionPage(
   const viewer = s.viewerId;
   const answersSince =
     transcript === null &&
+    !deleted &&
     viewer !== null &&
     (
       await unlessGone(
@@ -389,9 +398,25 @@ export async function sessionPage(
     budget: budget === null ? null : budgetFrom(budget),
     transcript,
     answersSince,
+    transcriptDeleted: deleted,
     runners,
     events: feed.events,
   };
+}
+
+/**
+ * Delete agent `login`'s session `id`'s transcript for good, as the viewer: auth decides who may
+ * (a person who answers for it), and 404s anyone else. 2 subrequests: the directory, then auth.
+ */
+export async function deleteTranscript(
+  s: Services,
+  login: string,
+  id: string,
+): Promise<void> {
+  const agent = await agentNamed(s, login, "retired-too");
+  await onAccount(s, "auth delete transcript", (a) =>
+    SessionClient.deleteTranscript(a, { accountId: agent.id }, id),
+  );
 }
 
 /** What a live session page polls besides its transcript: its state and the agent's latest acts. */
