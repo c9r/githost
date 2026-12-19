@@ -162,7 +162,6 @@ import {
   refWorktree,
   resolveRef,
   runHandedOver,
-  takesHandOver,
   watchParent,
   type LiveTag,
 } from "./selfhost/ref.ts";
@@ -2029,8 +2028,8 @@ async function resume(): Promise<void> {
 }
 
 /**
- * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor or with a script
- * that can't take the hand-over, then run the same command from a worktree of it, and end as it does.
+ * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor, then run the
+ * same command from a worktree of it, and end as it does.
  */
 async function handOver(ref: string): Promise<never> {
   step(`The commit to deploy (--ref ${ref})`);
@@ -2042,10 +2041,6 @@ async function handOver(ref: string): Promise<never> {
   const below = floorProblem(git, sha, ROLLBACK_FLOOR);
   if (below !== undefined) fail(below);
   say(`  it holds the rollback floor ${ROLLBACK_FLOOR.commit.slice(0, 12)}`);
-  if (!takesHandOver(git, sha))
-    fail(
-      `${sha.slice(0, 12)}'s own scripts/selfhost-system.ts predates --ref, so it can't deploy as asked. Merge main into the branch, or cherry-pick the fix onto a commit that has --ref.`,
-    );
   let dir: string;
   try {
     dir = refWorktree(root, git, sha, say);
