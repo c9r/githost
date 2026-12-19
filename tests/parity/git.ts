@@ -1265,7 +1265,7 @@ const FORKS: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/forks/routes.ts:144",
     check: "Plan repo limit and name-taken check through createRepo.",
-    system: "apps/repo/src/repo/repo-service.ts:197",
+    system: "apps/repo/src/repo/repo-service.ts:201",
     anchor: "claimed = await claimRepo(w, {",
     status: "same",
     how: "[G-fork-7] ",
@@ -1897,7 +1897,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:553",
     check:
       "Single upload: Content-Length required (411) and ≤100 MB (MAX_REQUEST_BODY) per request; larger assets via multipart.",
-    system: "apps/repo/src/releases/releases-service.ts:250",
+    system: "apps/repo/src/releases/releases-service.ts:254",
     anchor: "async function uploadAssetPart(",
     status: "different",
     how: "[G-release-20] GitHub's upload-a-release-asset contract is one request per asset, up to 2 GiB, which the system keeps (packages/rest/src/releases.ts MAX_ASSET_BYTES) with Content-Length required (411) and the exact-length stream and the owner's reserve bounding what it stores. What one request may carry in production is the zone's Maximum Upload Size, a deploy setting (100 MB Free and Pro, 200 MB Business, up to 5 GB Enterprise: developers.cloudflare.com/workers/platform/limits, read 2026-12-15), and the edge answers 413 past it. A larger asset goes in parts, as on main (docs/api/releases.md): begun and completed at the Repo, each part (at most 64 MiB, Content-Length required) streamed through RepoService to R2's multipart upload. A 0-byte asset stays 422 (main 201), and Content-Type is required, as GitHub's docs require it.",
@@ -1909,7 +1909,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:573",
     check:
       "Stored size recorded as R2 reports it; nothing compares it with the size reserved.",
-    system: "apps/repo/src/releases/releases-service.ts:183",
+    system: "apps/repo/src/releases/releases-service.ts:187",
     anchor: "const { readable, writable } = new FixedLengthStream(bytes);",
     status: "different",
     how: "[G-release-21] Stronger: the body is streamed through FixedLengthStream(bytes) (short body 400) and complete refuses a size other than the one reserved, so an asset can't be stored past its reservation; on main a multipart start with size=0 reserved nothing and up to 10,000 parts could be stored past the plan.",
@@ -1945,7 +1945,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:706",
     check:
       "Download answers `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, because the uploader chose the content type.",
-    system: "apps/repo/src/releases/releases-service.ts:345",
+    system: "apps/repo/src/releases/releases-service.ts:349",
     anchor: '"X-Content-Type-Options": "nosniff",',
     status: "same",
     how: "[G-release-24] Fixed in 1c9263a4d (release-parity-2): the download answers nosniff beside attachment(); the web front's middleware sets nosniff on every response too.",
@@ -2738,7 +2738,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:381",
+    system: "apps/auth/src/runner/runner-ops.ts:465",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2762,7 +2762,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:192",
     check:
       'only a person registers, lists or changes runners; an agent gets 403 "only people own agents".',
-    system: "apps/auth/src/runner/runner-ops.ts:132",
+    system: "apps/auth/src/runner/runner-ops.ts:137",
     anchor:
       'if (entity.type === "Bot") throw forbidden("An agent holds no runners");',
     status: "same",
@@ -2775,7 +2775,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:246",
     check:
       "org runners: a member reads, an owner changes; a site admin bypasses both.",
-    system: "apps/auth/src/runner/runner-ops.ts:156",
+    system: "apps/auth/src/runner/runner-ops.ts:161",
     anchor: 'const among = role === "owner" ? which.owners : which.members;',
     status: "different",
     how: "[G-ci-64] Stricter: no site-administrator bypass, so a site admin's GET or DELETE on an org's runner gets 403 where main allowed it.",
@@ -2786,7 +2786,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:4046",
     check: "addRunner refuses a Bot or revoked owner.",
-    system: "apps/auth/src/runner/runner-ops.ts:162",
+    system: "apps/auth/src/runner/runner-ops.ts:167",
     anchor:
       "function requireLiveOwner(context: Account.Context): Account.Val {",
     status: "same",
@@ -2798,7 +2798,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/accounts/account.ts:4048",
     check: "at most MAX_RUNNERS (100) per account, else 422.",
-    system: "apps/auth/src/runner/runner-ops.ts:232",
+    system: "apps/auth/src/runner/runner-ops.ts:237",
     anchor: "RunnerSql.countLive(context.sql, context.entity.accountId) >=",
     status: "same",
     how: "[G-ci-66] ",
@@ -2809,7 +2809,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:59",
     check: "capacity is an integer 1..64 (MAX_CAPACITY), default 4.",
-    system: "apps/auth/src/runner/runner-ops.ts:61",
+    system: "apps/auth/src/runner/runner-ops.ts:66",
     anchor: "function isCapacity(value: unknown): value is number {",
     status: "same",
     how: "[G-ci-67] ",
@@ -2820,7 +2820,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:75",
     check: "name 1..100 characters, no control characters.",
-    system: "apps/auth/src/runner/runner-ops.ts:73",
+    system: "apps/auth/src/runner/runner-ops.ts:78",
     anchor: "function parseCreateBody(body: unknown): Runner.CreateBody {",
     status: "same",
     how: "[G-ci-68] SYSTEM also refuses DEL.",
@@ -2831,7 +2831,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:84",
     check: "kind must be one of RUNNER_KINDS (`local`)",
-    system: "apps/auth/src/runner/runner-ops.ts:85",
+    system: "apps/auth/src/runner/runner-ops.ts:90",
     anchor: 'if (kind !== "local")',
     status: "same",
     how: "[G-ci-69] ",
@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:673",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:692",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:629",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:648",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:613",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:618",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -3536,7 +3536,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:717",
     check:
       'fineGrainedWrite: fine-grained tokens refused on account/org-level writes unless the route opts in; repo create needs repositories "all" and administration:write.',
-    system: "apps/repo/src/repo/repo-service.ts:110",
+    system: "apps/repo/src/repo/repo-service.ts:114",
     anchor: "requireCreateRepository(acting.claims.token);",
     status: "same",
     how: "[G-rest-17] Checked at repo create (POST /user/repos, /orgs/:org/repos). SYSTEM has no other in-scope account-level writes.",
@@ -4051,7 +4051,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/create.ts:104",
     check:
       "Create: plan repository-count limit (owner's repoLimit, directory claim refuses past max -> 403)",
-    system: "apps/repo/src/repo/repo-service.ts:215",
+    system: "apps/repo/src/repo/repo-service.ts:219",
     anchor: 'message: "The owner has as many repositories as its plan allows",',
     status: "same",
     how: "[G-rest-61] ",
@@ -4642,7 +4642,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:424",
     check:
       "POST /repos/:o/:r/files, PUT and DELETE /contents/*path need contents:write before the handler.",
-    system: "apps/repo/src/commits/commits-http.ts:157",
+    system: "apps/repo/src/commits/commits-http.ts:167",
     anchor: 'await can(access, "contents:write"',
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. The Repo's can() asks contents:write on the branch (with its protection and the caller's path grants) before anything is read or written; an anonymous caller is 401 before any call. The body's own shape is checked first, which says nothing about the repository.",
@@ -4712,7 +4712,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:127",
     check:
       "pushCheck: contents:write on the target ref through can(), covering the token's and the agent grant's ref scopes, refs/for, lock and the PR requirement.",
-    system: "apps/repo/src/commits/commits-http.ts:157",
+    system: "apps/repo/src/commits/commits-http.ts:167",
     anchor: 'can(access, "contents:write"',
     status: "same",
     how: "[G-rest-117] Same: api serves POST /files and PUT/DELETE contents/*path (apps/api/src/rest/contents-ops.ts) through the Repo's POST /commits, which asks can() for contents:write on refs/heads/<branch>: checkRef's refs/for, ref scopes (token and agent grant), lock and the pull-request requirement, as main's pushCheck did.",
@@ -4724,7 +4724,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:395",
+    system: "apps/repo/src/commits/commits-ops.ts:399",
     anchor: "answer.paths.check(",
     status: "different",
     how: "[G-rest-118] commitFiles checks the edited paths, known whole, against the caller's path grants, as main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4736,7 +4736,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:729",
+    system: "apps/repo/src/commits/commits-ops.ts:759",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4748,7 +4748,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:582",
+    system: "apps/repo/src/commits/commits-ops.ts:604",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "different",
     how: "[G-rest-120] commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: the registered hooks), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite). A change to the registration isn't an admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4890,7 +4890,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:557",
+    system: "apps/repo/src/commits/commits-ops.ts:579",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",

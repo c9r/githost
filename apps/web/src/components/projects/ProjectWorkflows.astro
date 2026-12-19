@@ -24,7 +24,7 @@ interface Props {
 }
 const { page, url } = Astro.props;
 const { read, base, here } = page;
-const { project, role, workflows, autoArchive, autoAdds, fields } = read;
+const { project, role, workflows, autoArchive, autoArchivePaused, autoAdds, fields } = read;
 const admin = role === "admin";
 const owner = project.ownerLogin;
 const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
@@ -93,6 +93,7 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
                 <h2 class="pjw-name" id="pjw-name-archive">Auto-archive items</h2>
                 <WorkflowSwitch id="pjw-on-archive" labelledby="pjw-name-archive" checked={typed("auto-archive")?.on ?? autoArchive.enabled} />
               </div>
+              {autoArchivePaused !== null && <p class="pjw-when small" role="status">{autoArchivePaused}</p>}
               <p class="pjw-when small muted" id="pjw-archive-why">Archives items this filter matches, at once, within a minute of a change, and every few hours. They leave the views for <a href={`${base}/archive`}>Archived items</a>, where you can restore one; it then stays until the filter stops matching it.</p>
               <div class="pjw-filter">
                 <label for="pjw-archive" class="pjw-field">Filter</label>
@@ -108,6 +109,7 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
               <Label variant={autoArchive.enabled ? "success" : "default"}>{autoArchive.enabled ? "On" : "Off"}</Label>
             </div>
             <p class="pjw-when small muted">Archives items that match <code>{autoArchive.filter}</code>, to <a href={`${base}/archive`}>Archived items</a>.</p>
+            {autoArchivePaused !== null && <p class="pjw-when small" role="status">{autoArchivePaused}</p>}
           </div>
         )}
       </li>
