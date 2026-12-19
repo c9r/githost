@@ -2256,6 +2256,7 @@ const projectMutations = {
         name: given(i.name) ?? null,
         options: os === undefined ? null : optionsOf(os),
         iteration: c === undefined ? null : iterationSaveOf(c),
+        expectUpdatedAt: null,
       }),
     );
     return {
