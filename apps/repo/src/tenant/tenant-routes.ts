@@ -124,6 +124,16 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "directory",
     method: "GET",
+    path: "/directory/repos/:repoId/agents",
+    whileStopped: true,
+    accepts: [service(["repo"], "shown")],
+    subrequests: 0,
+    summary:
+      "Which of these agents (?ids=, 1 to 100) have a role on a repository, for its Agents page: {agents: ids}. The rule a request of theirs is ranked by, an agent's chain included, without what being public gives. About 25 rows read for each.",
+  },
+  {
+    aspect: "directory",
+    method: "GET",
     path: "/directory/search",
     accepts: [principal],
     subrequests: 1,

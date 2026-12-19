@@ -1288,6 +1288,7 @@ function repoAnswer(s: Sent): Answer {
         commit: "c".repeat(40),
         blob: "e".repeat(40),
         merged: false,
+        unchanged: false,
       },
     };
   if (s.path === "/commits" && s.method === "POST")
@@ -2176,7 +2177,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
-      readers: "Whoever has a role in mona/kiosk can read it.",
+      readers: "People with access to mona/kiosk can read this.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
@@ -5690,6 +5691,49 @@ describe("what an agent sees of those around it", () => {
         "text",
       ),
     ).toBe("said by 30");
+  });
+
+  it("leaves out what names a repository the agent can't read, in any form, and one that isn't there", async () => {
+    const said = async (text: string, seen: boolean): Promise<void> => {
+      const { agents, ...rest } = group(31, 501);
+      const beside = {
+        ...rest,
+        agents: agents.map((a) => ({
+          ...a,
+          status: { ...val(31, 501), text },
+        })),
+      };
+      expect(first(await look({ beside }), "beside"), text).toMatchObject(
+        seen
+          ? { text }
+          : {
+              text: null,
+              hidden: "about a repository or issues you can't read",
+            },
+      );
+    };
+    await said("On mona/kiosk#7, in apps/web, as facebook/react does", true);
+    await said("On mona/kiosk#7, for mona/scout", true);
+    // hubot/kiosk is there, and the agent can't read it; mona/nothing isn't.
+    for (const other of [
+      "hubot/kiosk#1",
+      "_hubot/kiosk_",
+      "[it](/hubot/kiosk/issues/1)",
+      "https://git.example.com/hubot/kiosk/issues/1",
+      "mona/nothing#1",
+    ])
+      await said("On mona/kiosk#7, after " + other, false);
+    // One that names no issue says why, too.
+    const { agents } = group(32, null);
+    const text = "Reading hubot/kiosk";
+    const made = {
+      ...group(32, null),
+      agents: agents.map((a) => ({ ...a, status: { ...val(32, null), text } })),
+    };
+    expect(first(await look({ made }), "made")).toMatchObject({
+      text: null,
+      hidden: "about a repository or issues you can't read",
+    });
   });
 
   it("takes issues to read what was said about one, except in public", async () => {

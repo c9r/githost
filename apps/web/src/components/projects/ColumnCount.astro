@@ -1,8 +1,8 @@
 ---
 /**
  * A board column's count across every lane, and its advisory limit beside it ("3 / 5"), in
- * attention when over it: busy, not broken, so never danger. The limit is said in
- * words for assistive tech.
+ * attention when over it: busy, not broken, so never danger. Nothing for an empty column with no
+ * limit. The limit is said in words for assistive tech.
  *
  * @example <ColumnCount c={column} />
  */
@@ -14,10 +14,12 @@ interface Props {
 const { c } = Astro.props;
 const over = c.limit !== null && c.count > c.limit;
 ---
-<span class:list={["pj-count", { "pj-over": over }]}>
-  {c.count}
-  {c.limit !== null && <><span aria-hidden="true"> / {c.limit}</span><span class="sr-only">, {over ? "over its" : "a"} limit of {c.limit}</span></>}
-</span>
+{(c.count > 0 || c.limit !== null) && (
+  <span class:list={["pj-count", { "pj-over": over }]}>
+    {c.count}
+    {c.limit !== null && <><span aria-hidden="true"> / {c.limit}</span><span class="sr-only">, {over ? "over its" : "a"} limit of {c.limit}</span></>}
+  </span>
+)}
 <style>
   .pj-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pj-over { color: var(--fg-attention); font-weight: var(--fw-semibold); }

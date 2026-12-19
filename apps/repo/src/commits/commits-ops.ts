@@ -180,6 +180,18 @@ function validPath(path: string): boolean {
   );
 }
 
+/** The most bytes a file's or a folder's name has on the file systems people check out to. */
+const MAX_NAME_BYTES = 255;
+
+const enc = new TextEncoder();
+
+/**
+ * Whether every name in `path` fits the file system it's checked out to. Git takes a longer one, and
+ * then every clone of the repository fails to check out.
+ */
+const namesFit = (path: string): boolean =>
+  path.split("/").every((s) => enc.encode(s).length <= MAX_NAME_BYTES);
+
 /** The request's own checks, before anything is read or called. */
 function checkRequest(req: Commits.Request): string {
   const ref = "refs/heads/" + req.branch;
@@ -201,6 +213,16 @@ function checkRequest(req: Commits.Request): string {
         422,
         "validation",
         "edits: " + JSON.stringify(e.path) + " isn't a file path",
+      );
+    // One that's there already can still be deleted, or moved to a shorter name.
+    if (e.content !== null && !namesFit(e.path))
+      fail(
+        422,
+        "validation",
+        "edits: a file's or folder's name is at most " +
+          String(MAX_NAME_BYTES) +
+          " bytes, or a clone can't check it out: " +
+          JSON.stringify(e.path.slice(0, 80) + "…"),
       );
     if (seen.has(e.path))
       fail(422, "validation", "edits: " + e.path + " is edited twice");

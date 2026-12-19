@@ -136,6 +136,11 @@ interface ByNameAnswer {
   readonly repos: readonly RepoEntry[];
 }
 
+/** `GET /directory/repos/:repoId/agents`: those of the ids asked that have a role there. */
+interface WithRoleAnswer {
+  readonly agents: readonly number[];
+}
+
 /** `GET /directory/repos/shown`: of the ids asked, those public now. */
 interface ShownAnswer {
   readonly public: readonly number[];
@@ -213,6 +218,7 @@ export type {
   ByNameBody,
   ByNameAnswer,
   ShownAnswer,
+  WithRoleAnswer,
   SearchQuery,
   SearchRange,
   SearchNarrow,
