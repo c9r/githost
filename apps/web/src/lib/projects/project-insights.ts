@@ -1,14 +1,19 @@
-// A Project's Insights page (GitHub's Insights, current charts): one chart drawn from the Project's
-// items, the saved charts beside it, read and written for /orgs|/users/:x/projects/:n/insights. The
+// A Project's Insights page (GitHub's Insights): it opens on the burn-up (its items open and closed
+// over time), and draws a current chart from the Project's items when the URL names one (`chart`, a
+// saved chart's number or "status" for the default, or a change to one), the saved charts beside it, read and written for /orgs|/users/:x/projects/:n/insights. The
 // query carries unsaved changes (layout, X axis, grouping, what's summed, filter), as GitHub's does,
 // until they're saved to the chart or to a new one. The Project decides who may save (a writer).
 //
-// Bounds, in subrequests, beside the shell's: the directory's number (1), then the insights (1). A
+// Bounds, in subrequests, beside the shell's: the directory's number (1), then the insights or the
+// burn-up (1). A
 // write: the directory's number (1), then one POST, PATCH or DELETE (1), then a redirect.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as ProjectsClient from "@githost/repo/projects-client";
 import {
+  BURNUP_RANGES,
+  type Burnup,
+  type BurnupRange,
   CHART_LAYOUTS,
   type ChartLayout,
   type ChartSave,
@@ -58,6 +63,48 @@ export function insightsQuery(url: URL): InsightsQuery {
     sumField: clearable("sumField"),
     filter: filter === null ? null : filter.slice(0, 1024),
   };
+}
+
+/** A URL naming no chart and no change to one draws the burn-up, GitHub's default. */
+export function isBurnup(url: URL): boolean {
+  const p = url.searchParams;
+  return !["chart", "layout", "xField", "groupField", "sumField"].some((k) =>
+    p.has(k),
+  );
+}
+
+export interface BurnupPage {
+  readonly read: Burnup;
+  readonly base: string;
+  readonly here: string;
+}
+
+const isRange = (v: string): v is BurnupRange =>
+  (BURNUP_RANGES as readonly string[]).includes(v);
+
+/** The burn-up's read; undefined when the route names no Project the viewer can see. */
+export async function burnupPage(
+  s: Services,
+  route: ProjectRoute,
+  url: URL,
+): Promise<BurnupPage | undefined> {
+  const found = await located(s, route);
+  if (found === undefined) return undefined;
+  const range = url.searchParams.get("range") ?? "";
+  const filter = (url.searchParams.get("filter") ?? "").trim().slice(0, 1024);
+  try {
+    const read = await onProject(s, "project burn-up", (a) =>
+      ProjectsClient.burnup(a, found.id, {
+        range: isRange(range) ? range : "2w",
+        filter: filter === "" ? null : filter,
+      }),
+    );
+    const base = projectBase(route, read.project.number);
+    return { read, base, here: `${base}/insights` };
+  } catch (e) {
+    if (is4xx(e, 404)) return undefined;
+    throw e;
+  }
 }
 
 const is4xx = (e: unknown, status: number): boolean =>

@@ -1,0 +1,150 @@
+---
+/**
+ * Insights' default chart, GitHub's burn-up: how many of a Project's items were open, completed, not
+ * planned or closed on each day of a range (2 weeks, a month, 3 months, or everything), through a
+ * filter like a view's, with the saved charts beside it (InsightsSide). Its range and filter are
+ * the URL's (lib/projects/project-insights.ts burnupPage). It says where the Project's kept history
+ * starts, and who can't see what.
+ *
+ * @example <ProjectBurnup page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Blankslate from "../Blankslate.astro";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import PageHeader from "../PageHeader.astro";
+import BurnupChart from "./BurnupChart.astro";
+import InsightsSide from "./InsightsSide.astro";
+import type { BurnupRange } from "@githost/repo/projects";
+import type { BurnupPage } from "../../lib/projects/project-insights";
+import { numberText } from "../../lib/projects/insights-chart";
+import { flash } from "../../lib/page";
+import { dayOf, momentDay, orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: BurnupPage;
+  url: URL;
+}
+const { page, url } = Astro.props;
+const { read, base, here } = page;
+const { project, role, charts, fields, points } = read;
+const writer = role !== "read";
+const owner = project.ownerLogin;
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const note = flash(url);
+const filter = url.searchParams.get("filter") ?? "";
+const RANGES: readonly [BurnupRange, string][] = [
+  ["2w", "2 weeks"],
+  ["1m", "1 month"],
+  ["3m", "3 months"],
+  ["max", "Max"],
+];
+const rangeName = RANGES.find(([r]) => r === read.range)?.[1] ?? "";
+const status = fields.find((f) => f.name === "Status" && f.dataType === "SINGLE_SELECT");
+const empty = read.total === 0 && points.every((p) => p.open + p.completed + p.notPlanned + p.closed === 0);
+const subtitle = `Items by state, ${read.range === "max" ? "since the first was added" : `over ${rangeName}`}, a point ${read.step === "week" ? "a week" : "a day"}${filter === "" ? "" : ` · ${filter}`}`;
+// Where the kept history starts inside the range: before it, a reopen and close isn't seen.
+const seededInRange = read.historyFrom !== null && read.historyFrom > read.from;
+---
+<Layout title={`Insights · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Insights" }]}>
+  <div class="pjb">
+    <PageHeader title="Insights" description={`Charts of ${project.title}'s items.`} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} class="pjb-flash">{note.text}</Flash>}
+    <div class="pjb-grid">
+      <InsightsSide here={here} charts={charts} current="burnup" writer={writer} statusField={status?.fieldId} />
+
+      <section class="pjb-main" aria-labelledby="bu-title">
+        <div>
+          <h2 id="bu-title" class="pjb-title">Burn up</h2>
+          <p class="pjb-sub small muted">{subtitle}</p>
+        </div>
+
+        <form method="get" action={here} class="pjb-config" aria-label="Range and filter">
+          <div class="pjb-filter">
+            <label for="pjb-filter" class="pjb-label">Filter</label>
+            <input id="pjb-filter" name="filter" type="search" value={filter} placeholder="Filter by keyword or by field" />
+          </div>
+          <div class="pjb-range">
+            <label for="pjb-range" class="pjb-label">Range</label>
+            <select id="pjb-range" name="range">
+              {RANGES.map(([r, name]) => <option value={r} selected={r === read.range}>{name}</option>)}
+            </select>
+          </div>
+          <div class="pjb-apply"><Button type="submit">Apply</Button></div>
+        </form>
+
+        {read.filterErrors.length > 0 && (
+          <p class="small muted pjb-note">Left out of the filter: {read.filterErrors.map((e) => `${e.qualifier} (${e.message})`).join("; ")}.</p>
+        )}
+
+        <div class="pjb-sheet">
+          {empty ? (
+            <Blankslate icon="pulse" title="Nothing to chart" bare>
+              {filter === "" ? (read.unread > 0 ? "None of this Project's items are in repositories you can read." : "This Project has no items yet. Add some and they're counted here from the day they're added.") : "No item matches the filter."}
+            </Blankslate>
+          ) : (
+            <BurnupChart points={points} labelledby="bu-title" />
+          )}
+          {read.cut !== null && <p class="small muted pjb-note">This range has more changes than one chart reads, so it starts on {momentDay(read.cut)}.</p>}
+          {seededInRange && read.historyFrom !== null && <p class="small muted pjb-note">This Project has kept every change since {dayOf(read.historyFrom)}. Before then, each item counts as open from when it was added until it closed, so an item reopened and closed again before then isn't shown.</p>}
+          {read.unread > 0 && <p class="small muted pjb-note">{read.unread === 1 ? "1 item isn't" : `${numberText(read.unread)} items aren't`} counted: {read.unread === 1 ? "it's" : "they're"} in repositories you can't read.</p>}
+          <p class="small muted pjb-note">Archived and deleted items aren't counted, on any day.</p>
+        </div>
+
+        {!empty && (
+          <details class="pjb-table">
+            <summary>Show the data as a table</summary>
+            <div class="table-wrap pjb-scroll">
+              <table class="data">
+                <caption class="sr-only">Burn up: {subtitle}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{read.step === "week" ? "Week to" : "Day"}</th>
+                    <th scope="col" class="num">Open</th>
+                    <th scope="col" class="num">Completed</th>
+                    <th scope="col" class="num">Not planned</th>
+                    <th scope="col" class="num">Closed</th>
+                    <th scope="col" class="num">In all</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...points].reverse().map((p) => (
+                    <tr>
+                      <th scope="row">{momentDay(p.at)}</th>
+                      <td class="num">{numberText(p.open)}</td>
+                      <td class="num">{numberText(p.completed)}</td>
+                      <td class="num">{numberText(p.notPlanned)}</td>
+                      <td class="num">{numberText(p.closed)}</td>
+                      <td class="num">{numberText(p.open + p.completed + p.notPlanned + p.closed)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+      </section>
+    </div>
+  </div>
+</Layout>
+<style>
+  :global(.pjb-flash) { margin-bottom: var(--space-4); }
+  .pjb-grid { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .pjb-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+  .pjb-title { margin: 0; font-size: var(--text-lg); }
+  .pjb-sub { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+  .pjb-config { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; margin: 0; }
+  .pjb-filter { display: grid; gap: var(--space-1); flex: 1 1 16rem; min-width: 0; }
+  .pjb-range { display: grid; gap: var(--space-1); flex: 0 1 10rem; }
+  .pjb-label { font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .pjb-note { margin: 0; }
+  .pjb-sheet { padding: var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .pjb-table summary { cursor: pointer; font-size: var(--text-sm); color: var(--fg-accent); }
+  .pjb-scroll { margin-top: var(--space-2); }
+  .pjb-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  @media (max-width: 47.99rem) {
+    .pjb-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+    .pjb-sheet { padding: var(--space-3); }
+    .pjb-range { flex: 1 1 8rem; }
+  }
+</style>

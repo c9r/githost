@@ -1,9 +1,10 @@
 ---
-// A Project's insights (target URL `/users/<user>/projects/<n>/insights`), GitHub's: charts of
+// A Project's insights, opening on the burn-up (target URL `/users/<user>/projects/<n>/insights`), GitHub's: charts of
 // its items, drawn from the query or as saved (lib/projects/project-insights.ts). Its forms post
 // here and redirect back.
+import ProjectBurnup from "../../../../../components/projects/ProjectBurnup.astro";
 import ProjectInsights from "../../../../../components/projects/ProjectInsights.astro";
-import { insightsPage, insightsWrite } from "../../../../../lib/projects/project-insights";
+import { burnupPage, insightsPage, insightsWrite, isBurnup } from "../../../../../lib/projects/project-insights";
 
 const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
 if (Astro.request.method === "POST") {
@@ -11,7 +12,10 @@ if (Astro.request.method === "POST") {
   if (to === undefined) return Astro.rewrite("/404");
   return Astro.redirect(to, 303);
 }
-const page = await insightsPage(Astro.locals.services, route, Astro.url);
-if (page === undefined) return Astro.rewrite("/404");
+// It opens on the burn-up, GitHub's default; a URL naming a chart draws that one.
+const opens = isBurnup(Astro.url);
+const burnup = opens ? await burnupPage(Astro.locals.services, route, Astro.url) : undefined;
+const page = opens ? undefined : await insightsPage(Astro.locals.services, route, Astro.url);
+if (burnup === undefined && page === undefined) return Astro.rewrite("/404");
 ---
-<ProjectInsights page={page} url={Astro.url} />
+{burnup !== undefined ? <ProjectBurnup page={burnup} url={Astro.url} /> : page !== undefined && <ProjectInsights page={page} url={Astro.url} />}

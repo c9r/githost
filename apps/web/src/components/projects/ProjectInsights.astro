@@ -16,6 +16,7 @@ import Confirm from "../Confirm.astro";
 import Flash from "../Flash.astro";
 import PageHeader from "../PageHeader.astro";
 import InsightsChart from "./InsightsChart.astro";
+import InsightsSide from "./InsightsSide.astro";
 import type { ChartLayout, FieldType } from "@githost/repo/projects";
 import type { InsightsPage } from "../../lib/projects/project-insights";
 import { chartModel, numberText } from "../../lib/projects/insights-chart";
@@ -51,7 +52,7 @@ const sumName = nameOf(chart.sumField);
 const unit = sumName ?? "items";
 const xName = nameOf(chart.xField) ?? "";
 const model = chartModel(read);
-const chartHref = (n: number) => (n > 0 ? `${here}?chart=${String(n)}` : here);
+const chartHref = (n: number) => `${here}?chart=${n > 0 ? String(n) : "status"}`;
 const status = fields.find((f) => f.name === "Status" && f.dataType === "SINGLE_SELECT") ?? groupable[0];
 const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${xName}${chart.groupField === null ? "" : `, grouped by ${nameOf(chart.groupField) ?? ""}`}${chart.filter === null ? "" : ` · ${chart.filter}`}`;
 ---
@@ -60,21 +61,7 @@ const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${
     <PageHeader title="Insights" description={`Charts of ${project.title}'s items, as they stand now.`} />
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="pji-flash">{note.text}</Flash>}
     <div class="pji-grid">
-      <nav class="pji-side" aria-labelledby="pji-charts">
-        <h2 id="pji-charts" class="pji-side-title">Charts</h2>
-        <ul class="pji-list">
-          {charts.length === 0 && <li><a href={here} aria-current="page">Status</a></li>}
-          {charts.map((c) => <li><a href={chartHref(c.number)} aria-current={c.number === chart.number ? "page" : undefined}>{c.name}</a></li>)}
-        </ul>
-        {writer && status !== undefined && (
-          <form method="post" action={here} class="pji-new">
-            <input type="hidden" name="action" value="new" />
-            <input type="hidden" name="layout" value="column" />
-            <input type="hidden" name="xField" value={String(status.fieldId)} />
-            <Button type="submit" icon="plus" size="sm">New chart</Button>
-          </form>
-        )}
-      </nav>
+      <InsightsSide here={here} charts={charts} current={chart.number} writer={writer} statusField={status?.fieldId} />
 
       <section class="pji-main" aria-labelledby="ic-title">
         <div class="pji-head">
@@ -109,7 +96,7 @@ const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${
         )}
 
         <form method="get" action={here} class="pji-config" aria-label="Configure the chart">
-          {saved && <input type="hidden" name="chart" value={String(chart.number)} />}
+          <input type="hidden" name="chart" value={saved ? String(chart.number) : "status"} />
           <div class="pji-filter">
             <label for="pji-filter" class="pji-label">Filter</label>
             <input id="pji-filter" name="filter" type="search" value={chart.filter ?? ""} placeholder="Filter by keyword or by field" />
@@ -227,12 +214,6 @@ const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${
 <style>
   :global(.pji-flash) { margin-bottom: var(--space-4); }
   .pji-grid { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
-  .pji-side-title { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); font-weight: var(--fw-semibold); }
-  .pji-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: 2px; }
-  .pji-list a { display: block; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); color: var(--fg-default); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pji-list a:hover { background: var(--bg-hover); }
-  .pji-list a[aria-current="page"] { background: var(--bg-selected); font-weight: var(--fw-semibold); }
-  .pji-new { margin: 0; }
   .pji-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
   .pji-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
   .pji-title { margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
@@ -257,7 +238,6 @@ const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${
   .pji-table .num { text-align: right; font-variant-numeric: tabular-nums; }
   @media (max-width: 47.99rem) {
     .pji-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-    .pji-list { display: flex; flex-wrap: wrap; gap: var(--space-1); }
     .pji-sheet { padding: var(--space-3); }
   }
 </style>

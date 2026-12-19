@@ -1,0 +1,133 @@
+---
+/**
+ * GitHub's burn-up: a Project's items over time, stacked by state, completed at the bottom so the work
+ * done climbs and what's still open rides on top. Drawn as the dataviz skill says for an area: a wash
+ * of each state's color under a 2px line at its top, hairline gridlines, one axis, a legend. Each
+ * point is a hit column with a crosshair and a tooltip listing every state there, on hover; the figure
+ * says where things stand in words, and the table beside it (the page's) has every point, which is how
+ * a keyboard reads it, rather than a tab stop for each of up to 90 days.
+ *
+ * The states' colors (validated with the skill's validate_palette.js in stack order, on --bg-canvas in
+ * each scheme): completed purple, not planned aqua, closed red, open blue, as GitHub's state icons
+ * color them where the palette allows (not planned is gray on GitHub, which fails the chroma floor).
+ * Aqua's 2.5:1 in light and the red↔aqua 7.8 in dark take their relief from the legend and the table.
+ *
+ * @example <BurnupChart points={read.points} labelledby="bu-title" />
+ */
+import type { BurnupPoint } from "@githost/repo/projects";
+import { numberText, ticksOf } from "../../lib/projects/insights-chart";
+import { momentDay } from "../../lib/format";
+
+interface Props {
+  points: readonly BurnupPoint[];
+  /** The id of the heading that names the chart. */
+  labelledby: string;
+}
+const { points, labelledby } = Astro.props;
+
+/** Bottom to top. */
+const STATES = [
+  { key: "completed", name: "Completed", color: "light-dark(#6a4ce2, #9887ef)" },
+  { key: "notPlanned", name: "Not planned", color: "light-dark(#00b894, #00a888)" },
+  { key: "closed", name: "Closed", color: "light-dark(#ec4647, #eb6263)" },
+  { key: "open", name: "Open", color: "light-dark(#257de0, #338ced)" },
+] as const;
+/** The legend's order: as GitHub lists them. */
+const LEGEND = [STATES[3], STATES[0], STATES[1], STATES[2]];
+
+const n = points.length;
+const totalOf = (p: BurnupPoint): number => p.open + p.completed + p.notPlanned + p.closed;
+const { top, ticks } = ticksOf(Math.max(0, ...points.map(totalOf)), true);
+const xAt = (i: number): number => ((i + 0.5) / Math.max(1, n)) * 100;
+const yAt = (v: number): number => 100 - (Math.max(0, v) / top) * 100;
+const pct = (v: number): string => `${String(Math.max(0, Math.min(100, (v / top) * 100)))}%`;
+/** Each state's band: its lower and upper edge at each point. */
+const bands = STATES.map((s, k) => {
+  const lower = points.map((p) => STATES.slice(0, k).reduce((a, t) => a + p[t.key], 0));
+  const upper = points.map((p, i) => (lower[i] ?? 0) + p[s.key]);
+  const edge = (vs: number[]): string[] => vs.map((v, i) => `${String(xAt(i))},${String(yAt(v))}`);
+  return {
+    ...s,
+    area: [...edge(upper), ...edge(lower).reverse()].join(" "),
+    line: edge(upper).join(" "),
+    shown: points.some((p) => p[s.key] > 0),
+  };
+});
+/** About six date labels, evenly spaced, the last always. */
+const every = Math.max(1, Math.ceil(n / 6));
+const labelled = points.map((_, i) => (n - 1 - i) % every === 0);
+const side = (i: number): string => (n < 3 ? "mid" : i < n / 3 ? "start" : i >= (2 * n) / 3 ? "end" : "mid");
+const last = points[n - 1];
+const summary =
+  last === undefined
+    ? "No items."
+    : `Burn up to ${momentDay(last.at)}: ${String(last.open)} open, ${String(last.completed)} completed, ${String(last.notPlanned)} not planned, ${String(last.closed)} closed.`;
+---
+<figure class="bu" aria-labelledby={labelledby}>
+  <ul class="bu-legend" aria-label="Legend">
+    {LEGEND.map((s) => <li><span class="bu-key" style={`--c: ${s.color}`} aria-hidden="true"></span>{s.name}</li>)}
+  </ul>
+  <div class="bu-frame" role="img" aria-label={summary}>
+    <div class="bu-y" aria-hidden="true">
+      {ticks.map((t) => <span class="bu-ytick" style={`bottom: ${pct(t)}`}>{numberText(t)}</span>)}
+    </div>
+    <div class="bu-plot">
+      {ticks.map((t) => <span class="bu-hline" style={`bottom: ${pct(t)}`} aria-hidden="true"></span>)}
+      <svg class="bu-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        {bands.map((b) => b.shown && <polygon points={b.area} style={`--c: ${b.color}`} />)}
+        {bands.map((b) => b.shown && <polyline points={b.line} style={`--c: ${b.color}`} />)}
+      </svg>
+      <div class="bu-cols" aria-hidden="true">
+        {points.map((p, i) => (
+          <div class:list={["bu-col", `bu-tip-${side(i)}`]}>
+            <span class="bu-tip">
+              <span class="bu-tip-title">{momentDay(p.at)}</span>
+              {LEGEND.map((s) => <span class="bu-tip-line"><span class="bu-tip-key" style={`--c: ${s.color}`}></span><strong>{numberText(p[s.key])}</strong> <span class="muted">{s.name}</span></span>)}
+              <span class="bu-tip-line bu-tip-total"><strong>{numberText(totalOf(p))}</strong> <span class="muted">in all</span></span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+    <span></span>
+    <div class="bu-x" aria-hidden="true">
+      {points.map((p, i) => labelled[i] && <span class="bu-xlabel" style={`left: ${String(xAt(i))}%`}>{momentDay(p.at)}</span>)}
+    </div>
+  </div>
+</figure>
+<style>
+  .bu { --bu-surface: var(--bg-canvas); margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); font-size: var(--text-xs); color: var(--fg-muted); }
+  .bu-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); color: var(--fg-default); font-size: var(--text-sm); }
+  .bu-legend li { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .bu-key { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 2px; background: var(--c); }
+  .bu-frame { padding-top: var(--space-2); display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: var(--bu-height, 16rem) auto; column-gap: var(--space-2); }
+  .bu-y { position: relative; min-width: 2rem; }
+  .bu-ytick { position: absolute; right: 0; transform: translateY(50%); line-height: 1; font-variant-numeric: tabular-nums; }
+  .bu-plot { position: relative; border-bottom: 1px solid var(--border-default); }
+  .bu-hline { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--border-muted); }
+  .bu-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .bu-svg polygon { fill: var(--c); fill-opacity: 0.22; stroke: none; }
+  .bu-svg polyline { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .bu-cols { position: absolute; inset: 0; display: flex; }
+  .bu-col { position: relative; flex: 1 1 0; min-width: 0; }
+  .bu-col::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--fg-muted); opacity: 0; }
+  .bu-col:hover::before { opacity: 0.6; }
+  .bu-x { position: relative; height: 1.5rem; }
+  .bu-xlabel { position: absolute; top: var(--space-1); transform: translateX(-50%); white-space: nowrap; }
+  .bu-xlabel:last-child { transform: translateX(-100%); }
+  .bu-tip { position: absolute; z-index: 2; top: var(--space-2); display: none; min-width: 9rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-overlay); box-shadow: var(--shadow-overlay); color: var(--fg-default); font-size: var(--text-sm); text-align: left; pointer-events: none; }
+  .bu-tip-mid .bu-tip { left: 50%; transform: translateX(-50%); }
+  .bu-tip-start .bu-tip { left: 50%; }
+  .bu-tip-end .bu-tip { right: 50%; }
+  .bu-col:hover .bu-tip { display: grid; gap: 2px; }
+  .bu-tip-title { font-weight: var(--fw-semibold); }
+  .bu-tip-line { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+  .bu-tip-key { width: 0.75rem; height: 2px; border-radius: 1px; background: var(--c); flex: none; }
+  .bu-tip-total { padding-top: 2px; margin-top: 2px; border-top: 1px solid var(--border-muted); }
+  @media (max-width: 47.99rem) {
+    .bu { --bu-height: 13rem; }
+  }
+  @media (forced-colors: active) {
+    .bu-key, .bu-tip-key, .bu-svg { forced-color-adjust: none; }
+  }
+</style>

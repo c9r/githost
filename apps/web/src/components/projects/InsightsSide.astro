@@ -1,0 +1,49 @@
+---
+/**
+ * Insights' list of charts, beside whichever is drawn: Burn up (GitHub's default), then the saved
+ * charts, or the chart by Status while none is saved; and New chart for a writer.
+ *
+ * @example <InsightsSide here={here} charts={charts} current="burnup" writer={true} statusField={12} />
+ */
+import Button from "../Button.astro";
+import type { ChartVal } from "@githost/repo/projects";
+
+interface Props {
+  here: string;
+  charts: readonly ChartVal[];
+  /** "burnup", or the drawn chart's number (0: the chart by Status, unsaved). */
+  current: "burnup" | number;
+  writer: boolean;
+  /** The field a new chart starts on (Status); none: no New chart. */
+  statusField: number | undefined;
+}
+const { here, charts, current, writer, statusField } = Astro.props;
+const chartHref = (n: number) => `${here}?chart=${n > 0 ? String(n) : "status"}`;
+---
+<nav class="pjs" aria-labelledby="pjs-charts">
+  <h2 id="pjs-charts" class="pjs-title">Charts</h2>
+  <ul class="pjs-list">
+    <li><a href={here} aria-current={current === "burnup" ? "page" : undefined}>Burn up</a></li>
+    {charts.length === 0 && <li><a href={chartHref(0)} aria-current={current === 0 ? "page" : undefined}>Status</a></li>}
+    {charts.map((c) => <li><a href={chartHref(c.number)} aria-current={c.number === current ? "page" : undefined}>{c.name}</a></li>)}
+  </ul>
+  {writer && statusField !== undefined && (
+    <form method="post" action={here} class="pjs-new">
+      <input type="hidden" name="action" value="new" />
+      <input type="hidden" name="layout" value="column" />
+      <input type="hidden" name="xField" value={String(statusField)} />
+      <Button type="submit" icon="plus" size="sm">New chart</Button>
+    </form>
+  )}
+</nav>
+<style>
+  .pjs-title { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); font-weight: var(--fw-semibold); }
+  .pjs-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: 2px; }
+  .pjs-list a { display: block; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); color: var(--fg-default); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pjs-list a:hover { background: var(--bg-hover); }
+  .pjs-list a[aria-current="page"] { background: var(--bg-selected); font-weight: var(--fw-semibold); }
+  .pjs-new { margin: 0; }
+  @media (max-width: 47.99rem) {
+    .pjs-list { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  }
+</style>
