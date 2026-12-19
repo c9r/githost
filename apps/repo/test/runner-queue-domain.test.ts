@@ -3349,7 +3349,7 @@ describe("a container runner", () => {
       folders: [],
       machine: { state: "Shutdown" },
     });
-    expect(wrong.status).toBe(422);
+    expect(wrong.status).toBe(400);
   });
 
   it("says its machine failed when nobody asked it to end", async () => {
