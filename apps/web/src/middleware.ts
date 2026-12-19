@@ -169,8 +169,16 @@ async function signImages(res: Response): Promise<Response> {
   return out;
 }
 
-/** Addresses this isolate has seen go over the AnonLimiter, and until when (identity.ts). */
+/**
+ * Addresses this isolate has seen go over the AnonLimiter with credentials that didn't verify, and until
+ * when (identity.ts): such an address is refused before auth is asked, even with a good cookie.
+ */
 const over = new Map<string, number>();
+/**
+ * Addresses whose strangers' page views went over, kept apart: signed-out browsing from an address
+ * (an office, a school, a phone network) mustn't refuse the people signed in behind it.
+ */
+const browsing = new Map<string, number>();
 
 /** Cloudflare's guess at the zone of the address a request came from (`request.cf.timezone`). */
 function guessedZone(request: Request): string | undefined {
@@ -518,7 +526,7 @@ const handle = async (
         AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
         spend: (what) => budget.spend(what),
         now: Date.now(),
-        over,
+        over: browsing,
       },
     );
     if (!ok) {

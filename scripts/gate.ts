@@ -264,10 +264,16 @@ const SUITES: Suite[] = [
     }),
   },
   // Rows read and written per use in Durable Object storage (tests/system/rows.test.ts): held to
-  // rows.json, and not to grow with a repository's history. Its own counting serve.
+  // each route's and message's ceiling, and not to grow with a repository's history. Its own
+  // counting serve. rows-hold.test.ts tests the gate's own judgment, with no serve.
   {
     name: "rows",
-    cmd: [node, "--test", "tests/system/rows.test.ts"],
+    cmd: [
+      node,
+      "--test",
+      "tests/system/rows-hold.test.ts",
+      "tests/system/rows.test.ts",
+    ],
     prebuilt: true,
   },
   // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
