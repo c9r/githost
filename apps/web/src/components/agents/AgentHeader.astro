@@ -63,8 +63,10 @@ interface Props {
   mayRevoke: boolean;
   /** Revoked: where it's restored (its owner's Settings › Agents), for those who may. */
   restore?: string | null | undefined;
+  /** Its name's heading level: the page's title (1), or lower in a picture of this header on another page. */
+  level?: 1 | 2 | 3 | undefined;
 }
-const { login, short, name = null, state, viewer, creator, newest, uses = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null } = Astro.props;
+const { login, short, name = null, state, viewer, creator, newest, uses = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null, level = 1 } = Astro.props;
 const here = agentPath(login);
 const who = (l: string) => (l === viewer ? "you" : l);
 const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
@@ -116,7 +118,7 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
   <div class="ah-top">
     <IdentityMark name={login} kind="Bot" size={48} class="ah-mark" />
     <div class="ah-names">
-      <h1 class="ah-name">{name ?? short}{labels.map((l) => <> <Label variant={l.variant ?? "default"}>{l.text}</Label></>)}</h1>
+      <h1 class="ah-name" aria-level={level === 1 ? undefined : level}>{name ?? short}{labels.map((l) => <> <Label variant={l.variant ?? "default"}>{l.text}</Label></>)}</h1>
       {name !== null && <p class="ah-login mono">{login}</p>}
       <p class="ah-line">
         <span class="ah-state">

@@ -277,6 +277,18 @@ const INBOX_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<Inbox.AsleepBody, null>,
+  aBudgetCoversTheAgent: {
+    name: "the wake consumer lets in what people outside asked for",
+    method: "POST",
+    route: "/let-in",
+    path: "/let-in",
+    object: inbox("agent"),
+    caller: { kind: "service", iss: "auth", purpose: "let-in", for: null },
+    body: null,
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<null, null>,
   theAgentTakesWhatsReady: {
     name: "the agent takes what's ready, with no wait",
     method: "POST",

@@ -14,6 +14,7 @@
 // staged rows put in by column name. The aspects that own no exported table (the actor queue,
 // replication's outbox, stored, the export's own) aren't touched: they hold this repository's work in
 // flight. The repository's row keeps this repository's identity and takes the export's settings.
+import * as EventsSql from "../events/events-sql.ts";
 import { SLOTS } from "../replication/replication-ops.ts";
 import type {
   DurableObjectStorage,
@@ -460,10 +461,7 @@ function commit(
   const [identity] = sql
     .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")
     .toArray();
-  const lastEvent =
-    sql
-      .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
-      .one().s ?? 0;
+  const lastEvent = EventsSql.nextSeq(sql) - 1;
   // The rebuilt aspects' tables, newest first (a table made later may name an earlier one).
   for (const t of [...owner.keys()].reverse())
     if (rebuilt.has(owner.get(t) ?? ""))

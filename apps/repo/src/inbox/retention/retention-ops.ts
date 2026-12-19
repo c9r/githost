@@ -8,6 +8,7 @@ import type * as Queue from "@githost/lib/queue";
 import type * as Ctx from "../inbox-context.ts";
 import * as InvolvedSql from "../involved/involved-sql.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
+import * as AsksSql from "../asks/asks-sql.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
 import * as RetentionSql from "./retention-sql.ts";
@@ -72,6 +73,7 @@ function prune(
     const before = now - KEEP_MS;
     const threads = ThreadsSql.prune(sql, before, PRUNE_PAGE);
     const slots = SlotsSql.prune(sql, before, PRUNE_PAGE);
+    if (slots > 0) AsksSql.sweep(sql);
     const involved = InvolvedSql.prune(sql, before, PRUNE_PAGE);
     const full =
       threads === PRUNE_PAGE || slots === PRUNE_PAGE || involved === PRUNE_PAGE;

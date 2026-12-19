@@ -9,6 +9,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as ProjectsClient from "../../projects/projects-client.ts";
 import * as Projects from "../../projects/projects.ts";
+import { underMcp } from "../../projects/projects-routes.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
@@ -134,7 +135,9 @@ function standingWith(
     });
   const read = ReachSql.rankOf("read");
   const unique = [...new Set(repos)];
-  if (!TenantAuth.isPrincipal(access))
+  // A principal bare, or under mcp's projects claim on its seal: principalOf reads either. Any other
+  // service's claim is a stranger's here, since the route is open to one.
+  if (!TenantAuth.isPrincipal(access) && underMcp(access.opened) === undefined)
     return {
       standing: "outside",
       cap: null,
