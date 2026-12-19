@@ -1243,14 +1243,16 @@ describe("its fields and items", () => {
       runInDurableObject(P, (_o, state: DurableObjectState) =>
         state.storage.sql
           .exec<{ all: number; open: number; n: number; m: number }>(
-            "SELECT items_all AS \"all\", items_open AS open, (SELECT count(*) FROM items) AS n, " +
+            'SELECT items_all AS "all", items_open AS open, (SELECT count(*) FROM items) AS n, ' +
               "(SELECT count(*) FROM items WHERE archived_at IS NULL) AS m FROM project",
           )
           .one(),
       );
     expect(await counts()).toEqual({ all: 4, open: 3, n: 4, m: 3 });
     for (const gone of [two, four])
-      expect((await call(P, owner, "DELETE", "/items/" + String(gone))).status).toBe(204);
+      expect(
+        (await call(P, owner, "DELETE", "/items/" + String(gone))).status,
+      ).toBe(204);
     expect(await counts()).toEqual({ all: 2, open: 2, n: 2, m: 2 });
     // The archive's page, count and repositories read only the archived rows (items_archived).
     const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
