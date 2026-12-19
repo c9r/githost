@@ -45,6 +45,7 @@ import {
   repoName,
   resolve,
   strings,
+  viaField,
 } from "./collab-kit.ts";
 import {
   READ,
@@ -114,6 +115,7 @@ function issueView(
     state_reason: issue.stateReason,
     pull_request: issue.isPull,
     author: authorOf(named, issue),
+    ...viaField(issue.author),
     // As the file writes them, so one with no account here is still named.
     assignees:
       issue.file?.assignees ?? issue.assignees.map((id) => loginOf(named, id)),
@@ -203,6 +205,7 @@ function commentView(
   return {
     id: c.commentId,
     author: authorOf(named, c),
+    ...viaField(c.author),
     body: c.body,
     created_at: iso(c.createdAt),
     updated_at: iso(c.updatedAt),
@@ -276,6 +279,7 @@ function itemView(
     kind: "event",
     event: data.event,
     actor: loginOf(named, item.event.actor?.accountId ?? null),
+    ...viaField(item.event.actor),
     at: iso(item.event.at),
     // The other issue of a sub-issue or dependency event.
     ...("issue" in data ? { issue: data.issue } : {}),

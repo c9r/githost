@@ -45,7 +45,7 @@ const [page, stopped] = await Promise.all([
   before === undefined && !isAgent && org?.role !== "member" ? readStopped(services) : null,
 ]);
 const rows = page?.rows ?? [];
-const links = await readStatusLinks(services, rows.flatMap((r) => (r.said === null ? [] : [r.said])));
+const links = await readStatusLinks(services, rows.flatMap((r) => [...(r.said === null ? [] : [r.said]), ...(r.goal === null ? [] : [{ text: r.goal.sentence, issue: null }])]));
 
 const self = me?.name?.toLowerCase() ?? "";
 const mayActOn = (owner: string) => owner.toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === owner.toLowerCase());
