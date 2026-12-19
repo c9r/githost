@@ -882,6 +882,11 @@ function Open({
       )}
       {note !== null && (
         <div className={`mc-toast ${note.tone}`} role="status">
+          {note.tone === "failed" && (
+            <span className="mc-toast-i">
+              <Ico name="alert" />
+            </span>
+          )}
           <p>{note.text}</p>
           <button
             type="button"
