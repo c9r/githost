@@ -469,8 +469,11 @@ describe("a Project's backup", () => {
         : {
             manifest: {
               ...made.manifest,
+              // Written before projects/11: it names none of the Project's migrations from 11 on.
               migrations: made.manifest.migrations.filter(
-                (m) => m !== "projects/11",
+                (m) =>
+                  !m.startsWith("projects/") ||
+                  Number(m.slice("projects/".length)) < 11,
               ),
               tables: made.manifest.tables.map((t) =>
                 t.name === "project"

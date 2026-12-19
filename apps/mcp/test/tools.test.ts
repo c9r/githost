@@ -508,6 +508,7 @@ const WHO: Account.WhoAmI = {
     cause: null,
     wokenBy: null,
     wokenAt: null,
+    wokenFrom: null,
     kept: null,
     guide: null,
   },
@@ -570,6 +571,7 @@ const SCOUT_SESSION: Session.View = {
   cause: null,
   wokenBy: null,
   wokenAt: null,
+  wokenFrom: null,
   kept: null,
   guide: null,
 };
