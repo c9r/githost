@@ -12,7 +12,8 @@ interface Props {
   /** What the text is, for who can't see where it stands. */
   label: string;
   content: string;
-  tabs?: boolean;
+  /** "ready" draws them unseen, for a script to show (`data-text-tabs`). */
+  tabs?: boolean | "shown" | "ready";
   preview?: string | undefined;
   /** As a file view shows it: monospace, no wrapping. */
   mono?: boolean;
@@ -24,8 +25,8 @@ const shown = content.startsWith("\n") ? `\n${content}` : content;
 const lines = content.split("\n").length;
 ---
 <div class="pt-box">
-  {tabs && (
-    <div class="pt-tabs" role="group" aria-label="View">
+  {tabs !== false && (
+    <div class="pt-tabs" role="group" aria-label="View" data-text-tabs hidden={tabs === "ready"}>
       <button type="submit" name="view" value="edit" class="pt-tab" aria-pressed={preview === undefined ? "true" : "false"} formnovalidate>Edit</button>
       <button type="submit" name="view" value="preview" class="pt-tab" aria-pressed={preview !== undefined ? "true" : "false"} formnovalidate>Preview</button>
     </div>
@@ -37,6 +38,7 @@ const lines = content.split("\n").length;
 <style>
   .pt-box { border: 1px solid var(--border-default); border-radius: var(--radius-container); overflow: hidden; background: var(--bg-canvas); }
   .pt-tabs { display: flex; gap: var(--space-1); padding: var(--space-2); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .pt-tabs[hidden] { display: none; }
   .pt-tab { font: inherit; font-size: var(--text-sm); padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; min-height: var(--control-sm); }
   .pt-tab[aria-pressed="true"] { background: var(--bg-canvas); border-color: var(--border-default); color: var(--fg-default); font-weight: var(--fw-semibold); }
   .pt-tab:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -1px; }

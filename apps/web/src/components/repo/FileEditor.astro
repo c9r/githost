@@ -20,7 +20,7 @@ interface Props {
   content: string;
   /** Markdown, rendered: the Preview tab's content, shown in place of the text. */
   preview?: string | undefined;
-  /** Whether Preview is offered (a Markdown file). */
+  /** Whether Preview is offered (a Markdown file); the page's script follows the name as it's typed. */
   markdown?: boolean;
 }
 const { repo, branch, dir, name, content, preview, markdown = false } = Astro.props;
@@ -42,7 +42,7 @@ const short = repo.slice(repo.indexOf("/") + 1);
   <span class="hint sr-only" id="fe-name-hint">Type “/” to put it in a new folder.</span>
 </div>
 <input type="hidden" name="dir" value={dir} />
-<PreviewedText id="fe-content" name="content" label="Contents of the file" content={content} tabs={markdown} preview={preview} mono />
+<PreviewedText id="fe-content" name="content" label="Contents of the file" content={content} tabs={markdown ? "shown" : "ready"} preview={preview} mono />
 <style>
   .fe-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-2); min-width: 0; }
   .fe-path { min-width: 0; flex: 0 1 auto; }
