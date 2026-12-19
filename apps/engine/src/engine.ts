@@ -578,8 +578,16 @@ export interface CodeDiffFile {
   /**
    * Why the patch is left out, null when it's inline: past the budget (about 50 files, 3,000
    * lines or 2 MiB), a side too large, binary, or a generated file. Asked for by `path`, it comes.
+   * "whitespace": with `ignoreWhitespace`, its only change was whitespace, so there's nothing to show.
    */
-  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
+  omitted?:
+    | "budget"
+    | "large"
+    | "binary"
+    | "generated"
+    | "whitespace"
+    | null
+    | undefined;
   /** The new blob (the removed one, for deleted). */
   sha: string;
   /** With `hl`: per patch line, `[class, text]` tokens, or null for a line that isn't highlighted. */
@@ -1014,7 +1022,16 @@ export interface CodeActions {
   };
   /** A commit against its first parent. 404 "commit not found". */
   commit: {
-    params: { oid: string; hl?: boolean };
+    params: {
+      oid: string;
+      hl?: boolean;
+      /**
+       * Lines that differ only in whitespace aren't changes (GitHub's `?w=1`); the lines shown are
+       * still the real ones. A file whose only change was whitespace is listed with `omitted:
+       * "whitespace"`.
+       */
+      ignoreWhitespace?: boolean;
+    };
     answer: CodeCommit & {
       /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
       tree: string;
@@ -1047,6 +1064,12 @@ export interface CodeActions {
       perPage?: number;
       stats?: boolean;
       hl?: boolean;
+      /**
+       * Lines that differ only in whitespace aren't changes (GitHub's `?w=1`); the lines shown are
+       * still the real ones. A file whose only change was whitespace is listed with `omitted:
+       * "whitespace"`.
+       */
+      ignoreWhitespace?: boolean;
     };
     answer: {
       mergeBase: string | null;
@@ -1075,6 +1098,12 @@ export interface CodeActions {
       hl?: boolean;
       /** One changed file alone, under a one-file budget (a page's "Load diff"). */
       path?: string | undefined;
+      /**
+       * Lines that differ only in whitespace aren't changes (GitHub's `?w=1`); the lines shown are
+       * still the real ones. A file whose only change was whitespace is listed with `omitted:
+       * "whitespace"`.
+       */
+      ignoreWhitespace?: boolean;
     };
     answer: {
       base: string;
