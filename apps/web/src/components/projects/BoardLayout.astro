@@ -16,7 +16,8 @@
  *
  * On a phone the columns are side by side still, one at a time, snapping as the row scrolls, as
  * the current board does. Lanes on a phone read down instead: each lane's head, then only its
- * cells with items, each under its column's name, since a grid of columns times lanes can't be
+ * cells with items, each under its column's name (the columns' heads, for who may change them, in one
+ * row above), since a grid of columns times lanes can't be
  * scanned through a 390px window.
  *
  * @example <BoardLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
@@ -84,7 +85,7 @@ const boardData =
   {laned ? (
     <div class="pj-lanes-room">
     <div class="pj-lanes" data-cols={String(shown.length)} style={`--pj-cols: ${shown.length}`}>
-      <div class="pj-heads">
+      <div class:list={["pj-heads", { steered: moves?.field !== undefined }]}>
         {shown.map((c, ci) => (
           <div class="pj-head">
             <div class="pj-col-top"><p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
@@ -247,6 +248,10 @@ const boardData =
     /* A phone reads lanes down: each lane's head, then its cells with items, each under its column's name. */
     .pj-lanes { display: block; overflow: visible; max-height: none; }
     .pj-heads { display: none; }
+    /* Who may write keeps the heads, for their menus: one row to scroll above the lanes, never one a lane. */
+    .pj-heads.steered { position: static; display: flex; gap: var(--space-2); margin-inline: calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-2); overflow-x: auto; scrollbar-width: none; }
+    .pj-heads.steered .pj-head { flex: none; max-width: 80%; padding: var(--space-1) var(--space-2); border-radius: var(--radius-container); }
+    .pj-heads.steered .pj-col-desc { display: none; }
     .pj-lane { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); }
     .pj-lane-h { position: static; }
     .pj-cell { padding: var(--space-2); border-radius: var(--radius-container) !important; }

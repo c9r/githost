@@ -1670,7 +1670,13 @@ describe("its fields and items", () => {
     );
     const status = fields.find((f) => f.name === "Status");
     const [todo, doing, done] = status?.options ?? [];
-    if (!status || !todo || !doing || !done) throw new Error("no Status");
+    if (
+      status === undefined ||
+      todo === undefined ||
+      doing === undefined ||
+      done === undefined
+    )
+      throw new Error("no Status");
     const column = (body: unknown) =>
       call<Projects.FramedView>(P, owner, "PATCH", "/views/1/column", body);
     await ok(column({ key: doing.id, limit: 3 }));
