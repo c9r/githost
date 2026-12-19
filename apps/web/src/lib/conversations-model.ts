@@ -36,6 +36,8 @@ export type Who = {
   kind: "user" | "agent" | null;
   /** Who pushed the commit, when that isn't the author and githost saw the push; null otherwise. */
   pushed_by: string | null;
+  /** Whom an issue file's commit names, where that isn't who this is: a claim, shown as one. */
+  claimed?: string | undefined;
 };
 
 export type Subject = {
@@ -65,6 +67,8 @@ export type Subject = {
   path: string | null;
   project: string | null;
   branch: string | null;
+  /** Whether an open issue blocks it; absent for an issue file, which has no dependencies. */
+  blocked?: boolean;
   /** Database subjects: the issue's number. */
   number: number | null;
 };

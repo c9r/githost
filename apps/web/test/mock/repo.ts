@@ -1519,11 +1519,28 @@ const label = (labelId: number, name: string, color: string) => ({
 });
 const BUG = label(1, "bug", "d73a4a");
 const DOCS = label(2, "docs", "0075ca");
+/** One end of issue 5's dependencies, as the Repo links it. */
+const dependency = (
+  number: number,
+  title: string,
+  state: "open" | "closed",
+  stateReason: "completed" | "not_planned" | null,
+) => ({
+  repoId: 7,
+  number,
+  title,
+  state,
+  stateReason,
+  createdAt: now - 48 * H,
+  addedAt: now - H,
+});
 const issue = (
   number: number,
   title: string,
   author: number,
   o: {
+    /** How many open issues block it. */
+    blockedBy?: number | undefined;
     state?: "open" | "closed" | undefined;
     labels?: unknown[] | undefined;
     assignees?: number[] | undefined;
@@ -1552,9 +1569,9 @@ const issue = (
   parent: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
-    blockedBy: 0,
+    blockedBy: o.blockedBy ?? 0,
     blocking: 0,
-    totalBlockedBy: 0,
+    totalBlockedBy: o.blockedBy ?? 0,
     totalBlocking: 0,
   },
   type: null,
@@ -1662,6 +1679,7 @@ const pulls = [
 
 const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
+    blockedBy: 1,
     labels: [BUG],
     assignees: [BUILDER],
     comments: 1,
@@ -3131,7 +3149,13 @@ export class RepoDomain {
         kind: string,
         title: string,
         body: string,
-        added: ReturnType<typeof by>,
+        added: Omit<ReturnType<typeof by>, "author"> & {
+          author: {
+            accountId: number;
+            name: string;
+            claimed?: { accountId: number | null; name: string };
+          };
+        },
         blob: string,
       ) => ({
         path,
@@ -3167,7 +3191,25 @@ export class RepoDomain {
           "issue",
           roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
-          by(ADA, "Ada", now - 4 * H),
+          roadmap
+            ? {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada pushed it; its commit names someone else.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Lin Q." },
+                },
+              }
+            : {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada's own login, which its page doesn't say again as a claim.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Ada" },
+                },
+              },
           oid(0xc1),
         ),
         decision: null,
@@ -3180,9 +3222,22 @@ export class RepoDomain {
             by(BUILDER, "Builder One", now - 2 * H),
             oid(0xc2),
           ),
+          // A CI job pushed this one.
+          ...(roadmap
+            ? [
+                file(
+                  "issues/roadmap/1.md",
+                  "comment",
+                  "",
+                  "The nightly build passed.",
+                  by(-1, "github-actions[bot]", now - H),
+                  oid(0xc3),
+                ),
+              ]
+            : []),
         ],
         commentsMore: false,
-        commentsTotal: 1,
+        commentsTotal: roadmap ? 2 : 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -3625,6 +3680,14 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        // Blocked by one open issue and one done; blocks another, closed as not planned.
+        dependencies: {
+          blockedBy: [
+            dependency(8, "Decide what an empty row is", "open", null),
+            dependency(2, "Read a file as a stream", "closed", "completed"),
+          ],
+          blocking: [dependency(9, "Publish 1.0", "closed", "not_planned")],
+        },
         types: [
           {
             typeId: 1,
@@ -3757,6 +3820,10 @@ export class RepoDomain {
                 path,
                 branch: null,
                 author: null,
+                // One's commit names someone other than Ada, who pushed it.
+                ...(card.text.includes("title: Backslash escapes")
+                  ? { claimed: "Lin Q." }
+                  : {}),
                 assignees: [],
                 column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
                 truncated: false,

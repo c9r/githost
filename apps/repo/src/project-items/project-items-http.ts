@@ -6,7 +6,7 @@ import type { Env } from "../cloudflare.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as IssuesTypes from "../issues/issues-types.ts";
-import type * as Projects from "../projects/projects.ts";
+import * as Projects from "../projects/projects.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -97,6 +97,51 @@ async function membershipOf(
   return { projectId, itemId };
 }
 
+/** POST /project-items/batch's body. */
+async function batchOf(request: Request): Promise<Projects.BatchJoin> {
+  const body = await bodyOf(request);
+  const projectId = "projectId" in body ? body.projectId : undefined;
+  const items = "items" in body ? body.items : undefined;
+  const isId = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  if (!isId(projectId)) return contract("projectId is an id");
+  if (
+    !Array.isArray(items) ||
+    items.length === 0 ||
+    items.length > Projects.MAX_BATCH_ADD
+  )
+    return contract(
+      "items is a list of 1 to " + String(Projects.MAX_BATCH_ADD),
+    );
+  return {
+    projectId,
+    items: items.map((x: unknown) => {
+      if (typeof x !== "object" || x === null)
+        return contract("each item is an object");
+      const number = "number" in x ? x.number : undefined;
+      const itemId = "itemId" in x ? x.itemId : undefined;
+      const status = "status" in x ? x.status : undefined;
+      if (!isId(number) || !isId(itemId))
+        return contract("each item's number and itemId are ids");
+      if (status === null || status === undefined)
+        return { number, itemId, status: null };
+      if (
+        typeof status !== "object" ||
+        !("optionId" in status) ||
+        !("name" in status) ||
+        typeof status.optionId !== "string" ||
+        typeof status.name !== "string"
+      )
+        return contract("status is {optionId, name} or null");
+      return {
+        number,
+        itemId,
+        status: { optionId: status.optionId, name: status.name },
+      };
+    }),
+  };
+}
+
 /** PUT's body: the item and its Status. */
 async function statusOf(request: Request): Promise<{
   readonly itemId: number;
@@ -181,6 +226,69 @@ async function routeProjectItems(
             " issue numbers, comma-separated",
         );
       return json({ projects: ProjectItemsSql.projectsOf(sql, numbers) });
+    }
+    case "POST /project-items/batch": {
+      const b = await batchOf(request);
+      // Each kind is asked once, and only when the batch holds one. Refused, its numbers are unread;
+      // granted, the path rule judges the Project's folder, and refuses the whole batch.
+      const asked = new Map<"issues:read" | "pulls:read", Promise<boolean>>();
+      const may = (action: "issues:read" | "pulls:read"): Promise<boolean> => {
+        let p = asked.get(action);
+        if (p === undefined) {
+          p = can(access, action).then(
+            (answer) => {
+              ProjectItemsGate.mayMoveItem(sql, answer.paths, b.projectId);
+              return true;
+            },
+            (e: unknown) => {
+              if (
+                e instanceof HttpError &&
+                (e.status === 403 || e.status === 404)
+              )
+                return false;
+              throw e;
+            },
+          );
+          asked.set(action, p);
+        }
+        return p;
+      };
+      const readable: Projects.BatchJoin["items"][number][] = [];
+      const unreadable: number[] = [];
+      for (const x of b.items) {
+        const row = IssuesSql.selectRow(sql, x.number);
+        if (
+          row === undefined ||
+          RecordNumbers.fileAt(sql, x.number) !== undefined ||
+          !(await may(row.isPull === 1 ? "pulls:read" : "issues:read"))
+        )
+          unreadable.push(x.number);
+        else readable.push(x);
+      }
+      if (readable.length > 0) await IssuesTypes.freshTypes(access, now);
+      return json(
+        storage.transactionSync((): Projects.BatchJoinAnswer => {
+          const joined = readable.flatMap((x) => {
+            // Deleted between the read and here: unread, as one that isn't there.
+            if (IssuesSql.selectRow(sql, x.number) === undefined) {
+              unreadable.push(x.number);
+              return [];
+            }
+            const issue = IssuesOps.mustIssue(access, x.number);
+            const m = { projectId: b.projectId, itemId: x.itemId };
+            ProjectItemsSql.join(sql, x.number, m, now);
+            ProjectItemsSql.rejoin(sql, x.number, { ...m, status: x.status });
+            return [
+              {
+                itemId: x.itemId,
+                issue,
+                extras: ProjectItemsOps.extrasOf(sql, issue),
+              },
+            ];
+          });
+          return { joined, unreadable };
+        }),
+      );
     }
     case "GET /project-items/:number(\\d+)": {
       await can(

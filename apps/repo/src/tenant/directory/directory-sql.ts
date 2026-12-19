@@ -13,6 +13,8 @@ import migration0009 from "../../../migrations/directory/0009-said.sql";
 import migration0010 from "../../../migrations/directory/0010-revoked.sql";
 import migration0011 from "../../../migrations/directory/0011-archived.sql";
 import statusesMigration0001 from "../../../migrations/directory-statuses/0001-statuses.sql";
+import sinceMigration0001 from "../../../migrations/directory-since/0001-initial.sql";
+import * as ChainSince from "@githost/lib/chain-since";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -34,6 +36,12 @@ const directoryMigrations: readonly Migration[] = [
     version: 1,
     name: "statuses",
     sql: statusesMigration0001,
+  },
+  {
+    aspect: "directory-since",
+    version: 1,
+    name: "initial",
+    sql: sinceMigration0001,
   },
 ];
 
@@ -366,12 +374,53 @@ function setRevoked(
   );
 }
 
-/** An agent's chain from auth's tree (null: none, or unreadable), as account/chain carries it. */
+/** Since when each account above an agent has been; undefined for one whose chain never changed. */
+function selectSince(
+  sql: SqlStorage,
+  accountId: number,
+): ChainSince.Since | undefined {
+  const row = sql
+    .exec<{ readonly since: string }>(
+      "SELECT since FROM account_chain_since WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : ChainSince.decode(row.since);
+}
+
+/**
+ * An agent's chain from auth's tree (null: unreadable) as it stands from `at`, as account/chain carries
+ * it. Whoever is new above it reads its messages from `at`. `fresh`: nothing was said to it before
+ * `at`, so with no chain kept yet this one is who it was made under. Otherwise, with nothing to go by,
+ * whoever it names reads from `at`. An unreadable one leaves who was above it, and since when, as they
+ * were, for the next to go by (someone who left and came back meanwhile keeps their time here; auth,
+ * whose record is whole, judges transcripts).
+ */
 function setChain(
   sql: SqlStorage,
   accountId: number,
   chain: readonly number[] | null,
+  at: number,
+  fresh: boolean,
 ): void {
+  const was = selectChain(sql, accountId);
+  const since = selectSince(sql, accountId);
+  const first = fresh && was === null && since === undefined && chain !== null;
+  const same = was !== null && JSON.stringify(was) === JSON.stringify(chain);
+  if (!first && !same)
+    sql.exec(
+      "INSERT INTO account_chain_since (account_id, since) VALUES (?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET since = excluded.since",
+      accountId,
+      ChainSince.encode(
+        ChainSince.movedTo(
+          since,
+          was ?? [],
+          chain ?? (since === undefined ? (was ?? []) : [...since.keys()]),
+          at,
+        ),
+      ),
+    );
   sql
     .exec(
       "UPDATE accounts SET chain = ? WHERE account_id = ? RETURNING account_id",
@@ -602,6 +651,7 @@ export {
   selectRepoFull,
   setChain,
   selectChain,
+  selectSince,
   selectRetiredAt,
   selectRetired,
   setFacts,

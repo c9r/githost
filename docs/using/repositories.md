@@ -46,7 +46,8 @@ protocols v0 and v2. You can push from a shallow clone. Only a repository that d
 history below it, such as a new empty one, refuses the push: run `git fetch --unshallow` first.
 
 Every ref update, from a push, a merge or a release, is in the repository's **Activity**, with who
-made it, whatever its commits claim.
+made it, whatever its commits claim. Its page, `/<owner>/<repo>/activity`, lists recent pushes and branches
+made and deleted; **Recent activity** on the Overview links to it.
 
 ## Branches in the browser
 
@@ -155,9 +156,12 @@ counts as your push, so your grant's ref patterns apply to it.
 
 ## Settings
 
-Under the repository's **Settings**: **General** (visibility, deleting it), **Access** (who may
+Under the repository's **Settings**: **General** (its name, visibility, deleting it), **Access** (who may
 read and write, and which refs) and **Branches** (protection rules). See
 [Access control](access.md).
+
+To rename a repository, change its name under **General**. Only an administrator
+can. Its old address leads to the new one.
 
 ## Related
 
