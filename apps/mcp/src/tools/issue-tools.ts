@@ -284,11 +284,38 @@ function itemIds(item: Issues.TimelineItem): number[] {
 /** The purpose of the readable read that names a cross-reference's source. */
 const READS_PURPOSE = "reads";
 
+/** Open issues and pull requests titled like `title`, but `except`, best match first (at most 5): possible duplicates. */
+async function similarTo(
+  ctx: ToolContext,
+  names: Parameters<typeof pageOf>[1] & {
+    readonly repo: { readonly id: number };
+  },
+  title: string,
+  except?: number,
+): Promise<
+  {
+    readonly number: number;
+    readonly title: string;
+    readonly url: string;
+    readonly pull?: true;
+  }[]
+> {
+  const { items } = await ctx.call("repo", (token) =>
+    IssuesClient.similar(collab(ctx, token), names.repo.id, { title, except }),
+  );
+  return items.map((i) => ({
+    number: i.number,
+    title: i.title,
+    url: pageOf(ctx, names, i.number, i.isPull),
+    ...(i.isPull ? { pull: true as const } : {}),
+  }));
+}
+
 const issues: Tool = {
   name: "issues",
   title: "List issues",
   description:
-    "Issues in a repository, open ones by default, newest first, with open and closed counts. An issue kept as a file names it (`file`). Pull requests are left out.",
+    "Issues in a repository, open ones by default, newest first, with open and closed counts. An issue kept as a file names it (`file`). Pull requests are left out. `similar` set to a title you're about to file answers, in place of the list, up to 5 open issues and pull requests titled like it, from the newest 500: check before you open one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -306,12 +333,17 @@ const issues: Tool = {
         maximum: MAX_LIST,
         description: "At most this many (default 30).",
       },
+      similar: {
+        type: "string",
+        description:
+          "A title: the open issues and pull requests like it, possible duplicates, in place of the list. The other filters don't apply.",
+      },
     },
     ["repo"],
   ),
   annotations: { title: "List issues", ...READ },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the list, the names.
+  // The directory batch, the list, the names; or with `similar`, the directory batch and that read.
   bound: 3,
   write: false,
   async handler(a, ctx) {
@@ -337,6 +369,15 @@ const issues: Tool = {
       sort !== "comments"
     )
       return badArguments("sort must be created, updated or comments");
+    const title = str(a, "similar");
+    if (title !== undefined) {
+      if (title.trim() === "") return badArguments("similar must be a title");
+      const names = await resolve(ctx, r.owner, r.name, []);
+      if (isResult(names)) return names;
+      return toolResult(false, {
+        similar: await similarTo(ctx, names, title),
+      });
+    }
     const assignee = str(a, "assignee");
     const byLogin =
       assignee !== undefined && assignee !== "none" && assignee !== "any";
@@ -607,7 +648,7 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. `parent` makes a numbered one a sub-issue of that issue (GitHub's sub-issues; triage). @mentions in the body notify who they name.",
+    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. `parent` makes a numbered one a sub-issue of that issue (GitHub's sub-issues; triage). @mentions in the body notify who they name. `similar` names up to 5 other open issues and pull requests titled like it, possible duplicates: if an issue there is the same, close yours.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -636,8 +677,8 @@ const openIssue: Tool = {
   ),
   annotations: { title: "Open an issue", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the write, its parent's.
-  bound: 3,
+  // The directory batch, the write, its parent's, the open issues with titles like it.
+  bound: 4,
   write: true,
   tells: true,
   async handler(a, ctx) {
@@ -691,6 +732,21 @@ const openIssue: Tool = {
       } catch (error) {
         parentRefused = refusalOf(error);
       }
+    // A hint alone: the issue is open, so a read that fails is said and refuses nothing.
+    let like: Awaited<ReturnType<typeof similarTo>> | null = null;
+    try {
+      like = await similarTo(ctx, names, title, opened.number);
+    } catch (error) {
+      console.error(
+        "open_issue: issues like #" +
+          String(opened.number) +
+          " in r" +
+          String(repoId) +
+          ": " +
+          failureOf(error),
+        error,
+      );
+    }
     return toolResult(
       false,
       {
@@ -703,6 +759,12 @@ const openIssue: Tool = {
           : parentRefused === undefined
             ? { parent }
             : { parent: null, parent_refused: parentRefused }),
+        ...(like === null
+          ? {
+              similar_error:
+                "Open issues with titles like this one couldn't be read just now, so a duplicate may be missing here.",
+            }
+          : { similar: like }),
         ...gone.fields,
       },
       "opened #" +
@@ -719,6 +781,13 @@ const openIssue: Tool = {
               ")") +
         ": " +
         kept +
+        // Named in the words too, so an agent sees them without reading the fields.
+        (like === null || like.length === 0
+          ? ""
+          : ". Possible duplicates (open, with similar titles): " +
+            like
+              .map((i) => "#" + String(i.number) + " " + i.title)
+              .join(", ")) +
         gone.words,
     );
   },

@@ -88,20 +88,22 @@ function show(host: Bridge, r: ToolResult): void {
       );
     parts.push(ul);
   }
-  const binding = text(s.binding);
-  if (binding !== "" && changed.length > 0) {
+  const mark = s.mark_seen;
+  if (isRecord(mark) && changed.length > 0) {
     const b = el("button", "btn", "Mark seen");
     b.type = "button";
     const done = el("p", "muted small");
     done.setAttribute("role", "status");
     b.addEventListener("click", () => {
       b.disabled = true;
-      void host.callTool("view_mark_seen", { binding }).then((m) => {
-        if (m.isError === true) {
-          b.disabled = false;
-          done.textContent = said(m, "It wasn't marked seen.");
-        } else done.textContent = "Marked seen.";
-      });
+      void host
+        .callTool("view_mark_seen", { thing: mark.thing, at: mark.at })
+        .then((m) => {
+          if (m.isError === true) {
+            b.disabled = false;
+            done.textContent = said(m, "It wasn't marked seen.");
+          } else done.textContent = "Marked seen.";
+        });
     });
     parts.push(b, done);
   }

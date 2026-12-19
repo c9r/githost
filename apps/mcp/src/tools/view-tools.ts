@@ -3,18 +3,15 @@
 // project view's button. Listed only to a person's connection whose client draws views (tools.ts
 // toolsFor).
 //
-// A view acts only through a binding: what it was drawn from, kept as a row in the connection's own
-// MCP session for 15 minutes (program design/mcp.md, "SessionDomain"), where the gateway sealed it
-// under AUTH_SECRET. The view is given the row's id. A session is its principal's alone, so another
-// connection's binding isn't found (the gateway's not_yours), and an expired one isn't either.
+// Mark seen moves only the caller's own marker for a project page, to a time no later than now: what
+// the view was drawn from comes back as arguments, so a client that keeps no session (MCP
+// 2026-07-28) marks as one that does. Nothing is kept between the two calls.
 import { subjectLinks } from "@githost/github-shapes/notifications";
 import { issueSlug } from "@githost/lib/record-page";
 import { namedByIds, reposByIds } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
 import { reviews as readReviews } from "@githost/repo/reads";
 import * as RecordClient from "@githost/repo/record-client";
-import * as SessionClient from "../session/session-client.ts";
-import type * as Session from "../session/session.ts";
 import { OPEN_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
 import {
@@ -36,103 +33,16 @@ import {
   str,
   toolResult,
   type Tool,
-  type ToolContext,
-  type ToolResult,
 } from "./tool.ts";
 
-/** S(mcp, session): mcp's own call to the connection's session, where the bindings are. */
-const SESSION_PURPOSE = "session";
-/** How long a view may act on what it drew. */
-const BINDING_MS = 15 * 60_000;
-
 /** What a project view showed: the reader's marker for the page, and its newest change (ms). */
-interface SeenBinding {
+interface SeenMark {
   readonly thing: string;
   readonly at: number;
 }
 
-/** A seen binding's payload read back; undefined when it isn't one. */
-function seenBindingOf(payload: string): SeenBinding | undefined {
-  let v: unknown;
-  try {
-    v = JSON.parse(payload);
-  } catch {
-    return undefined;
-  }
-  return isRecord(v) &&
-    typeof v.thing === "string" &&
-    /^record:\d+\//.test(v.thing) &&
-    typeof v.at === "number" &&
-    Number.isSafeInteger(v.at) &&
-    v.at > 0
-    ? { thing: v.thing, at: v.at }
-    : undefined;
-}
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-const sessionAccess = (
-  ctx: ToolContext,
-  token: string,
-): Session.DomainAccess => ({
-  SessionDomain: ctx.bindings.SessionDomain,
-  token,
-});
-
-/** A new binding in this connection's session; "" when the request names no session. */
-async function bind(ctx: ToolContext, b: SeenBinding): Promise<string> {
-  const session = ctx.session;
-  if (session === undefined) return "";
-  const bindingId = crypto.randomUUID();
-  await ctx.call(
-    "mcp",
-    (token) =>
-      SessionClient.putBinding(
-        sessionAccess(ctx, token),
-        { sessionId: session.id, bindingId },
-        {
-          use: "view-mark-seen",
-          payload: JSON.stringify(b),
-          expiresAt: Date.now() + BINDING_MS,
-        },
-      ),
-    SESSION_PURPOSE,
-  );
-  return bindingId;
-}
-
-/**
- * The payload of the binding `id` names in this connection's session, if it's a live one. Mark seen
- * is the one use a binding has, and its payload is read back as one (seenBindingOf).
- */
-async function boundPayload(
-  ctx: ToolContext,
-  id: string,
-): Promise<string | undefined> {
-  const session = ctx.session;
-  if (session === undefined || !/^[A-Za-z0-9_-]{1,64}$/.test(id))
-    return undefined;
-  try {
-    const got = await ctx.call(
-      "mcp",
-      (token) =>
-        SessionClient.binding(sessionAccess(ctx, token), {
-          sessionId: session.id,
-          bindingId: id,
-        }),
-      SESSION_PURPOSE,
-    );
-    return got.expiresAt > Date.now() ? got.payload : undefined;
-  } catch {
-    // Not found, expired, or another connection's session: no binding of this view's.
-    return undefined;
-  }
-}
-
-/** A view tool's refusal, with the code the view and the model read (`reason`). */
-const refusal = (tool: string, reason: string, msg: string): ToolResult =>
-  toolResult(true, { error: msg, reason }, tool + ": " + msg);
+/** A project page's marker (web's project-overview.ts names it the same): `record:<repoId>/<project>`. */
+const PROJECT_MARK = /^record:\d{1,15}\/[^\p{Cc}]{1,250}$/u;
 
 /** The board's column for work under way. */
 const DOING = /^(doing|in progress|in-progress|wip)$/i;
@@ -176,9 +86,9 @@ const showProject: Tool = {
   ),
   annotations: { title: "Show a project", ...READ },
   purpose: COLLAB_PURPOSE,
-  otherPurposes: [CODE_PURPOSE, INBOX_PURPOSE, SESSION_PURPOSE],
-  // The directory batch, the project's page, its plan, its board, the marker, the binding.
-  bound: 6,
+  otherPurposes: [CODE_PURPOSE, INBOX_PURPOSE],
+  // The directory batch, the project's page, its plan, its board, the marker.
+  bound: 5,
   write: false,
   view: "show",
   resource: PROJECT_VIEW,
@@ -233,7 +143,8 @@ const showProject: Tool = {
     }));
     const newest = Math.max(0, ...activity.map((c) => c.at));
     // Mark seen moves the reader's marker to the newest change this view showed, and no further.
-    const binding = newest > 0 ? await bind(ctx, { thing, at: newest }) : "";
+    const mark_seen: SeenMark | null =
+      newest > 0 ? { thing, at: newest } : null;
     const doingCol = board?.columns.find(
       (c) => c.value !== null && DOING.test(c.value),
     );
@@ -284,7 +195,7 @@ const showProject: Tool = {
       changed,
       changed_more: unseen.length - changed.length,
       seen_at: seen === null ? null : iso(seen),
-      binding,
+      mark_seen,
     };
     return toolResult(
       false,
@@ -304,10 +215,20 @@ const viewMarkSeen: Tool = {
   name: "view_mark_seen",
   title: "Mark seen (from the view)",
   description:
-    "The project view's Mark seen: records that you've seen what the view showed, up to its newest change, as you. Only for the view that drew it.",
+    "The project view's Mark seen: moves your read marker for the project to the newest change the view showed, as `show_project`'s `mark_seen` gave it. It moves only your own marker, and never past now.",
   inputSchema: object(
-    { binding: { type: "string", description: "The view's binding." } },
-    ["binding"],
+    {
+      thing: {
+        type: "string",
+        description: "The view's `mark_seen.thing`, as it was given.",
+      },
+      at: {
+        type: "integer",
+        minimum: 1,
+        description: "The view's `mark_seen.at`, as it was given.",
+      },
+    },
+    ["thing", "at"],
   ),
   annotations: {
     title: "Mark seen (from the view)",
@@ -317,31 +238,30 @@ const viewMarkSeen: Tool = {
     openWorldHint: false,
   },
   purpose: INBOX_PURPOSE,
-  otherPurposes: [SESSION_PURPOSE],
-  // The binding, the marker.
-  bound: 2,
+  // The marker.
+  bound: 1,
   write: true,
   view: "app",
   resource: PROJECT_VIEW,
   async handler(a, ctx) {
-    const payload = await boundPayload(ctx, str(a, "binding") ?? "");
-    const b = payload === undefined ? undefined : seenBindingOf(payload);
-    if (b === undefined)
-      return refusal(
-        "view_mark_seen",
-        "not_yours",
-        "that view wasn't drawn for this connection in the last 15 minutes: show the project again",
-      );
+    const thing = str(a, "thing") ?? "";
+    if (!PROJECT_MARK.test(thing))
+      return badArguments("thing must be the one show_project gave");
+    const given = int(a, "at", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof given !== "number")
+      return badArguments(given ?? "at is required");
+    // Nobody has seen what hasn't happened.
+    const at = Math.min(given, Date.now());
     // The marker moves to the newest change the view showed, and never back.
     await ctx.call("repo", (token) =>
       InboxClient.mark(
         { InboxDomain: ctx.bindings.InboxDomain, token },
         { accountId: ctx.principal.id },
-        b.thing,
-        { at: b.at },
+        thing,
+        { at },
       ),
     );
-    return toolResult(false, { seen: true, at: iso(b.at) }, "marked seen");
+    return toolResult(false, { seen: true, at: iso(at) }, "marked seen");
   },
 };
 

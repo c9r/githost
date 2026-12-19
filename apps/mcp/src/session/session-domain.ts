@@ -153,30 +153,6 @@ function openOf(
   };
 }
 
-const BINDING_USES: readonly Session.BindingUse[] = ["view-mark-seen"];
-
-function isBindingUse(v: unknown): v is Session.BindingUse {
-  return BINDING_USES.some((use) => use === v);
-}
-
-function bindingPutOf(body: Record<string, unknown>): Session.BindingPut {
-  const { use, payload, expiresAt } = body;
-  if (!isBindingUse(use))
-    return contract("use must be one of " + BINDING_USES.join(", "));
-  if (
-    typeof payload !== "string" ||
-    new TextEncoder().encode(payload).length > Session.MAX_BINDING_PAYLOAD
-  )
-    return contract(
-      "payload must be text of at most " +
-        String(Session.MAX_BINDING_PAYLOAD) +
-        " bytes",
-    );
-  if (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
-    return contract("expiresAt must be a time in ms");
-  return { use, payload, expiresAt };
-}
-
 /**
  * @route POST /
  */
@@ -221,72 +197,6 @@ function postSessionSeen(
 }
 
 /**
- * @route PUT /bindings/:bindingId
- */
-async function putSessionBinding(
-  context: Session.Context,
-  routing: SessionRouting & { readonly bindingId: string },
-  now: number,
-): Promise<Response> {
-  const put = bindingPutOf(readObject(await routing.request.text()));
-  const binding = SessionSql.putBinding(
-    context.sql,
-    { sessionId: context.entity.sessionId, bindingId: routing.bindingId },
-    put,
-    now,
-  );
-  return json(binding);
-}
-
-/**
- * @route GET /bindings/:bindingId
- */
-function getSessionBinding(
-  context: Session.Context,
-  routing: SessionRouting & { readonly bindingId: string },
-  now: number,
-): Response {
-  const binding = SessionSql.binding(
-    context.sql,
-    { sessionId: context.entity.sessionId, bindingId: routing.bindingId },
-    now,
-  );
-  if (binding === undefined)
-    throw new HttpError({
-      status: 404,
-      type: "binding-not-found",
-      message: "No such binding, or it expired",
-    });
-  return json(binding);
-}
-
-/**
- * @route /bindings
- */
-async function routeSessionBindings(
-  context: Session.Context,
-  routing: SessionRouting,
-  now: number,
-): Promise<Response> {
-  const [bindingId, path] = nextPathSegment(routing.path);
-  if (
-    bindingId === undefined ||
-    !Session.BINDING_ID.test(bindingId) ||
-    !isPathEnd(path)
-  )
-    return sessionNotFound();
-  const at = { ...routing, path, bindingId };
-  switch (routing.request.method) {
-    case "PUT":
-      return await putSessionBinding(context, at, now);
-    case "GET":
-      return getSessionBinding(context, at, now);
-    default:
-      return methodNotAllowed();
-  }
-}
-
-/**
  * @route /
  */
 async function routeSessionDomain(
@@ -309,20 +219,14 @@ async function routeSessionDomain(
     case "seen":
       if (routing.request.method !== "POST") return methodNotAllowed();
       return postSessionSeen(context, { ...routing, path }, now);
-    case "bindings":
-      return await routeSessionBindings(context, { ...routing, path }, now);
     default:
       return sessionNotFound();
   }
 }
 
-/**
- * When the alarm should next run: the idle expiry, or a binding's expiry before it.
- */
+/** When the alarm should next run: the idle expiry. */
 function alarmDue(context: Session.Context): number {
-  const idle = context.entity.lastSeen + Session.SESSION_IDLE_MS;
-  const binding = SessionSql.nextBindingExpiry(context.sql);
-  return binding === undefined ? idle : Math.min(idle, binding);
+  return context.entity.lastSeen + Session.SESSION_IDLE_MS;
 }
 
 /** Arm the alarm for what's next due, if it isn't armed for it already. */
@@ -371,10 +275,7 @@ export class SessionDomain extends DurableObject<Env> {
     }
   }
 
-  /**
-   * The idle expiry, bounded per turn: expired bindings go BINDING_SWEEP at a time, and the
-   * session goes whole once it's been unused for SESSION_IDLE_MS.
-   */
+  /** The idle expiry: the session goes whole once it's been unused for SESSION_IDLE_MS. */
   override async alarm(): Promise<void> {
     const context = initSessionContext(this);
     if (context === undefined) return;
@@ -386,14 +287,7 @@ export class SessionDomain extends DurableObject<Env> {
       this.context = undefined;
       return;
     }
-    const swept = SessionSql.sweepBindings(
-      context.sql,
-      now,
-      Session.BINDING_SWEEP,
-    );
-    // More expired than one turn takes: come back at once for the rest.
-    if (swept === Session.BINDING_SWEEP) await this.ctx.storage.setAlarm(now);
-    else await scheduleSessionAlarm(context);
+    await scheduleSessionAlarm(context);
   }
 }
 
