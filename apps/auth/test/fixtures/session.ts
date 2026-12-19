@@ -239,8 +239,8 @@ const disk = {
 const machine = {
   name: "the session-moved consumer tells an agent's machine's state",
   method: "POST",
-  route: "/session/machine",
-  path: "/session/machine",
+  route: "/session/codespace",
+  path: "/session/codespace",
   account: "agent",
   caller: {
     kind: "service",

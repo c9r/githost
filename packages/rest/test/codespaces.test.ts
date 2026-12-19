@@ -60,6 +60,7 @@ void describe("listOwnCodespaces", () => {
   void it("lists the person's agents' machines in GitHub's envelope, within its bound", async () => {
     const { deps, counts } = world(mona);
     const page = await listOwnCodespaces(deps, {}, null);
+    // The one on someone else's Claude login is left out: only they may open it.
     assert.equal(page.body.total_count, 1);
     assert.equal(page.next, null);
     const [c] = page.body.codespaces;

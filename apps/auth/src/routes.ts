@@ -982,7 +982,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "machine")],
     subrequests: 2,
     summary:
-      "?internal=1 adds its tunnel tokens (tunnel-token.ts, signed, not stored). The agent's machine as GitHub's codespace shows it (program#394), by GET /machine's rule (chain membership 1; whose login, only on a refusal, 1): its size, whose login, its repository, its session and its state as last told (no container is asked). 404 with no machine.",
+      "?internal=1 adds its tunnel tokens (tunnel-token.ts, signed, not stored). The agent's machine as GitHub's codespace shows it (program#394), by GET /machine's rule (chain membership 1; whose login, only on a refusal, 1): its size, whose login, the repository its last start was for, its session and its state as last told (no container is asked). 404 with no machine.",
+    // Measured (codespace.test.ts): 11 R, the floor included.
+    rows: { read: 12, written: 0 },
   },
   {
     aspect: "session",
@@ -992,6 +994,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "`gh codespace ssh` and `cp` into the agent's codespace (program#394): the Dev Tunnels relay WebSocket gh dials, web's claim for no one, its only credential the `connect` tunnel token in `x-githost-tunnel` (tunnel-token.ts, no calls), for this agent. The machine rule is asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1), and again every five minutes of traffic while it's open; its running session's runner's queue carries it to the door's `tunnel` (1). Recorded as a shell by that person, and its close. 404 for a token that isn't right.",
+    // Measured: 13 R and 12 W, the shell and its close recorded.
+    rows: { read: 14, written: 12 },
   },
   {
     aspect: "session",
@@ -1001,6 +1005,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "{token}: a codespace's Dev Tunnels management call (api's /tunnels/{id}, program#394), the token its only credential: a `ports` tunnel token for this agent (tunnel-token.ts, no calls), then the machine rule asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1). {agentId, by}; 404 for anything wrong.",
+    // Measured: 3 R.
+    rows: { read: 4, written: 0 },
   },
   {
     aspect: "session",
@@ -1010,6 +1016,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 5,
     summary:
       "GitHub's codespace start: POST /machine/wake (an `open` job, 1), then GET /codespace (its rule 2), Starting until its runner says it's up. 409 `no-machine` with no live session.",
+    // Measured: 30 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
+    rows: { read: 34, written: 6 },
   },
   {
     aspect: "session",
@@ -1019,6 +1027,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 5,
     summary:
       "GitHub's codespace stop: by GET /machine's rule (2), never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then GET /codespace (its rule 2), ShuttingDown until its container is gone.",
+    // Measured: 26 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
+    rows: { read: 30, written: 6 },
   },
   {
     aspect: "session",
@@ -1145,11 +1155,14 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
-    path: "/session/machine",
+    path: "/session/codespace",
     accepts: [service(["auth"], "runner-queue/moved")],
     subrequests: 0,
     summary:
-      "The agent's machine changed state (githost-session-moved's runner/machine): kept, and its owner's list told from its queue",
+      "The agent's codespace changed state (githost-session-moved's runner/machine): kept, and told to its home (account/machine) where it changed. One read and one write, and its event (MECHANISMS.md §8).",
+    // Measured (codespace.test.ts): 4 R and 1 W of its own; its event's log row and stream message 10 R and 5 W
+    // while none is pending. The same state again: 1 R.
+    rows: { read: 14, written: 6 },
   },
   {
     aspect: "session",

@@ -332,16 +332,6 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
         type: "unauthenticated",
         message: "sign in",
       });
-    // Mona's agent's machine (program#394): auth's machine rule, as far as the fake knows, is Mona.
-    if (method === "GET" && url.pathname === "/codespaces" && id === MONA) {
-      if (viewer?.accountId !== MONA) throw notFound();
-      const repo = url.searchParams.get("repo");
-      const all =
-        repo === null || repo.toLowerCase() === "mona/kiosk"
-          ? [CODESPACE_LISTED]
-          : [];
-      return { codespaces: all, next: null, total: all.length };
-    }
     // A Dev Tunnels call's check, on api's claim: its token is the whole credential.
     if (method === "POST" && url.pathname === "/codespace/tunnel") {
       const token: unknown = Reflect.get(Object(body), "token");
@@ -367,7 +357,7 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
           ...CODESPACE,
           machine: {
             ...CODESPACE.machine,
-            repo: "hubber/secret",
+            repoId: SECRET,
             state: "Starting",
           },
         };
@@ -400,21 +390,65 @@ export const CODESPACE_NOW = 1_800_000_000_000;
 const CODESPACE_MACHINE = {
   size: "standard-2",
   loginOf: null,
-  repo: "mona/kiosk",
+  repoId: KIOSK,
   state: "Available",
   since: 1_700_000_150_000,
   idleMinutes: 10,
 } as const;
 
-/** Mona's agent's machine, as her list keeps it: asleep, on mona/kiosk. */
-export const CODESPACE_LISTED = {
-  agentId: AGENT,
-  displayName: "Helper",
-  createdAt: 1_700_000_000_000,
-  session: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
-  machine: CODESPACE_MACHINE,
-  activitySince: 1_700_000_200_000,
-} as const;
+/** A listing row with nothing said: what a test spreads its own fields over. */
+const LISTED_ROW: Listing.Listed = {
+  accountId: 0,
+  login: "",
+  name: "",
+  createdAt: null,
+  path: "",
+  depth: 0,
+  creatorId: MONA,
+  headId: MONA,
+  created: 0,
+  revokedAt: null,
+  retiredAt: null,
+  run: { state: "none", since: null, session: null },
+  goal: null,
+  stop: null,
+  incident: null,
+  spend: null,
+  choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  machine: null,
+  status: null,
+  changedAt: 0,
+  saidAt: 0,
+  readyForYou: false,
+  statusWithheld: false,
+  goalWithheld: false,
+  creatorLeft: false,
+};
+
+/**
+ * Mona's agents' machines, as her Tenant's listing pages them (sort=machine): her helper's, asleep on
+ * mona/kiosk, and another's on someone else's Claude login, which she may not open.
+ */
+function machinesListed(url: URL): Listing.Page {
+  const { loginOf: _, ...seen } = CODESPACE_MACHINE;
+  const row = (accountId: number, login: string, mayOpen: boolean) =>
+    ({
+      ...LISTED_ROW,
+      accountId,
+      login,
+      name: login === "helper" ? "Helper" : "",
+      createdAt: 1_700_000_000_000,
+      run: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
+      machine: { ...seen, mayOpen },
+    }) satisfies Listing.Listed;
+  const repo = url.searchParams.get("repo");
+  const all = [row(AGENT, "helper", true), row(AGENT + 1, "kiosk-2", false)];
+  return {
+    agents: repo === null || Number(repo) === KIOSK ? all : [],
+    next: null,
+    total: null,
+  };
+}
 
 /** The same, as its own Account reads it. */
 export const CODESPACE = {
@@ -759,6 +793,14 @@ function tenantHandler(
   }
   if (path === "GET /agents/listing" && options?.listing !== undefined)
     return options.listing(id, url);
+  if (
+    path === "GET /agents/listing" &&
+    url.searchParams.get("sort") === "machine" &&
+    id === MONA
+  ) {
+    if (viewer?.accountId !== MONA) throw notFound();
+    return machinesListed(url);
+  }
   if (path === "GET /views/sources")
     return (
       sources.get(id) ??

@@ -511,7 +511,7 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
         return await SessionDomain.postDisk(access, request);
-      case "POST /session/machine":
+      case "POST /session/codespace":
         return await SessionDomain.postMachineState(access, request);
       case "POST /session/removed":
         return await SessionDomain.postRemoved(access, request);

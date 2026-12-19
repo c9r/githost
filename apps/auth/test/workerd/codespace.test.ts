@@ -1,19 +1,30 @@
 // An agent's machine as GitHub's codespace (program#394): a container start leaves it a machine of its size,
-// its owner's list keeps it (session/listed), and who reads one is who may open it: its person, never a
-// stranger or the agent; one on someone else's Claude login is left out of its person's list.
+// its home Tenant hears each change of it once (account/machine), and who reads one is who may open it: its
+// person, never a stranger or the agent.
 import {
   env,
   runDurableObjectAlarm,
   runInDurableObject,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as StreamOps from "../../src/stream/stream-ops.ts";
+import * as TunnelToken from "../../src/session/tunnel-token.ts";
+import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
-import { construct, makeWorld, principalSeal, stubOf } from "./replay.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  sentTo,
+  serviceSeal,
+  stubOf,
+} from "./replay.ts";
 
 /** A stand-in, never a real key. */
 const KEY = "sk-ant-stand-in-a-for-tests";
@@ -65,6 +76,39 @@ function inAccount<R>(
   );
 }
 
+type Cursor = ReturnType<SqlStorage["exec"]>;
+
+/** Every cursor the agent's Account makes from now on; each call sums those since the last and starts again. */
+async function countAgentRows(): Promise<
+  () => { readonly read: number; readonly written: number }
+> {
+  const cursors: Cursor[] = [];
+  await runInDurableObject(stubOf("agent"), (instance, state) => {
+    if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+    const sql = instance.context?.sql ?? state.storage.sql;
+    const exec = sql.exec.bind(sql);
+    Object.defineProperty(sql, "exec", {
+      configurable: true,
+      value: (query: string, ...bindings: unknown[]): Cursor => {
+        const cursor = exec(query, ...bindings);
+        cursors.push(cursor);
+        return cursor;
+      },
+    });
+  });
+  return () => {
+    const sum = cursors.reduce(
+      (n, c) => ({
+        read: n.read + c.rowsRead,
+        written: n.written + c.rowsWritten,
+      }),
+      { read: 0, written: 0 },
+    );
+    cursors.length = 0;
+    return sum;
+  };
+}
+
 /** Start the agent in githost's own container, at `size`. */
 async function startInContainer(size: string): Promise<void> {
   expect(
@@ -83,12 +127,19 @@ async function startInContainer(size: string): Promise<void> {
   await runDurableObjectAlarm(stubOf("agent"));
 }
 
-/** The agent tells its owner's list again, as its queue would. */
-const relist = (): Promise<void> =>
-  inAccount(AGENT, async (c) => {
-    SessionSql.markListed(c.sql, AGENT);
-    await SessionOps.tellListed(c, 0);
+/** What the agent has told its home of its machine (account/machine), in order, each delivered now. */
+async function toldHome(): Promise<unknown[]> {
+  await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+  return (
+    await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+  ).flatMap((s) => {
+    const events = field(s.body, "events");
+    const list: readonly unknown[] = Array.isArray(events) ? events : [];
+    return list
+      .filter((e) => field(e, "type") === "account/machine")
+      .map((e) => field(e, "machine"));
   });
+}
 
 /** Its runner tells its machine's state, as of `at`. */
 const told = (
@@ -102,6 +153,42 @@ const told = (
     });
   });
 
+/** The rows `run` reads and writes through the SQL it's given, and those of the agent's stream alone. */
+function rowsOf(
+  sql: SqlStorage,
+  run: (sql: SqlStorage) => void,
+): {
+  readonly read: number;
+  readonly written: number;
+  readonly stream: { readonly read: number; readonly written: number };
+} {
+  const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+  const streamed: { rowsRead: number; rowsWritten: number }[] = [];
+  run(
+    new Proxy(sql, {
+      get(target, key, receiver) {
+        if (key !== "exec")
+          return Reflect.get(target, key, receiver) as unknown;
+        return (query: string, ...bindings: unknown[]) => {
+          const cursor = target.exec(query, ...bindings);
+          cursors.push(cursor);
+          if (/Stream(Cursor|Event)|actor_queue/.test(query))
+            streamed.push(cursor);
+          return cursor;
+        };
+      },
+    }),
+  );
+  return {
+    read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+    written: cursors.reduce((n, c) => n + c.rowsWritten, 0),
+    stream: {
+      read: streamed.reduce((n, c) => n + c.rowsRead, 0),
+      written: streamed.reduce((n, c) => n + c.rowsWritten, 0),
+    },
+  };
+}
+
 describe("an agent's codespace (program#394)", () => {
   it("is its machine once it starts in a container, read only by whoever may open it", async () => {
     await world();
@@ -112,6 +199,7 @@ describe("an agent's codespace (program#394)", () => {
       size: "standard-3",
       state: "Starting",
       idleMinutes: null,
+      repoId: null,
     });
     const own = await call("agent", "person", "GET", "/codespace");
     expect(own.status, JSON.stringify(own.body)).toBe(200);
@@ -122,7 +210,7 @@ describe("an agent's codespace (program#394)", () => {
       machine: {
         size: "standard-3",
         loginOf: null,
-        repo: null,
+        repoId: null,
         state: "Starting",
       },
     });
@@ -138,73 +226,206 @@ describe("an agent's codespace (program#394)", () => {
     expect(field(stop.body, "type")).toBe("agent-working");
   });
 
-  it("is in its person's list, never another's, and not while it runs on someone else's Claude login", async () => {
+  it("is told to its home once for each change, and as it stands when its owner asks", async () => {
     await world();
     await startInContainer("standard-2");
-    await relist();
-    const list = await call("person", "person", "GET", "/codespaces?limit=10");
-    expect(list.status, JSON.stringify(list.body)).toBe(200);
-    expect(list.body).toMatchObject({
-      codespaces: [
-        {
-          agentId: AGENT,
-          machine: { size: "standard-2", loginOf: null },
-          session: { state: "starting" },
-        },
-      ],
-      next: null,
-      total: 1,
+    const starting = {
+      size: "standard-2",
+      state: "Starting",
+      idleMinutes: null,
+      repoId: null,
+      loginOf: null,
+    };
+    expect(await toldHome()).toMatchObject([starting]);
+    const at = Date.now() + 1_000;
+    await told("Available", at, 10);
+    // The same again, and an older one arriving late: nothing is written, so nothing is told.
+    await told("Available", at + 1, 10);
+    await told("Starting", at - 500, null);
+    const up = { ...starting, state: "Available", since: at, idleMinutes: 10 };
+    expect(await toldHome()).toMatchObject([starting, up]);
+    expect(
+      (await call("agent", "person", "GET", "/codespace")).body,
+    ).toMatchObject({ machine: up });
+    const retold = await stubOf("agent").fetch("https://auth/session/retell", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " +
+          (await serviceSeal("auth", "retell", { for: ACCOUNTS.person })),
+      },
     });
-    expect(
-      (await call("person", "stranger", "GET", "/codespaces")).status,
-    ).toBe(404);
-    expect(
-      (await call("person", "person", "GET", "/codespaces?limit=101")).status,
-    ).toBe(422);
-    // On the stranger's Claude login: only they may open it, so its person's list leaves it out.
+    expect(retold.status).toBe(204);
+    expect(await toldHome()).toMatchObject([starting, up, up]);
+  });
+
+  it("is opened only by the person whose Claude login it runs on, and its home hears whose", async () => {
+    await world();
+    await startInContainer("standard-2");
     await inAccount(AGENT, (c) => {
-      SessionSql.setRemoteControl(c.sql, AGENT, {
-        by: ACCOUNTS.stranger,
-        at: Date.now(),
+      c.storage.transactionSync(() => {
+        SessionSql.setRemoteControl(c.sql, AGENT, {
+          by: ACCOUNTS.stranger,
+          at: Date.now(),
+        });
+        SessionOps.noteMachine(c, "Available", Date.now() + 1_000, 0);
       });
     });
-    await relist();
-    expect(
-      (await call("person", "person", "GET", "/codespaces")).body,
-    ).toMatchObject({ codespaces: [], total: 0 });
-    // And the reading of it says so too.
+    expect((await toldHome()).at(-1)).toMatchObject({
+      state: "Available",
+      loginOf: ACCOUNTS.stranger,
+      idleMinutes: 0,
+    });
     const one = await call("agent", "person", "GET", "/codespace");
     expect(one.status).toBe(403);
     expect(field(one.body, "type")).toBe("machine-login-person-only");
   });
 
-  it("is what its runner last told, in its list too, and an older word changes nothing", async () => {
+  it("costs a transition 5 rows read and 2 written at the Account and its event, and the same state again 1 read", async () => {
     await world();
     await startInContainer("standard-2");
+    await toldHome();
     const at = Date.now() + 1_000;
-    await told("Available", at, 10);
-    const generation = (): Promise<number | undefined> =>
-      inAccount(
-        AGENT,
-        (c) => SessionSql.selectState(c.sql, AGENT)?.listedGeneration,
+    const rows = await inAccount(AGENT, (context) => {
+      const measure = (state: "Available", when: number) =>
+        rowsOf(context.sql, (sql) => {
+          context.storage.transactionSync(() => {
+            SessionOps.noteMachine({ ...context, sql }, state, when, 10);
+          });
+        });
+      return {
+        moved: measure("Available", at),
+        same: measure("Available", at + 1),
+      };
+    });
+    console.info("codespace transition rows at the Account", rows);
+    // MECHANISMS.md §8: a transition is at most 5 read and 2 written for the machine, and its event to its home
+    // what §6 says one costs (its log row, and the one coalesced stream message: ≤ 10 R, ≤ 5 W while none is
+    // pending). The same state again reads its row and writes nothing.
+    const own = {
+      read: rows.moved.read - rows.moved.stream.read,
+      written: rows.moved.written - rows.moved.stream.written,
+    };
+    expect(own.read).toBeLessThanOrEqual(5);
+    expect(own.written).toBeLessThanOrEqual(2);
+    expect(rows.moved.stream.read).toBeLessThanOrEqual(10);
+    expect(rows.moved.stream.written).toBeLessThanOrEqual(5);
+    expect(rows.same).toMatchObject({ read: 1, written: 0 });
+  });
+
+  it("reads and writes the rows each of its routes declares", async () => {
+    await world();
+    await startInContainer("standard-2");
+    const live = await inAccount(AGENT, (c) =>
+      SessionSql.selectLive(c.sql, AGENT),
+    );
+    if (live === undefined) throw new Error("no live session");
+    for (const [seq, state] of [
+      [1, "running"],
+      [2, "asleep"],
+    ] as const) {
+      const moved = await stubOf("agent").fetch("https://auth/session/moved", {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("auth", "runner-queue/moved", { for: AGENT })),
+        },
+        body: JSON.stringify({
+          kind: "session/moved",
+          agentId: AGENT,
+          session: live.id,
+          runner: live.runner,
+          seq,
+          state,
+          why: null,
+          nativeId: "n-1",
+          workdir: "/work",
+          kept: null,
+        }),
+      });
+      expect(moved.status, await moved.text()).toBe(204);
+    }
+    await toldHome();
+    const rows = await countAgentRows();
+    const measured: Record<string, unknown> = {};
+    const measure = async (
+      name: string,
+      run: () => Promise<Response | { status: number }>,
+    ) => {
+      rows();
+      const res = await run();
+      measured[name] = {
+        status: res.status,
+        ...rows(),
+        said:
+          res instanceof Response && res.status >= 300
+            ? (await res.text()).slice(0, 200)
+            : undefined,
+      };
+    };
+    await measure("GET /codespace", async () =>
+      stubOf("agent").fetch("https://auth/codespace", {
+        headers: { Authorization: "Bearer " + (await seal("person")) },
+      }),
+    );
+    const mint = async (purpose: "connect" | "ports") =>
+      (
+        await TunnelToken.mintTunnelToken(
+          env.SERVICE_KEYS,
+          { purpose, agentId: AGENT, by: ACCOUNTS.person },
+          Date.now(),
+        )
+      ).token;
+    await measure("POST /codespace/tunnel", async () =>
+      stubOf("agent").fetch("https://auth/codespace/tunnel", {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("api", "tunnel", { anonymous: true })),
+        },
+        body: JSON.stringify({ token: await mint("ports") }),
+      }),
+    );
+    await measure("GET /codespace/relay", async () =>
+      stubOf("agent").fetch("https://auth/codespace/relay", {
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("web", "tunnel", { anonymous: true })),
+          Upgrade: "websocket",
+          "x-githost-tunnel": await mint("connect"),
+        },
+      }),
+    );
+    await measure("POST /codespace/stop", async () =>
+      stubOf("agent").fetch("https://auth/codespace/stop", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + (await seal("person")) },
+      }),
+    );
+    // Its machine going down: a start is a transition again.
+    await measure("POST /codespace/start", async () =>
+      stubOf("agent").fetch("https://auth/codespace/start", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + (await seal("person")) },
+      }),
+    );
+    console.info("codespace routes' rows", measured);
+    for (const [name, m] of Object.entries(measured)) {
+      const [method, path] = name.split(" ");
+      const route = ACCOUNT_ROUTES.find(
+        (r) => r.method === method && r.path === path,
       );
-    const listed = await generation();
-    // The same again, and an older one arriving late: nothing is written, so no list is told.
-    await told("Available", at + 1, 10);
-    await told("Starting", at - 500, null);
-    expect(await generation()).toBe(listed);
-    const machine = { state: "Available", since: at, idleMinutes: 10 };
-    expect(
-      (await call("agent", "person", "GET", "/codespace")).body,
-    ).toMatchObject({ machine });
-    await relist();
-    expect(
-      (await call("person", "person", "GET", "/codespaces")).body,
-    ).toMatchObject({ codespaces: [{ agentId: AGENT, machine }], total: 1 });
-    await told("Failed", at + 2, 10);
-    expect(
-      (await call("agent", "person", "GET", "/codespace")).body,
-    ).toMatchObject({ machine: { state: "Failed", since: at + 2 } });
+      expect(field(m, "status"), name).toBeLessThan(300);
+      expect(field(m, "read"), name).toBeLessThanOrEqual(
+        route?.rows?.read ?? -1,
+      );
+      expect(field(m, "written"), name).toBeLessThanOrEqual(
+        route?.rows?.written ?? -1,
+      );
+    }
   });
 
   it("has none before a container start", async () => {
@@ -212,8 +433,6 @@ describe("an agent's codespace (program#394)", () => {
     expect((await call("agent", "person", "GET", "/codespace")).status).toBe(
       404,
     );
-    expect(
-      (await call("person", "person", "GET", "/codespaces")).body,
-    ).toMatchObject({ codespaces: [], total: 0 });
+    expect(await toldHome()).toEqual([]);
   });
 });

@@ -886,7 +886,7 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   },
   machine: {
     f: SessionF.machine,
-    call: (sent) => CALLS["POST /session/machine"](SessionF.machine, sent),
+    call: (sent) => CALLS["POST /session/codespace"](SessionF.machine, sent),
   },
   wakeCheck: {
     f: SessionF.wakeCheck,

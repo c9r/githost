@@ -254,7 +254,7 @@ async function postDisk(
   return new Response(null, { status: 204 });
 }
 
-/** POST /session/machine: a runner/machine message, as the githost-session-moved consumer passes it on. */
+/** POST /session/codespace: a runner/machine message, as the githost-session-moved consumer passes it on. */
 async function postMachineState(
   access: Account.ContextAccess,
   request: Request,

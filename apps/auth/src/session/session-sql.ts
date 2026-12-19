@@ -1212,21 +1212,17 @@ export type { SessionPrepare as Prepare };
 
 // ---- The agent's machine (program#394, GitHub's Codespaces REST)
 
-/** At the agent: its container's size as its last start left it, and its state as last told. */
-function selectMachine(sql: SqlStorage, accountId: number): Session.Machine {
-  const row = sql
-    .exec<{
-      machineSize: string | null;
-      machineState: string | null;
-      machineSince: number | null;
-      machineIdleMinutes: number | null;
-      machineRepoId: number | null;
-    }>(
-      "SELECT machineSize, machineState, machineSince, machineIdleMinutes, machineRepoId " +
-        "FROM SessionState WHERE accountId = ?",
-      accountId,
-    )
-    .toArray()[0];
+/** SessionState's machine columns, and what its home was last told of them. */
+type MachineRow = {
+  readonly machineSize: string | null;
+  readonly machineState: string | null;
+  readonly machineSince: number | null;
+  readonly machineIdleMinutes: number | null;
+  readonly machineRepoId: number | null;
+  readonly machineTold: string | null;
+};
+
+function machineOfRow(row: MachineRow | undefined): Session.Machine {
   return {
     size: isAgentSize(row?.machineSize) ? row.machineSize : null,
     state: isMachineState(row?.machineState) ? row.machineState : null,
@@ -1234,6 +1230,33 @@ function selectMachine(sql: SqlStorage, accountId: number): Session.Machine {
     idleMinutes: row?.machineIdleMinutes ?? null,
     repoId: row?.machineRepoId ?? null,
   };
+}
+
+/**
+ * At the agent: its machine as kept, and as its home was last told it (JSON; null: never told). Undefined
+ * while it has no SessionState row. One read.
+ */
+function selectMachineTold(
+  sql: SqlStorage,
+  accountId: number,
+):
+  | { readonly machine: Session.Machine; readonly told: string | null }
+  | undefined {
+  const row = sql
+    .exec<MachineRow>(
+      "SELECT machineSize, machineState, machineSince, machineIdleMinutes, machineRepoId, machineTold " +
+        "FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { machine: machineOfRow(row), told: row.machineTold };
+}
+
+/** At the agent: its container's size as its last start left it, and its state as last told. */
+function selectMachine(sql: SqlStorage, accountId: number): Session.Machine {
+  return selectMachineTold(sql, accountId)?.machine ?? machineOfRow(undefined);
 }
 
 /** At the agent: the repository its machine's last start was for (null: a goal in words). True when it changed. */
@@ -1300,8 +1323,8 @@ function setMachineSize(
 }
 
 /**
- * At the agent: its machine's state as of `since`. True when it was written: the same state and idle
- * timeout again writes nothing, and nor does one older than what's kept.
+ * At the agent: its machine's state as of `since`, and what its home is told of it (`told`, JSON), in one
+ * write of the row the caller has read (selectMachineTold).
  */
 function setMachineState(
   sql: SqlStorage,
@@ -1309,24 +1332,19 @@ function setMachineState(
   state: MachineState,
   since: number,
   idleMinutes: number | null,
-): boolean {
-  ensureState(sql, accountId);
-  return (
-    sql
-      .exec(
-        "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ? " +
-          "WHERE accountId = ? AND (machineSince IS NULL OR machineSince <= ?) " +
-          "AND (machineState IS NOT ? OR machineIdleMinutes IS NOT ?) RETURNING accountId",
-        state,
-        since,
-        idleMinutes,
-        accountId,
-        since,
-        state,
-        idleMinutes,
-      )
-      .toArray().length > 0
-  );
+  told: string,
+): void {
+  sql
+    .exec(
+      "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ?, machineTold = ? " +
+        "WHERE accountId = ? RETURNING accountId",
+      state,
+      since,
+      idleMinutes,
+      told,
+      accountId,
+    )
+    .toArray();
 }
 
 export {
@@ -1386,6 +1404,7 @@ export {
   upsertGuide,
   writeCompact,
   selectMachine,
+  selectMachineTold,
   setMachineRepo,
   setMachineSize,
   setMachineTold,

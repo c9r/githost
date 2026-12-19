@@ -263,13 +263,13 @@ async function runnerDisk(
   });
 }
 
-/** `POST /session/machine`: the agent's machine changed state (auth `runner-queue/moved`). */
+/** `POST /session/codespace`: the agent's machine changed state (auth `runner-queue/moved`). */
 async function runnerMachine(
   access: Client.AccountAccess,
   ref: Account.Ref,
   body: Inbound.RunnerMachineMessage,
 ): Promise<void> {
-  await Client.callAccount(access, ref, "POST", "/session/machine", {
+  await Client.callAccount(access, ref, "POST", "/session/codespace", {
     json: body,
   });
 }

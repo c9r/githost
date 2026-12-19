@@ -54,10 +54,12 @@ describe("tunnel tokens", () => {
       NOW,
     );
     const [, payload, signature] = token.split(".");
-    const body = JSON.parse(
+    const body: unknown = JSON.parse(
       atob(payload!.replace(/-/g, "+").replace(/_/g, "/")),
     );
-    const forged = btoa(JSON.stringify({ ...body, b: PERSON + 1 }))
+    const forged = btoa(
+      JSON.stringify(Object.assign({}, body, { b: PERSON + 1 })),
+    )
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
       .replace(/=+$/, "");

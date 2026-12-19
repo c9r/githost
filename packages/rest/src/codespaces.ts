@@ -276,7 +276,9 @@ export async function listOwnCodespaces(
   );
   // Only the person whose Claude login one runs on may open it, so only they see it listed.
   const rows = page.agents.flatMap((a) =>
-    a.machine === null || !a.machine.mayOpen ? [] : [{ ...a, machine: a.machine }],
+    a.machine === null || !a.machine.mayOpen
+      ? []
+      : [{ ...a, machine: a.machine }],
   );
   const next = page.next === null ? null : cursorOf("id", Number(page.next));
   if (rows.length === 0)

@@ -34,7 +34,7 @@ left out of everyone else's list, and reading it answers 403 `machine-login-pers
 | Method and path | What it does |
 | --- | --- |
 | `GET /api/v3/user/codespaces` | Your agents' machines, `{total_count, codespaces}`. Takes `?repository_id=` and `?per_page=` (at most 100), and pages by `Link`. |
-| `GET /api/v3/repos/{owner}/{repo}/codespaces` | The same, for agents whose latest goal is in that repository. |
+| `GET /api/v3/repos/{owner}/{repo}/codespaces` | The same, for machines last started for that repository. |
 | `GET /api/v3/user/codespaces/{codespace_name}` | One codespace. With `?internal=true`, as gh asks before it connects, it carries `connection` (see "Connecting"). |
 | `POST /api/v3/user/codespaces/{codespace_name}/start` | Wakes its machine without waking the agent. The container boots, its folder is restored and its door is served, but no Claude session starts, so nothing of the agent's budget is spent. Answers the codespace, `Starting` until the container is up. 409 `no-machine` if the agent has no live session: start the agent first. |
 | `POST /api/v3/user/codespaces/{codespace_name}/stop` | Stops a machine that was woken for a visit while its agent sleeps. githostd saves the folder and exits. Answers the codespace as `ShuttingDown`. While the agent is working in it, the answer is 409 `agent-working`: a machine call never ends an agent's work, so stop the agent instead (`POST /api/v3/users/{agent}/stop`). |
@@ -84,7 +84,6 @@ GitHub's object, with these values:
 - **`owner`** is the agent, a `Bot` with `agent_owner`, because the machine is the agent's.
   **`billable_owner`** is the agent's owner, who pays for it.
 - **`display_name`** is the agent's display name.
-- **`repository`** is the repository of the agent's latest goal, or null if it has never had one.
 - **`machine`** is the agent's size, as GitHub's machine object: `standard-1` to `standard-4`. GitHub counts
   `cpus` in whole cores, so `standard-1`'s half a vCPU shows as `cpus: 1`, and its `display_name` says
   "½-core".
@@ -101,23 +100,22 @@ GitHub's object, with these values:
 - **`owner`** is the agent, whose machine it is, and **`billable_owner`** is the person who owns the agent
   and pays for it. GitHub's `owner` is the person who made the codespace; here the agent is the one that
   lives in it, and a codespace is listed by the person who may open it.
-- **`repository`** is the repository of the agent's latest goal, or `null` when you can't read it.
+- **`repository`** is the repository the machine's last start was for, as a GitHub codespace is of one
+  repository. It's `null` for a start whose goal was in words, and when you can't read the repository.
 - **`runtime_constraints.allowed_port_privacy_settings`** is `["private"]`: a forwarded port reaches only
   someone who may open the machine.
 - **`web_url`** is the machine's page, `/agents/<owner>/<name>/machine`.
 - **`url`**, **`start_url`**, **`stop_url`** and **`machines_url`** are this API's.
 - **`idle_timeout_minutes`** is how long the machine stays up with nothing happening in it. githost sets it.
   It's `null` for one that idleness never shuts down, and until the machine has said.
-- **`created_at`** is when the agent was made, and **`last_used_at`** is when its session last changed or
-  reported.
+- **`created_at`** is when the agent was made. **`updated_at`** is its session's or machine's latest change,
+  and **`last_used_at`** the same or later.
 
 ## What's missing
 
 - **Not in your list yet:** organizations' agents whose chain you head. You can still open each one by its name.
-- **An agent shows up after its next start:** your list learns an agent has a machine when the agent's
-  session next starts on a container.
-- **The repository filter matches the goal's `owner/name`:** after a repository is renamed or moved, an agent
-  whose goal names the old name isn't found under the new one until its goal changes.
+- **A list says what the machine last told:** each start, and each change githostd reports, reaches your
+  list within moments. A machine started before githost kept its repository shows none until its next start.
 - **Not known yet, and left out rather than made up:** `git_status`'s counts and ref, `location`, the
   repository's `private`, and `devcontainer_path`.
 - **Not yet:** creating and deleting codespaces, and changing their machine type.

@@ -1864,9 +1864,14 @@ const READS_DEVCONTAINER: ReadonlySet<RunnerQueue.JobKind> = new Set([
 ]);
 
 /** The repository the agent's machine was last started for, by id: told to its home when it changed. */
-function noteMachineRepo(context: Account.Context, repoId: number | null): void {
+function noteMachineRepo(
+  context: Account.Context,
+  repoId: number | null,
+): void {
   context.storage.transactionSync(() => {
-    if (SessionSql.setMachineRepo(context.sql, context.entity.accountId, repoId))
+    if (
+      SessionSql.setMachineRepo(context.sql, context.entity.accountId, repoId)
+    )
       tellMachine(context, Date.now());
   });
 }
@@ -3244,16 +3249,31 @@ function noteMachine(
   at: number,
   idleMinutes: number | null,
 ): void {
+  const { sql } = context;
+  const { accountId } = context.entity;
+  let held = SessionSql.selectMachineTold(sql, accountId);
+  if (held === undefined) {
+    // Nearly always there: a machine is told of only after a start made it.
+    SessionSql.ensureState(sql, accountId);
+    held = { machine: SessionSql.selectMachine(sql, accountId), told: null };
+  }
+  const was = held.machine;
+  // The same again, or an older word arriving late, changes nothing.
   if (
-    SessionSql.setMachineState(
-      context.sql,
-      context.entity.accountId,
-      state,
-      at,
-      idleMinutes,
-    )
+    (was.since !== null && was.since > at) ||
+    (was.state === state && was.idleMinutes === idleMinutes)
   )
-    tellMachine(context, Date.now());
+    return;
+  const said = machineSaid(sql, accountId, {
+    ...was,
+    state,
+    since: at,
+    idleMinutes,
+  });
+  const told = JSON.stringify(said);
+  SessionSql.setMachineState(sql, accountId, state, at, idleMinutes, told);
+  if (context.entity.type === "Bot" && told !== held.told)
+    recordMachine(context, said, Date.now());
 }
 
 /** Its machine was asked up: Starting, unless it's up already. Its runner says when it answers. */
@@ -3266,7 +3286,7 @@ function machineStarting(context: Account.Context, at: number): void {
 }
 
 /**
- * POST /session/machine: the agent's machine changed state (repo's machine-ops.ts, on a transition only).
+ * POST /session/codespace: the agent's machine changed state (repo's machine-ops.ts, on a transition only).
  * No calls.
  */
 function runnerMachine(
@@ -3435,15 +3455,13 @@ async function carryMachine(
 
 // ---- Its codespace (program#394, GitHub's Codespaces REST)
 
-/** Its machine as it stands: null while it has none. */
-function machineNow(
+/** Its machine as its home is told it: whose Claude login it runs on added (1 read); null while it has none. */
+function machineSaid(
   sql: SqlStorage,
   accountId: number,
+  machine: Session.Machine,
 ): Session.MachineListed | null {
-  const { size, state, since, idleMinutes, repoId } = SessionSql.selectMachine(
-    sql,
-    accountId,
-  );
+  const { size, state, since, idleMinutes, repoId } = machine;
   if (size === null) return null;
   return {
     size,
@@ -3455,13 +3473,39 @@ function machineNow(
   };
 }
 
+/** Its machine as it stands: null while it has none. */
+function machineNow(
+  sql: SqlStorage,
+  accountId: number,
+): Session.MachineListed | null {
+  return machineSaid(sql, accountId, SessionSql.selectMachine(sql, accountId));
+}
+
+/** Record account/machine on the agent's stream, for its home (§6: one log row, one coalesced stream message). */
+function recordMachine(
+  context: Account.Context,
+  machine: Session.MachineListed | null,
+  now: number,
+): void {
+  StreamOps.record(
+    context,
+    { type: "account/machine", accountId: context.entity.accountId, machine },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
 /**
  * Tell the agent's home its machine where it changed (account/machine): the listing row's copy, which
  * GitHub's codespace lists read (MECHANISMS.md §8). What was told last is kept, so each change is told
  * once whichever write made it; `again` tells it as it stands (the owner's retell). Call it in the
  * transaction of the change.
  */
-function tellMachine(context: Account.Context, now: number, again = false): void {
+function tellMachine(
+  context: Account.Context,
+  now: number,
+  again = false,
+): void {
   const agent = context.entity;
   if (agent.type !== "Bot") return;
   const machine = machineNow(context.sql, agent.accountId);
@@ -3470,13 +3514,7 @@ function tellMachine(context: Account.Context, now: number, again = false): void
     agent.accountId,
     JSON.stringify(machine),
   );
-  if (!told && !again) return;
-  StreamOps.record(
-    context,
-    { type: "account/machine", accountId: agent.accountId, machine },
-    now,
-  );
-  StreamOps.schedulePending(context, now);
+  if (told || again) recordMachine(context, machine, now);
 }
 
 /**
