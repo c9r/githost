@@ -1741,6 +1741,57 @@ mod tests {
     }
 
     #[test]
+    fn a_change_undone_within_one_pass_is_still_its_history() {
+        // githost/githost#304: a label taken off and put back in two commits of one pass left the
+        // file as it was, so the diff skipped it and no event was raised for either.
+        let r = Repo::new("record-undone");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.commit("issues/a.md", "---\nstate: todo\nlabels: [fork]\n---\n# Fix the header\n", "one");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let i = ask(Value::Null);
+        let (from, sig) = (i["built_from"].as_str().unwrap().to_string(), i["sig"].as_str().unwrap().to_string());
+        // Off, then on again, and closed then reopened: the file ends as it began.
+        r.commit("issues/a.md", "---\nstate: todo\n---\n# Fix the header\n", "unlabel");
+        r.commit("issues/a.md", "---\nstate: todo\nlabels: [fork]\n---\n# Fix the header\n", "label");
+        r.commit("issues/a.md", "---\nstate: done\nlabels: [fork]\n---\n# Fix the header\n", "close");
+        r.commit("issues/a.md", "---\nstate: todo\nlabels: [fork]\n---\n# Fix the header\n", "reopen");
+        let sha = |rev: &str| r.git(&["rev-parse", rev]).trim().to_string();
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        let files: Vec<(Value, Value)> = i["files"].as_array().unwrap().iter().map(|f| (f["path"].clone(), f["changed_keys"].clone())).collect();
+        assert_eq!(files, vec![(json!("issues/a.md"), json!([]))], "listed, though nothing changed between the ends");
+        let got: Vec<Value> = i["history"]["entries"].as_array().unwrap().iter().map(|e| json!([e["subject"], e["sha"], e["changed"]])).collect();
+        assert_eq!(
+            got,
+            vec![
+                json!(["issues/a.md", sha("HEAD"), {"state": {"old": "done", "new": "todo"}}]),
+                json!(["issues/a.md", sha("HEAD~1"), {"state": {"old": "todo", "new": "done"}}]),
+                json!(["issues/a.md", sha("HEAD~2"), {"labels": {"old": null, "new": ["fork"]}}]),
+                json!(["issues/a.md", sha("HEAD~3"), {"labels": {"old": ["fork"], "new": null}}]),
+            ]
+        );
+        assert_eq!(i["history"]["cut"], json!([]));
+        // A pass with nothing undone lists nothing more.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.commit("issues/b.md", "---\nstate: todo\n---\n# New\n", "file b");
+        let i = ask(json!({"from": from, "sig": sig}));
+        let paths: Vec<Value> = i["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect();
+        assert_eq!(paths, vec![json!("issues/b.md")]);
+    }
+
+    #[test]
     fn the_issue_index_rebuilds_then_follows_diffs() {
         let r = Repo::new("record-issues");
         r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
