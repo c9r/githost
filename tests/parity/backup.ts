@@ -290,7 +290,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1393",
       check:
         "PUT /api/admin/accounts/:login/grant (an agent's grant, by repository name) is for administrators only, and never a fine-grained token's (403).",
-      system: "apps/api/src/admin/admin-accounts.ts:369",
+      system: "apps/api/src/admin/admin-accounts.ts:394",
       anchor: "const { caller, req } = await siteAdmin(call);",
       status: "different",
       how: "api's PUT /api/admin/accounts/:login/grant (admin/admin-accounts.ts) asks auth's site-admin (403) after adminCaller refuses an agent, a connector or a fine-grained token (403), as main. It takes main's grant shape (422 with main's words), resolves its repositories by name on the directory's primary (422 for one not here), and the agent's Account sets it on PUT /grant with S(api, admin) only: once, while it has the restore's empty grant (409 after); unlike main, the creator's grant doesn't bound it (githost#105: grants don't nest) (test/admin.test.ts, auth test/workerd/agents.test.ts).",
