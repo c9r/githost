@@ -90,8 +90,8 @@ function of(
 }
 
 /**
- * An account's own rank on a repository, as `options` count it. For an agent an agent made: the
- * lowest over it and the agents above it, no more than its person's, and 0 outside its grant.
+ * An account's own rank on a repository, as `options` count it. For an agent an agent made: by its
+ * own rows, no more than its person's, and 0 outside its grant.
  */
 function rankOn(
   context: Tenant.Context,
@@ -106,7 +106,7 @@ function rankOn(
     return ReachSql.rankOn(sql, repoId, accountId, options);
   if (made.repos !== null && !made.repos.includes(repoId)) return 0;
   return Math.min(
-    ReachSql.chainRankOn(sql, repoId, made.links, options),
+    ReachSql.rankOn(sql, repoId, accountId, options),
     ReachSql.chainRankOn(sql, repoId, [accountId, ...made.chain], {
       public: true,
       direct: true,

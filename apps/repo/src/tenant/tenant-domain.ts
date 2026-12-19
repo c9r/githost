@@ -59,6 +59,7 @@ import * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
+import * as AccessSetOps from "./reach/access-set-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
@@ -393,6 +394,24 @@ function receiveOf(body: Json): Views.ReceiveBody {
       contract("an item isn't one a Tenant's outbox sends"),
   );
   return { from: body.from, first: body.first, items };
+}
+
+/** A `POST /reach/agents/:accountId/like` body (repo `made-copy`). */
+function likeBodyOf(body: Json): {
+  readonly makerId: number;
+  readonly path: string;
+  readonly repos: readonly number[] | null;
+  readonly cap: number;
+  readonly after: number;
+} {
+  const { makerId, path, repos, cap, after } = body;
+  if (!isInt(makerId) || !isInt(after) || !isInt(cap))
+    return contract("makerId, cap and after must be whole numbers");
+  if (typeof path !== "string" || !/^(?:[0-9a-f]{16}){2,}$/.test(path))
+    return contract("path must be a creator path");
+  if (repos !== null && !(Array.isArray(repos) && repos.every(isInt)))
+    return contract("repos must be null or ids");
+  return { makerId, path, repos, cap, after };
 }
 
 function roleOf(v: unknown): Role {
@@ -1543,7 +1562,7 @@ class TenantDomain extends DurableObject<Env> {
         return noContent();
       }
       case "DELETE /reach/access/:repoId/:accountId": {
-        const home = ReachOps.removeAccess(
+        const home = await ReachOps.removeAccess(
           access,
           param(params, "repoId"),
           param(params, "accountId"),
@@ -1552,6 +1571,32 @@ class TenantDomain extends DurableObject<Env> {
         if (home !== null) await ViewsOps.deliver(access.context, home);
         return noContent();
       }
+      case "POST /reach/agents/:accountId/like": {
+        const body = await readObject(request);
+        return json(
+          AccessSetOps.copyLike(
+            access.context,
+            param(params, "accountId"),
+            likeBodyOf(body),
+            Date.now(),
+          ),
+        );
+      }
+      case "GET /reach/agents/:accountId/all":
+        return json(ReachOps.agentAll(access, param(params, "accountId")));
+      case "PUT /reach/agents/:accountId/all": {
+        const body = await readObject(request);
+        return json(
+          await ReachOps.putAgentAll(
+            access,
+            param(params, "accountId"),
+            roleOf(body.role),
+          ),
+        );
+      }
+      case "DELETE /reach/agents/:accountId/all":
+        ReachOps.removeAgentAll(access, param(params, "accountId"));
+        return noContent();
       case "GET /reach/assignable":
         return json(
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),

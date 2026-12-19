@@ -384,11 +384,11 @@ const TENANT_FIXTURES = {
           paths: null,
           limitedBy: null,
         },
-        // The org's agent, unrestricted: its grant is its role, all the org may.
+        // The org's agent, with "all of" the org's.
         {
           accountId: ACCOUNTS.orgAgent,
           role: "admin",
-          sources: [{ kind: "grant", role: "admin" }],
+          sources: [{ kind: "all", role: "admin" }],
           refs: null,
           paths: null,
           limitedBy: null,

@@ -508,8 +508,16 @@ interface Source {
   /**
    * `maker`: an agent another agent made, acting with that agent's role (docs/using/agents.md).
    * `grant`: an organization's agent in one of its repositories, whose grant is its role.
+   * `all`: an agent given "all of <owner>'s repositories" at a role (MECHANISMS.md §2).
    */
-  readonly kind: "owner" | "org" | "team" | "direct" | "maker" | "grant";
+  readonly kind:
+    | "owner"
+    | "org"
+    | "team"
+    | "direct"
+    | "maker"
+    | "grant"
+    | "all";
   /** The team's slug, for `team` only. */
   readonly team?: string;
   /** The agent that made it, for `maker` only. */
@@ -658,13 +666,12 @@ interface User {
   readonly accountId: number;
   readonly standing: Standing | null;
   /**
-   * The role the standing gives on every repository here: admin for the person, an org's owner
-   * and an agent of the Tenant's account (a person's agent administers the person's repositories;
-   * one its sibling agent owns, only by a grant), the base role for an org's member, else null.
+   * The role held on every repository here: admin for the person and an org's owner, the base role
+   * for an org's member, an agent's role on "all of" them where it was given one, else null.
    */
   readonly all: Role | null;
   /**
-   * Up to USERS_REPOS repositories where a direct or team grant gives more than `all`, highest role
+   * Up to USERS_REPOS repositories where a direct grant (or a person's team) gives more than `all`, highest role
    * first, then by id; only ones the viewer can see, unless the viewer is an owner.
    */
   readonly repos: readonly { readonly repoId: number; readonly role: Role }[];
