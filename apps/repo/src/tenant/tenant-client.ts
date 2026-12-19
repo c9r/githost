@@ -597,7 +597,7 @@ async function restoreTenantMember(
 }
 
 /**
- * `PUT /reach/owners/:accountId` (S(api, admin)): an owner named for an organization nobody can run.
+ * `PUT /reach/owners/:accountId` (S(api or web, admin)): an owner named for an organization nobody can run.
  * 409 `has-owner`, 422 `not-a-user`.
  */
 async function nameTenantOwner(
@@ -616,7 +616,7 @@ async function nameTenantOwner(
   ).json<Reach.Member>();
 }
 
-/** `POST /reach/owners/tell` (S(api, admin)): its owners written to the directory now. */
+/** `POST /reach/owners/tell` (S(api or web, admin)): its owners written to the directory now. */
 async function tellTenantOwners(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
