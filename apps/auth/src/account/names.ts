@@ -37,8 +37,9 @@ const RESERVED = new Set(
     "billing",
     // web's OAuth consent page, where auth's /oauth/authorize sends the browser.
     "connect",
-    // Identities the host acts as itself, so no account can pass for them: CI's job-token bot (ci JOB_ACTOR).
-    "github-actions",
+    // Identities the host acts as itself, so no account can pass for them: CI's job-token bot, and a
+    // repository's mods (ci JOB_ACTOR).
+    "github-actions githost-mods",
     // The username gh's git credential helper sends with a token (auth/credentials.ts).
     "x-access-token",
   ]

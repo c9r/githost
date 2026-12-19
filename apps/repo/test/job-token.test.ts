@@ -292,6 +292,7 @@ describe("what a job's token writes", () => {
           registration: {
             tree: "d".repeat(40),
             bundle: "e".repeat(40),
+            permissions: null,
             hooks: (
               ["issues", "issue_comment", "check_run", "status"] as const
             ).map((event) => ({

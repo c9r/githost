@@ -76,8 +76,8 @@ for (const [key, list] of runs) {
   );
   const took = `${String(Math.round((Date.now() - began) / 1000))} s`;
   const timedOut =
-    (error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
-  const said = `${stdout ?? ""}`;
+    error !== undefined && "code" in error && error.code === "ETIMEDOUT";
+  const said = stdout;
   if (status === 0) {
     process.stdout.write(said);
     console.log(`ok    ${key} (${took})`);

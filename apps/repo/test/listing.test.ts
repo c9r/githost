@@ -35,7 +35,7 @@ import * as SpendSql from "../src/tenant/listing/spend-sql.ts";
 import { applyDirectory } from "./directory.ts";
 import { ACCOUNTS } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
-import { declared, rowsOf } from "./rows-of.ts";
+import { declared, rowsOf as routeRows } from "./rows-of.ts";
 import { testSeal } from "./seal.ts";
 
 const A = ACCOUNTS;
@@ -901,7 +901,7 @@ describe("the owner's listing row", () => {
       spend: await ok("GET", "/agents/spend?at=" + at.join(","), seal),
     });
     // Within the rows it declares.
-    const used = await rowsOf(env.TenantDomain.getByName(T), () =>
+    const used = await routeRows(env.TenantDomain.getByName(T), () =>
       ok("GET", "/agents/home?at=" + at.join(","), seal),
     );
     const most = declared(TENANT_ROUTES, "GET", "/agents/home");
@@ -980,7 +980,8 @@ describe("the owner's listing row", () => {
   });
 
   it("keeps Home's reads, its step and a stop's in and out within their rows, however many agents", async () => {
-    const n = 100;
+    // A team githost's own size: a few hundred agents, each a lead with spend on all nine days.
+    const n = 300;
     const now = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 43_200_000;
     const stop = (i: number): Ingest.AgentStopped => ({
       cause: "turn-refused",
@@ -1047,6 +1048,7 @@ describe("the owner's listing row", () => {
           (_, i) => now + (i - 7.5) * 86_400_000 + 3_600_000,
         );
         return {
+          bounds,
           step: { read: step.read / n, written: step.written / n },
           spend: rowsOf((on) => void SpendOps.spendOf(on, bounds, now)),
           stops: rowsOf((on) => void ListingOps.incidentsOf(on)),
@@ -1055,7 +1057,29 @@ describe("the owner's listing row", () => {
         };
       },
     );
-    console.log("HOME ROWS", JSON.stringify(measured));
+    // And the routes Home calls, whole: what they read besides the ops (the people, the access).
+    const seal = await personSeal();
+    const at = measured.bounds.join(",");
+    const routes = {
+      home: await routeRows(env.TenantDomain.getByName(T), () =>
+        ok("GET", "/agents/home?at=" + at, seal),
+      ),
+      spend: await routeRows(env.TenantDomain.getByName(T), () =>
+        ok("GET", "/agents/spend?at=" + at, seal),
+      ),
+      incidents: await routeRows(env.TenantDomain.getByName(T), () =>
+        ok("GET", "/agents/incidents", seal),
+      ),
+    };
+    console.log(
+      "HOME ROWS",
+      JSON.stringify({ ...measured, bounds: undefined, routes }),
+    );
+    for (const [name, used] of Object.entries(routes)) {
+      const most = declared(TENANT_ROUTES, "GET", "/agents/" + name);
+      expect(used.read).toBeLessThanOrEqual(most.read);
+      expect(used.written).toBeLessThanOrEqual(most.written);
+    }
     // MECHANISMS.md's budgets for Home.
     expect(measured.step.written).toBeLessThanOrEqual(3.1);
     for (const move of [measured.in, measured.out]) {

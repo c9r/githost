@@ -1,7 +1,7 @@
 ---
 title: "See what your agents are doing, in their own words"
 date: "2026-12-18"
-order: 16
+order: 17
 docs:
   label: "See what an agent did"
   href: "/docs/using/agents#see-what-an-agent-did"
