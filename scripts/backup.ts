@@ -1220,11 +1220,17 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
     );
   const api = repoPath(owner + "/" + name);
   // As GitHub's REST: 404 both when it doesn't exist and when the caller can't read it.
-  const exists = await c.req("GET", v3Path({ owner, name }), {
-    ok: [200, 404],
-  });
-  await exists.arrayBuffer();
-  if (exists.status === 404) {
+  // REST answers 404 for every wiki, as GitHub's does, so a wiki isn't asked for there: making it
+  // answers 200 when its repository already has one.
+  let missing = wiki;
+  if (!wiki) {
+    const exists = await c.req("GET", v3Path({ owner, name }), {
+      ok: [200, 404],
+    });
+    await exists.arrayBuffer();
+    missing = exists.status === 404;
+  }
+  if (missing) {
     const admin = await c.req("GET", "/api/admin/repos?limit=1", {
       ok: [200, 403],
     });
@@ -1238,7 +1244,11 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
         ok: [200, 201, 422],
       });
       await made.arrayBuffer();
-    } else await makeOwn(c, owner, name, full);
+    } else if (wiki)
+      throw new Error(
+        `${full} is a wiki, and only an administrator can restore one`,
+      );
+    else await makeOwn(c, owner, name, full);
   }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },
