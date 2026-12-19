@@ -128,7 +128,9 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
         <tbody>
           {rows.map((r) => {
             if (r.t === "hunk") return <tr class="hunk"><td colspan={cols}>{r.text}</td></tr>;
-            const l = r.left!;
+            // Unified rows carry their line on the left; a split pair may have only a right (an added line).
+            const l = r.left ?? r.right;
+            if (l === null) return null;
             const side = l.t === "del" ? "LEFT" : "RIGHT";
             const num = side === "LEFT" ? l.old! : l.new!;
             // A line's number: a link that opens a comment form under it, for whoever may comment.

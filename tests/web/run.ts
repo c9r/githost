@@ -1489,6 +1489,11 @@ jobs:
       ["README: say what the parser handles"],
     ],
     [`/acceptance/atlas/pull/${r1.number}/files`, ["README.md", "quote-aware"]],
+    // Split: pairs with only a new side (lines added with none removed) draw too.
+    [
+      `/acceptance/atlas/pull/${r1.number}/files?diff=split`,
+      ["README.md", "quote-aware", "old beside new", "</html>"],
+    ],
     ["/acceptance/atlas/issues", ["Issues", "No open issues"]],
     ["/acceptance/atlas/issues/new", ["New issue", "Title"]],
     [
