@@ -4624,9 +4624,14 @@ function fakeIssues(s: Sent): Answer | undefined {
       body: {
         items: [{ ...issue, number: 2 }],
         next: null,
-      } satisfies Repo.Page<Issues.Val>,
+        elsewhere: [],
+      } satisfies Issues.DependencyPage,
     };
-  if (/^\/issues\/\d+\/dependencies\/blocked_by(\/\d+)?$/.test(s.path))
+  if (
+    /^\/issues\/\d+\/dependencies(\/blocked_by(\/\d+)?|-elsewhere)$/.test(
+      s.path,
+    )
+  )
     return {
       status: s.method === "POST" ? 201 : 200,
       body: {

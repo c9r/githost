@@ -58,6 +58,19 @@ interface CrossRefsPort {
     end: "parent" | "sub",
     from: { readonly repoId: number; readonly number: number },
   ): Promise<"told" | "gone">;
+  /**
+   * Tell the other end of a dependency across repositories (issues-deps-away.ts) that ours is gone
+   * (`open` absent), or that `from` is now open or closed: `side` is the one `to` keeps `from` on.
+   * One call; "gone", no such repository or issue, or no such end there.
+   */
+  depLink(
+    to: { readonly repoId: number; readonly number: number },
+    tell: {
+      readonly side: "blocked_by" | "blocking";
+      readonly from: { readonly repoId: number; readonly number: number };
+      readonly open?: boolean | undefined;
+    },
+  ): Promise<"told" | "gone">;
 }
 
 export type {
