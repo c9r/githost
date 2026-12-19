@@ -188,6 +188,13 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       message: "Note",
       edits: [{ path: "NOTES.md", content: "hi", base: null }],
     },
+    save_wiki_page: {
+      repo: "mona/kiosk",
+      page: "Home",
+      content: "# Kiosk",
+      base: null,
+    },
+    wiki_pages: { repo: "mona/kiosk" },
     archived_refs: { repo: "mona/kiosk", ref: "refs/heads/scratch" },
     remove_archived: {
       repo: "mona/kiosk",
@@ -1204,6 +1211,22 @@ function repoAnswer(s: Sent): Answer {
         ],
         more: true,
       } satisfies Overlap.Page,
+    };
+  if (s.path === "/wiki" && s.method === "POST")
+    return {
+      status: 200,
+      body: { wikiId: 502, name: "kiosk.wiki", created: true },
+    };
+  if (s.path === "/wiki/pages" && s.method === "POST")
+    return {
+      status: 200,
+      body: {
+        saved: true,
+        path: "Home.md",
+        commit: "c".repeat(40),
+        blob: "e".repeat(40),
+        merged: false,
+      },
     };
   if (s.path === "/commits" && s.method === "POST")
     return {

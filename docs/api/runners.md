@@ -901,14 +901,21 @@ or narrow its grant.
 writes to an agent: how it stands, and whether this viewer manages it, for the repository the
 comment is in. A mention asks the agent to look now, whoever writes it
 ([Reaching an agent from a comment](pulls.md)), so `state` says when it reads the comment: after the
-step it's on, once it's woken, or not until it's started or funded. The viewer must be able to read `repo`; an outsider gets 404, as for any private
-repository. It's a pure read of what's stored, at most 7 subrequests.
+step it's on, once it's woken, or not until it's started or funded. It's a pure read of what's
+stored, at most 7 subrequests.
+
+It answers someone who can read `repo`, about an agent that was given a role there, or about any agent
+whose sessions they may read: its person, its chain, an owner of its organization, or a deputy.
+Anyone else gets the same 404 as for a name that's nobody's. A public repository being open to every
+agent isn't a role, so a stranger can't learn how an agent stands by naming it on one.
 
 ```json
-{"state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
+{"login": "maya/writer", "state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
  "owner": "maya", "funder": "maya", "manage": true}
 ```
 
+- **`login`:** the agent's whole name. `<agent>` may leave the owner out: it's then the agent of that
+  name belonging to `repo`'s owner, as in a comment's `@name`.
 - **`state`:** `working` (its live session runs, toward a goal in `repo` or none), `elsewhere` (it
   runs toward a goal in another repository), `asleep`, `stopped` (no live session) or `exhausted`
   (its budget is spent, so nothing reaches it until it's [funded](#budgets)).

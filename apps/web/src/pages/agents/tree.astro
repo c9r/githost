@@ -79,7 +79,7 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
     ) : (
       <div class="tr-sheet">
         <p class="tr-sum">{plural(page.agents.length, "agent")}{page.next !== null && " on this page"}{spent > 0 && <> · {usdDown(spent)} spent</>}{unheard > 0 && <> · <span class="tr-unheard">{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</span></>}{stopped > 0 && <> · <span class="tr-stopped">{stopped} stopped</span></>}{chosen > 0 && <> · {chosen} stopped by choice</>}</p>
-        <AgentTreeList nodes={nestTeam(page.agents)} owner={owner.login} full top />
+        <AgentTreeList nodes={nestTeam(page.agents)} owner={owner.login} full teams top />
       </div>
     )}
     <Pagination label="Tree pages" previous={links.previous} following={links.next} />
