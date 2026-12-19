@@ -43,6 +43,21 @@ type BelowRow = {
 const ALL_COLUMNS =
   "account_id AS accountId, role, creator_path AS creatorPath, given_at AS givenAt, giver_root AS giverRoot";
 
+/**
+ * The time an act at `now` writes on a row it gives, or on a mark: past every live mark's. A mark takes
+ * what was given at its own time or before, and one act can withdraw and then give (a grant replaced), or
+ * two fall in one millisecond: so what's given after a mark is always later than it, and a mark after
+ * that takes it. One read of the live marks, usually none.
+ */
+function timeAfterMarks(sql: SqlStorage, now: number): number {
+  const { last } = sql
+    .exec<{ readonly last: number | null }>(
+      "SELECT MAX(at) AS last FROM withdrawals",
+    )
+    .one();
+  return last === null ? now : Math.max(now, last + 1);
+}
+
 function selectAgentAll(
   sql: SqlStorage,
   accountId: number,
@@ -73,7 +88,7 @@ function putAgentAll(
       accountId,
       role,
       creatorPath,
-      now,
+      timeAfterMarks(sql, now),
       giverRoot,
     )
     .one();
@@ -175,7 +190,7 @@ function stampAccess(
   sql.exec(
     "UPDATE access SET creator_path = ?, given_at = ? WHERE repo_id = ? AND account_id = ?",
     creatorPath,
-    now,
+    timeAfterMarks(sql, now),
     repoId,
     accountId,
   );
@@ -225,7 +240,7 @@ function insertWithdrawal(
       "excepts = MAX(excepts, excluded.excepts), cursor_path = NULL, cursor_repo = NULL",
     repoId,
     path,
-    at,
+    timeAfterMarks(sql, at),
     kept,
     cause === null ? null : JSON.stringify(cause),
     excepts ? 1 : 0,
