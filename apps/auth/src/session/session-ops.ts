@@ -40,6 +40,7 @@ import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
+import * as ChainSince from "@githost/lib/chain-since";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
 import * as Inbound from "@githost/lib/inbound";
@@ -679,7 +680,8 @@ function recordNow(context: Account.Context): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream; or,
+ * home what the listing keeps of it, as it stands: its run, its spend, its chosen model and effort and
+ * any stop, on its stream; or,
  * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
@@ -700,6 +702,7 @@ function retell(access: Account.ContextAccess): void {
     relist(context);
     recordNow(context);
     BudgetToldOps.retell(context);
+    recordChoice(context, Date.now());
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -1759,7 +1762,35 @@ function runsOn(access: Account.ContextAccess): ModelChoice {
   return SessionSql.selectModelChoice(context.sql, accountId);
 }
 
-/** What's chosen for the agent once `body` is taken: written when it changes. In a transaction. */
+/**
+ * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose
+ * (account/model): the listing row's copy. Call it in the transaction of the change.
+ */
+function recordChoice(context: Account.Context, now: number): void {
+  const { accountId } = context.entity;
+  const { model, effort } = SessionSql.selectModelChoice(
+    context.sql,
+    accountId,
+  );
+  StreamOps.record(
+    context,
+    {
+      type: "account/model",
+      accountId,
+      model,
+      effort,
+      modelsAllowed: null,
+      effortMax: null,
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * What's chosen for the agent once `body` is taken: written, and told to its home, when it changes. In
+ * a transaction.
+ */
 function choose(
   context: Account.Context,
   body: Session.ModelBody,
@@ -1782,6 +1813,7 @@ function choose(
     before: { ...before },
     after: { ...after },
   });
+  recordChoice(context, now);
   return after;
 }
 
@@ -2029,9 +2061,9 @@ async function modStart(
   if (lander === null || lander === undefined)
     throw refusedByMod(
       m.lander.login +
-        ", who landed the mod, couldn't start " +
+        ", who put the mod in place, couldn't start " +
         entity.login +
-        " by hand, and a mod starts only an agent that whoever landed it could",
+        " by hand, and a mod starts only an agent that whoever put it in place could",
     );
   if (lander.rank === "agent")
     await AgentsOps.requireStartsAgents(access, lander, now);
@@ -3328,24 +3360,35 @@ function undoStart(
 }
 
 /**
- * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it: a
- * session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
+ * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it at `at`:
+ * a session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
  * read, as the transcript is, by its person owner and its chain with a full credential, and by whoever
- * wrote it. The agent reads it on any credential of its own, since it was said to the agent: githost's
- * plugin hands it over as the session starts. Anyone else who may see the session or the goal (an owner
- * of its organization, a deputy, a site administrator, someone's fine-grained token) gets it without them. Callers have settled that
- * whoever is in its chain is still a member (requireReader, requireMayRun).
+ * wrote it; someone who came to be above it later reads the briefs given from then on. The agent reads
+ * it on any credential of its own, since it was said to the agent: githost's plugin hands it over as
+ * the session starts. Anyone else who may see the session or the goal (an owner of its organization,
+ * a deputy, a site administrator, someone's fine-grained token) gets it without them. Callers have
+ * settled that whoever is in its chain is still a member (requireReader, requireMayRun).
  */
-function readsBrief(access: Account.ContextAccess, by: number): boolean {
+function readsBrief(
+  access: Account.ContextAccess,
+  by: number,
+  at: number,
+): boolean {
   // It was said to the agent: the agent reads it on any credential of its own.
   if (AccountOps.isSelf(access)) return true;
+  const { sql, entity } = access.context;
   const principal = AccountOps.principalOf(access);
   return (
     principal !== undefined &&
     principal.token === null &&
     (AccountOps.isPersonOwner(access) ||
       principal.id === by ||
-      chainOf(access.context).includes(principal.id))
+      (chainOf(access.context).includes(principal.id) &&
+        at >=
+          ChainSince.sinceOf(
+            AgentsSql.selectSince(sql, entity.accountId),
+            principal.id,
+          )))
   );
 }
 
@@ -3358,7 +3401,7 @@ function viewFor(
   session: Session.Val,
 ): Session.View {
   const view = Session.viewOf(session);
-  return readsBrief(access, session.goalSetBy)
+  return readsBrief(access, session.goalSetBy, session.goalSetAt)
     ? view
     : { ...view, message: null };
 }
@@ -4432,6 +4475,9 @@ async function sessionMoved(
         },
         now,
       );
+    // What it ran on, even on a move that changed nothing else: told each time it changes.
+    if (body.ran !== undefined && body.ran !== null)
+      SessionSql.setRan(context.sql, ref, body.ran);
     // A new link, even on a move that changed nothing else: a moment for its timeline, without the
     // link, which only the login's person reads (withLink). A respawn's same link changes nothing.
     const linked =
@@ -4924,6 +4970,9 @@ async function beginOnMachine(
       now,
     );
     SessionSql.move(sql, ref, "running", now, { nativeId: body.nativeId });
+    // A conversation of an earlier session's, resumed here, sends its transcript from its start.
+    const earlier = SessionSql.selectNativeFrom(sql, ref, body.nativeId);
+    if (earlier !== undefined) SessionSql.beganBy(sql, ref, earlier);
     recordMachineMoment(
       context,
       ref,

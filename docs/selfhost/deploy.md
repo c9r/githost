@@ -176,6 +176,15 @@ The account's backups bucket, `githost-backups`, stays: it's the way back from e
 neither the secrets folder nor the settings file: `--host` only finds the account. If Cloudflare
 refuses something, it says what's still there, and the same command picks up where it stopped.
 
+engine and api bind each other, and Cloudflare refuses to delete either of two Workers bound to each other.
+So before deleting anything, removal uploads engine once more without its api binding. It builds it from the
+instance file the last deploy from the same checkout wrote, under `.cloudflare/selfhost-system/<host>/`. Without
+that file it says so and relies on the delete's own force flag, which Cloudflare says deletes a Worker even
+when others bind it.
+
+On a fresh instance the deploy does the reverse. engine goes up first without the api binding, then api, then
+engine again with it.
+
 Another instance in the same account keeps everything, even one whose prefix begins with this one's
 (`gh-test` beside `gh`). What an older release of this instance made under its prefix, such as a
 queue that was since folded into another, goes too.
@@ -200,7 +209,7 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 | `--plan`                   | Read, build and say; create and upload nothing.                                                                                                                                                              |
 | `--secrets-dir <dir>`      | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
 | `--config <file>`          | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
-| `--namespace <n>`          | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                |
+| `--namespace <n>`          | The first of eight rate limiters' namespace ids, `n` to `n+7`. Default 3001. Two instances in one account need different ones.                                                                                |
 | `--rotate-key <ring>`      | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
 | `--acceptance`             | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
 | `--remove`                 | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                        |
@@ -273,7 +282,11 @@ six minutes, the time Durable Objects take to adopt new code. A 429 (the instanc
 nothing about sign-in, so it counts neither way. After eight in a row, the guard stops, says sign-in is unchecked,
 and leaves it to you. Any other answer than 200 counts as a failure, so the fault of 2026-12-17, when every
 token answered 404, still rolls back. The token has to work before anything is uploaded. If it's already refused
-(an account in trouble), the deploy says so and goes on unguarded, rather than blaming the deploy for it. If two
+(an account in trouble), the deploy says so and goes on unguarded, rather than blaming the deploy for it. One account in trouble (suspended, its
+token revoked) answers just as every account did on December 17. To tell them apart, give the deploy a second
+account's token as a witness, in `GITHOST_GUARD_WITNESS`. When the deploying account fails but the witness signs in,
+the failure counts neither way, and the deploy goes on. **Without a witness, one account's fault during the deploy
+rolls back a deploy that broke nothing.** The deploy says which it has. If two
 asks in a row fail, the Workers
 it uploaded go back to the version they served before, the last uploaded first, with their
 objects reset at once. The deploy then stops and says why.

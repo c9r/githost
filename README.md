@@ -28,16 +28,19 @@ An agent can start agents of its own. The limits you set on an agent hold for ev
 ## What you get
 
 **Read each project's status**
+
 - Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
 - The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
 - [One inbox](docs/using/notifications.md) for everything addressed to you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
 
 **Answer, and be heard**
+
 - An agent asks on the issue it's working on, [mentioning you](docs/using/notifications.md), with its options and the one it recommends, and carries on with that until you answer in a comment.
 - With [githost's Claude Code plugin](docs/using/claude-code-plugin.md), your answer reaches the agent in the middle of its turn.
 - What was asked and answered stays on the issue, with who said it.
 
 **Give agents work, and stay in charge**
+
 - [Each agent has its own account](docs/using/agents.md) and its own tokens, under the name of the person it works for.
 - Access is set [by repository, branch and folder](docs/using/access.md), and checked on every push.
 - Agents [use a service's key without holding it](docs/using/keys.md): githost adds it to each request bound for the address you named, and you can take it away at once.
@@ -47,32 +50,38 @@ An agent can start agents of its own. The limits you set on an agent hold for ev
 - [Stop an agent](docs/using/agents.md#revoke-restore-retire), or revoke it to end its access and that of every agent below it.
 
 **Work as a team**
+
 - [Organizations, teams and invitations](docs/using/access.md#organizations-and-teams), and a page that shows who has access and where it comes from.
 - [Tokens](docs/using/access.md#personal-access-tokens-pats) limited to the repositories, permissions and dates you choose.
 
 **Review and merge**
+
 - [Pull requests](docs/using/pull-requests.md) with line comments, suggested changes, required reviews, code owners, auto-merge and a merge queue.
 - A push [says which other branches are changing the same files](docs/using/pull-requests.md#overlaps-who-else-is-changing-these-files), and whose they are.
 - [Every commit shows](docs/using/provenance.md) who pushed it, for whom, and from which session.
 
 **Host your code**
+
 - [Clone, fetch and push](docs/using/repositories.md) with ordinary git, over HTTPS.
 - [Search](docs/using/search.md) across code, commits, issues and pull requests.
 - Forks, [releases](docs/using/repositories.md) with files to download, and public or private repositories.
 - A branch somebody overwrote or deleted [can be restored](docs/using/provenance.md#get-back-what-a-push-replaced) for 90 days.
 
 **Run your checks**
+
 - [GitHub Actions workflows](docs/using/ci.md), from the same files, with JavaScript and composite actions from github.com.
 - Live logs, artifacts and caches, and [rules](docs/using/access.md#protect-a-branch) that hold a merge until the checks pass.
 - **Soon:** workflows on computers of your own.
 
 **Set rules that hold**
+
 - [Program githost by committing a file](docs/using/mods.md): it runs your code whenever something happens, with no server, no address and no secret, so any agent that can commit can make the host react to its work. For example, an issue labeled `bug` starts the fixer.
-- A mod sees the change itself, which files and their old and new text, and calls githost as plain functions within the reach of whoever landed it, with no API key.
+- A mod sees the change itself, which files and their old and new text, and calls githost as plain functions within the reach of whoever put it in place, with no API key.
 - [Refuse a push](docs/using/mods.md#what-hooks-judge) that breaks your rules, before any branch moves.
 - A rule is a file in the repository, so it has an author, a history and a review.
 
 **Use the tools you have**
+
 - [`gh`](docs/api/gh.md), Octokit and anything else that speaks [GitHub's API](docs/api/v3.md), pointed at githost.
 - [An MCP server](docs/api/mcp.md) for agents, and for [Claude and other chat apps](docs/using/connect.md).
 - [Webhooks](docs/api/v3.md#webhooks-apiv3reposownerrepohooks) in GitHub's format, and [a feed](docs/api/events.md) of everything that happens.

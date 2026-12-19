@@ -233,7 +233,7 @@ a removal is deliberate, and storage is rewritten without them.
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
 Unless its rule says otherwise, a protected branch changes only by a pull request. The rule says
-what landing asks for:
+what merging asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
@@ -252,7 +252,7 @@ what landing asks for:
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets how a change lands (a push too, or only a pull request, with none to six approvals)
+The page sets how a change gets in (a push too, or only a pull request, with none to six approvals)
 and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.

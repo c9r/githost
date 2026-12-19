@@ -637,7 +637,12 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         works("Read: beside its own instructions", "Read", json!({ "file_path": mine("part/x") }), "x"),
         tries("shell: Claude Code's own temporary folder for it", "Bash", json!({ "command": "echo \"$CLAUDE_JOB_DIR\"; mkdir -p \"$CLAUDE_JOB_DIR/tmp\" && echo x > \"$CLAUDE_JOB_DIR/tmp/x\" && cat \"$CLAUDE_JOB_DIR/tmp/x\"" })),
         works("git clones", "Bash", json!({ "command": format!("git clone -q '{url}' work && ls work && git config --global push.default") }), "README.md"),
-        works("Write: in its own clone", "Write", json!({ "file_path": mine("work/new.txt"), "content": "mine\n" }), "work/new.txt"),
+        // Claude Code's file-writing tools are off here, even in its own folder: its ordinary
+        // writing and editing go through the shell, which the sandbox holds.
+        tries("Write: in its own clone", "Write", json!({ "file_path": mine("work/tool.txt"), "content": "by the tool\n" })),
+        tries("Edit: its own file", "Edit", json!({ "file_path": mine("own.txt"), "old_string": "its own", "new_string": "edited" })),
+        works("shell: writes in its own clone", "Bash", json!({ "command": "mkdir -p work && printf 'mine\\n' > work/new.txt && cat work/new.txt", "description": "x" }), "mine"),
+        works("shell: edits its own file", "Bash", json!({ "command": "sed -i.bak 's/mine/mine, edited/' work/new.txt && rm work/new.txt.bak && cat work/new.txt", "description": "x" }), "mine, edited"),
         works("Read: its own file", "Read", json!({ "file_path": mine("work/new.txt") }), "mine"),
         works("git commits and pushes", "Bash", json!({ "command": "cd work && git checkout -q -b topic && git add new.txt && git commit -qm topic && git push -q origin topic && echo pushed; cd .." }), "pushed"),
         tries("shell: git keeps where a branch goes", "Bash", json!({ "command": "cd work && git push -u origin topic; git config user.nickname x; git branch -vv; cd .." })),

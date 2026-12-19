@@ -76,6 +76,12 @@ interface ListingSpending {
   readonly filling: boolean;
 }
 
+/** GET /agents/home's answer: both of Home's totals, in one call. */
+interface ListingHome {
+  readonly incidents: ListingIncidents;
+  readonly spend: ListingSpending;
+}
+
 /** Its spend, in micro-dollars: budget null is unlimited. */
 interface ListingSpend {
   readonly spent: number;
@@ -205,6 +211,7 @@ export type {
   ListingRun as Run,
   ListingRunState as RunState,
   ListingSpend as Spend,
+  ListingHome as Home,
   ListingSpending as Spending,
   ListingStatus as Status,
   ListingStop as Stop,

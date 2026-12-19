@@ -1,6 +1,6 @@
 // BackupEgress (backup-egress.ts) in workerd: the engine Worker built as it deploys and run in Miniflare,
-// its egress called as the Container's outbound interception calls it. A stand-in for githost's public
-// origin answers an export's start as githost.ai's edge does: a 25 KB manifest in many chunks with
+// its egress called as the Container's outbound interception calls it. Its api binding goes to a stand-in
+// Worker that passes each call to a local origin, which answers an export's start as githost.ai's edge does: a 25 KB manifest in many chunks with
 // pauses between, brotli-encoded when asked for it, else with its length. The answer must reach the
 // Container whole, from its first byte, and with its length to check that by (the 03:17 run's
 // `live-ci-…-other` got a manifest missing its first ~20 KB; program notebook port-backup-auth.md,
@@ -10,7 +10,7 @@ import { createServer, type Server } from "node:http";
 import { resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { after, before, describe, it } from "node:test";
-import { Miniflare } from "miniflare";
+import { Miniflare, type WorkerOptions } from "miniflare";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
 import { builtWorker } from "./built-worker.ts";
@@ -109,13 +109,38 @@ before(async () => {
           },
         },
       },
-      workerOptions(built, {
-        SERVICE_KEYS: ring,
-        SERVICE_PUBLIC_KEYS: keys.servicePublic,
-        PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
-        RUNNER_GATEWAY: `http://127.0.0.1:${String(a.port)}`,
-        RUNNER_SECRET: "s".repeat(40),
-      }),
+      withApi(
+        workerOptions(built, {
+          SERVICE_KEYS: ring,
+          SERVICE_PUBLIC_KEYS: keys.servicePublic,
+          PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
+          RUNNER_GATEWAY: "https://githost.example",
+          RUNNER_SECRET: "s".repeat(40),
+        }),
+      ),
+      {
+        config: {
+          name: "api",
+          compatibilityDate: built.config.compatibilityDate,
+          manifest: {
+            mainModule: "api.js",
+            modules: {
+              "api.js": {
+                type: "esm",
+                // api's place: each call passed on to the origin as it came, its headers included.
+                contents: `export default {
+                  fetch(req) {
+                    const u = new URL(req.url);
+                    return fetch("http://127.0.0.1:${String(a.port)}" + u.pathname + u.search, {
+                      method: req.method, headers: req.headers, body: req.body, redirect: "manual",
+                    });
+                  },
+                };`,
+              },
+            },
+          },
+        },
+      },
     ],
     cf: false,
     enableDevRegistry: false,
@@ -127,6 +152,20 @@ after(async () => {
   await mf.dispose();
   await new Promise((ok) => server.close(ok));
 });
+
+/** The engine's options with its api binding on the stand-in Worker. */
+function withApi(o: WorkerOptions): WorkerOptions {
+  return {
+    ...o,
+    config: {
+      ...o.config,
+      env: {
+        ...o.config.env,
+        ApiService: { type: "worker", worker: "api" },
+      },
+    },
+  };
+}
 
 interface Start {
   status: number;

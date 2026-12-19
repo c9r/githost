@@ -143,6 +143,7 @@ void test("only hooks with start are rules, a schedule's with when it's next due
     registration: {
       tree: "t",
       bundle: "b",
+      permissions: null,
       hooks: [
         {
           module: "register.ts",

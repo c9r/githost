@@ -89,6 +89,38 @@ export async function projectActions({
   let estimate = 0;
   let flip = false;
   let dateFields = 0;
+  // One item stays archived throughout, so project_archived lists it.
+  const shelved = Number(
+    field(
+      await tool(me, "project_add_item", { ...at, title: "Shelved" }),
+      "item",
+      "item",
+    ),
+  );
+  await tool(me, "project_set_item", { ...at, item: shelved, archived: true });
+  const items = `/api/v3/users/${me.name}/projectsV2/${String(number)}/items`;
+  // Issues to add three at a time, fresh each time: a batch prices adding, not finding them there.
+  // As many as rows-actions.ts's runs take (a warm-up and REPEAT), or the rows suite's (a warm-up
+  // and three rounds, twice: 8), whichever is more. The person's write limit is lifted for the
+  // round (rows-world.ts).
+  const pool: number[] = [];
+  const uses = Math.max(Number(process.env.REPEAT ?? "3") + 1, 8);
+  for (let i = 0; i < 3 * uses; i++)
+    pool.push(
+      Number(
+        field(
+          await rest(
+            "POST",
+            `/api/v3/repos/${me.name}/${repo}/issues`,
+            me.token,
+            {
+              title: `To plan ${String(i + 1)}`,
+            },
+          ),
+          "number",
+        ),
+      ),
+    );
 
   return [
     {
@@ -116,6 +148,30 @@ export async function projectActions({
           values: { Priority: "P0", Points: estimate },
         });
       },
+    },
+    {
+      name: "projects: MCP project_set_item, archived, then brought back",
+      act: async () => {
+        await tool(me, "project_set_item", { ...at, item, archived: true });
+        return tool(me, "project_set_item", { ...at, item, archived: false });
+      },
+    },
+    {
+      name: "projects: MCP project_archived, a page",
+      act: () => tool(me, "project_archived", { ...at }),
+    },
+    {
+      name: "projects: REST items, q=is:archived",
+      act: () => rest("GET", items + "?q=is:archived", me.token),
+    },
+    {
+      name: "projects: MCP project_add_item, three of a repository's issues at once",
+      act: () =>
+        tool(me, "project_add_item", {
+          ...at,
+          repo: `${me.name}/${repo}`,
+          issues: pool.splice(0, 3),
+        }),
     },
     {
       name: "projects: MCP project_add_field, a date",

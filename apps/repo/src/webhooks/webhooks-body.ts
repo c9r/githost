@@ -10,6 +10,7 @@
 // The rows are read when the delivery is prepared, usually within a second of the event and up to
 // hours after it for a retry. What the event itself decides is the event's (asOf): an `opened`
 // issue is open, an `in_progress` job isn't finished, a `synchronize` is at the head it pushed.
+import { issueId } from "@githost/github-shapes/ids";
 import {
   checkRunPayload,
   checkSuitePayload,
@@ -496,10 +497,10 @@ async function subIssues(
   return (s) => {
     const repo = repositoryObject(s, context.entity);
     return {
-      parent_issue_id: parent.number,
+      parent_issue_id: issueId(s.repo.id, parent.number),
       parent_issue: issueShape(s, parent),
       parent_issue_repo: repo,
-      sub_issue_id: sub.number,
+      sub_issue_id: issueId(s.repo.id, sub.number),
       sub_issue: issueShape(s, sub),
       sub_issue_repo: repo,
     };
@@ -525,9 +526,9 @@ async function issueDependencies(
   const blocking = await issueNumbered(context, onBlocked ? other : here);
   if (blocked === undefined || blocking === undefined) return () => null;
   return (s) => ({
-    blocked_issue_id: blocked.number,
+    blocked_issue_id: issueId(s.repo.id, blocked.number),
     blocked_issue: issueShape(s, blocked),
-    blocking_issue_id: blocking.number,
+    blocking_issue_id: issueId(s.repo.id, blocking.number),
     blocking_issue: issueShape(s, blocking),
     [onBlocked ? "blocking_issue_repo" : "blocked_issue_repo"]:
       repositoryObject(s, context.entity),
@@ -707,6 +708,7 @@ function deletedRelease(
     assets: [],
     createdAt,
     publishedAt: num(was, "publishedAt") ?? null,
+    neverLatest: false,
     version: "0",
   };
 }
