@@ -198,7 +198,17 @@ async function receiveSchedule(
     // still push here, as they could when it landed (1).
     const may = await PushHooksLanding.landerMay(access, act, "contents:write");
     if ("refused" in may) {
-      const why = `didn't run: ${PushHooksLanding.nameOf(act)}, who landed register.ts, can no longer push here, and a schedule runs only for those who can; land register.ts again`;
+      const who = `${PushHooksLanding.nameOf(act)}, who landed register.ts,`;
+      // Who stopped them and when: the refusal's first sentence ("mona stopped you at …").
+      const stopped = (may.refused.split(". ")[0] ?? may.refused).replace(
+        " stopped you at ",
+        " stopped them at ",
+      );
+      // A stop is undone by unsuspending them (not a start, which a suspension refuses), not by landing the file again.
+      const why =
+        may.stopped === true
+          ? `didn't run: ${who} is stopped (${stopped}), and a schedule runs only for those who can act here; it runs again once they're unsuspended ("Start it again" on their page, or unsuspend_agent)`
+          : `didn't run: ${who} can no longer push here, and a schedule runs only for those who can; land register.ts again`;
       record(
         context,
         due,

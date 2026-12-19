@@ -661,6 +661,61 @@ describe("the owner's listing row", () => {
     });
   });
 
+  it("hears again that an agent retired in a few rows, however many the owner has retired", async () => {
+    const first = 2 ** 40 + 20_000;
+    const rowsAt = async (
+      retired: number,
+      id: number,
+    ): Promise<{ readonly read: number; readonly written: number }> => {
+      await within((sql) => {
+        sql.exec(
+          "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?) " +
+            "INSERT OR REPLACE INTO accounts (account_id, login, kind, name, owner_id, chain, retired_at) " +
+            "SELECT ? + i, 'mona/old' || i, 'Bot', '', ?, json_array(?), 2 FROM n",
+          retired,
+          first,
+          A.person,
+          A.person,
+        );
+      });
+      const seal = await serviceSeal("replication", null);
+      return runInDurableObject(
+        env.TenantDomain.getByName(T),
+        async (instance: TenantDomain) => {
+          const context = instance.initContext();
+          if (context === undefined) throw new Error("no Tenant");
+          const m = metered(context.sql);
+          instance.context = { ...context, sql: m.sql };
+          const answer = await instance.fetch(
+            new Request("https://tenant.local/replication/deliver", {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer " + seal,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                stream: { kind: "account", id },
+                events: [
+                  { type: "account/retired", seq: 1, at: 1, accountId: id },
+                ],
+              }),
+            }),
+          );
+          expect(answer.status).toBe(200);
+          const rows = m.rows();
+          instance.context = undefined;
+          return rows;
+        },
+      );
+    };
+    const few = await rowsAt(10, first);
+    const many = await rowsAt(300, first + 1);
+    console.log("rows to hear of one again", few, many);
+    expect(many).toEqual(few);
+    expect(many.read).toBeLessThanOrEqual(60);
+    expect(many.written).toBeLessThanOrEqual(15);
+  });
+
   it("says since when an agent is revoked, until it's restored", async () => {
     const grantOf = (
       seq: number,

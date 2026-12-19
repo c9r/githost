@@ -40,6 +40,7 @@ import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
+import * as WikiSql from "../../src/wiki/wiki-sql.ts";
 import * as OverlapSql from "../../src/overlap/overlap-sql.ts";
 import * as WatchesSql from "../../src/watches/watches-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
@@ -132,6 +133,8 @@ const ports: Repo.Ports = {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
   },
   directory: {
+    claimWiki: () => Promise.reject(new Error("unused")),
+    settle: () => Promise.reject(new Error("unused")),
     markDeleted: () => Promise.reject(new Error("unused")),
     restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
@@ -172,6 +175,7 @@ async function withCollab<T>(
         ...StoredSql.migrations,
         ...RefsSql.migrations,
         ...RepoSql.migrations,
+        ...WikiSql.migrations,
         ...ReplicationSql.migrations,
         ...CiSql.migrations,
         ...MergeSql.migrations,
