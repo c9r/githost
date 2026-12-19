@@ -561,7 +561,7 @@ describe("RepoService /code", () => {
       files: [{ path: "a.ts", additions: lines / 2, deletions: lines / 2 }],
       totalFiles: 1,
     });
-    const calls = await repository(3111, "ws", "private", REFS, (action, p) => {
+    const calls = await repository(3113, "ws", "private", REFS, (action, p) => {
       const files = file(p.ignoreWhitespace === true ? 2 : 80);
       return {
         ok: true,
@@ -603,7 +603,7 @@ describe("RepoService /code", () => {
       ]);
     }
     expect(calls).toHaveLength(6);
-    for (const key of (await env.reads.list({ prefix: "code/3111/" })).keys)
+    for (const key of (await env.reads.list({ prefix: "code/3113/" })).keys)
       await env.reads.delete(key.name);
     for (const action of ["diff", "compare", "commit"] as const) {
       expect([await lines(action, true), await lines(action, false)]).toEqual([
