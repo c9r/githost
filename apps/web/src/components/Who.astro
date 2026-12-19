@@ -42,8 +42,8 @@ interface Props {
   where?: string | undefined;
 }
 const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom: forProp, saidFor, mark = true, where = Astro.params.owner } = Astro.props;
-// Profiles need an account: signed out, a name is text.
-const link = linkProp && Astro.locals.me !== null;
+// Profiles need an account: signed out, a name is text. So is one no account answers to.
+const link = linkProp && Astro.locals.me !== null && kind !== "unknown";
 const imported = kind === "imported";
 const agent = kind === "agent" || kind === "Bot";
 // With whom it acts for said after it, an agent reads by its own name: "builder-1 for ada", not
