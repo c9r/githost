@@ -261,7 +261,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check: "Acceptance repositories stay private.",
-      system: "apps/repo/src/repo/repo-ops.ts:282",
+      system: "apps/repo/src/repo/repo-ops.ts:286",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -3219,7 +3219,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1707",
       check:
         "only(): a fine-grained token's repository list and an agent grant's repository ids narrow every Tenant list/feed read (repoPage, ownerRepoPage, events/reviewPage via visible(), searchRepos, principals' views), so nothing outside them is listed.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:40",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:44",
       anchor: "function grantedIds(",
       status: "different",
       how: "grantedIds intersects the agent grant's and the token's repo ids and is applied in listRepos/byName/search (directory-ops.ts), feed events/tail (feed/feed-ops.ts:78) and reviews (reviews/reviews-ops.ts:237); by id rather than lowercased handle, and an expired grant lists nothing. Not applied in /reach/users: see the principals row.",
@@ -3231,7 +3231,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1757",
       check:
         "ownerRepoPage (GET /api/v3/users/:u/repos, /orgs/:o/repos): an anonymous reader sees only public repositories, a signed-in one public ones plus those it ranks on, only `all` (owner/member view) or a site admin sees every one.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:22",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:26",
       anchor: "function rankSql(reader: Directory.Reader): ReachSql.RankSql {",
       status: "same",
       how: "",
@@ -3243,7 +3243,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1727",
       check:
         "repoPage (GET /api/repos, /api/v3/user/repos, readableRepos in auth/readable.ts, accounts/narrow.ts): lists only repositories the reader ranks on here plus those fed to its home (views), site admins all.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:223",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:227",
       anchor: "async function listRepos(",
       status: "different",
       how: "Each owning Tenant lists by the live rank (with public repos counted read) via GET /directory/repos, and the home lists an account's own and granted repos via GET /views/repos (views-ops.ts:826 bounds it by token and grant); reach is never read from a home copy, so it is as strong. Public repos appearing is not a widening (they are readable).",
@@ -3291,7 +3291,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2055",
       check:
         "searchRepos (GET /search/repositories via auth/readable.ts:180-215): candidates are only repositories the reader ranks on here plus fed views, narrowed by token and grant and by the caller's readable list; site admins' private-only pass.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:462",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:481",
       anchor: "function search(",
       status: "different",
       how: "GET /directory/search ranks each row for the reader (public counted read, public repos being readable) within grantedIds; its count is capped at MAX_SEARCH_COUNT 1,000 (main counted unbounded).",
@@ -4068,7 +4068,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check:
         "Acceptance-org repositories can't be made public (PATCH repo, /api/repos/:repo PATCH, create).",
-      system: "apps/repo/src/repo/repo-ops.ts:282",
+      system: "apps/repo/src/repo/repo-ops.ts:286",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4081,7 +4081,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:219",
       check:
         "A fork of a private repository can't be made public (its parent asked now).",
-      system: "apps/repo/src/repo/repo-ops.ts:266",
+      system: "apps/repo/src/repo/repo-ops.ts:270",
       anchor:
         'return invalid("visibility", "a fork\'s visibility can\'t be changed");',
       status: "different",
@@ -4105,7 +4105,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: "apps/repo/src/repo/repo-ops.ts:257",
+      system: "apps/repo/src/repo/repo-ops.ts:261",
       anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
       status: "same",
       how: "",
@@ -4117,7 +4117,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:357",
+      system: "apps/repo/src/repo/repo-ops.ts:363",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
@@ -4991,7 +4991,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/queue.ts:116",
       check:
         "Cross-references to other repositories' issues are sent only from public repositories (so a private repo's title never lands in another repo's timeline).",
-      system: "apps/repo/src/issues/issues-xref.ts:136",
+      system: "apps/repo/src/issues/issues-xref.ts:143",
       anchor: 'context.entity.visibility === "public"',
       status: "different",
       how: "A private repository's title still never lands in another repository: its reference is sent, as GitHub records one, but with no title or sentence (`said` undefined), so the target keeps only which issue named it and shows it to readers of the source (issues-xref.test).",
