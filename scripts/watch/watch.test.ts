@@ -254,7 +254,7 @@ void describe("act", () => {
     assert.equal(gh.issues.length, 2, "a new outage is a new issue");
   });
 
-  void it("a drill opens an outage issue marked as a drill, and the next ordinary run closes it", async () => {
+  void it("a drill opens an outage issue marked as a drill, and the ordinary watch closes it ten minutes on", async () => {
     const gh = fakeGitHub();
     const failing = await quick(
       async () => ({ status: 404, text: async () => "not found" }),
@@ -267,10 +267,16 @@ void describe("act", () => {
     assert.equal(
       gh.issues[0]!.state,
       "open",
-      "the drill's own run leaves it for the schedule to close",
+      "the drill's own run leaves it for the ordinary watch to close",
     );
 
-    await act(config(gh.github), await up(), "2026-12-17T20:05:00Z");
+    await act(config(gh.github), await up(), "2026-12-17T20:09:59Z");
+    assert.equal(
+      gh.issues[0]!.state,
+      "open",
+      "long enough for whoever looks every five minutes",
+    );
+    await act(config(gh.github), await up(), "2026-12-17T20:10:00Z");
     assert.equal(gh.issues[0]!.state, "closed");
     assert.match(gh.issues[0]!.comments[0]!, /^The drill is over/);
     assert.doesNotMatch(gh.issues[0]!.comments[0]!, /was down/);

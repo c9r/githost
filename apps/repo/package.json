@@ -79,6 +79,7 @@
     "./repo-client": "./src/repo/repo-client.ts",
     "./repo-service-client": "./src/repo/repo-service-client.ts",
     "./said": "./src/said/said.ts",
+    "./said-named": "./src/said/said-named.ts",
     "./said-client": "./src/said/said-client.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./spend-client": "./src/spend/spend-client.ts",

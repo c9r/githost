@@ -40,7 +40,7 @@ export type GroupOf<R extends RowFacts> = Pick<
 };
 export type ReadOf<R extends RowFacts> = Pick<
   Projects.Roadmap,
-  "iterations" | "milestones" | "manualOrder" | "groupsMore"
+  "iterations" | "milestones" | "manualOrder"
 > & {
   readonly groups: readonly GroupOf<R>[];
 };
@@ -104,8 +104,6 @@ export type RoadmapModel<R extends RowFacts> = {
   markers: Marker[];
   /** No sort applies: rows reorder by hand (GitHub's rule). */
   manualOrder: boolean;
-  /** Groups past this answer's page. */
-  groupsMore: number;
   /** The view has no date fields yet: the layout asks for them. */
   unset: boolean;
 };
@@ -319,7 +317,6 @@ export function roadmapOf<R extends RowFacts>(
     groups,
     markers: markersOf(read, settings, w, today),
     manualOrder: read.manualOrder,
-    groupsMore: read.groupsMore,
     unset: settings.startField === null && settings.targetField === null,
   };
 }

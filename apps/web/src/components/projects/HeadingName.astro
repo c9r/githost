@@ -1,7 +1,7 @@
 ---
 /**
  * A group's or a column's name as a heading draws it: an option's color dot, an assignee's mark,
- * the name, an iteration's dates (and "Current" for the current one), then the count.
+ * the name, an iteration's dates (and "Current" for the current one), then the count, unless it's empty.
  *
  * @example <HeadingName heading={group} count={group.count} />
  */
@@ -23,12 +23,13 @@ const { heading: h, count } = Astro.props;
   {h.iteration !== null && (
     <span class="pj-hn-dates">{iterationWords(h.iteration.startDate, h.iteration.duration)}{h.iteration.current && <span class="pj-hn-now">Current</span>}</span>
   )}
-  <span class="pj-hn-count">{count}</span>
+  {count > 0 && <span class="pj-hn-count">{count}</span>}
 </span>
 <style>
-  .pj-hn { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; }
+  .pj-hn { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
   .pj-hn > :global(.pj-dot), .pj-hn > :global(.mark) { align-self: center; }
-  .pj-hn-name { overflow-wrap: anywhere; }
+  .pj-hn > :not(.pj-hn-name) { flex: none; }
+  .pj-hn-name { min-width: 0; overflow-wrap: anywhere; }
   .pj-hn-dates { display: inline-flex; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); white-space: nowrap; }
   .pj-hn-now { color: var(--fg-accent); font-weight: var(--fw-medium); }
   .pj-hn-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; }

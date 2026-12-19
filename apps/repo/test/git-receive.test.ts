@@ -357,7 +357,7 @@ async function drain(repoId: number): Promise<void> {
         await instance.alarm();
         const due = state.storage.sql
           .exec<{ n: number }>(
-            "SELECT COUNT(*) AS n FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ?",
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE scheduled <= ?",
             Date.now(),
           )
           .one().n;
