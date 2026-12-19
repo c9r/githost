@@ -89,6 +89,11 @@ When the branch is behind its base, **Update branch** merges the base's new comm
 **Rebase instead** replays its commits on the base and force-pushes them. They're offered to people who can
 push to the branch, when it's in this repository and merges cleanly. `gh pr update-branch` works too.
 
+If the branch's rule lets you through (you're an administrator and it doesn't include administrators,
+or you're on its bypass list), the panel still lists what isn't met. To merge anyway, tick **Merge
+without meeting the rule** and choose **Bypass the rule and merge**. The merged pull request, Activity
+and the audit log say that you did, and what it skipped.
+
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 A comment or a change to an issue in the branch, written through githost, isn't new code, so approvals

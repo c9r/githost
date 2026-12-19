@@ -1,7 +1,10 @@
 // What a form's post keeps when it isn't saved (src/lib/kept-words.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
 import {
+  NOT_PROSE,
+  PROSE,
   keepable,
   refusalOf,
   showsWords,
@@ -176,4 +179,22 @@ void test("a description an edit didn't touch isn't something they wrote", () =>
     edit("Changed")?.fields.find((f) => f.name === "body")?.as,
     "prose",
   );
+});
+
+void test("every text area's words are kept, or said here not to be prose", () => {
+  const src = new URL("../src/", import.meta.url).pathname;
+  const names = new Map<string, string>();
+  for (const file of globSync("**/*.{astro,tsx}", { cwd: src }))
+    for (const [area] of readFileSync(src + file, "utf8").matchAll(
+      /<textarea[^>]*/g,
+    )) {
+      const name = /\sname="([^"]+)"/.exec(area)?.[1];
+      if (name !== undefined) names.set(name, file);
+    }
+  assert.ok(names.size > 10, "found the text areas");
+  for (const [name, file] of names)
+    assert.ok(
+      PROSE.has(name) !== NOT_PROSE.has(name),
+      `${file}: a text area named ${name}. Add it to PROSE in lib/kept-words.ts if people write prose in it, or to NOT_PROSE if they don't`,
+    );
 });

@@ -479,12 +479,14 @@ void describe("server rendering", () => {
       />builder-1<[\s\S]{0,200}?for[\s\S]{0,200}?>ada</,
     );
     assert.doesNotMatch(section("ready-h"), /Showing the/);
-    // Each agent says what it's on, or that it hasn't, with what it did lately; none of the
-    // machinery: no push counts, no conflict boxes, no sessions.
+    // Each agent with what it did lately; none of the machinery: no push counts, no conflict
+    // boxes, no sessions. builder-1's words weren't read here (its home answers 404), so the page
+    // makes no claim that it has said nothing (githost#135).
     assert.match(
       section("agents-h"),
-      />builder-1<[\s\S]*?Hasn't said what it's on\.[\s\S]*?Lately: [\s\S]*?opened #4/,
+      />builder-1<[\s\S]*?Lately: [\s\S]*?opened #4/,
     );
+    assert.doesNotMatch(section("agents-h"), /Hasn't said what it's on/);
     assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|\/sessions\//);
   });
 
