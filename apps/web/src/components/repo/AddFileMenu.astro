@@ -1,0 +1,23 @@
+---
+/**
+ * GitHub's "Add file" beside a folder's files, for whoever may write, on a branch: Create new file
+ * (the editor, `edit?new=1`), in the folder shown.
+ *
+ * @example <AddFileMenu repo={name} branch="main" dir="docs" />
+ */
+import Icon from "../Icon.astro";
+import Menu from "../Menu.astro";
+import { addFilePath } from "../../lib/format";
+interface Props {
+  repo: string;
+  branch: string;
+  /** The folder shown, "" at the root. */
+  dir: string;
+}
+const { repo, branch, dir } = Astro.props;
+---
+<Menu label="Add file" caret align="end" summaryClass="btn btn-sm">
+  <ul class="menu-list">
+    <li><a href={addFilePath(repo, branch, dir)}><Icon name="plus" />Create new file</a></li>
+  </ul>
+</Menu>
