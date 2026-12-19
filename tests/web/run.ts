@@ -14336,9 +14336,30 @@ jobs:
         "auto-add wasn't deleted",
       );
 
-      // Insights: the default chart by Status; grouped and filtered from the query; saved, renamed, deleted.
+      // Insights: it opens on the burn-up; the chart by Status; grouped and filtered from the query;
+      // saved, renamed, deleted.
       const charts = `${base}/insights`;
-      const ip = await b.get(charts);
+      const bu = await b.get(charts);
+      expect(
+        bu.status === 200 &&
+          shows(bu.html, "Burn up") &&
+          shows(bu.html, "Not planned") &&
+          shows(bu.html, "Show the data as a table"),
+        `${charts}: ${bu.status}`,
+      );
+      inBudget(charts, bu);
+      v = await audit(charts, bu.html);
+      expect(v.length === 0, v.join("\n    "));
+      for (const range of ["1m", "3m", "max"]) {
+        const at = `${charts}?range=${range}&filter=${encodeURIComponent("is:issue")}`;
+        const drawn = await b.get(at);
+        expect(
+          drawn.status === 200 && shows(drawn.html, "Burn up"),
+          `${at}: ${drawn.status}`,
+        );
+        inBudget(at, drawn);
+      }
+      const ip = await b.get(`${charts}?chart=status`);
       expect(
         ip.status === 200 &&
           shows(ip.html, "Items by Status") &&
@@ -15201,8 +15222,18 @@ jobs:
       inBudget(`${list}/${zebra}/views/1`, first1);
       v = await audit(`${list}/${zebra}/views/1`, first1.html);
       expect(v.length === 0, v.join("\n    "));
-      // Its Insights too, as GitHub's: the chart, with nothing to change.
-      const charts = await visitor.get(`${list}/${zebra}/insights`);
+      // Its Insights too, as GitHub's: the burn-up and the chart by Status, with nothing to change.
+      const burnup = await visitor.get(`${list}/${zebra}/insights`);
+      expect(
+        burnup.status === 200 &&
+          shows(burnup.html, "Burn up") &&
+          !shows(burnup.html, "New chart"),
+        `a public Project's burn-up for a visitor: ${burnup.status}`,
+      );
+      inBudget(`${list}/${zebra}/insights`, burnup);
+      const charts = await visitor.get(
+        `${list}/${zebra}/insights?chart=status`,
+      );
       expect(
         charts.status === 200 &&
           shows(charts.html, "Items by Status") &&
