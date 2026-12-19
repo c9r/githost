@@ -9602,8 +9602,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           shared: [],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
@@ -9651,8 +9649,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           ],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });

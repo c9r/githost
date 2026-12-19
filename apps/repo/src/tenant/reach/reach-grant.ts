@@ -102,11 +102,17 @@ function grantOf(
  * An agent's stop from JSON: null for none, undefined when `v` is neither. A fact without one was
  * recorded by an auth from before agents could be stopped, and queued since: there was none.
  */
+/** Most characters of a stop's why (auth's Stop.MAX_WHY). */
+const MAX_STOP_WHY = 500;
+
 function stopOf(v: unknown): Reach.AgentStop | null | undefined {
   if (v === null || v === undefined) return null;
-  return isObject(v) && isInt(v.at) && isStr(v.by) && v.by !== ""
-    ? { at: v.at, by: v.by }
-    : undefined;
+  if (!(isObject(v) && isInt(v.at) && isStr(v.by) && v.by !== ""))
+    return undefined;
+  // A why past MAX_STOP_WHY is cut, never the grant's refusal: it's words for the page alone.
+  return isStr(v.why)
+    ? { at: v.at, by: v.by, why: v.why.slice(0, MAX_STOP_WHY) }
+    : { at: v.at, by: v.by };
 }
 
 /** What auth tells the home of an agent revoked or retired: a grant of nothing. */
