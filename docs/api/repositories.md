@@ -203,8 +203,8 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `block_creations`, `required_conversation_resolution`. An absent field means null or false,
-  but an absent `block_creations` leaves the pattern's as it is, so a tool that doesn't know it never
-  opens what an owner closed.
+  but an absent `block_creations` leaves the pattern's as it is. GitHub turns it off; here older rules have
+  it on, and a tool that doesn't know it shouldn't open what an owner closed. Send `false` to turn it off.
   `restrictions` must be null, and `dismissal_restrictions` and the bypass list's `apps` empty, or it's
   422: limit who may push with a role's or a token's refs instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
@@ -267,8 +267,10 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   from its first change on. `block_creations` refuses it, except to the bypass list (or an admin with
   `enforce_admins` off). Without it, the branch can start with commits nobody reviewed, and a workflow
   that runs on it (`on: push` with `branches: [release/*]`) runs their code, with the secrets
-  [its run gets](../using/ci.md#secrets-and-forks). A rule from before this setting that requires pull
-  requests has it on, since it refused new branches then.
+  [its run gets](../using/ci.md#secrets-and-forks). A new branch isn't held to the rule's required
+  checks either: they hold its pull requests. A rule saved before this setting reads as it behaved then:
+  on where it required pull requests, off where it didn't. A later change to the rule that doesn't name
+  `block_creations` leaves that as it was.
 - **Pushes** to a branch under a rule: refused if it requires pull requests, unless the pusher is
   in its bypass list (or an admin with `enforce_admins` off); deletions need
   `allow_deletions`, for everyone (admins and bypass actors included, as on GitHub); `lock_branch` refuses everything; force pushes need `allow_force_pushes`;
