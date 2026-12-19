@@ -3,6 +3,7 @@
 // notify/participant-page, the next page of an item's earlier commenters, read from DO SQL.
 import * as Queue from "@githost/lib/queue";
 import * as EventsSql from "../events/events-sql.ts";
+import * as Words from "../events/words.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -34,6 +35,7 @@ function receiveParticipantPage(
         event,
         outbox,
         message.after,
+        message.words === true,
       );
     });
   });
@@ -50,14 +52,19 @@ async function receiveTeamPage(
   const { sql } = context;
   const { type: _, ...at } = message;
   const [event] = EventsSql.selectAfter(sql, message.seq - 1, 1);
-  if (event === undefined || event.seq !== message.seq || event.actor === null)
-    return;
+  if (event === undefined || event.seq !== message.seq) return;
+  // Whose mention it was: an edit by someone else still reaches whom the author's text named.
+  const by =
+    message.words === true
+      ? Words.written(sql, event)?.author.accountId
+      : event.actor?.accountId;
+  if (by === undefined) return;
   let page;
   try {
     page = await context.ports.tenant.expandTeams(
       message.orgId,
       message.slugs,
-      event.actor.accountId,
+      by,
       message.after,
     );
   } catch (error) {
@@ -85,12 +92,21 @@ async function receiveTeamPage(
     const repo = RepoSql.select(sql);
     if (repo === undefined) return;
     ReplicationOps.batched(context, Date.now(), (outbox) => {
-      NotifyRecord.recordTeamPage(
-        { sql, entity: repo },
-        event,
-        outbox,
-        members,
-      );
+      if (message.words === true)
+        NotifyRecord.rewriteTeamPage(
+          { sql, entity: repo },
+          event,
+          outbox,
+          members,
+          message.slugs,
+        );
+      else
+        NotifyRecord.recordTeamPage(
+          { sql, entity: repo },
+          event,
+          outbox,
+          members,
+        );
     });
     if (next !== null)
       NotifyRecord.enqueueTeamPage(sql, { ...at, after: next, tries: 0 });
