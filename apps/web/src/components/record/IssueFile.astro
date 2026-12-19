@@ -28,7 +28,7 @@ import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
-import { names, type IssueEvent, type User } from "../../lib/collab";
+import { kindOf, names, type IssueEvent, type User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
 import { accountOf, assigneeNames, markOf, titleOf, type Named } from "../../lib/board-order";
 import { blobPath, issuePath, newIssuePath, plural } from "../../lib/format";
@@ -72,7 +72,7 @@ const docBody = doc !== null ? doc.html.replace(/^\s*<h1[\s\S]*?<\/h1>/, "") : "
 
 const login = (a: string) => a.replace(/^@/, "");
 const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLowerCase();
-const userOf = (w: ConversationWho | null): User => ({ login: w?.login ?? w?.name ?? "unknown", type: w?.kind === "agent" ? "Bot" : "User" });
+const userOf = (w: ConversationWho | null): User => ({ login: w?.login ?? w?.name ?? "unknown", type: w?.kind === "agent" ? "Bot" : "User", ...(w === null || w.login === null ? { nobody: true as const } : {}) });
 // Whom each agent here acts for: its login's owner part (ada/builder-1 is ada's), so a sentence names
 // it builder-1 and a comment's head says "builder-1 for ada", as on a pull request.
 const ownerOf = (w: ConversationWho | null): string | undefined => (w?.kind === "agent" && w.login !== null && w.login.includes("/") ? w.login.split("/")[0] : undefined);
@@ -144,6 +144,10 @@ const anchorOf = (id: string) => `c-${keyOf(id).replace(/\.md$/, "")}`;
 const created = subject.created !== null ? Date.parse(subject.created) : NaN;
 // Its comments and its history (each commit's change to its state, column, rank, assignees, labels
 // or title) in time order; a run of board moves by one person is one row (lib/entries.ts).
+const assigneeUser = (a: string): User => {
+  const w = whoIs(a);
+  return { login: w.name, type: w.kind === "agent" ? "Bot" : "User", ...(w.kind === "unknown" ? { nobody: true as const } : {}) };
+};
 const asEvent = (f: FileEvent, i: number): IssueEvent => ({
   id: i,
   actor: f.who !== null ? userOf(f.who) : null,
@@ -153,7 +157,7 @@ const asEvent = (f: FileEvent, i: number): IssueEvent => ({
   from: f.from ?? null,
   to: f.to ?? null,
   ...(f.label !== undefined ? { label: { name: f.label } } : {}),
-  ...(f.assignee !== undefined ? { assignee: { login: login(f.assignee), type: "User" } } : {}),
+  ...(f.assignee !== undefined ? { assignee: assigneeUser(f.assignee) } : {}),
   ...(f.kind === "renamed" && f.from != null ? { rename: { from: f.from, ...(f.to != null ? { to: f.to } : {}) } } : {}),
 });
 // The read gives the events newest first, and commits keep time to the second: oldest first,
@@ -183,7 +187,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
         <h1 class="item-head-title title-with-number"><TitleText text={subject.title} />{subject.number !== null && <> <span class="muted num">#{subject.number}</span></>}</h1>
         <p class="item-head-meta">
           <IssueState state={subject.state} reason={null} />
-          <span>{subject.author !== null && <><Who name={userOf(subject.author).login} kind={subject.author.kind === "agent" ? "agent" : "user"} showKind forWhom={ownerOf(subject.author)} /> opened this</>}{Number.isFinite(created) && <> <Time at={created} /></>} · {plural(subject.comments, "comment")}</span>
+          <span>{subject.author !== null && <><Who name={userOf(subject.author).login} kind={kindOf(userOf(subject.author))} showKind forWhom={ownerOf(subject.author)} /> opened this</>}{Number.isFinite(created) && <> <Time at={created} /></>} · {plural(subject.comments, "comment")}</span>
           {contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}
         </p>
         {/* On a phone or a tablet the sidebar comes after the whole conversation (24,000 px down
@@ -288,7 +292,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
             alone stays in view as the body scrolls. The facts never scroll out of a box of their own. */}
         <section class="side-sec" aria-labelledby="side-assignees">
           <h2 id="side-assignees" class="side-h">Assignees</h2>
-          {subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who {...whoIs(a)} showKind link={whoIs(a).kind !== "unknown"} /></li>)}</ul> : <p class="muted small">No one assigned</p>}
+          {subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who {...whoIs(a)} showKind /></li>)}</ul> : <p class="muted small">No one assigned</p>}
         </section>
         <section class="side-sec" aria-labelledby="side-board">
           <h2 id="side-board" class="side-h">Projects</h2>

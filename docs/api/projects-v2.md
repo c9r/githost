@@ -6,6 +6,8 @@ order: 15
 
 # GitHub's Projects API
 
+To use Projects in the browser or as an agent, start with the [Projects guide](../using/projects.md).
+
 githost serves GitHub's Projects (the ones GitHub calls "Projects", formerly "Projects v2"): a project
 belongs to a person or an organization, and holds issues and pull requests from any of its
 repositories, and drafts. It's not the same thing as a [folder's project](projects.md), which is a
@@ -27,6 +29,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                     |
 | `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                              |
 | `GET …/projectsV2/{number}/views/{view_number}/items`                                            | A page of a view's items, its filter applied, in its order.                                      |
+| `GET …/projectsV2/{number}/views`, `GET`, `PATCH`, `DELETE …/views/{view_number}`                | githost's: its views in order; a view; change one (POST's body, each key optional); delete one.  |
 
 Where githost differs:
 
@@ -51,7 +54,12 @@ Where githost differs:
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
 - **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
   `roadmap` (its start and target fields, zoom and markers) and `columns` (a board's column limits and
-  hidden columns). GitHub keeps these too, but its API shows none. githost's web sets them.
+  hidden columns). GitHub keeps these too, but its API shows none. `POST …/views` takes them as a view
+  answers them, so a view read is a view that can be made again.
+- **GitHub's REST makes views but doesn't list, change or delete them**, so githost adds those under
+  the same path. `PATCH …/views/{view_number}` takes POST's body with each key optional, as
+  `updateProjectV2View` does: `slice_by: null` clears the slice, `filter: ""` clears the filter, and
+  `after` moves the view after another (its number), or first for `null`.
 - **Every project starts with "View 1"**, a table of Title, Assignees and Status, as on GitHub. A new
   board's columns are Status unless the request names a single select or iteration field. A project
   keeps at least one view.
@@ -67,7 +75,8 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
   `resource(url)` takes an issue's or a pull request's URL.
 - `ProjectV2` has `fields`, `field(name)`, `items`, `views` and `view(number)`. A view has its
   `layout`, `filter`, `fields` (the visible ones), `groupByFields`, `verticalGroupByFields`,
-  `sortByFields` and `configuration`.
+  `sortByFields` and `configuration`, and githost's `sliceByField`, `fieldSums`, `roadmap` and
+  `columns`.
 - An item has its `content` (`Issue`, `PullRequest` or `DraftIssue`), `fieldValues` and
   `fieldValueByName`.
 - The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
@@ -76,6 +85,14 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
   `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and
   `deleteProjectV2Item`; `createProjectV2View`, `updateProjectV2View` and `deleteProjectV2View`;
   and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
+- A view is saved whole. GitHub's `ProjectV2ViewConfigurationInput` takes only `visibleFieldIds`, and
+  githost's takes the rest of what a view keeps, under the names a view reads them by:
+  `groupByFieldIds`, `verticalGroupByFieldIds`, `sortByFields` (`[{fieldId, direction}]`), and
+  githost's `sliceByFieldId` (`null` clears it), `fieldSums` (`{fieldIds, count}`), `roadmap`
+  (`{startFieldId, targetFieldId, zoom, markers}`) and `columns` (`{limits, hidden}`). Anything left
+  out stays as it was. `createProjectV2View` takes the same, so a duplicate is one call.
+- `updateProjectV2ViewPosition(projectId, viewId, afterId)` is githost's. It moves a view among the
+  tabs as GitHub's `updateProjectV2ItemPosition` moves an item, first when `afterId` is null.
 
 What a request costs doesn't grow with the projects, items or fields it reads:
 
@@ -84,7 +101,10 @@ What a request costs doesn't grow with the projects, items or fields it reads:
 - A project by number is one directory read and one call to the project. That call returns its
   fields too.
 - A page of items is one more call. Each item's issue or pull request is answered from the facts the
-  item keeps: title, body, state, people, labels, milestone, repository.
+  item keeps: title, state, people, labels, milestone, repository.
+- Asking for `body` on a page's issues and pull requests is one call more for the whole page. The
+  project reads them from their repositories, at most 20 of them, so a page whose items come from
+  more ends early and the next page goes on.
 - A project's views are one call, every view with the project's fields. `views` and `view(number)`
   share it.
 - A field that needs more of a project (its fields, its views, a page of its items) isn't served on
@@ -163,8 +183,11 @@ The rule reaches the rest of a folder's project too:
 
 ## Items follow their issues
 
-Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and
-sub-issue summary, so a project is read in one call however many repositories it draws from.
+Each item keeps a copy of its issue's title, state, labels, assignees, milestone, type and
+sub-issue summary, so a project is read in one call however many repositories it draws from. It keeps
+no copy of the issue's text. Where REST, GraphQL or the item's panel shows a body, it's read from the
+issue then, as the reader: it's what the issue says now, and only for someone who can read the issue.
+A draft's text is the project's own.
 
 - When an issue or pull request changes, its repository tells each project it's an item of, through
   the repository's own queue. A project's copy is normally current within a second of the change.

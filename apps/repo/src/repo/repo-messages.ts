@@ -27,6 +27,7 @@ import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
 import * as OverlapActor from "../overlap/overlap-actor.ts";
+import * as OverlapsActor from "../overlaps/overlaps-actor.ts";
 import * as ForksActor from "../forks/forks-actor.ts";
 import * as WikiActor from "../wiki/wiki-actor.ts";
 import * as ExportActor from "../export/export-actor.ts";
@@ -62,6 +63,7 @@ type RepoDomainMessage =
   | ReleasesActor.Message
   | WatchesActor.Message
   | OverlapActor.Message
+  | OverlapsActor.Message
   | ProvenanceActor.Message
   | CiActor.Message
   | ForksActor.Message
@@ -127,6 +129,8 @@ async function receiveRepoDomainMessage(
       return WatchesActor.receive(access, message as WatchesActor.Message);
     case "overlap":
       return OverlapActor.receive(access, message as OverlapActor.Message);
+    case "overlaps":
+      return OverlapsActor.receive(access, message as OverlapsActor.Message);
     case "ci":
       return CiActor.receive(access, message as CiActor.Message);
     case "releases":
@@ -175,6 +179,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ReleasesActor.policies,
   ...WatchesActor.policies,
   ...OverlapActor.policies,
+  ...OverlapsActor.policies,
   ...ProvenanceActor.policies,
   ...CiActor.policies,
   ...ForksActor.policies,
@@ -411,6 +416,7 @@ const SETTINGS: readonly (keyof Repo.Settings)[] = [
   "allowRebaseMerge",
   "allowAutoMerge",
   "deleteBranchOnMerge",
+  "publicStatuses",
 ];
 
 /** A body's `settings`: the ones given, each a boolean; undefined without any. */

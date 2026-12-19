@@ -25,6 +25,12 @@ pub struct Agent {
     /// the owner's own Claude login rather than through the door (claude_login.rs).
     #[serde(default)]
     pub remote_control: bool,
+    /// The model its session runs on and how hard it thinks, as githost chose them, in the harness's
+    /// own words. Not said (an older githost, or a session taken back): this runner's own setting.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 fn yes() -> bool {
@@ -78,11 +84,21 @@ pub struct Job {
     /// For `remove`: the folder to take out of the agent's folder, relative to it.
     #[serde(default)]
     pub path: Option<String>,
+    /// For `stop`: why, from githost's causes, when it isn't a suspension (`canceled`, a cancel
+    /// that leaves the agent reachable). Absent, a stop is `suspended`.
+    #[serde(default)]
+    pub cause: Option<String>,
     /// The goal repository's devcontainer.json, read and normalized by githost at a start
     /// (devcontainer.rs): absent when it has none. In a container, githostd keeps it for the agent's
     /// later jobs, which don't carry it.
     #[serde(default)]
     pub devcontainer: Option<crate::devcontainer::Devcontainer>,
+    /// On a start, fresh, resume or wake: the machine's idle timeout, GitHub's codespace field, as
+    /// githost sets it from its one rule (liveness.md). Absent or null, githostd's configured
+    /// default; 0, never put to sleep for idleness (something reaches the session that githost can't
+    /// hear, so nothing could start it again). The latest job's value holds until the next.
+    #[serde(default)]
+    pub idle_timeout_minutes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +120,10 @@ pub struct ReportAnswer {
     /// Sessions githost has no record of on this runner.
     #[serde(default)]
     pub unknown: Vec<String>,
+    /// Sessions someone has open now (the run page's viewers): only these upload a running turn's
+    /// transcript as it grows. Absent from a githost that doesn't say, and then every session does.
+    #[serde(default)]
+    pub watched: Option<Vec<String>>,
 }
 
 /// A session as githost has it (`GET /api/runner`).
@@ -229,27 +249,32 @@ impl Client {
         serde_json::from_value(v).map_err(|e| format!("token: {e}"))
     }
 
+    /// A move, said both ways: the old `state` and `why`, which auth reads until it takes the typed
+    /// fields, and the typed report (`crate::cause::Report`). A plain move has only its status.
     pub fn state(&self, session: &str, state: &str, why: Option<&str>) -> Res<()> {
-        self.state_until(session, state, why, None)
+        let status = if state == "asleep" {
+            crate::cause::WAITING
+        } else {
+            crate::cause::IN_PROGRESS
+        };
+        self.report_state(session, state, why, &crate::cause::Report::status(status))
     }
 
-    /// A move, and for a sleep on Claude's limit, when the limit resets (epoch ms): githost holds
-    /// wakes until then and wakes the session itself at that time. A server that doesn't know
-    /// `until` takes it as a plain sleep.
-    pub fn state_until(
+    /// A move with its report. For a sleep on a limit, `until` is when it resets (epoch ms): githost
+    /// holds wakes until then and wakes the session itself at that time. A server that doesn't know
+    /// the typed fields reads `state`, `why` and `until` as before.
+    pub fn report_state(
         &self,
         session: &str,
         state: &str,
         why: Option<&str>,
-        until: Option<i64>,
+        report: &crate::cause::Report,
     ) -> Res<()> {
         let mut b = serde_json::json!({ "state": state });
         if let Some(w) = why {
             b["why"] = w.into();
         }
-        if let Some(u) = until {
-            b["until"] = u.into();
-        }
+        report.put(&mut b);
         self.post(&format!("/api/runner/sessions/{session}/state"), &b)
             .map(|_| ())
     }
@@ -308,7 +333,7 @@ impl Client {
         offset: u64,
         bytes: &[u8],
         last: bool,
-    ) -> Result<(), Result<u64, String>> {
+    ) -> Result<Option<Vec<String>>, Result<u64, String>> {
         let url = format!(
             "{}/api/runner/sessions/{session}/transcript?offset={offset}{}",
             self.host,
@@ -324,13 +349,17 @@ impl Client {
         let status = r.status().as_u16();
         let mut s = String::new();
         let _ = r.body_mut().as_reader().read_to_string(&mut s);
+        // Which sessions someone has open, when githost says (`ReportAnswer::watched`).
+        let watched = |v: &serde_json::Value| -> Option<Vec<String>> {
+            serde_json::from_value(v["watched"].clone()).ok()
+        };
         match status {
-            200..=299 => Ok(()),
+            200..=299 => Ok(watched(&serde_json::from_str(&s).unwrap_or_default())),
             409 => {
                 let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
                 // Already closed: githost has the whole transcript and takes no more.
                 if v["final"] == serde_json::json!(true) {
-                    return Ok(());
+                    return Ok(watched(&v));
                 }
                 Err(v["have"]
                     .as_u64()

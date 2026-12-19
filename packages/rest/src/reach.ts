@@ -11,6 +11,11 @@
 // may read. Anyone else is answered as for a name that's nobody's, so naming an agent on a public
 // repository doesn't tell a stranger that it's asleep, or out of budget.
 //
+// The whole answer is for those whose words start the agent's turns as the Inbox judges it (repo's
+// slots-ops.ts): its own tree, and whoever writes a repository where it works. Others read that it
+// works here and whose it is, the same in every case: when it reads them depends on its budget,
+// which is its owner's business.
+//
 // Subrequests, fixed (REACH_CALLS): the repository and the agent by name (one directory batch), the
 // agent's Account (1), the names of its owner and creator with the repository's Tenant (one
 // directory batch), the Tenant (1), and the goal's title (1, only for an issue goal in this
@@ -65,6 +70,13 @@ interface AgentReach {
   readonly manage: boolean;
 }
 
+/** What someone outside is told, alike in every case. */
+interface OutsideReach {
+  readonly login: string;
+  readonly state: "uncertain";
+  readonly owner: string;
+}
+
 const lc = (s: string): string => s.toLowerCase();
 
 /** How the agent stands, from what's stored and where the comment is (no I/O; exported for its tests). */
@@ -97,8 +109,8 @@ async function agentReach(
   access: ReachAccess,
   here: { readonly owner: string; readonly name: string },
   login: string,
-): Promise<AgentReach> {
-  signedIn(deps);
+): Promise<AgentReach | OutsideReach> {
+  const viewer = signedIn(deps);
 
   const [repos, agents] = await batch(deps.directory, [
     repoByNameQuery(here.owner, here.name),
@@ -132,7 +144,7 @@ async function agentReach(
     people.find((p) => p.id === id)?.login ??
     owned.filter((g) => g.id === id).map((g) => g.owner + "/" + g.name)[0];
 
-  const { reads, works } = await TenantClient.mentioned(
+  const { reads, works, writes } = await TenantClient.mentioned(
     await access.tenant(),
     { tenantId },
     { repoId: repo.id, agentId: agent.id, chain: agentView.chain },
@@ -143,6 +155,16 @@ async function agentReach(
     agentView.grant.repos === "all" ||
     agentView.grant.repos.includes(repo.id);
   if (!reads || !(agentView.sees || (works && within))) throw notFound();
+  const whole = agent.owner + "/" + agent.name;
+  const owner = loginOf(agentView.ownerId) ?? "";
+  const own =
+    agentView.manage ||
+    viewer.accountId === agent.id ||
+    viewer.accountId === agentView.ownerId ||
+    agentView.chain.includes(viewer.accountId) ||
+    viewer.ownerId === agentView.ownerId;
+  if (!own && !(writes && works && within))
+    return { login: whole, state: "uncertain", owner };
 
   const g = agentView.session?.goal ?? null;
   let goal: AgentReach["goal"] = null;
@@ -159,13 +181,12 @@ async function agentReach(
       goal = { repo: g.repo, path: g.path, title: null };
   }
 
-  const owner = loginOf(agentView.ownerId) ?? "";
   const creator =
     agentView.creatorId !== null && isAgentId(agentView.creatorId)
       ? loginOf(agentView.creatorId)
       : undefined;
   return {
-    login: agent.owner + "/" + agent.name,
+    login: whole,
     state: stateOf({
       session: agentView.session,
       exhausted: agentView.exhausted,
@@ -179,5 +200,5 @@ async function agentReach(
   };
 }
 
-export type { AgentReach, ReachAccess, ReachState };
+export type { AgentReach, OutsideReach, ReachAccess, ReachState };
 export { REACH_CALLS, agentReach, stateOf };

@@ -28,6 +28,7 @@ import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
 import { excerptIn } from "../../events/excerpt.ts";
+import { withoutSentence } from "../../events/words.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
@@ -36,6 +37,7 @@ import * as TimelineSql from "../timeline/timeline-sql.ts";
 import type * as Listing from "../listing/listing.ts";
 import * as ListingFillOps from "../listing/listing-fill-ops.ts";
 import * as ListingSql from "../listing/listing-sql.ts";
+import * as RetiredSql from "../listing/retired-sql.ts";
 import * as SpendOps from "../listing/spend-ops.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import * as Ingest from "./ingest.ts";
@@ -532,7 +534,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             actorId: v.actorId,
             actorHome: v.actorHome,
             kind: v.kind,
-            payload: v.payload,
+            payload: withoutSentence(v.payload),
             involved: v.involved,
             subject: parseSubject(v.subject),
             title: isStr(v.title) ? v.title : null,
@@ -741,6 +743,7 @@ function applyEvent(
       return true;
     case "account/deleted":
       ListingSql.remove(sql, e.accountId);
+      RetiredSql.remove(sql, e.accountId);
       DirectorySql.removeAccount(sql, e.accountId);
       ReachSql.deleteAgentKeys(sql, e.accountId);
       // The audit log keeps the id, and no longer says whose it was.
@@ -772,6 +775,8 @@ function applyEvent(
       // For good: the lists of agents at work leave it out, and so do the organization's members and
       // teams.
       DirectorySql.retireAccount(sql, e.accountId, e.at);
+      // What it last said stays in its team's list, marked retired.
+      RetiredSql.place(sql, e.accountId);
       if (
         AuditActs.following(context, e.at, "agent-retired", () =>
           ReachSql.removeMember(sql, e.accountId),

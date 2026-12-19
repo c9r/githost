@@ -93,6 +93,14 @@ interface ProjectPorts {
   readonly repoPermission: (
     repoId: number,
   ) => Promise<Projects.RepoPermission | null>;
+  /**
+   * The text of the repository's issues and pull requests with these numbers, as the caller may read
+   * them (1). Throws as the Repo answered (404 for one the caller can't read).
+   */
+  readonly texts: (
+    repoId: number,
+    numbers: readonly number[],
+  ) => Promise<Issues.Texts["texts"]>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
   /** The directory's counts: items not archived, and fields. */
@@ -704,6 +712,18 @@ async function patch(
     p.public === null &&
     p.template === null;
   const { project } = await allowed(ctx, onlyState ? "write" : "admin");
+  const lines = (t: string | null): string => (t ?? "").replace(/\r\n?/g, "\n");
+  if (
+    p.readme !== null &&
+    p.readmeWas !== null &&
+    lines(p.readmeWas) !== lines(project.readme) &&
+    lines(p.readme) !== lines(project.readme)
+  )
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the README changed since it was read",
+    });
   const next: Projects.ProjectVal = {
     ...project,
     title: p.title === null ? project.title : checkTitle(p.title),
@@ -1010,11 +1030,7 @@ function parseCursor(raw: string): {
 
 async function items(
   ctx: ProjectContext,
-  q: {
-    readonly archived: Projects.Archived;
-    readonly first: number;
-    readonly after: string | undefined;
-  },
+  q: Projects.ItemsQuery,
 ): Promise<Projects.FramedItems> {
   const first = Math.min(Math.max(q.first, 0), Projects.MAX_PAGE);
   const page = ProjectsSql.selectItems(ctx.sql, {
@@ -1022,16 +1038,60 @@ async function items(
     first,
     after: q.after === undefined ? undefined : parseCursor(q.after),
   });
-  const { readable } = await allowed(ctx, "read", reposOf(page.items));
-  const last = page.items.at(-1);
+  const kept = q.texts ? Projects.withinTextRepos(page.items) : page.items;
+  const more = page.more || kept.length < page.items.length;
+  const { readable } = await allowed(ctx, "read", reposOf(kept));
+  const last = kept.at(-1);
   return {
     ...framed(ctx),
     page: {
-      rows: page.items.map((i) => seen(readable, i)),
+      rows: kept.map((i) => seen(readable, i)),
       total: page.total,
-      after: page.more && last !== undefined ? cursorOf(last) : null,
+      after: more && last !== undefined ? cursorOf(last) : null,
     },
   };
+}
+
+/** A repository that answered it isn't the caller's to read: its texts are left out, not an error. */
+const unreadable = (e: unknown): boolean =>
+  e instanceof HttpError &&
+  (e.status === 404 || (e.status === 403 && e.type === "forbidden"));
+
+/**
+ * What these items' issues and pull requests say now: the Project keeps no copy, so each repository is
+ * asked, as the caller, for its own in one call, MAX_TEXT_REPOS at most. A draft's text is its item's.
+ */
+async function texts(
+  ctx: ProjectContext,
+  itemIds: readonly number[],
+): Promise<Projects.ItemTexts> {
+  await allowed(ctx, "read");
+  const byRepo = new Map<number, Map<number, number>>();
+  for (const r of ProjectsSql.selectContentRefs(ctx.sql, itemIds)) {
+    const numbers = byRepo.get(r.repoId) ?? new Map<number, number>();
+    numbers.set(r.number, r.itemId);
+    byRepo.set(r.repoId, numbers);
+  }
+  if (byRepo.size > Projects.MAX_TEXT_REPOS)
+    return invalid(
+      `at most ${String(Projects.MAX_TEXT_REPOS)} repositories' items at once`,
+    );
+  const read = await Promise.all(
+    [...byRepo].map(async ([repoId, numbers]) => {
+      try {
+        return (await ctx.ports.texts(repoId, [...numbers.keys()])).flatMap(
+          (t) => {
+            const itemId = numbers.get(t.number);
+            return itemId === undefined ? [] : [{ itemId, body: t.body }];
+          },
+        );
+      } catch (e) {
+        if (unreadable(e)) return [];
+        throw e;
+      }
+    }),
+  );
+  return { texts: read.flat() };
 }
 
 async function item(ctx: ProjectContext, itemId: number): Promise<WithItem> {
@@ -1059,7 +1119,6 @@ async function factsOf(
     number: issue.number,
     isPull: issue.isPull,
     title: issue.title,
-    body: issue.body,
     state: issue.state,
     stateReason: issue.stateReason,
     merged: issue.mergedAt !== null,
@@ -1437,6 +1496,47 @@ function storedOf(
   }
 }
 
+/**
+ * A value given by names, as a ValueSet: the field by its name and an option or iteration by its,
+ * without regard to case; 422 naming what the Project has when one isn't there.
+ */
+function namedSetOf(
+  fields: readonly Projects.FieldVal[],
+  n: Projects.NamedSet,
+): Projects.ValueSet {
+  const lc = (s: string) => s.toLowerCase();
+  const field =
+    fields.find((f) => lc(f.name) === lc(n.field)) ??
+    invalid(
+      `no field ${JSON.stringify(n.field)} here: its fields are ${fields.map((f) => f.name).join(", ")}`,
+    );
+  const v = n.value;
+  if (v === null) return { fieldId: field.fieldId, value: null };
+  if (field.dataType === "SINGLE_SELECT") {
+    const o =
+      typeof v === "string"
+        ? field.options.find((x) => lc(x.name) === lc(v))
+        : undefined;
+    return o === undefined
+      ? invalid(
+          `${field.name} is one of ${field.options.map((x) => x.name).join(", ")}`,
+        )
+      : { fieldId: field.fieldId, value: { optionId: o.id } };
+  }
+  if (field.dataType === "ITERATION") {
+    const its = field.iteration?.iterations ?? [];
+    const i =
+      typeof v === "string"
+        ? its.find((x) => lc(x.title) === lc(v))
+        : undefined;
+    return i === undefined
+      ? invalid(`${field.name} is one of ${its.map((x) => x.title).join(", ")}`)
+      : { fieldId: field.fieldId, value: { iterationId: i.id } };
+  }
+  // Text, a number and a date as storedOf reads REST's raw value; anything else it refuses there.
+  return { fieldId: field.fieldId, value: { raw: v } };
+}
+
 /** An item changed since the caller read it (githost's web's `expect`): the item as it is now. */
 class ItemConflict extends Error {
   readonly now: WithItem;
@@ -1519,15 +1619,15 @@ async function patchItem(
   );
   await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, p.expect, readable);
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
     ctx,
     had,
-    p.values.map((v) => v.fieldId),
+    values.map((v) => v.fieldId),
   );
-  const byId = new Map(
-    ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
-  );
-  const sets = p.values.map((v) => {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const sets = values.map((v) => {
     const field =
       byId.get(v.fieldId) ?? invalid(`no field ${String(v.fieldId)} here`);
     if (v.value === null) {
@@ -1896,6 +1996,10 @@ async function createView(
       c.verticalGroupBy.length > 0
         ? c.verticalGroupBy
         : defaults.verticalGroupBy,
+    sliceBy: c.sliceBy,
+    fieldSums: c.fieldSums ?? defaults.fieldSums,
+    roadmap: c.roadmap ?? defaults.roadmap,
+    columns: c.columns ?? defaults.columns,
     creator: caller,
   });
   const view = ProjectsSql.insertView(ctx.sql, v, ctx.now);
@@ -1937,8 +2041,18 @@ async function patchView(
     updatedAt: ctx.now,
   });
   ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  if (p.after !== null) {
+    const after = p.after.viewNumber;
+    if (after === number) invalid("a view can't go after itself");
+    if (after !== null && ProjectsSql.selectView(ctx.sql, after) === undefined)
+      invalid(`after: ${String(after)} isn't a view here`);
+    ProjectsSql.moveView(ctx.sql, number, after);
+  }
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...framed(ctx), view: v };
+  return {
+    ...framed(ctx),
+    view: p.after === null ? v : (ProjectsSql.selectView(ctx.sql, number) ?? v),
+  };
 }
 
 /**
@@ -2091,11 +2205,13 @@ async function viewItems(
   ctx: ProjectContext,
   number: number,
   q: Projects.ViewItemsQuery,
-): Promise<Projects.FramedItems> {
+): Promise<Projects.FramedViewItems> {
   const live = ProjectsSql.selectLiveItems(ctx.sql);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
-  const view = views.find((v) => v.number === number) ?? notFound();
+  const view =
+    (number === 0 ? views[0] : views.find((v) => v.number === number)) ??
+    notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
   const got = ProjectsGrid.viewItems(
     {
@@ -2115,6 +2231,8 @@ async function viewItems(
     project,
     fields,
     page: { rows: got.items, total: got.total, after: got.after },
+    view,
+    views,
   };
 }
 
@@ -2142,6 +2260,7 @@ export {
   convertDraft,
   copy,
   template,
+  texts,
   workflows,
   patchWorkflow,
   addItem,

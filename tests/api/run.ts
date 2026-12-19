@@ -234,6 +234,7 @@ const PARTS = [
   "scoped",
   "mcp",
   "plugin",
+  "wakes",
   "roles",
   "messages",
   "oauth",
@@ -464,6 +465,8 @@ async function main() {
   ({ call, ok, until, basic, bearer, remote, mkRepo } = h);
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.ts): the
   // parts write in bulk through these few accounts. The defaults are tests/api/limits.ts's.
+  // Lifting them is the administrator's own write, one for each, so they come first.
+  await unthrottle(call, server.admin.login);
   const mk = h.mk;
   const alice = await mk("alice"); // writer, unscoped
   const bob = await mk("bob"); // writer scoped to refs/heads/bob/**
@@ -2258,6 +2261,40 @@ async function main() {
           200,
           "anonymous API read",
         );
+        // Its pull requests read signed out too, as on GitHub, listed and one by one.
+        await git(anon, "switch", "-q", "-c", "topic");
+        await git(anon, "commit", "-q", "--allow-empty", "-m", "topic");
+        await git(anon, "push", "-q", remote(pub, pat), "topic");
+        const opened = await ok<{ number: number }>(
+          "POST",
+          `/api/v3/repos/${pub}/pulls`,
+          {
+            auth: bearer(pat),
+            body: { title: "Topic", head: "topic", base: "main" },
+          },
+        );
+        interface Seen {
+          number: number;
+          head?: { repo: { private: boolean } | null };
+        }
+        const one = await call<Seen>(
+          "GET",
+          `/api/v3/repos/${pub}/pulls/${opened.number}`,
+          { auth: null },
+        );
+        const all = await call<Seen[]>("GET", `/api/v3/repos/${pub}/pulls`, {
+          auth: null,
+        });
+        eq(
+          [one.status, one.json.head?.repo?.private, all.status],
+          [200, false, 200],
+          `anonymous pull request reads: ${one.text.slice(0, 300)}`,
+        );
+        eq(
+          all.json.map((p) => p.number),
+          [opened.number],
+          "anonymous list",
+        );
         // A private repository refuses a stranger: 401 asks for credentials, 404 hides it; both read nothing.
         const priv = (
           await call("GET", `/api/v3/repos/acceptance/${R}`, { auth: null })
@@ -2339,9 +2376,6 @@ async function main() {
       "cross-repository views stay within the subrequest budget at 60 repositories",
       async () => {
         const N = 60;
-        // The administrator writes the 60 grants below in a burst, past the 80 writes a minute
-        // every account gets: lifted as the parts' bulk writers are (tests/api/unthrottle.ts).
-        await unthrottle(call, server.admin.login);
         const others: Principal[] = [];
         for (let i = 0; i < 20; i++) others.push(await mk(`scale-agent-${i}`));
         const w = join(tmp, "scale");
@@ -2618,6 +2652,8 @@ async function main() {
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   // githost's Claude Code plugin against the real take_delivery (tests/api/plugin.ts).
   if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
+  // Who starts an agent's turns, with a budget and without (tests/api/wakes.ts).
+  if (part("wakes")) await (await import("./wakes.ts")).run(helpers);
   // A session's role and guide, read from its program (tests/api/roles.ts).
   if (part("roles")) await (await import("./roles.ts")).run(helpers);
   // Messages between accounts under one root (tests/api/messages.ts).

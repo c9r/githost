@@ -10,7 +10,9 @@
 // the newest run that verified, in counts, and the last deploy the deploying tool recorded.
 //
 // What ends a run: the script's own exit. Failing that, its not being heard for IDLE_MS, since
-// BackupEgress says so for each call githost accepts. Failing that, the alarm, at RUN_LIMIT_MS.
+// BackupEgress says so for each call githost accepts. Failing that, the alarm, at RUN_LIMIT_MS. A
+// deploy doesn't: this object restarts and takes its Container up again, on the image it started with.
+// A Container that never came up is recorded with the reason, and the alarm tries again (START_RETRY_MS).
 // What a run came to is in the bucket (index.json, written only for an upload that verified) and in
 // the Worker's logs; `last` keeps the latest here too, with the report its Container sent at the end
 // (`report`, through BackupEgress), which names repositories and so is read only by a site
@@ -38,11 +40,16 @@ import type {
 } from "@githost/lib/backup-run";
 import { verifiedAfter } from "@githost/lib/backup-run";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
-import { backupStart, notDue } from "./backup-start.ts";
+import {
+  backupStart,
+  notDue,
+  START_RETRY_MS,
+  START_TRIES,
+} from "./backup-start.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import {
   resumeContainer,
-  startContainer,
+  startWatched,
   type StartPlan,
 } from "./container-start.ts";
 import { meterRows } from "@githost/lib/row-meter";
@@ -78,17 +85,26 @@ export class BackupDomain extends DurableObject<EngineEnv> {
    * the same moment can't both pass `container.running` and both record a run (rev-eng).
    */
   private starting = false;
+  /** Whether this object has set its Container's inactivity timeout, which a restart forgets (heard). */
+  private held = false;
 
   constructor(ctx: BackupDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
       await resumeContainer(ctx.container, IDLE_MS);
-      if (ctx.container?.running === true) this.watch(ctx.container);
+      if (ctx.container?.running === true) void this.watch(ctx.container);
     });
   }
 
-  /** githost accepted a call of the backup's, so it's working: this request is what keeps its Container. */
-  heard(): void {}
+  /**
+   * githost accepted a call of the backup's, so it's working: this request is what keeps its Container,
+   * for the inactivity timeout, set here when the start or the constructor may not have managed to.
+   */
+  async heard(): Promise<void> {
+    if (this.held || this.ctx.container?.running !== true) return;
+    await this.ctx.container.setInactivityTimeout(IDLE_MS);
+    this.held = true;
+  }
 
   /** The latest run, for an operator's look (wrangler, a test). */
   last(): Run | null {
@@ -164,26 +180,50 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     const why = force ? null : notDue(this.last(), Date.now(), start.sha);
     if (why !== null) return { started: false, why };
     this.starting = true;
+    this.held = false;
+    const last = this.last();
+    const before = last?.sha === start.sha ? last.ended?.unstarted : undefined;
+    const run: Run = { startedAt: Date.now(), sha: start.sha };
+    let up: Awaited<ReturnType<typeof startWatched>>;
     try {
-      await startContainer(container, this.plan(start.options));
-    } catch (e) {
-      console.error(`backup: not started: ${messageOf(e)}`);
-      return { started: false, why: messageOf(e) };
+      up = await startWatched(container, this.plan(start.options), () => {
+        ctx.storage.kv.put(LAST, run);
+        ctx.storage.kv.delete(REPORT);
+        void ctx.storage.setAlarm(Date.now() + RUN_LIMIT_MS);
+        return this.watch(container);
+      });
     } finally {
       this.starting = false;
     }
-    ctx.storage.kv.put(LAST, {
-      startedAt: Date.now(),
-      sha: start.sha,
-    } satisfies Run);
-    ctx.storage.kv.delete(REPORT);
-    await ctx.storage.setAlarm(Date.now() + RUN_LIMIT_MS);
-    this.watch(container);
+    if (!up.up) {
+      const at = Date.now();
+      const unstarted = {
+        tries: (before?.tries ?? 0) + 1,
+        first: before?.first ?? up.why,
+      };
+      ctx.storage.kv.put(LAST, {
+        ...run,
+        ended: { at, ok: false, why: `not started: ${up.why}`, unstarted },
+      } satisfies Run);
+      // Either way the alarm is this try's: none is left from a run's time limit (`started` set one).
+      const soon = unstarted.tries < START_TRIES;
+      if (soon) await ctx.storage.setAlarm(at + START_RETRY_MS);
+      else await ctx.storage.deleteAlarm();
+      console.error(
+        `backup: not started: ${up.why}; try ${String(unstarted.tries)}, the next ${soon ? `in ${String(START_RETRY_MS / 60_000)} min` : "at the hourly tick"}${unstarted.first === up.why ? "" : `; the first said: ${unstarted.first}`}`,
+      );
+      return { started: false, why: up.why };
+    }
+    if (up.refused === undefined) this.held = true;
+    else
+      console.warn(
+        `backup: its Container runs, though its inactivity timeout was refused: ${up.refused}`,
+      );
     console.log(`backup: started on ${start.sha}`);
     return { started: true, sha: start.sha };
   }
 
-  /** At the limit, whatever still runs is stopped. */
+  /** At the limit, whatever still runs is stopped; after a start that failed, the next try. */
   override async alarm(): Promise<void> {
     const container = this.ctx.container;
     if (container?.running === true) {
@@ -192,25 +232,27 @@ export class BackupDomain extends DurableObject<EngineEnv> {
         `still running after ${String(RUN_LIMIT_MS / 3_600_000)} h: stopped`,
       );
       await container.destroy("the backup's time limit");
-    }
+    } else if (this.last()?.ended?.unstarted !== undefined) await this.run();
   }
 
-  /** Record how the run ends, when this object is still here to see it. */
-  private watch(container: Container): void {
-    this.ctx.waitUntil(
-      container.monitor().then(
-        () => {
-          this.ended(true, "exited 0");
-        },
-        (e: unknown) => {
-          const code: unknown = Reflect.get(Object(e), "exitCode");
-          this.ended(
-            false,
-            typeof code === "number" ? `exited ${String(code)}` : messageOf(e),
-          );
-        },
-      ),
+  /** Record how the run ends, when this object is still here to see it; answers how. */
+  private watch(container: Container): Promise<string> {
+    const end = (ok: boolean, why: string): string => {
+      this.ended(ok, why);
+      return why;
+    };
+    const ended = container.monitor().then(
+      () => end(true, "exited 0"),
+      (e: unknown) => {
+        const code: unknown = Reflect.get(Object(e), "exitCode");
+        return end(
+          false,
+          typeof code === "number" ? `exited ${String(code)}` : messageOf(e),
+        );
+      },
     );
+    this.ctx.waitUntil(ended);
+    return ended;
   }
 
   private ended(ok: boolean, why: string): void {

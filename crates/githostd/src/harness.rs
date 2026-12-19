@@ -3,9 +3,11 @@
 //! which points the first real run must confirm). Claude Code's own supervisor keeps the processes;
 //! the runner starts, wakes, stops and lists, and doesn't supervise.
 
+use crate::cause::Cause;
 use serde::Deserialize;
+use serde_json::json;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -26,6 +28,11 @@ pub struct Launch {
     /// Under Remote Control, named for the agent: `--remote-control <name>` on a start and on
     /// every resume, which doesn't keep it.
     pub remote_control: bool,
+    /// The model and effort of this session, over the runner's own (`Claude::model`).
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// They were chosen anew for a conversation that began on others, so a resume names them.
+    pub rechosen: bool,
 }
 
 /// The harness's ids for a session: the short id `claude stop` takes and the full conversation id
@@ -90,7 +97,7 @@ impl Row {
 }
 
 /// How long a session that isn't in a turn, but is read as still waiting on something, is left up.
-const WAITING_SECS: i64 = 30 * 60;
+pub const WAITING_SECS: i64 = 30 * 60;
 
 pub struct Claude {
     pub program: String,
@@ -312,6 +319,19 @@ impl Claude {
         a
     }
 
+    /// The model and effort a session is launched with: githost's, else this runner's own, each
+    /// left to Claude Code when neither says.
+    fn runs_on(&self, l: &Launch) -> Vec<String> {
+        let mut a = Vec::new();
+        if let Some(m) = l.model.as_ref().or(self.model.as_ref()) {
+            a.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = l.effort.as_ref().or(self.effort.as_ref()) {
+            a.extend(["--effort".into(), e.clone()]);
+        }
+        a
+    }
+
     pub fn start(&self, l: &Launch) -> Res<Native> {
         if l.remote_control {
             self.no_caps
@@ -332,12 +352,7 @@ impl Claude {
             args.extend(["--permission-mode".into(), m.clone()]);
         }
         // Like the rest, kept by Claude Code and used again at each resume.
-        if let Some(m) = &self.model {
-            args.extend(["--model".into(), m.clone()]);
-        }
-        if let Some(e) = &self.effort {
-            args.extend(["--effort".into(), e.clone()]);
-        }
+        args.extend(self.runs_on(l));
         args.extend(self.config_flags(l));
         args.extend(remote_control(l));
         let (code, out, err) = run_as(
@@ -408,6 +423,7 @@ impl Claude {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             self.daemon_without_caps(&l.env)?;
             if l.prompt.is_empty()
+                && !l.rechosen
                 && !n.id.is_empty()
                 && let Ok((0, _, _)) = run_as(
                     &self.program,
@@ -422,8 +438,12 @@ impl Claude {
             }
         }
         let mut args = vec!["--resume".to_string(), n.session_id.clone(), "--bg".into()];
-        if self.resume_repeats_flags {
+        // A resume given any flag goes on in a copy (below), so a new model or effort comes with the
+        // rest rather than alone.
+        let flags = self.resume_repeats_flags || l.rechosen;
+        if flags {
             args.push("--no-chrome".into());
+            args.extend(self.runs_on(l));
             args.extend(self.config_flags(l));
         }
         args.extend(remote_control(l));
@@ -466,10 +486,7 @@ impl Claude {
         // A session's short id begins its long one. Another is a copy of the conversation, which
         // Claude Code 2.1.348 makes whenever a resume is given its flags again, saying nothing. With
         // githost's flags it's the session from here on. Without them, it's one nobody would watch.
-        if !next.id.is_empty()
-            && !next.session_id.starts_with(&next.id)
-            && self.resume_repeats_flags
-        {
+        if !next.id.is_empty() && !next.session_id.starts_with(&next.id) && flags {
             let rows = self.list(&l.env).unwrap_or_default();
             if let Some(sid) = rows
                 .iter()
@@ -610,6 +627,156 @@ fn last_lines(a: &str, b: &str) -> String {
     lines[lines.len().saturating_sub(3)..].join(" / ")
 }
 
+// How a turn ended, read from Claude Code's conversation file and said in githost's causes
+// (crate::cause): what's Claude Code's stays here, at githostd's edge.
+
+/// The end of a conversation file, its last record first.
+pub(crate) fn last_records(conversation: &Path) -> Vec<serde_json::Value> {
+    use std::io::{Seek, SeekFrom};
+    let mut b = Vec::new();
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(conversation)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(256 << 10)))?;
+        f.read_to_end(&mut b)?;
+        Ok(b)
+    };
+    String::from_utf8_lossy(&read().unwrap_or_default())
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// A record of something said, by either side, rather than one of Claude Code's own.
+pub(crate) fn is_said(v: &serde_json::Value) -> bool {
+    matches!(v["type"].as_str(), Some("assistant" | "user"))
+}
+
+/// How long a session asleep on a usage limit that didn't say when it resets waits before githost
+/// wakes it to try again.
+pub(crate) const LIMIT_WAIT_SECS: i64 = 3600;
+
+/// How githost's plugin answers in the model's place once the agent's budget is spent
+/// (plugins/githost/hooks/register.ts, SPENT), and how githost's model gateway begins its refusal
+/// (apps/auth/src/claude/claude-ops.ts, SPENT), which Claude Code quotes in an API error: the turn
+/// ends with either.
+const BUDGET_SPENT: &str = "This agent's budget is spent";
+
+/// The error type githost's model gateway is to answer with once the agent's budget is spent
+/// (platform's agent-life plan, piece 3), in place of the sentence.
+const BUDGET_EXCEEDED: &str = "budget_exceeded_error";
+
+/// How the conversation's last turn ended, when it ended without an answer.
+#[derive(Debug, PartialEq)]
+pub(crate) struct TurnEnd {
+    /// Why, in githost's causes: `budget-spent`, `limit`, `provider-away`, `credential` or
+    /// `turn-refused`.
+    pub cause: Cause,
+    /// What the harness said, for people (at most 200 characters).
+    pub text: String,
+    /// When a limit resets (epoch ms).
+    pub until: Option<i64>,
+}
+
+impl TurnEnd {
+    /// Whether what it's sent next may get through (a limit, or the provider away), so a message
+    /// wakes it; otherwise it would fail again, and githost doesn't wake it.
+    pub fn passing(&self) -> bool {
+        matches!(
+            self.cause,
+            Cause::Limit | Cause::ProviderAway | Cause::BudgetSpent
+        )
+    }
+
+    /// Whether githost brings the session back by itself once it lifts: at `until`, or when its
+    /// budget is raised. Only then is it put to sleep before its idle timeout. Asleep on anything
+    /// else (the provider away, a rate limit with no time), it would wait for something sent through
+    /// githost, which a session with a timeout of 0 may never get.
+    pub fn comes_back(&self) -> bool {
+        self.until.is_some() || self.cause == Cause::BudgetSpent
+    }
+
+    /// When githost is to wake it from a limit, said at `now` (both epoch ms). A reset gone by
+    /// (it passed as the session was put to sleep, or while githost was away) is a minute from now:
+    /// githost schedules no wake for a time that has passed.
+    pub fn wakes_at(&self, now: i64) -> Option<i64> {
+        self.until.map(|u| u.max(now + 60_000))
+    }
+
+    /// Whether githost's gateway refused the call, rather than its plugin, which answers in githost's
+    /// words alone. The gateway refuses with a little of the budget still left, so githost may not
+    /// know that it's spent.
+    pub fn refused_at_gateway(&self) -> bool {
+        self.cause == Cause::BudgetSpent && !self.text.starts_with(BUDGET_SPENT)
+    }
+}
+
+/// How the conversation's last turn ended, if not with an answer: Claude Code's process ends as
+/// after any turn, so without this the session looks asleep with its work done.
+pub(crate) fn turn_end(conversation: &Path) -> Option<TurnEnd> {
+    let last = last_records(conversation).into_iter().find(is_said)?;
+    let text = last["message"]["content"][0]["text"].as_str();
+    // Held at its budget: the plugin answers in the model's place, or the gateway refuses.
+    // The plugin's answer begins with the words; the gateway's are quoted inside an API error, and
+    // looked for only there, since an agent may well write about budgets in an answer of its own.
+    let refused = last["isApiErrorMessage"] == json!(true)
+        && (last["apiErrorType"] == BUDGET_EXCEEDED
+            || text.is_some_and(|t| t.contains(BUDGET_SPENT) || t.contains(BUDGET_EXCEEDED)));
+    if last["type"] == "assistant" && (refused || text.is_some_and(|t| t.starts_with(BUDGET_SPENT)))
+    {
+        return Some(TurnEnd {
+            cause: Cause::BudgetSpent,
+            text: text.unwrap_or(BUDGET_SPENT).chars().take(200).collect(),
+            until: None,
+        });
+    }
+    if last["isApiErrorMessage"] != json!(true) {
+        return None;
+    }
+    let text: String = text.unwrap_or("an error").chars().take(200).collect();
+    // Claude Code says a usage limit several ways (2.1.3xx: `apiError` "usage_limit_reached",
+    // `quotaLimits`, "You've hit your weekly limit · resets 2am (UTC)"): any of them is a limit.
+    let status = last["apiErrorStatus"].as_u64();
+    let usage = last["error"] == json!("rate_limit")
+        || last["apiError"] == json!("usage_limit_reached")
+        || last["quotaLimits"]["status"] == json!("rejected")
+        || text.contains("hit your")
+        || text.contains("usage limit")
+        || text.contains("limit reached");
+    // A limit or the provider away (5xx) passes: Claude Code gave up on it after its own tries, and
+    // what comes next may well go through. Anything else the API refused it would refuse again.
+    let cause = if usage || status == Some(429) {
+        Cause::Limit
+    } else if status.is_some_and(|s| s >= 500) {
+        Cause::ProviderAway
+    } else if matches!(status, Some(401 | 403))
+        || last["apiErrorType"] == json!("authentication_error")
+    {
+        Cause::Credential
+    } else {
+        Cause::TurnRefused
+    };
+    // When the limit resets, as Claude Code noted it: seconds or milliseconds since the epoch, or
+    // a time in words. A usage limit that doesn't say waits an hour: asleep with no time, nothing
+    // would wake it but a message, and a limit is often hit with nobody about to send one. A rate
+    // limit that doesn't say has no time: what it's sent next wakes it.
+    let at = |v: &serde_json::Value| {
+        v.as_i64()
+            .map(|n| if n < 100_000_000_000 { n * 1000 } else { n })
+            .or_else(|| {
+                v.as_str()
+                    .and_then(crate::util::parse_time)
+                    .map(|t| t * 1000)
+            })
+    };
+    let until = at(&last["apiErrorParams"]["rate_limit_info"]["resetsAt"])
+        .or_else(|| at(&last["quotaLimits"]["resetsAt"]))
+        .or_else(|| usage.then(|| (crate::util::now() + LIMIT_WAIT_SECS) * 1000))
+        .filter(|_| cause == Cause::Limit);
+    Some(TurnEnd { cause, text, until })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,5 +860,143 @@ mod tests {
         // Out of a turn, but read as still working: left for a while, not for good.
         assert!(!row(Some("idle"), Some("working")).may_sleep(WAITING_SECS - 1, 120));
         assert!(row(Some("idle"), Some("working")).may_sleep(WAITING_SECS, 120));
+    }
+
+    #[test]
+    fn a_turn_that_ended_without_an_answer_is_said_in_githosts_causes() {
+        let p = std::env::temp_dir().join(format!("githostd-turn-{}.jsonl", std::process::id()));
+        let said = r#"{"type":"user","message":{"content":"go"}}"#;
+        // As Claude Code 2.1.348 writes it.
+        let failed = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 400 away"}]},"isApiErrorMessage":true,"apiErrorStatus":400}"#;
+        let after = r#"{"type":"system","subtype":"turn_duration"}"#;
+        let answered =
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#;
+        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
+        let told = |text: &str, cause: Cause| {
+            Some(TurnEnd {
+                cause,
+                text: text.to_string(),
+                until: None,
+            })
+        };
+        assert_eq!(
+            turn_end(&p),
+            told("API Error: 400 away", Cause::TurnRefused)
+        );
+        assert!(!turn_end(&p).unwrap().passing());
+        // A limit, or the provider away, passes; a sign-in refused is the credential's.
+        for (status, text, cause) in [
+            (429, "API Error: 429 rate_limit_error", Cause::Limit),
+            (529, "API Error: 529 overloaded_error", Cause::ProviderAway),
+            (500, "API Error: 500 api_error", Cause::ProviderAway),
+            (
+                401,
+                "API Error: 401 authentication_error",
+                Cause::Credential,
+            ),
+        ] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true,
+                "apiErrorStatus": status, "message": {"content": [{"type": "text", "text": text}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(turn_end(&p), told(text, cause), "{status}");
+            assert_eq!(
+                turn_end(&p).unwrap().passing(),
+                cause != Cause::Credential,
+                "{status}"
+            );
+        }
+        // A usage limit said only in words waits an hour, not for a message nobody may send.
+        for text in [
+            "You've hit your limit · resets 3pm (UTC)",
+            "You've hit your weekly limit",
+            "Claude usage limit reached",
+            "5-hour limit reached",
+        ] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true,
+                "message": {"content": [{"type": "text", "text": text}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            let f = turn_end(&p).unwrap();
+            let hour = (crate::util::now() + LIMIT_WAIT_SECS) * 1000;
+            assert!(f.cause == Cause::Limit && f.passing(), "{text}");
+            assert!(
+                f.until
+                    .is_some_and(|u| (hour - 5000..=hour + 5000).contains(&u)),
+                "{text}: {f:?}"
+            );
+        }
+        // The weekly limit as Claude Code 2.1.3xx wrote it on githost.ai (2026-12-17 00:20Z):
+        // asleep until it resets, not failed.
+        let weekly = r#"{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":429,"apiErrorType":"rate_limit_error","error":"rate_limit","apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1797472800,"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false},"plan_limit_line":"You've hit your weekly limit · resets 2am (UTC)"},"quotaLimits":{"status":"rejected","resetsAt":1797472800,"rateLimitType":"seven_day"},"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit · resets 2am (UTC)"}]},"timestamp":"2026-12-17T00:20:48.395Z"}"#;
+        std::fs::write(&p, [said, weekly, after].join("\n")).unwrap();
+        assert_eq!(
+            turn_end(&p),
+            Some(TurnEnd {
+                cause: Cause::Limit,
+                text: "You've hit your weekly limit · resets 2am (UTC)".into(),
+                until: Some(1_797_472_800_000),
+            })
+        );
+        // Without its own reset time, quotaLimits' is used.
+        let record = json!({"type": "assistant", "isApiErrorMessage": true,
+            "apiError": "usage_limit_reached", "quotaLimits": {"status": "rejected", "resetsAt": 1_797_472_800},
+            "message": {"content": [{"type": "text", "text": "API Error"}]}});
+        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+        assert_eq!(turn_end(&p).and_then(|f| f.until), Some(1_797_472_800_000));
+        // A limit that says when it resets, in seconds or milliseconds.
+        for resets in [json!(1_797_400_000), json!(1_797_400_000_000_i64)] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 429,
+                "apiErrorParams": {"rate_limit_info": {"resetsAt": resets}},
+                "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(turn_end(&p).and_then(|f| f.until), Some(1_797_400_000_000));
+        }
+        // A failure for good has no time to wait for.
+        let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "apiErrorParams": {"rate_limit_info": {"resetsAt": 1_797_400_000}},
+            "message": {"content": [{"type": "text", "text": "API Error: 400"}]}});
+        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+        assert_eq!(turn_end(&p).and_then(|f| f.until), None);
+        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
+        // It went on afterwards.
+        std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
+        assert_eq!(turn_end(&p), None);
+        assert_eq!(turn_end(Path::new("/nowhere")), None);
+        // Held at its budget: the plugin's answer in the model's place ends the turn.
+        let spent = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"This agent's budget is spent, so nothing more was sent to the model."}]}}"#;
+        std::fs::write(&p, [said, spent, after].join("\n")).unwrap();
+        let budget = |p: &Path| turn_end(p).map(|t| t.cause);
+        assert_eq!(budget(&p), Some(Cause::BudgetSpent));
+        assert!(!turn_end(&p).unwrap().refused_at_gateway());
+        // Or the gateway's refusal, as an API error.
+        let refused = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 402,
+            "message": {"content": [{"type": "text", "text": "API Error: 402 {\"type\":\"error\",\"error\":{\"type\":\"budget_exceeded_error\"}}"}]}});
+        std::fs::write(&p, [said, &refused.to_string(), after].join("\n")).unwrap();
+        assert_eq!(budget(&p), Some(Cause::BudgetSpent));
+        assert!(turn_end(&p).unwrap().refused_at_gateway());
+        std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
+        assert_eq!(budget(&p), None);
+        // An ordinary answer that quotes both isn't one.
+        let quotes = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"It says \"This agent's budget is spent\" and answers budget_exceeded_error."}]}}"#;
+        std::fs::write(&p, [said, quotes, after].join("\n")).unwrap();
+        assert_eq!(turn_end(&p), None);
+        // Asleep before the idle timeout only for what githost wakes it from: not an outage, nor a
+        // rate limit that doesn't say when it ends.
+        let end = |cause, until| TurnEnd {
+            cause,
+            text: String::new(),
+            until,
+        };
+        assert!(end(Cause::BudgetSpent, None).comes_back());
+        assert!(end(Cause::Limit, Some(1)).comes_back());
+        assert!(!end(Cause::Limit, None).comes_back());
+        assert!(!end(Cause::ProviderAway, None).comes_back());
+        // A reset still ahead is when it's woken; one gone by, a minute from now.
+        assert_eq!(
+            end(Cause::Limit, Some(900_000)).wakes_at(1_000),
+            Some(900_000)
+        );
+        assert_eq!(end(Cause::Limit, Some(500)).wakes_at(1_000), Some(61_000));
+        assert_eq!(end(Cause::Limit, None).wakes_at(1_000), None);
+        let _ = std::fs::remove_file(&p);
     }
 }

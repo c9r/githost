@@ -176,6 +176,19 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     uploader_owner_id: "account",
   },
 
+  // Deployments: what was deployed where, how each went, and the environments.
+  environments: { repo_id: "repo" },
+  deployments: {
+    repo_id: "repo",
+    creator_id: "account",
+    creator_owner_id: "account",
+  },
+  deployment_statuses: {
+    repo_id: "repo",
+    creator_id: "account",
+    creator_owner_id: "account",
+  },
+
   // Protection: the protected patterns and their rules. Read in rowid order, so rowids matter.
   protection: { updated_by: "account" },
 
@@ -398,6 +411,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   overlap_seen:
     "derived: overlap notices already sent; at worst one is sent again",
   overlap_marks: "the overlap aspect's marks: work in flight",
+  // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
+  overlap_branches:
+    "derived: each open branch's paths, measured again by its pull request's next merge/compute",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",

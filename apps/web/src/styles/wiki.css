@@ -66,6 +66,7 @@
 .wk-words { flex: none; display: inline-flex; gap: var(--space-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .wk-words .add { color: var(--fg-success); }
 .wk-words .del { color: var(--fg-danger); }
+.wk-before { margin: var(--space-4) 0 0; padding-inline: var(--sheet-inset); color: var(--fg-muted); font-size: var(--text-sm); }
 .wk-more { margin-top: var(--space-4); }
 .wk-crumb a + a, .wk-crumb { color: var(--fg-muted); }
 
@@ -75,6 +76,9 @@
 .wk-seg a[aria-current] { background: var(--bg-canvas); color: var(--fg-default); font-weight: var(--fw-medium); box-shadow: var(--shadow-sm); }
 
 /* ---- One edit, as prose: what was taken out struck, what was put in marked; unchanged parts quiet or folded. */
+/* Who made the edit, and how to see it: one row, two on a phone. */
+.wk-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-2) 0 var(--space-5); }
+.wk-bar > .wk-by { margin: 0 !important; }
 .wk-diff { padding: var(--space-2) 0; }
 .wk-diff del { background: var(--diff-del-bg); color: var(--fg-default); text-decoration-color: var(--fg-danger); text-decoration-thickness: 1.5px; border-radius: 3px; padding: 0 1px; }
 .wk-diff ins { background: var(--diff-add-bg); color: var(--fg-default); text-decoration: none; box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--fg-success) 55%, transparent); border-radius: 3px; padding: 0 1px; }
@@ -133,22 +137,14 @@
 .wk-acts .wk-meta { margin: 0 0 0 var(--space-2); }
 .wk-check { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .wk-name { margin-bottom: var(--space-4); }
+.wk-remove { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); color: var(--fg-muted); font-size: var(--text-sm); }
+.wk-remove > summary { cursor: pointer; width: fit-content; }
+.wk-remove p { margin: var(--space-3) 0; }
 .wk-path { display: flex; align-items: center; gap: var(--space-2); }
 .wk-folder { color: var(--fg-muted); font-weight: var(--fw-normal); white-space: nowrap; }
 .wk-path .input { font-size: var(--text-md); }
 .wk-name .wk-meta { margin-top: var(--space-2); }
 @media (max-width: 40rem) { .wk-src { padding: var(--space-3); min-height: 22rem; } .wk-hint { display: none; } .wk-acts .wk-meta { flex-basis: 100%; margin: var(--space-1) 0 0; } }
-
-/* ---- Wiki hits in search. */
-.wk-hits { list-style: none; margin: 0; padding: 0; }
-.wk-hit { display: flex; gap: var(--space-3); padding: var(--space-4) var(--sheet-inset); }
-.wk-hit + .wk-hit { border-top: 1px solid var(--border-muted); }
-.wk-hit-i { flex: none; margin-top: 3px; color: var(--fg-muted); }
-.wk-hit .wk-page a { color: var(--fg-accent); }
-.wk-where { margin: 2px 0 0; color: var(--fg-muted); font-size: var(--text-sm); }
-.wk-snip { margin: var(--space-2) 0 0; line-height: var(--lh-normal); text-wrap: pretty; }
-.wk-snip b { font-weight: var(--fw-semibold); }
-.wk-hit .wk-meta { display: flex; align-items: center; gap: var(--space-1); margin-top: var(--space-2); }
 
 /* A sidebar entry that names a section without being a page. */
 .wk-nav .wk-label { display: block; padding: var(--space-1) var(--space-3); min-height: 1.75rem; line-height: var(--lh-normal); color: var(--fg-muted); }

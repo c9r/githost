@@ -259,9 +259,11 @@ export const repoPath = (repo: string) =>
 /** The repository handle a `/<owner>/<repo>/…` page is for: the API's name for it. */
 export const repoParam = (p: Record<string, string | undefined>) =>
   p.owner === ACCEPTANCE ? p.repo! : `${p.owner}/${p.repo}`;
-/** `/<login>`: a user's profile, as on GitHub. Users, agents and organizations share one namespace,
- *  so any login works here: an organization's page renders, and an agent's redirects to agentPath. */
-export const profilePath = (login: string) => `/${seg(login)}`;
+/** `/<login>`: a user's profile, as on GitHub, or an organization's. An owned agent's login has its
+ *  owner's before a slash (`ada/builder-1`), which nobody else's can: its page is agentPath's, so a
+ *  caller that doesn't know whose login it holds still links to a page. */
+export const profilePath = (login: string): string =>
+  login.includes("/") ? agentPath(login) : `/${seg(login)}`;
 /** A login from a route's param. An owned agent's page is `/agents/<owner>/<name>`, and a link that
  *  encodes the slash (`/agents/ada%2Fada-runs`) reaches the same page, its param still encoded. */
 export const loginParam = (s: string | undefined): string => {
@@ -632,6 +634,10 @@ export function peoplePath(repo: string, after?: string | null): string {
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }
+/** New branch, from `from`, going on to its files: the branches page's form (the branch picker's link). */
+export function newBranchPath(repo: string, from: string): string {
+  return `${branchesPath(repo)}?${new URLSearchParams({ new: "1", next: "files", from })}`;
+}
 
 /** The Tags page: tags newest first, each with its commit and release. */
 export const tagsPath = (repo: string) => `${repoPath(repo)}/tags`;
@@ -649,6 +655,23 @@ export function treePath(repo: string, ref: string, path = ""): string {
 /** Target: `/<owner>/<repo>/blob/<ref>/<path>`. */
 export function blobPath(repo: string, ref: string, path: string): string {
   return `${repoPath(repo)}/blob?${new URLSearchParams({ ref, path })}`;
+}
+
+/** GitHub's pencil: the editor on `path` at `branch` (pages/[owner]/[repo]/edit.astro). */
+export function editPath(repo: string, branch: string, path: string): string {
+  return `${repoPath(repo)}/edit?${new URLSearchParams({ ref: branch, path })}`;
+}
+/** "Add file" › "Create new file": the editor on a new file in the folder `dir` at `branch`. */
+export function addFilePath(repo: string, branch: string, dir = ""): string {
+  const q = new URLSearchParams({ ref: branch, new: "1" });
+  if (dir !== "") q.set("path", dir);
+  return `${repoPath(repo)}/edit?${q}`;
+}
+/** "Add file" › "Upload files" into the folder `dir` at `branch`. */
+export function uploadPath(repo: string, branch: string, dir = ""): string {
+  const q = new URLSearchParams({ ref: branch });
+  if (dir !== "") q.set("path", dir);
+  return `${repoPath(repo)}/upload?${q}`;
 }
 
 /**

@@ -341,6 +341,53 @@ export async function listedProjects(
   };
 }
 
+/** A Project a repository's Link a project menu holds: linked there now, or one it could link. */
+export interface LinkChoice extends DirectoryProject {
+  readonly linked: boolean;
+}
+
+/**
+ * What a repository's Link a project menu offers: the Projects linked there first (closed ones too,
+ * so they can be unlinked), then its owner's other open ones, each recently updated first; only those
+ * the caller may see, titles holding `query`. One subrequest, at most `first` of them, with whether
+ * there are more.
+ */
+export async function linkChoices(
+  r: Reads,
+  repo: { readonly id: number; readonly ownerId: number },
+  seen: ProjectsSeen,
+  q: { readonly query: string; readonly first: number },
+): Promise<{
+  readonly projects: readonly LinkChoice[];
+  readonly more: boolean;
+}> {
+  const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
+  const rows = await query<ProjectRow & { linked: number }>(r, {
+    sql:
+      "SELECT " +
+      COLUMNS +
+      ", l.project_id IS NOT NULL AS linked FROM projects p JOIN accounts a ON a.id = p.owner_id" +
+      " LEFT JOIN project_links l ON l.project_id = p.id AND l.repo_id = ?" +
+      " WHERE (l.project_id IS NOT NULL OR (p.owner_id = ? AND p.closed = 0))" +
+      " AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?) AND p.title_lc LIKE ? ESCAPE '\\'" +
+      " ORDER BY linked DESC, p.updated_at DESC, p.id DESC LIMIT ?",
+    params: [
+      repo.id,
+      repo.ownerId,
+      seen.viewerId ?? null,
+      seen.insideOf ?? null,
+      like(q.query),
+      first + 1,
+    ],
+  });
+  return {
+    projects: rows
+      .slice(0, first)
+      .map((row) => ({ ...project(row), linked: row.linked === 1 })),
+    more: rows.length > first,
+  };
+}
+
 function pageOf(
   rows: readonly (ProjectRow & { total: number })[],
   first: number,

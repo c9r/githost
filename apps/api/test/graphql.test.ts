@@ -101,6 +101,7 @@ const CHECK: Ci.CheckVal = {
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
+  cause: null,
   waitsFor: null,
   createdAt: 0,
   updatedAt: 0,
@@ -375,7 +376,6 @@ const ITEM: Projects.ItemVal = {
       number: 1,
       isPull: false,
       title: "An issue",
-      body: "",
       state: "open",
       stateReason: null,
       merged: false,
@@ -438,6 +438,8 @@ function graphqlProject(s: Sent): Answer | undefined {
   if (path === "/items") return ok({ ...FRAMED, item: ITEM }, 201);
   if (path === "/drafts") return ok({ ...FRAMED, item: DRAFT }, 201);
   if (path.startsWith("/links/")) return { status: 204, body: null };
+  if (path === "/items/texts")
+    return ok({ texts: [{ itemId: ITEM.itemId, body: "What it says now" }] });
   if (path.startsWith("/items/") && s.method === "DELETE")
     return { status: 204, body: null };
   if (path.startsWith("/items/"))
@@ -545,7 +547,10 @@ function onPin(v: Record<string, unknown>): Record<string, unknown> {
   for (const [k, x] of Object.entries(v)) {
     if (k === "owner") out[k] = PIN.owner;
     else if (k === "repo" || k === "name") out[k] = PIN.name;
-    else if (k === "pr_number" || k === "number") out[k] = PULL.issue.number;
+    else if (k === "pr_number" || k === "number" || k === "pullRequestNumber")
+      out[k] = PULL.issue.number;
+    // The branch gh compares with the pull's base: the fake's pulls come from topic.
+    else if (k === "headRef") out[k] = "topic";
     // gh project's owner, and an issue's URL (resource), on acceptance/pin's host.
     else if (k === "login") out[k] = "mona";
     else if (k === "url")
@@ -1455,6 +1460,39 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     expect(pullCalls(w).map(([call]) => call)).toContain(
       "GET /pulls/" + n + "/merge",
     );
+  });
+
+  it("updates a pull's branch as gh pr update-branch does: how far behind its base it is, then the update", async () => {
+    const w = world();
+    const asked = await gql(
+      w,
+      'query($h:String!){ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+        n +
+        "){ baseRef{ compare(headRef:$h){ aheadBy, behindBy, status } } } } }",
+      { h: "topic" },
+    );
+    expect(answerOf(asked).errors).toEqual([]);
+    bounded(asked);
+    expect(JSON.stringify(answerOf(asked).data)).toContain(
+      '"compare":{"aheadBy":2,"behindBy":0,"status":"AHEAD"}',
+    );
+    const r = await gql(
+      w,
+      "mutation($input:UpdatePullRequestBranchInput!){ updatePullRequestBranch(input:$input){ pullRequest{ id } } }",
+      {
+        input: {
+          pullRequestId: PR_ID,
+          expectedHeadOid: "e".repeat(40),
+          updateMethod: "REBASE",
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(pullCalls(w)).toContainEqual([
+      "PUT /pulls/" + n + "/update-branch",
+      { method: "rebase", expected: "e".repeat(40) },
+    ]);
   });
 
   it("replaces the requested reviewers by login: withdraws who goes, asks who's new", async () => {

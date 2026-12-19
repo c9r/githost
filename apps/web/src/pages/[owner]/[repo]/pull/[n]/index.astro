@@ -19,7 +19,7 @@ import Comment from "../../../../../components/collab/Comment.astro";
 import Composer from "../../../../../components/collab/Composer.astro";
 import EventRow from "../../../../../components/collab/EventRow.astro";
 import MergeBox from "../../../../../components/collab/MergeBox.astro";
-import { viewerCan } from "../../../../../lib/can";
+import { viewerCan, viewerCanPushRef } from "../../../../../lib/can";
 import ChecksSummary from "../../../../../components/ChecksSummary.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
@@ -31,7 +31,7 @@ import SideSubscribe from "../../../../../components/collab/SideSubscribe.astro"
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
+import { abilities, branchProtected, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -277,7 +277,10 @@ const qe = pull.merge_queue_entry;
 const queueReady = !!pull.merge_queue_required && !pull.draft && pull.mergeable !== false && !(pull.merge_blockers ?? []).some((b) => b.scope === "pull" && b.rule !== "strict");
 const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : pull.draft ? "draft" : counting.some((r) => r.state === "CHANGES_REQUESTED") || pull.mergeable === false || checksFailing(pull) || qe?.checks?.state === "failure" ? "danger" : can.can_merge.ok || (qe ? qe.state === "MERGEABLE" || qe.state === "LOCKED" : queueReady && !pull.auto_merge) ? "success" : "attention";
 // The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
-const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
+// Someone who only reads can be asked for a review, but repo refuses their verdict (pulls:review), so
+// the decision they hold offers none here: they comment.
+const deciding = viewerCan(repo, "pulls:review") ? held : null;
+const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (deciding?.viewer ? deciding.viewer.approve.allowed || deciding.viewer.feedback.allowed : can.can_review.ok);
 // Everyone who has spoken here, agents and people, in order of first appearance.
 // Locked to the viewer: the Locked line says why, and there's nothing to compose.
 const composes = !(pull.locked && !can.can_comment.ok);
@@ -289,6 +292,8 @@ const blocks = [...Array(addBlocks).fill("add"), ...Array(delBlocks).fill("del")
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 // Draft or ready: whoever may edit it (the author, or triage), while it's open.
 const mayDraft = can.can_edit.ok && pull.state === "open" && !pull.merged;
+// Update branch pushes to the head branch: whoever may push here, unless a rule protects that branch.
+const mayUpdate = me !== null && viewerCanPushRef(repo, { protected: branchProtected(repo, pull.head.ref) });
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
 // Review requests (GitHub's requested_reviewers): the author, or whoever may triage, asks, withdraws
 // and asks again, from the sidebar, while it's open. Anyone it can go to: the people and agents who could be
@@ -347,7 +352,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} code={data.box.gate.code}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct && held?.viewer?.approve.counts !== false} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} canUpdate={mayUpdate} code={data.box.gate.code}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
@@ -356,7 +361,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: name, number: pull.number }} decision={held} reviewers={reviewerChoices.map((u) => u.login)} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
+            <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: name, number: pull.number }} decision={deciding} reviewers={reviewerChoices.map((u) => u.login)} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
             <Locked locked={pull.locked} gutter={false} />
             {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ kind: "pull", repo: name, number: pull.number }} />}
           </div>

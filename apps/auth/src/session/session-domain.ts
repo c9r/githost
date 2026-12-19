@@ -72,6 +72,20 @@ async function putGoal(
   return AccountOps.json(await SessionOps.setGoal(access, body, Date.now()));
 }
 
+/** PUT /session/model. */
+async function putModel(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = SessionOps.parseModelBody(await AccountOps.readJson(request));
+  return AccountOps.json(await SessionOps.setModel(access, body, Date.now()));
+}
+
+/** GET /session/runs-on. */
+function getRunsOn(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.runsOn(access));
+}
+
 /** PUT /session/role. */
 async function putRole(
   access: Account.ContextAccess,
@@ -242,6 +256,11 @@ async function postWakeCheck(
   return AccountOps.json(await SessionOps.wakeCheck(access, body, Date.now()));
 }
 
+/** POST /session/covered. */
+async function postCovered(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.covered(access));
+}
+
 /** POST /session/heard. */
 async function postHeard(
   access: Account.ContextAccess,
@@ -272,8 +291,11 @@ export {
   getReach,
   getSession,
   getEnds,
+  getRunsOn,
   getStartOf,
+  putModel,
   getToken,
+  postCovered,
   postHeard,
   postMod,
   postDisk,

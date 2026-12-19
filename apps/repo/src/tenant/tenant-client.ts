@@ -158,6 +158,20 @@ async function tenantReposByName(
   ).json<Directory.ByNameAnswer>();
 }
 
+/** `GET /directory/repos/public` (repo `public`): which of at most 100 repositories are public now. */
+async function publicTenantRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  const path = "/directory/repos/public?ids=" + ids.join(",");
+  return (
+    await (
+      await callTenant(access, ref, "GET", path)
+    ).json<Directory.PublicAnswer>()
+  ).public;
+}
+
 /** `GET /directory/search` (a principal). */
 async function searchTenantRepos(
   access: Tenant.DomainAccess,
@@ -1280,7 +1294,8 @@ async function tenantFeedAgents(
 
 /**
  * `GET /agents/listing`: a page of the owner's listing rows (MECHANISMS.md §1), in tree order (or
- * the subtree below `below`, an id or a name) or newest change first (or only those ready).
+ * the subtree below `below`, an id or a name), newest change first (or only those ready), or by when
+ * each last spoke (or only those `creator` made).
  */
 async function tenantListing(
   access: Tenant.DomainAccess,
@@ -1290,6 +1305,7 @@ async function tenantListing(
   const params = new URLSearchParams({ sort: q.sort, limit: String(q.limit) });
   if (q.below !== null) params.set("below", String(q.below));
   if (q.ready) params.set("ready", "1");
+  if (q.creator !== null) params.set("creator", String(q.creator));
   if (q.incident !== null) {
     params.set("cause", q.incident.cause);
     params.set("about", q.incident.about);
@@ -1799,6 +1815,7 @@ export {
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
+  publicTenantRepos as publicRepos,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

@@ -8,7 +8,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as WikiOps from "./wiki-ops.ts";
-import { parseSync } from "./wiki-parse.ts";
+import { parsePurge, parseSync } from "./wiki-parse.ts";
 import { WIKI_ROUTES } from "./wiki-routes.ts";
 import * as WikiTell from "./wiki-tell.ts";
 import type * as Wiki from "./wiki.ts";
@@ -64,6 +64,13 @@ async function routeWiki(
         Date.now(),
       );
       return new Response(null, { status: 204 });
+    case "POST /wiki/purge":
+      WikiOps.purge(
+        access.context,
+        parsePurge(await readBody(request)),
+        Date.now(),
+      );
+      return new Response(null, { status: 202 });
   }
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 }
