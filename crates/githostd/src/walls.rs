@@ -233,19 +233,34 @@ fn literal(s: &str) -> String {
         .collect()
 }
 
-/// The letters in an agent's name, a session's id and Claude Code's folder names. `-` is last, where
-/// a set takes it for itself.
-const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ._-";
-
-/// A set of every letter but `c`, in either case, as a Mac's disk takes either. It says what's in it,
-/// since Claude Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them; and one by one, since
-/// in a Mac's sandbox a range (`[a-r]`) takes in letters that aren't in it.
+/// A set of every letter an agent's name, a session's id or a folder of Claude Code's can have, but
+/// `c`, in either case, as a Mac's disk takes either. How it's written matters:
+/// - it says what's in it, since Claude Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them;
+/// - `-` comes first, since in a Mac's sandbox a set that ends in `-` has every letter in it;
+/// - the letters are ranges, since a Mac's sandbox refuses a set that lists them one by one.
 fn others(c: char) -> String {
-    let letters: String = LETTERS
-        .chars()
-        .filter(|l| !l.eq_ignore_ascii_case(&c))
-        .collect();
-    format!("[{letters}]")
+    let mut set: String = "-._".chars().filter(|l| *l != c).collect();
+    for (first, last) in [('0', '9'), ('A', 'Z'), ('a', 'z')] {
+        let within = |l: char| (first..=last).contains(&l);
+        let gap = [c.to_ascii_uppercase(), c.to_ascii_lowercase()]
+            .into_iter()
+            .find(|l| within(*l));
+        let runs = match gap {
+            None => vec![(first, last)],
+            Some(g) => vec![
+                (first, (g as u8 - 1) as char),
+                ((g as u8 + 1) as char, last),
+            ],
+        };
+        for (a, b) in runs {
+            match a.cmp(&b) {
+                std::cmp::Ordering::Less => set.push_str(&format!("{a}-{b}")),
+                std::cmp::Ordering::Equal => set.push(a),
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+    }
+    format!("[{set}]")
 }
 
 /// Patterns for the names that differ from `name` at one of its letters.
@@ -462,6 +477,24 @@ pub fn project(workdir: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// Whether a set, without its brackets, has `c` in it.
+    fn in_set(set: &[char], c: char) -> bool {
+        let mut i = 0;
+        while i < set.len() {
+            if i + 2 < set.len() && set[i + 1] == '-' {
+                if (set[i]..=set[i + 2]).contains(&c) {
+                    return true;
+                }
+                i += 3;
+            } else if set[i] == c {
+                return true;
+            } else {
+                i += 1;
+            }
+        }
+        false
+    }
+
     struct Computer {
         d: PathBuf,
         walls: Walls,
@@ -637,10 +670,10 @@ mod tests {
                 '?' if n.next().is_none() => return false,
                 '?' => {}
                 '[' => {
-                    let set: String = p.by_ref().take_while(|c| *c != ']').collect();
-                    match n.next() {
-                        Some(c) if set.contains(c) => {}
-                        _ => return false,
+                    let set: Vec<char> = p.by_ref().take_while(|c| *c != ']').collect();
+                    let Some(c) = n.next() else { return false };
+                    if !in_set(&set, c) {
+                        return false;
                     }
                 }
                 '\\' if p.next() != n.next() => return false,
@@ -667,7 +700,21 @@ mod tests {
                 );
             }
         }
-        assert!(!others('b').contains(['b', 'B']) && others('b').ends_with("-]"));
+        assert_eq!(others('b'), "[-._0-9AC-Zac-z]");
+        assert_eq!(others('z'), "[-._0-9A-Ya-y]");
+        assert_eq!(others('0'), "[-._1-9A-Za-z]");
+        assert_eq!(others('-'), "[._0-9A-Za-z]");
+        let letters: Vec<char> = ('0'..='9')
+            .chain('A'..='Z')
+            .chain('a'..='z')
+            .chain(['-', '.', '_'])
+            .collect();
+        for c in &letters {
+            let set: Vec<char> = others(*c).trim_matches(['[', ']']).chars().collect();
+            for l in &letters {
+                assert_eq!(in_set(&set, *l), !l.eq_ignore_ascii_case(c), "{c} {l}");
+            }
+        }
     }
 
     #[test]
