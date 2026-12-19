@@ -85,7 +85,7 @@ const teamHref = (login: string) => `/agents/tree?${new URLSearchParams({ under:
             {l.word !== null ? <span class:list={["at-state", { "at-alarm": l.alarm === true, "at-attention": l.alarm === "attention" }]}>{l.word}</span> : <span class="sr-only">working</span>}
           </p>
           <p class="at-fig">
-            {n > 0 && <span class="at-landed">{n} landed</span>}
+            {n > 0 && <span class="at-landed">{n} merged</span>}
             {a.spent !== null && a.spent > 0 && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
             {teams && a.started > 0 && <a class="at-team" href={teamHref(a.login)}>Its team<span class="sr-only">: {agentShown(a.login, owner)}'s</span></a>}
           </p>
