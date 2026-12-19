@@ -526,6 +526,8 @@ interface SessionWakeCheckBody {
   readonly authors: readonly number[];
   /** What the first of them wrote, when it was a comment or review. */
   readonly from?: Inbound.WakeFrom | undefined;
+  /** The newest its owner, or someone in its chain, addressed to it: what starts it again once canceled. */
+  readonly asked?: Inbound.WakeAsked | undefined;
   readonly at: number;
 }
 
@@ -558,8 +560,10 @@ type SessionWakeCheck =
       /**
        * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
        * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
+       * `started`: its session was canceled, and a new one goes on with the conversation: its start
+       * queues its own runner's job.
        */
-      readonly why: "no-session" | "budget" | "running" | "waiting";
+      readonly why: "no-session" | "budget" | "running" | "waiting" | "started";
     };
 
 /** POST /session/covered's answer: whether a budget with something left covers the agent. */

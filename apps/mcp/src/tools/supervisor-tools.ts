@@ -1118,7 +1118,7 @@ const cancelSession: Tool = {
   name: "cancel_session",
   title: "Cancel an agent's session",
   description:
-    "Cancel an agent's session, as GitHub cancels a run: \"stop what you're doing now\". Its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't suspended: it stays reachable, and the next thing addressed to it, or a start, wakes it with its memory. Whoever may suspend it may cancel its session. To keep it from acting anywhere, `suspend_agent` (pages say Stop).",
+    "Cancel an agent's session, as GitHub cancels a run: \"stop what you're doing now\". Its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't suspended: it stays reachable, and the next thing you, its owner or anyone else above it addresses to it, or a start, wakes it with its memory. Whoever may suspend it may cancel its session. To keep it from acting anywhere, `suspend_agent` (pages say Stop).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Cancel an agent's session", ...DESTRUCTIVE },
   purpose: "session",
@@ -1134,7 +1134,7 @@ const cancelSession: Tool = {
     return toolResult(
       false,
       { agent: report.login, state: "stopping" },
-      "Canceled: its session ends when its runner answers. It isn't suspended, and is woken by what's next addressed to it.",
+      "Canceled: its session ends when its runner answers. It isn't suspended: what you, its owner or anyone else above it next addresses to it wakes it.",
     );
   },
 };

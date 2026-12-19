@@ -24,6 +24,7 @@ import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
+import * as WikiTextSql from "../wiki-text/wiki-text-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
@@ -693,6 +694,29 @@ function parseEvent(v: unknown): StreamEvent | null {
       return isInt(v.repoId) && isInt(v.number)
         ? { ...base, type: v.type, repoId: v.repoId, number: v.number }
         : null;
+    case "wiki/page":
+      // Bounded here too, as review/upsert's text.
+      return isInt(v.repoId) &&
+        isStr(v.path) &&
+        isStr(v.title) &&
+        isStr(v.text) &&
+        (v.updatedAt === null || isInt(v.updatedAt)) &&
+        (v.updatedBy === null || isInt(v.updatedBy))
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            path: v.path,
+            title: v.title,
+            text: v.text.slice(0, SEARCH_TEXT),
+            updatedAt: v.updatedAt,
+            updatedBy: v.updatedBy,
+          }
+        : null;
+    case "wiki/page-removed":
+      return isInt(v.repoId) && isStr(v.path)
+        ? { ...base, type: v.type, repoId: v.repoId, path: v.path }
+        : null;
     default:
       return null;
   }
@@ -785,6 +809,8 @@ function applyEvent(
     case "feed/event":
     case "feed/reworded":
     case "review/removed":
+    case "wiki/page":
+    case "wiki/page-removed":
       if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
       break;
     case "review/upsert":
@@ -1044,6 +1070,7 @@ function applyEvent(
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
+      WikiTextSql.removeRepoPages(sql, e.repoId);
       WaitingOps.closed(context, e.repoId, null);
       TenantSql.bumpEpoch(sql);
       return true;
@@ -1116,6 +1143,12 @@ function applyEvent(
     case "review/removed":
       ReviewsSql.removeReview(sql, e.repoId, e.number);
       WaitingOps.closed(context, e.repoId, e.number);
+      return true;
+    case "wiki/page":
+      WikiTextSql.upsertPage(sql, e);
+      return true;
+    case "wiki/page-removed":
+      WikiTextSql.removePage(sql, e.repoId, e.path);
       return true;
   }
 }

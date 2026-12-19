@@ -271,8 +271,10 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (authors.length > 100) throw invalid("authors: at most 100");
   if (body.from !== undefined && !Inbound.isWakeFrom(body.from))
     throw invalid("from: {by, repoId, number, what, id}");
+  if (body.asked !== undefined && !Inbound.isWakeAsked(body.asked))
+    throw invalid("asked: {by, at}");
   if (!isTime(body.at)) throw invalid("at: a time");
-  return { authors, from: body.from, at: body.at };
+  return { authors, from: body.from, asked: body.asked, at: body.at };
 }
 
 /** POST /session/heard's body. */
@@ -1171,7 +1173,7 @@ function writeGuide(
 function resumable(
   sql: SqlStorage,
   accountId: number,
-  body: Session.StartBody,
+  body: Pick<Session.StartBody, "runner" | "resume">,
 ): Session.Val | undefined {
   const last = body.resume
     ? SessionSql.selectLastRan(sql, accountId)
@@ -1324,6 +1326,8 @@ async function startAs(
   cause: Session.Cause | null,
   now: number,
   key: string | undefined,
+  /** Set when githost starts it for `by`, who isn't the caller: their owner, when they're an agent. */
+  onBehalf?: { readonly owner: number | null },
 ): Promise<Session.Started> {
   const { context } = access;
   requireStartWithin(context, by, was.limit, body);
@@ -1339,7 +1343,9 @@ async function startAs(
     ? SessionSql.selectLive(context.sql, self)
     : resumable(context.sql, self, body);
   const checked = body.role ?? held?.guide ?? null;
-  if (checked !== null)
+  // On someone's behalf there's no seal of theirs to ask on: the read from the queue, made as them,
+  // is what says whether they may have it.
+  if (checked !== null && onBehalf === undefined)
     await checkGuide(access, { program: checked.program, role: checked.role });
   let agent = requireRunnable(context, was.budget);
   const { sql } = context;
@@ -1553,7 +1559,8 @@ async function startAs(
       session: ref.id,
       byId: by.id,
       byLogin: by.login,
-      byOwner: ownerOfStarter(access, by.id),
+      byOwner:
+        onBehalf === undefined ? ownerOfStarter(access, by.id) : onBehalf.owner,
       role:
         role === null ? undefined : { program: role.program, role: role.role },
       job: JSON.stringify(job),
@@ -5229,6 +5236,7 @@ async function sessionMoved(
  * to the agent waits; does it wake, and where does its session run? Whoever caused it, an asleep
  * session wakes, unless the budget it spends from is spent or it's asleep on its owner's Claude
  * limit. What's addressed to it is its Inbox's to say, after its mutes and its grant.
+ * With no live session, one someone canceled may be gone on with (wakeCanceled).
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
@@ -5245,7 +5253,7 @@ async function wakeCheck(
     const live = SessionSql.selectLive(context.sql, agent.accountId);
     return live?.state === "starting" ? undefined : live;
   };
-  if (up() === undefined) return { wake: false, why: "no-session" };
+  if (up() === undefined) return await wakeCanceled(access, body, now);
   const budget = await BudgetSpendOps.standing(context, access.rid);
   // After the await: its session as it stands now.
   const live = up();
@@ -5298,6 +5306,121 @@ async function wakeCheck(
     ownerId: agent.ownerId,
     agent: jobAgentOf(context, agent),
   };
+}
+
+/**
+ * Its last session was canceled, or stopped by a suspension since lifted, which leaves the agent
+ * reachable: something addressed to it after that, by its owner or someone in its chain, starts it
+ * again, going on with the same conversation. Checks, what it follows and what anyone else writes
+ * to it wait until it runs, or a cancel wouldn't hold.
+ *
+ * It starts on the standing of whoever started the canceled session, as they stand now, since the
+ * conversation ran on their terms: whoever canceled it only wanted it to stop. They may no longer be
+ * able to start it, and then nobody's authority does.
+ *
+ * One start for a cancel, however many messages come: the new session is live at once, and only what
+ * came after the newest session began counts. A refusal is an answer, not a failure: what's
+ * waiting still waits. Calls: the starter's login (1), an organization's people or an agent's grant
+ * (1 each), the budget (wakeCheck's own), the owner's runner pick (1).
+ */
+async function wakeCanceled(
+  access: Account.ContextAccess,
+  body: Session.WakeCheckBody,
+  now: number,
+): Promise<Session.WakeCheck> {
+  const none: Session.WakeCheck = { wake: false, why: "no-session" };
+  const { context } = access;
+  const { asked } = body;
+  if (asked === undefined) return none;
+  const canceled = goesOnAfter(context, asked);
+  if (canceled === undefined) return none;
+  if (canceled.waitsUntil !== null && now < canceled.waitsUntil)
+    return { wake: false, why: "waiting" };
+  const budget = await BudgetSpendOps.standing(context, access.rid);
+  if (budget.spentAt !== null) return { wake: false, why: "budget" };
+  const starter = canceled.startedBy;
+  const login = (
+    await accountsByIds(reads(context.env.directory), [starter])
+  ).get(starter)?.login;
+  if (login === undefined) return none;
+  const agent = isAgentId(starter);
+  const [by] = await StopOps.standingsOf(access, [
+    { id: starter, kind: agent ? "agent" : "user", login },
+  ]);
+  if (by === null || by === undefined) return none;
+  try {
+    const limit =
+      by.rank === "agent"
+        ? limitOf(await AgentsOps.requireStartsAgents(access, by, now))
+        : undefined;
+    // After the awaits: started, suspended or retired meanwhile, it's left as it is.
+    if (goesOnAfter(context, asked)?.id !== canceled.id) return none;
+    const started = await startAs(
+      access,
+      by,
+      {
+        runner: null,
+        goal: null,
+        message: null,
+        role: null,
+        fresh: false,
+        resume: true,
+      },
+      { mark: undefined, budget, limit },
+      null,
+      now,
+      undefined,
+      { owner: agent ? context.entity.ownerId : null },
+    );
+    context.storage.transactionSync(() => {
+      SessionSql.markWoken(
+        context.sql,
+        { accountId: context.entity.accountId, id: started.id },
+        asked.by,
+        now,
+        body.from?.by === asked.by ? body.from : null,
+      );
+    });
+    return { wake: false, why: "started" };
+  } catch (error) {
+    if (!isFinalRefusal(error)) throw error;
+    console.info(
+      "session/wake-check: a canceled session isn't gone on with",
+      error instanceof HttpError ? error.type : "",
+    );
+    return none;
+  }
+}
+
+/** The canceled session that `asked` starts the agent again from; undefined when it doesn't. */
+function goesOnAfter(
+  context: Account.Context,
+  asked: Inbound.WakeAsked,
+): Session.Val | undefined {
+  const { sql, entity } = context;
+  if (entity.type !== "Bot" || entity.retiredAt !== null) return undefined;
+  // Suspended: nothing starts it until that's lifted. One still stopping is asked about again.
+  if (StopOps.markOf(context) !== undefined) return undefined;
+  if (SessionSql.selectOpen(sql, entity.accountId) !== undefined)
+    return undefined;
+  // Only who it answers to, as its chain is now: anyone else may write to it, and mustn't undo a cancel.
+  const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
+  if (asked.by !== entity.ownerId && !chain.includes(asked.by))
+    return undefined;
+  const last = resumable(sql, entity.accountId, { runner: null, resume: true });
+  if (last === undefined || last.endedBy === null) return undefined;
+  const newest = SessionSql.selectNewest(sql, entity.accountId);
+  // One that ran since, as on a person's own machine, is what it would go on from, and can't be.
+  if (
+    newest === undefined ||
+    (newest.id !== last.id && newest.nativeId !== null)
+  )
+    return undefined;
+  const since = Math.max(
+    SessionSql.selectStoppedAt(sql, last) ?? Infinity,
+    newest.startedAt,
+  );
+  return asked.at > since ? last : undefined;
 }
 
 /**

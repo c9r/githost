@@ -709,6 +709,115 @@ describe("gh's recorded GraphQL texts", () => {
     });
 });
 
+describe("a Project item's Reviewers and Linked pull requests (GitHub's field values)", () => {
+  it("answers them from what the item's Repo last told, and nothing where there's none", async () => {
+    const fields = [
+      ...FIELDS,
+      field(20, "Linked pull requests", "LINKED_PULL_REQUESTS"),
+      field(21, "Reviewers", "REVIEWERS"),
+    ];
+    const facts =
+      ITEM.content.type === "Issue" ? ITEM.content.facts : undefined;
+    if (facts === undefined) throw new Error("ITEM is an issue");
+    const item: Projects.ItemVal = {
+      ...ITEM,
+      content: {
+        type: "Issue",
+        facts: {
+          ...facts,
+          linkedPulls: [
+            {
+              number: 9,
+              title: "Fix it",
+              state: "open",
+              merged: false,
+              draft: true,
+            },
+          ],
+          reviewers: [{ person: MONA_PERSON, word: "approved" }],
+        },
+      },
+    };
+    const w = fakeWorld({
+      repo: graphqlRepo,
+      tenant: graphqlTenant,
+      project: (s) => {
+        const framed = { project: PROJECT, fields };
+        if (s.path === "/")
+          return {
+            status: 200,
+            body: { ...PROJECT_VIEW, fieldVals: fields, fields: fields.length },
+          };
+        if (s.path.split("?")[0] === "/items" && s.method === "GET")
+          return {
+            status: 200,
+            body: {
+              ...framed,
+              page: { rows: [item, DRAFT], total: 2, after: null },
+            },
+          };
+        return graphqlProject(s);
+      },
+    });
+    const r = await gql(
+      w,
+      'query{user(login:"mona"){projectV2(number:1){items(first:5){nodes{fieldValues(first:20){nodes{__typename ... on ProjectV2ItemFieldPullRequestValue{field{... on ProjectV2Field{name}} pullRequests(first:10){totalCount nodes{number title url state isDraft merged repository{nameWithOwner}}}} ... on ProjectV2ItemFieldReviewerValue{field{... on ProjectV2Field{name}} reviewers(first:10){totalCount nodes{__typename ... on User{login}}}}}}}}}}}',
+    );
+    expect(r.status).toBe(200);
+    bounded(r);
+    const a = answerOf(r);
+    expect(a.errors).toEqual([]);
+    const items = (
+      a.data as {
+        user: {
+          projectV2: {
+            items: {
+              nodes: { fieldValues: { nodes: { __typename: string }[] } }[];
+            };
+          };
+        };
+      }
+    ).user.projectV2.items.nodes;
+    const kinds = (n: number) =>
+      items[n]?.fieldValues.nodes.map((v) => v.__typename) ?? [];
+    expect(items[0]?.fieldValues.nodes).toEqual(
+      expect.arrayContaining([
+        {
+          __typename: "ProjectV2ItemFieldPullRequestValue",
+          field: { name: "Linked pull requests" },
+          pullRequests: {
+            totalCount: 1,
+            nodes: [
+              {
+                number: 9,
+                title: "Fix it",
+                url: expect.stringMatching(
+                  /\/acceptance\/pin\/pull\/9$/,
+                ) as string,
+                state: "OPEN",
+                isDraft: true,
+                merged: false,
+                repository: { nameWithOwner: "acceptance/pin" },
+              },
+            ],
+          },
+        },
+        {
+          __typename: "ProjectV2ItemFieldReviewerValue",
+          field: { name: "Reviewers" },
+          reviewers: {
+            totalCount: 1,
+            nodes: [{ __typename: "User", login: MONA_PERSON.login }],
+          },
+        },
+      ]),
+    );
+    // A draft has neither: GitHub leaves an empty field out of fieldValues.
+    expect(kinds(1)).not.toContain("ProjectV2ItemFieldPullRequestValue");
+    expect(kinds(1)).not.toContain("ProjectV2ItemFieldReviewerValue");
+  });
+});
+
 describe("the plan's sources", () => {
   it("charge what the rest functions they call may make (their BOUNDS)", () => {
     expect([
