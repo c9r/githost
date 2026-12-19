@@ -634,13 +634,13 @@ describe("the owner's listing row", () => {
         name: "Bot 3",
       },
       runOf(AGENT + 3, 2, {
-        cause: "claude-limit",
+        cause: "limit",
         about: { kind: "runner", id: "r1" },
         since: 50,
         until: 1_000,
       }),
       runOf(AGENT + 3, 3, {
-        cause: "claude-limit",
+        cause: "limit",
         about: { kind: "runner", id: "r1" },
         since: 50,
         until: 2_000,
@@ -659,7 +659,7 @@ describe("the owner's listing row", () => {
           login: "mona/bot-0",
         },
         {
-          cause: "claude-limit",
+          cause: "limit",
           about: "runner:r1",
           since: 50,
           until: 2_000,
@@ -929,7 +929,7 @@ describe("the owner's listing row", () => {
     const n = 100;
     const now = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 43_200_000;
     const stop = (i: number): Ingest.AgentStopped => ({
-      cause: "turn-failed",
+      cause: "turn-refused",
       about: { kind: "account", id: String(AGENT + (i % 30)) },
       since: i,
       until: null,

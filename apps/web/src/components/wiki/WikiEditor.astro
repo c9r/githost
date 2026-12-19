@@ -27,12 +27,15 @@ interface Props {
   /** The page as it'll read, when Preview was asked for. */
   preview?: string | undefined;
   problem?: string | undefined;
-  /** Another save that overlaps this one: whose (`mine`: the writer's own, from another tab or git), and the passages both changed. */
-  overlap?: { by: { name: string; kind: "agent" | "user" | undefined } | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined;
+  /** The text is an earlier version's, to look over and save as the page again. */
+  version?: boolean | undefined;
+  /** Another save that overlaps this one (`undo`: later edits, over the edit being taken out): whose (`mine`: the writer's own, from another tab or git), and the passages both changed. */
+  overlap?: { undo: boolean; by: { name: string; kind: "agent" | "user" | undefined } | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined;
 }
-const { isNew, title, content, base, message, cancel, preview, problem, overlap } = Astro.props;
+const { isNew, title, content, base, message, cancel, preview, problem, version = false, overlap } = Astro.props;
 const previewing = preview !== undefined;
 const other = overlap === undefined ? "" : overlap.mine ? "You" : (overlap.by?.name ?? "Someone");
+const undo = overlap?.undo === true;
 const here = overlap?.mine === true ? "while you were writing here" : "while you were writing";
 ---
 <div class="wk-write">
@@ -41,18 +44,19 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
     <!-- Enter in a field saves, as the form's first submit button decides: this one, not Write. -->
     <button class="wk-default" type="submit" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
     {problem !== undefined && <Flash variant="danger" title="Not saved." focus>{problem}</Flash>}
+    {version && <Flash variant="attention" title="An earlier version.">Saving makes this the page again, as a new edit. The versions since stay in its history.</Flash>}
     {overlap !== undefined && (
       <div class="wk-moved" role="alert">
         {overlap.by !== undefined && <IdentityMark name={overlap.by.name} kind={overlap.by.kind} size={20} />}
         <div>
-          <p><span class="ink">{overlap.deleted ? `${other} deleted this page ${here}. Saving starts it again with your text.` : overlap.passages.length === 0 ? `${other} saved this page again while this save was on its way.` : `${other} saved this page ${here}, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"}.`}</span> Nothing is saved yet.{overlap.passages.length > 0 ? " The editor has the page with both edits, and what you wrote here where they overlap. Here is each overlap as it's saved and as you have it: make the page say what it should, then save." : overlap.deleted ? "" : " The editor has the page with both edits: check it and save again."}</p>
+          <p><span class="ink">{undo && !overlap.deleted ? "Later edits changed the same lines, so this edit can't be taken out by itself." : overlap.deleted ? `${other} deleted this page ${here}. Saving starts it again with your text.` : overlap.passages.length === 0 ? `${other} saved this page again while this save was on its way.` : `${other} saved this page ${here}, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"}.`}</span> Nothing is saved yet.{undo && !overlap.deleted ? " The editor has the page with the edit taken out, and the lines from before it where they overlap. Make the page say what it should, then save." : overlap.passages.length > 0 ? " The editor has the page with both edits, and what you wrote here where they overlap. Here is each overlap as it's saved and as you have it: make the page say what it should, then save." : overlap.deleted ? "" : " The editor has the page with both edits: check it and save again."}</p>
           {overlap.passages.length > 0 && <ol class="wk-passages">
             {overlap.passages.map((p) => (
               <li>
                 <p class="wk-meta">Line {p.line} in the editor</p>
                 <div class="wk-pair">
-                  <div><p class="wk-who-said">{overlap.mine ? "Saved" : "Theirs"}</p><pre>{p.theirs}</pre></div>
-                  <div><p class="wk-who-said">Yours</p><pre>{p.ours}</pre></div>
+                  <div><p class="wk-who-said">{undo ? "Now" : overlap.mine ? "Saved" : "Theirs"}</p><pre>{p.theirs}</pre></div>
+                  <div><p class="wk-who-said">{undo ? "Before the edit" : "Yours"}</p><pre>{p.ours}</pre></div>
                 </div>
               </li>
             ))}

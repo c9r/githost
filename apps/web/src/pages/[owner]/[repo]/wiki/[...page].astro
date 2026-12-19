@@ -7,6 +7,10 @@
  * last edit under the title, the pages before and after it in the nav and `_Footer.md` at the
  * foot. `[[Page]]` links resolve by name (lib/wiki.ts).
  *
+ * Its edits (w4-w6, GitHub's addresses): a page's history, one edit or two versions as what changed,
+ * the page as it was at a version, and the wiki's recent edits and all its pages. Undoing an edit
+ * and going back to a version are new edits, never a rewrite of history.
+ *
  * Calls, fixed whatever the wiki's size: the repository (2), the wiki's (2), its file list (1, at
  * most 10,000 files: where the page's file is), then at once the page rendered (1), `_Sidebar.md`
  * (1), `_Footer.md` rendered where there is one (1) and the page's last edit (1).
@@ -22,24 +26,29 @@ import Outline from "../../../../components/Outline.astro";
 import OutlineButton from "../../../../components/OutlineButton.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
+import Diff from "../../../../components/Diff.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import WikiEdits from "../../../../components/wiki/WikiEdits.astro";
 import WikiNav from "../../../../components/wiki/WikiNav.astro";
+import WikiSideFoot from "../../../../components/wiki/WikiSideFoot.astro";
 import { ApiError } from "../../../../lib/api-error";
 import { HttpError } from "@githost/lib/http-error";
 import { outline, splitTitle } from "../../../../lib/doc";
-import { blobPath, commitsPath, repoParam, repoPath } from "../../../../lib/format";
+import { blobPath, commitPath, moment, plural, repoParam, repoPath, subject } from "../../../../lib/format";
+import { proseDiff } from "../../../../lib/prose-diff";
+import { editorOf, isOid, versionsOf, type Editor } from "../../../../lib/wiki-history";
 import { readmeLinks } from "../../../../lib/code/reads";
 import { repoPage } from "../../../../lib/repo/page";
 import { readRepo } from "../../../../lib/repo/read";
 import { viewerCan } from "../../../../lib/can";
-import { FOOTER, HOME, nameOfTitle, neighbors, pagesNav, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiLinks, wikiNewPath, wikiPath, wikiRepo, wikiView } from "../../../../lib/wiki";
+import { FOOTER, HOME, nameOfTitle, neighbors, pagesNav, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiComparePath, wikiEditPath, wikiLinks, wikiNewPath, wikiPath, wikiRecentPath, wikiRepo, wikiVersionPath, wikiView } from "../../../../lib/wiki";
 import { defaultMessage, nameProblem, readWikiForm, savePage } from "../../../../lib/wiki-write";
 import "../../../../styles/docs.css";
 import "../../../../styles/wiki.css";
 
 const name = repoParam(Astro.params);
 const route = routeOf(Astro.params.page);
-// History and the lists come in the next pieces; until then a page is read, edited or started.
-if (route === null || (route.view !== "read" && route.view !== "edit" && route.view !== "new")) return Astro.rewrite("/404");
+if (route === null) return Astro.rewrite("/404");
 // A page linked by its file's path (a relative link in a page) reads at its own address.
 if (route.moved === true) return Astro.redirect(wikiPath(name, route.name), 301);
 const found = await repoPage(Astro, name);
@@ -81,24 +90,32 @@ const index = new WikiIndex((tree?.entries ?? []).filter((e) => e.type === "blob
 
 // ---- Writing (w7, w8): the editor, its preview, and the save.
 const asked = Astro.url.searchParams.get("name") ?? "";
-type Editor = { name: string; kind: "agent" | "user" | undefined };
-/** Who last changed a wiki file: whoever pushed it, else the commit's author. */
-const lastEdit = async (path: string) => {
-  const commit = (await code.history(wiki, { path, limit: 1 })).commits[0];
-  if (commit === undefined) return null;
-  const pusher = commit.provenance?.pushed_by ?? undefined;
-  const by: Editor = {
-    name: pusher?.login ?? commit.pushedBy?.agent ?? commit.author.name,
-    kind: pusher === undefined ? undefined : pusher.kind === "agent" ? "agent" : "user",
-  };
-  return { by, at: commit.committer.at };
+/** The last edit to a wiki file, as of `ref` (now, without one). */
+const lastEdit = async (path: string, ref?: string) => {
+  const commit = (await code.history(wiki, { ref, path, limit: 1 })).commits[0];
+  return commit === undefined ? null : { by: editorOf(commit), at: commit.committer.at, commit };
 };
-let write: { isNew: boolean; name: string; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; overlap?: { by: Editor | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined } | undefined;
+let write: { isNew: boolean; name: string; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; version?: boolean | undefined; overlap?: { undo: boolean; by: Editor | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined } | undefined;
 let tooLarge = false;
 if (writing) {
   const isNew = route.view === "new";
   if (posted) {
-    const form = readWikiForm(await Astro.request.formData(), isNew ? "" : route.name);
+    const data = await Astro.request.formData();
+    let form = readWikiForm(data, isNew ? "" : route.name);
+    // Undo an edit: the page from before it, saved on the page from after it, so the merge takes out
+    // that edit alone and keeps the later ones. Refused, or not an edit to take out: back to it.
+    const undo = data.get("action") === "undo" ? String(data.get("edit")) : undefined;
+    if (undo !== undefined) {
+      const path = index.files.get(route.name);
+      if (path === undefined || !isOid(undo)) return Astro.redirect(wikiPath(name, route.name), 303);
+      const back = wikiEditPath(name, route.name, undo);
+      const edit = refused === undefined ? (await lastEdit(path, undo).catch(() => null))?.commit : undefined;
+      const parent = edit?.parents[0];
+      if (edit?.oid !== undo || parent === undefined) return Astro.redirect(back, 303);
+      const [was, became] = await Promise.all([parent, undo].map((ref) => code.blob(wiki, { ref, path }).catch(() => null)));
+      if (was == null || became == null || was.content === null || was.encoding !== "utf-8") return Astro.redirect(back, 303);
+      form = { ...form, action: "save", content: was.content, base: became.oid, message: `Undo "${subject(edit.message)}"` };
+    }
     const pageName = isNew ? nameOfTitle(form.name) : route.name;
     const taken = isNew ? index.find(pageName) : undefined;
     const problem = refused ?? (unread ? UNSAVED : isNew ? (nameProblem(form.name) ?? (taken !== undefined ? `There's already a page called ${titleOf(taken)}.` : undefined)) : undefined);
@@ -119,7 +136,7 @@ if (writing) {
           wikiId: wikiRead?.repoId,
           save: { page: pageName, content: form.content, base: form.base === "" ? null : form.base, message },
         });
-        if (saved.saved) return Astro.redirect(`${wikiPath(name, pageName)}${saved.merged ? "?merged=1" : ""}`, 303);
+        if (saved.saved) return Astro.redirect(`${wikiPath(name, pageName)}${undo !== undefined ? "?undone=1" : saved.merged ? "?merged=1" : ""}`, 303);
         // The editor reopens on the draft: the page merged as far as it goes, the overlapping
         // passages as this save had them, over the page as it is now, so the next save writes
         // exactly what the writer reviewed (and keeps the other edit's other lines).
@@ -127,14 +144,15 @@ if (writing) {
         write.base = saved.current?.blob ?? "";
         // Whose save it is: one more read, only here. Without an answer, the notice says "Someone".
         const path = index.files.get(pageName);
-        const by = path === undefined ? undefined : (await lastEdit(path).catch(() => null))?.by;
-        write.overlap = { by, mine: by !== undefined && by.name === Astro.locals.me?.name, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName), deleted: saved.current === null };
+        const by = path === undefined || undo !== undefined ? undefined : (await lastEdit(path).catch(() => null))?.by;
+        write.overlap = { undo: undo !== undefined, by, mine: by !== undefined && by.name === Astro.locals.me?.name, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName), deleted: saved.current === null };
       } catch (e) {
         // Any failure keeps the text: an error page in its place would lose it.
         const status = e instanceof HttpError || e instanceof ApiError ? e.status : 500;
         write.problem =
           status === 422 ? (e as Error).message
           : status === 403 ? `You can't write this wiki now. ${KEEP}`
+          : undo !== undefined ? "githost couldn't undo this edit just now. Below is the page as it was before the edit: saving it takes out that edit and keeps the later ones."
           : UNSAVED;
         if (status !== 422 && status !== 403) {
           console.error("wiki save failed", e);
@@ -153,28 +171,76 @@ if (writing) {
     if (file === undefined) return Astro.redirect(wikiNewPath(name, route.name), 303);
     const blob = await code.blob(wiki, { path: file });
     tooLarge = blob.binary || blob.content === null || blob.encoding !== "utf-8";
-    write = { isNew, name: route.name, content: blob.content ?? "", base: blob.oid, message: defaultMessage(route.name, false) };
+    // Going back to a version: its text in the editor, on the page as it is now, to look over and save.
+    const asOf = Astro.url.searchParams.get("version");
+    const [old, then] = isOid(asOf) ? await Promise.all([code.blob(wiki, { ref: asOf, path: file }).catch(() => null), lastEdit(file, asOf).catch(() => null)]) : [null, null];
+    const back = old !== null && old.encoding === "utf-8" && old.content !== null && isOid(asOf) ? { content: old.content, message: then === null ? "Go back to an earlier version" : `Go back to the version of ${moment(then.at)}`, version: true } : {};
+    write = { isNew, name: route.name, content: blob.content ?? "", base: blob.oid, message: defaultMessage(route.name, false), ...back };
   }
 }
 
+// ---- Its edits (w4–w6), read beside the sidebar below.
+const PAGE = 50;
+const q = Astro.url.searchParams;
+const record = route.view === "history" || route.view === "compare" || route.view === "recent" || route.view === "pages";
+const recordFile = record ? index.files.get(route.name) : undefined;
+if (route.view === "compare" && route.arg === undefined) {
+  // The two a page's history chose, listed there newest first.
+  const picked = q.getAll("v").filter(isOid);
+  const [to, from] = picked;
+  return Astro.redirect(picked.length === 2 && from !== undefined && to !== undefined ? wikiComparePath(name, route.name, from, to) : `${wikiView(name, route.name, "_history")}?pick=1`, 303);
+}
+const versions = route.view === "compare" ? versionsOf(route.arg ?? "") : null;
+if (route.view === "compare" && versions === null) return Astro.rewrite("/404");
+
 // ---- Reading (w1–w3).
 const page = route.name;
-const file = writing ? undefined : index.files.get(page);
+/** The version read, at `/wiki/<Name>/<sha>`; undefined for the page as it is. */
+const version = route.view === "version" ? route.arg : undefined;
+const file = writing || record ? undefined : index.files.get(page);
 const sideFile = writing ? undefined : index.own.get(SIDEBAR);
-const footFile = writing ? undefined : index.own.get(FOOTER);
+const footFile = writing || record ? undefined : index.own.get(FOOTER);
 // A page's relative links go to the wiki's own addresses (a page by its file's path redirects to its name).
 const here = `${repoPath(name)}/wiki/{path}`;
-const links = { blob: here, tree: here, raw: readmeLinks(wiki, "HEAD").raw };
+const links = { blob: here, tree: here, raw: readmeLinks(wiki, version ?? "HEAD").raw };
 const orNone = (e: unknown) => {
   if (notFound(e)) return null;
   throw e;
 };
-const [rendered, side, foot, last] = await Promise.all([
-  file !== undefined ? code.readme(wiki, { path: file, links }).catch(orNone) : null,
+/** What an edit, or everything between two versions, changed: read as the page reads, or as Markdown. */
+const asMarkdown = q.get("as") === "markdown";
+const readCompare = async (path: string) => {
+  if (versions === null) return null;
+  const one = "edit" in versions;
+  const to = one ? versions.edit : versions.to;
+  const [at, since] = await Promise.all([
+    code.history(wiki, { ref: to, path, limit: 2 }),
+    one ? null : lastEdit(path, versions.from),
+  ]);
+  const edit = at.commits[0];
+  if (edit === undefined) return null;
+  const from = one ? edit.parents[0] : versions.from;
+  const html = (ref: string | undefined) => (ref === undefined ? null : code.readme(wiki, { ref, path, links }).catch(orNone));
+  const source = async () => {
+    if (from === undefined) return (await code.commit(wiki, to, { hl: 1 })).files.filter((f) => f.path === path);
+    return (await code.compare(wiki, { base: from, head: to, path, hl: 1 })).files ?? [];
+  };
+  const [before, after, files] = asMarkdown ? [null, null, await source()] : [...(await Promise.all([html(from), html(to)])), null];
+  return { one, edit, from, to, since, older: one ? at.commits[1] : undefined, before, after, files };
+};
+const [rendered, side, foot, last, edits, recent, change] = await Promise.all([
+  file !== undefined ? code.readme(wiki, { ref: version, path: file, links }).catch(orNone) : null,
   sideFile !== undefined ? code.blob(wiki, { path: sideFile }).catch(() => null) : null,
   footFile !== undefined ? code.readme(wiki, { path: footFile, links }).catch(() => null) : null,
-  file !== undefined ? lastEdit(file).catch(() => null) : null,
+  file !== undefined ? lastEdit(file, version).catch(() => null) : null,
+  route.view === "history" && recordFile !== undefined ? code.history(wiki, { path: recordFile, limit: PAGE, cursor: q.get("cursor") ?? undefined }) : null,
+  route.view === "recent" && made ? code.commits(wiki, { limit: PAGE, after: q.get("after") ?? undefined }) : null,
+  recordFile !== undefined ? readCompare(recordFile).catch(orNone) : null,
 ]);
+// An address that names a commit which didn't change this page goes to the edit the page was at.
+if (change !== null && change.one && change.edit.oid !== change.to) return Astro.redirect(wikiEditPath(name, page, change.edit.oid), 302);
+const linked = (html: string | undefined) => wikiLinks(html ?? "", { repo: name, index, canWrite });
+const changed = change === null || change.files !== null ? undefined : proseDiff(linked(change.before?.html), linked(change.after?.html));
 
 const sideSrc = side !== null && !side.binary && side.encoding === "utf-8" ? side.content : null;
 const groups = (sideSrc !== null ? sidebarNav(sideSrc, { repo: name, index, canWrite }) : undefined) ?? pagesNav(index, name);
@@ -189,11 +255,23 @@ const body = split === null ? null : split.title !== null && text(split.title).t
 const footHtml = foot !== null ? wikiLinks(foot.html, { repo: name, index, canWrite }) : null;
 const heads = body !== null ? outline(body) : [];
 const outlined = heads.length >= 3;
+/** The page the sidebar marks: none on the wiki's own lists. */
+const current = route.view === "recent" || route.view === "pages" ? "" : page;
 const wikiName = `${name} wiki`;
-if (!writing && made && rendered === null) Astro.response.status = 404;
+const missing = made && !writing && (record ? route.view !== "recent" && route.view !== "pages" && (recordFile === undefined || (route.view === "compare" && change === null)) : rendered === null);
+if (missing) Astro.response.status = 404;
+const undone = Astro.url.searchParams.get("undone") === "1";
+const compareHref = (as: "page" | "markdown") => `${Astro.url.pathname}${as === "markdown" ? "?as=markdown" : ""}`;
+const every = [...index.files.entries()].map(([n, path]) => ({ name: n, title: titleOf(n), path })).sort((a, b) => Number(b.name === HOME) - Number(a.name === HOME) || a.title.localeCompare(b.title, "en"));
+const heading =
+  route.view === "recent" ? "Recent edits"
+  : route.view === "pages" ? "All pages"
+  : route.view === "history" ? `History of ${title}`
+  : route.view === "compare" ? (change?.one === true ? subject(change.edit.message) : `Two versions of ${title}`)
+  : title;
 const merged = Astro.url.searchParams.get("merged") === "1";
 ---
-<Layout title={write !== undefined ? `${write.isNew ? "New page" : `Editing ${title}`} · ${wikiName}` : page === HOME && rendered !== null ? wikiName : `${title} · ${wikiName}`} repo={{ name, tab: "wiki", detail: repo, openPulls: found.openPulls }}>
+<Layout title={write !== undefined ? `${write.isNew ? "New page" : `Editing ${title}`} · ${wikiName}` : page === HOME && rendered !== null && version === undefined ? wikiName : `${heading} · ${wikiName}`} repo={{ name, tab: "wiki", detail: repo, openPulls: found.openPulls }}>
   {write !== undefined ? (
     tooLarge ? (
       <div class="wk-write">
@@ -203,31 +281,99 @@ const merged = Astro.url.searchParams.get("merged") === "1";
         </Blankslate>
       </div>
     ) : (
-      <WikiEditor isNew={write.isNew} title={write.isNew ? write.name : titleOf(write.name)} content={write.content} base={write.base} message={write.message} cancel={write.isNew ? wikiPath(name) : wikiPath(name, write.name)} preview={write.preview} problem={write.problem} overlap={write.overlap} />
+      <WikiEditor isNew={write.isNew} title={write.isNew ? write.name : titleOf(write.name)} content={write.content} base={write.base} message={write.message} cancel={write.isNew ? wikiPath(name) : wikiPath(name, write.name)} preview={write.preview} problem={write.problem} version={write.version} overlap={write.overlap} />
     )
   ) : (
   <div class:list={["docs wk", { "wk-bare": !made }]}>
     {made && (
       <>
         <aside class="docs-side">
-          <WikiNav groups={groups} current={page} id="side" />
-          {canWrite && <ul class="wk-sidefoot"><li><a href={wikiNewPath(name)}><Icon name="plus" size={16} />New page</a></li></ul>}
+          <WikiNav groups={groups} current={current} id="side" />
+          <WikiSideFoot repo={name} canWrite={canWrite} view={route.view} />
         </aside>
         <details class="docs-contents">
           <summary><Icon name="pages" />Pages</summary>
-          <WikiNav groups={groups} current={page} id="phone" />
-          {canWrite && <ul class="wk-sidefoot"><li><a href={wikiNewPath(name)}><Icon name="plus" size={16} />New page</a></li></ul>}
+          <WikiNav groups={groups} current={current} id="phone" />
+          <WikiSideFoot repo={name} canWrite={canWrite} view={route.view} />
         </details>
       </>
     )}
     <div class="with-outline"><div class="outline-grid">
-      <article class="docs-main">
+      <article class:list={["docs-main", { "wk-wide": record }]}>
         {!made ? (
           <div class="wk-empty">
             <PageHeader title="Wiki" />
             <Blankslate icon="pages" title="Nothing here yet" level={2}>
               {canWrite ? "This wiki has no pages. Start it with its Home page, the first thing a reader sees." : "This wiki has no pages. Once someone writes its Home page, it reads here."}
               {canWrite && <Button slot="action" variant="primary" href={wikiNewPath(name, HOME)} icon="plus">Start Home</Button>}
+            </Blankslate>
+          </div>
+        ) : recent !== null ? (
+          <>
+            <PageHeader title={heading} />
+            <p class="wk-lede">Every edit to this wiki, newest first.</p>
+            {recent.length === 0 ? <p class="empty">No edits past this point.</p> : <WikiEdits commits={recent} href={(oid) => commitPath(wiki, oid)} />}
+            <Pagination label="Edit pages" newest={q.has("after") ? wikiRecentPath(name) : undefined} older={recent.length === PAGE ? `${wikiRecentPath(name)}?after=${recent.at(-1)?.oid ?? ""}` : undefined} />
+          </>
+        ) : route.view === "pages" ? (
+          <>
+            <PageHeader title={heading} />
+            <p class="wk-lede">{plural(every.length, "page")} in this wiki.</p>
+            <ul class="wk-edits">
+              {every.map((p) => <li class="wk-edit"><Icon name="file" size={16} /><div class="grow"><a class="wk-msg" href={wikiPath(name, p.name)}>{p.title}</a>{p.path.includes("/") && <p class="wk-meta">{p.path}</p>}</div></li>)}
+            </ul>
+          </>
+        ) : edits !== null ? (
+          <>
+            <PageHeader title={heading} />
+            <p class="wk-lede">Every edit to <a href={wikiPath(name, page)}>{title}</a>, newest first. Each opens as what it changed{canWrite && ", where you can undo it"}.</p>
+            {q.get("pick") === "1" && <Flash variant="attention" title="Choose two edits to compare." focus>The page is compared as each of them left it.</Flash>}
+            <form action={`${wikiPath(name, page === HOME ? "" : page)}${page === HOME ? `/${HOME}` : ""}/_compare`}>
+              {edits.commits.length > 1 && <Button type="submit" size="sm" icon="git-compare">Compare two versions</Button>}
+              <WikiEdits commits={edits.commits} href={(oid) => wikiEditPath(name, page, oid)} pick={edits.commits.length > 1} />
+            </form>
+            <Pagination label="Edit pages" newest={q.has("cursor") ? wikiView(name, page, "_history") : undefined} older={edits.next ? `${wikiView(name, page, "_history")}?${new URLSearchParams({ cursor: edits.next }).toString()}` : undefined} />
+          </>
+        ) : change !== null ? (
+          <>
+            <div class="wk-head">
+              <p class="wk-crumb"><a href={wikiPath(name, page)}>{title}</a> / <a href={wikiView(name, page, "_history")}>History</a></p>
+              <PageHeader title={heading}>
+                <span slot="actions" class="wk-seg" role="group" aria-label="Show the change as">
+                  <a href={compareHref("page")} aria-current={asMarkdown ? undefined : "true"}>Page</a><a href={compareHref("markdown")} aria-current={asMarkdown ? "true" : undefined}>Markdown</a>
+                </span>
+              </PageHeader>
+              {change.one ? (
+                <p class="wk-by"><Who name={editorOf(change.edit).name} kind={editorOf(change.edit).kind} size={20} /><span>{change.from === undefined || (change.files === null && change.before === null) ? "started" : "edited"} <a href={wikiPath(name, page)}>{title}</a> <Time at={change.edit.committer.at} /></span></p>
+              ) : (
+                <p class="wk-by"><span>From {change.since !== null ? <a href={wikiVersionPath(name, page, change.from ?? "")}><Time at={change.since.at} format="moment" /></a> : "before it was written"} to <a href={wikiVersionPath(name, page, change.to)}><Time at={change.edit.committer.at} format="moment" /></a></span></p>
+              )}
+            </div>
+            {change.files !== null ? (
+              change.files.length === 0 ? <p class="empty">The same text.</p> : <Diff files={change.files} summary={false} />
+            ) : changed === undefined ? (
+              <p class="empty">These read the same. <a href={compareHref("markdown")}>See the Markdown</a> for a change that doesn't show.</p>
+            ) : (
+              <div class="wk-diff markdown docs-prose" set:html={changed} />
+            )}
+            <div class="wk-diff-foot">
+              <div class="wk-acts">
+                {canWrite && change.one && change.from !== undefined && (change.files !== null ? change.files[0]?.status !== "added" : change.before !== null) && (
+                  <form method="post" action={wikiView(name, page, "_edit")}>
+                    <input type="hidden" name="edit" value={change.to} />
+                    <Button type="submit" name="action" value="undo">Undo this edit</Button>
+                  </form>
+                )}
+                {change.one && <a class="btn" href={wikiVersionPath(name, page, change.to)}>See the page as it was</a>}
+              </div>
+              {change.older !== undefined && <nav class="docs-pager" aria-label="The edit before"><a class="prev" href={wikiEditPath(name, page, change.older.oid)} rel="prev"><span>Older edit, <Time at={change.older.committer.at} /></span>{subject(change.older.message)}</a><span /></nav>}
+            </div>
+          </>
+        ) : missing && (version !== undefined || route.view === "compare") && index.files.has(page) ? (
+          <div class="wk-empty">
+            <PageHeader title={title} />
+            <Blankslate icon="pages" title="No such version" level={2}>
+              <strong>{title}</strong> has no version at this address. <a href={wikiView(name, page, "_history")}>See its history</a>.
             </Blankslate>
           </div>
         ) : rendered === null || body === null ? (
@@ -241,9 +387,15 @@ const merged = Astro.url.searchParams.get("merged") === "1";
         ) : (
           <>
             {merged && <Flash variant="success" title="Saved." focus>This page was saved again while you were writing, in other lines; both edits are kept.</Flash>}
+            {undone && <Flash variant="success" title="Undone." focus>That edit is taken out, as a new edit. The <a href={wikiView(name, page, "_history")}>history</a> keeps both.</Flash>}
+            {version !== undefined && (
+              <Flash variant="attention" title="An earlier version.">
+                This is the page as it was{last !== null && <> on <Time at={last.at} format="moment" /></>}. <a href={wikiPath(name, page)}>Read it as it is now</a>{canWrite && <>, or <a href={`${wikiView(name, page, "_edit")}?version=${version}`}>go back to this version</a></>}.
+              </Flash>
+            )}
             <div class="docs-head wk-head">
               <PageHeader title={title}>
-                {canWrite && <Button slot="actions" size="sm" href={wikiView(name, page, "_edit")} icon="pencil">Edit</Button>}
+                {canWrite && version === undefined && <Button slot="actions" size="sm" href={wikiView(name, page, "_edit")} icon="pencil">Edit</Button>}
                 {outlined && <OutlineButton slot="actions" for="wk-outline" words class="outline-btn-narrow" />}
               </PageHeader>
               {last !== null && (
@@ -251,7 +403,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
                   <Who name={last.by.name} kind={last.by.kind} size={20} />
                   <span>edited this <Time at={last.at} /></span>
                   <span aria-hidden="true">·</span>
-                  <a href={commitsPath(wiki, { path: file })}><Icon name="history" size={16} />History</a>
+                  <a href={wikiView(name, page, "_history")}><Icon name="history" size={16} />History</a>
                 </p>
               )}
             </div>

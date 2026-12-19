@@ -35,6 +35,7 @@ import * as SearchSql from "../search/search-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import { routeWiki } from "../wiki/wiki-http.ts";
+import * as WikiOps from "../wiki/wiki-ops.ts";
 import * as WikiSql from "../wiki/wiki-sql.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
@@ -396,8 +397,17 @@ class RepoDomain extends DurableObject<Env> {
         : postPitrRestart(this.ctx);
     }
     const context = this.initContext();
-    if (context === undefined || context.entity.state !== "live")
-      return notFound();
+    if (context === undefined) return notFound();
+    // Between a repository and its wiki, whatever the state: a deleted one's wiki has to hear it, and
+    // hear that it's back. The table's row decides who may call.
+    if (routing.path === "/wiki/state" || routing.path === "/wiki/sync")
+      return routeWiki(
+        { context, claims: opened?.claims, iss: opened?.iss },
+        { ...routing, path: rest },
+      );
+    // A wiki is what its repository is now (1). Forgetting held roles needs none of it.
+    if (segment !== "roles") await WikiOps.follow(context);
+    if (context.entity.state !== "live") return notFound();
     const access: Repo.ContextAccess = {
       context,
       claims: opened?.claims,
@@ -521,8 +531,9 @@ class RepoDomain extends DurableObject<Env> {
       return json(made, 201);
     }
     const context = this.initContext();
-    if (context === undefined || context.entity.state !== "live")
-      return notFound();
+    if (context === undefined) return notFound();
+    await WikiOps.follow(context);
+    if (context.entity.state !== "live") return notFound();
     requireAccepted(
       matchRoute(REPO_ROUTES, routing.request.method, "/").route,
       opened,
@@ -554,7 +565,9 @@ class RepoDomain extends DurableObject<Env> {
     segment: "restore" | "purge",
   ): Promise<Response> {
     const context = this.initContext();
-    if (context === undefined) return notFound();
+    // A wiki is deleted, brought back and purged with its repository, never by itself.
+    if (context === undefined || context.entity.wikiOf !== null)
+      return notFound();
     requireAccepted(
       matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
         .route,
