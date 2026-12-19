@@ -14,6 +14,7 @@ import {
   agentsByIdsQuery,
   agentsByLoginsQuery,
   batch,
+  builtinBot,
   isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
@@ -243,6 +244,9 @@ export function userOf(named: Names, id: number): User {
       agent_owner: { login: g.owner, type: g.ownerType },
       ...(g.placeholder ? { imported: true as const } : {}),
     };
+  // A CI job's token or githost's own checks: names with no row in the directory.
+  const bot = builtinBot(id);
+  if (bot !== undefined) return { login: bot.login, type: "Bot" };
   // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
   return {
     login: id === NOBODY ? "ghost" : String(id),

@@ -2828,6 +2828,7 @@ const REPO_VIEW: Repo.View = {
       allowRebaseMerge: true,
       allowAutoMerge: false,
       deleteBranchOnMerge: false,
+      publicStatuses: false,
     },
     createdAt: 1,
     updatedAt: 2,
@@ -2882,6 +2883,7 @@ function editedRepo(asked: unknown): Repo.Val {
       allowRebaseMerge: flag("allowRebaseMerge"),
       allowAutoMerge: flag("allowAutoMerge"),
       deleteBranchOnMerge: flag("deleteBranchOnMerge"),
+      publicStatuses: flag("publicStatuses"),
     },
   };
 }
@@ -3033,7 +3035,11 @@ async function fakeRepo(
     if (s.method === "POST")
       return {
         status: 201,
-        body: { visibility: "public" } satisfies Said.Readers,
+        body: {
+          visibility: "public",
+          open: true,
+          shown: true,
+        } satisfies Said.Readers,
       };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
@@ -4990,6 +4996,7 @@ interface FakeReach {
       | { readonly repo: string; readonly number: number }
       | { readonly repo: string; readonly path: string }
       | null;
+    readonly machine: boolean;
   } | null;
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
@@ -5011,7 +5018,11 @@ interface FakeReach {
 }
 
 const REACH_DEFAULT: FakeReach = {
-  session: { state: "running", goal: { repo: "acceptance/pin", number: 7 } },
+  session: {
+    state: "running",
+    goal: { repo: "acceptance/pin", number: 7 },
+    machine: false,
+  },
   exhausted: false,
   roles: {},
 };
