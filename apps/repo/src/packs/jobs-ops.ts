@@ -805,6 +805,25 @@ function parseResult(v: unknown): JobResult {
           set_apart: Array.isArray(value.set_apart)
             ? value.set_apart.map(namedObject)
             : [],
+          // Counts alone, by kind; an engine from before the count says nothing.
+          ...(isRecord(value.names)
+            ? {
+                names: {
+                  dot_git: count(value.names.dot_git)
+                    ? value.names.dot_git
+                    : bad("a check's names are counts"),
+                  linked_gitmodules: count(value.names.linked_gitmodules)
+                    ? value.names.linked_gitmodules
+                    : bad("a check's names are counts"),
+                  too_long: count(value.names.too_long)
+                    ? value.names.too_long
+                    : bad("a check's names are counts"),
+                  other: count(value.names.other)
+                    ? value.names.other
+                    : bad("a check's names are counts"),
+                },
+              }
+            : {}),
         },
       };
     }

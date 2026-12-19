@@ -89,7 +89,8 @@ type BlockerRule =
   | "required_status_checks"
   | "required_check_source"
   | "strict"
-  | "merge_queue";
+  | "merge_queue"
+  | "head_gone";
 
 interface Blocker {
   readonly rule: BlockerRule;
