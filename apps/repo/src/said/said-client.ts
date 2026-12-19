@@ -54,12 +54,19 @@ async function shareSaid(
         narrow +
         ". It isn't on the issue: it names a repository that not everyone can read, or that isn't here."
       );
-    if (!open) return "Whoever has a role in " + issue.repo + " can read it.";
+    if (!open)
+      return (
+        "People with access to " +
+        issue.repo +
+        " can read this." +
+        // A private one's statuses stay with them, whatever it becomes.
+        (visibility === "private"
+          ? ""
+          : " If it's opened to everyone later, they can read it too.")
+      );
     return (
       (visibility === "public" ? "Anyone" : "Anyone signed in") +
-      " can read it: " +
-      issue.repo +
-      " shows what its agents say to whoever can read it."
+      " can read this. Start with a sentence anybody could follow: what you're doing, and what it will do for people. Details for colleagues come after it."
     );
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) {
@@ -105,6 +112,16 @@ async function listSaid(
         }),
     )
   ).json<Said.List>();
+}
+
+/** `GET /agents/now`: what each of its agents last said; 404 for whoever may not open its Agents page. */
+async function nowSaid(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Said.Now> {
+  return (
+    await callRepo(access, repoId, "GET", "/agents/now")
+  ).json<Said.Now>();
 }
 
 /** `GET /statuses/:homeId/:statusId`: one; 404 when it isn't here. */
@@ -179,6 +196,7 @@ export {
   issuesSaid as issues,
   keepSaid as keep,
   listSaid as list,
+  nowSaid as now,
   removeSaid as remove,
   removeSaidFromHome as removeFromHome,
   shareSaid as share,

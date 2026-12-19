@@ -172,6 +172,22 @@ async function shownTenantRepos(
   ).json<Directory.ShownAnswer>();
 }
 
+/** `GET /directory/repos/:repoId/agents` (repo `shown`): which of at most 100 agents have a role there. */
+async function tenantAgentsWithRole(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  const path =
+    "/directory/repos/" + String(repoId) + "/agents?ids=" + ids.join(",");
+  return (
+    await (
+      await callTenant(access, ref, "GET", path)
+    ).json<Directory.WithRoleAnswer>()
+  ).agents;
+}
+
 /** `GET /directory/search` (a principal). */
 async function searchTenantRepos(
   access: Tenant.DomainAccess,
@@ -1816,6 +1832,7 @@ export {
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
   shownTenantRepos as shownRepos,
+  tenantAgentsWithRole as withRole,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

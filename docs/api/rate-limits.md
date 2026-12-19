@@ -75,6 +75,8 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 **A stranger's raw files** (`/<owner>/<repo>/raw`, the images a README or a Markdown file embeds) have their own limit per client, `RawLimiter`: 600 a minute, ten for each page view. They don't spend the client's 60 page views or API calls, nor the reverse, so a stranger reading a well-illustrated README isn't turned away after a few pages. GitHub serves these from a host of its own, with its own limits. Archives and release downloads stay on `AnonLimiter`. Signed in, a raw file is a page view of the account's own 2,000 an hour. Past either per-client limit, the 429 page says that requests from the visitor's network address were paused for a minute, and that others sharing the connection count too.
 
+**Watching a repository's agents signed out** ([`GET /repos/{owner}/{repo}/agents/now`](statuses.md#get-apiv3reposownerrepoagentsnow)) has its own limit per client too, `NowLimiter`: 600 a minute. An open page asks every 10 seconds, so 50 people behind one address ask 300 times a minute. It doesn't spend the client's 60 API calls or page views, nor the reverse. Everyone is answered from one copy, kept for 5 seconds, so the repository is read about as often however many are watching. Past the limit the answer is the same 403 as for other anonymous calls, with `X-RateLimit-Limit: 600`. Signed in, it counts as any API call.
+
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
 
 - for a user or agent, the Account DO's `verify()`, or, when the API already holds that credential's verified seal (for up to a minute), the Account's `POST /rate/charge` in its place;
