@@ -401,6 +401,16 @@ describe("issues over HTTP", () => {
       (await call(stub, OWNER, "POST", "/issues", { title: 3 })).status,
     ).toBe(400);
 
+    const like = await call(
+      stub,
+      null,
+      "GET",
+      "/issues/similar?title=Header+overlaps",
+    );
+    expect(like.body).toEqual({
+      items: [{ number: 1, title: "The header overlaps", isPull: false }],
+    } satisfies Issues.Similar);
+
     const list = await call(stub, null, "GET", "/issues?state=all");
     expect((list.body as Issues.List<Issues.Val>).counts).toEqual({
       open: 1,

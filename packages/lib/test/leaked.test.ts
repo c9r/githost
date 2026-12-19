@@ -42,7 +42,6 @@ void describe("findLeaks", () => {
 
   void it("finds none in look-alikes", () => {
     for (const text of [
-      `xghp_${SECRET}.1.42`, // inside a longer word
       `ghx_${SECRET}.1.42`, // no such kind
       `ghs_${SECRET}.1.42`, // `s` is the stored kind; a session token's text is gho_
       `ghp_${SECRET.slice(1)}.1.42`, // a secret too short
@@ -53,6 +52,18 @@ void describe("findLeaks", () => {
       "gha_agent",
     ])
       assert.deepEqual(findLeaks(enc.encode(text)).leaks, [], text);
+  });
+
+  void it("finds a token whatever comes before it, as in a transcript's escapes", () => {
+    for (const before of ["\u001b[32m", "\\n", "x", "_", "9", "é"]) {
+      const text = before + token("p", 7);
+      const { leaks } = findLeaks(enc.encode(text));
+      assert.deepEqual(
+        leaks.map((l) => [l.start, l.token]),
+        [[enc.encode(before).length, token("p", 7)]],
+        JSON.stringify(before),
+      );
+    }
   });
 
   void it("takes the longest token whole, and says MAX_TOKEN is its length", () => {

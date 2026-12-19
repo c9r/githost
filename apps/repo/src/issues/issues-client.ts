@@ -92,6 +92,17 @@ async function listIssues(
   >();
 }
 
+/** `GET /issues/similar`: open issues with titles like `title`, but number `except`, best match first. */
+async function similarIssues(
+  access: CollabAccess,
+  repoId: number,
+  q: { readonly title: string; readonly except?: number | undefined },
+): Promise<Issues.Similar> {
+  const path =
+    "/issues/similar" + query({ title: q.title, except: q.except ?? null });
+  return (await callRepo(access, repoId, "GET", path)).json<Issues.Similar>();
+}
+
 /** `POST /issues`. */
 async function openIssue(
   access: CollabAccess,
@@ -827,6 +838,7 @@ export {
   listSubscriptions,
   callRepo,
   listIssues as list,
+  similarIssues as similar,
   openIssue as open,
   getIssue as get,
   readIssuePage as page,

@@ -25,6 +25,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -357,15 +358,18 @@ await check(
 await check(
   "the unit tests of pnpm selfhost's modules and pnpm backup's",
   () => {
+    // node passes a pattern that matches no file, so a folder that moved would go untested.
+    const files = ["scripts/selfhost/*.test.ts", "tests/backup/*.test.ts"].map(
+      (pattern) => {
+        const found = globSync(pattern, { cwd: root });
+        assert(found.length > 0, `no test file matches ${pattern}`);
+        return found;
+      },
+    );
     try {
       execFileSync(
         process.execPath,
-        [
-          "--test",
-          "--test-reporter=dot",
-          "scripts/selfhost/*.test.ts",
-          "tests/backup/*.test.ts",
-        ],
+        ["--test", "--test-reporter=dot", ...files.flat()],
         { cwd: root, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" },
       );
     } catch (x) {
