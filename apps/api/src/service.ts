@@ -730,6 +730,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => StatusesOps.getAgentsStatuses(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
       return await get(() => StatusesOps.getLatestStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "newest")
+      return await get(() => StatusesOps.getNewestStatus(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] !== undefined)
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])

@@ -50,7 +50,8 @@ Its issues and pull requests that match are added as they open or change. Ones a
 the next time they change.
 
 To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
-`is:closed updated:<@today-2w` to start with, at once and then every few hours. They're kept in
+`is:closed updated:<@today-2w` to start with: at once, within a minute of an item changing (such as its issue
+closing), and every few hours for what time alone makes match. They're kept in
 **Archived items**, where one you restore stays until the filter no longer matches it.
 
 ## Set its fields

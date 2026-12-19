@@ -1109,7 +1109,9 @@ function inboxPage<T>(xs: readonly T[], url: URL, next: string) {
 function inboxHandler(calls: InboxCall[]): Handler {
   return (object, method, url, body) => {
     calls.push({ object, method, path: url.pathname + url.search, body });
-    if (object !== "i" + String(MONA)) throw notFound();
+    // Mona's, and her agent's for the agents' channel.
+    if (object !== "i" + String(MONA) && object !== "i" + String(AGENT))
+      throw notFound();
     const p = url.pathname.split("/").slice(1).map(decodeURIComponent);
     const thread = (id: string | undefined): Inbox.Thread =>
       inboxThreads.find((t) => String(t.threadId) === id) ?? throwNotFound();

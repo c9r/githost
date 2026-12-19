@@ -36,7 +36,7 @@ import { largerSize } from "@githost/lib/codespace-machines";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { type Migration, Schema } from "@githost/lib/migrate";
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { WebSocket } from "@cloudflare/workers-types";
@@ -115,9 +115,7 @@ async function receive(
     case "link/lost":
       return LinkActor.receive(access, message);
     default:
-      throw new Error(
-        "Unknown actor-queue message: " + JSON.stringify(message),
-      );
+      return Queue.unknownMessage(message);
   }
 }
 

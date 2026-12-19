@@ -973,6 +973,25 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
+/**
+ * `GET /statuses/newest` (a front, for its caller), at the agent's home: its newest status to a
+ * caller who reads them, or the repositories to ask instead (SaidClient.newest puts the two together).
+ */
+async function newestTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  agentId: number,
+): Promise<Status.Newest> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/newest" + query({ accountId: agentId }),
+    )
+  ).json<Status.Newest>();
+}
+
 /** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and in every repository given a copy. */
 async function removeTenantStatus(
   access: Tenant.DomainAccess,
@@ -1867,6 +1886,7 @@ export {
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
+  newestTenantStatus as newestStatus,
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,
