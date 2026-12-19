@@ -33,6 +33,10 @@ export {
 };
 export type { Resolved };
 
+/** Whether a page's name can be a file's: with `.md`, at most 255 bytes, or the wiki can't be cloned. */
+export const fits = (name: string): boolean =>
+  new TextEncoder().encode(`${name}.md`).length <= 255;
+
 /** The repository that holds `repo`'s wiki. */
 export const wikiRepo = (repo: string): string => `${repo}.wiki`;
 

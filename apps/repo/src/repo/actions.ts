@@ -135,6 +135,16 @@ export const ACTIONS = {
     min: "write",
     token: [["variables", "write"]],
   },
+  "deployments:read": {
+    does: "reading deployments",
+    min: "read",
+    token: [["deployments", "read"]],
+  },
+  "deployments:write": {
+    does: "deploying or reporting a deployment's status",
+    min: "write",
+    token: [["deployments", "write"]],
+  },
   "hooks:admin": {
     does: "managing webhooks",
     min: "admin",
@@ -176,4 +186,5 @@ export const TOKEN_PERMISSIONS = [
   "administration",
   "metadata",
   "workflows",
+  "deployments",
 ] as const;
