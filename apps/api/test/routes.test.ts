@@ -140,11 +140,16 @@ function runnerWorld(): FakeWorld {
               }
             : s.path === "/report"
               ? { status: 200, body: { stop: [], unknown: [] } }
-              : s.path.endsWith("/state")
-                ? { status: 204, body: null }
-                : s.path.endsWith("/agent")
-                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
-                  : undefined,
+              : s.path === "/socket"
+                ? {
+                    status: 409,
+                    body: { message: "a container takes over HTTP" },
+                  }
+                : s.path.endsWith("/state")
+                  ? { status: 204, body: null }
+                  : s.path.endsWith("/agent")
+                    ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                    : undefined,
   });
 }
 
@@ -1554,6 +1559,30 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/issues/1/sub_issues/priority",
     { sub_issue_id: 2, before_id: 3 },
   ],
+  [
+    "GET",
+    R_ + "/issues/:number/dependencies/blocked_by",
+    PIN_ + "/issues/1/dependencies/blocked_by",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/dependencies/blocking",
+    PIN_ + "/issues/1/dependencies/blocking",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/dependencies/blocked_by",
+    PIN_ + "/issues/1/dependencies/blocked_by",
+    { issue_id: 2 },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/dependencies/blocked_by/:issue_id",
+    PIN_ + "/issues/1/dependencies/blocked_by/2",
+    undefined,
+  ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
   [
     "POST",
@@ -2229,6 +2258,19 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  {
+    method: "POST",
+    route: "/api/repos/:owner/:repo/restore/publish",
+    name: "an admin makes a restored repository public",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acme/pin/restore/publish", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
@@ -3769,6 +3811,22 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/runner/channel",
+    // The fakes hand over no socket. Its queue is asked once, and the socket is in that answer.
+    name: "a computer's socket, which its queue refuses",
+    exact: true,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, "GET", "/api/runner/channel", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        headers: { Upgrade: "websocket" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3967,7 +4025,7 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers:
-          "Anyone can read it: acceptance/pin shows what its agents say to whoever can read it.",
+          "Anyone can read this. Start with a sentence anybody could follow: what you're doing, and what it will do for people. Details for colleagues come after it.",
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -4145,6 +4203,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(["person", null] as const).map((who): Case => ({
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agents/now",
+    name:
+      "what a repository's agents are doing, " +
+      (who === null ? "to a stranger" : "signed in"),
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        service: (s) =>
+          s.path === "/-/vis/acceptance/pin"
+            ? { status: 200, body: { public: true, repoId: 501 } }
+            : undefined,
+      });
+      const get = (q = "") =>
+        call(
+          w,
+          "GET",
+          PIN_ + "/agents/now" + q,
+          who === null ? {} : { auth: "Bearer " + w.accounts[who].token },
+        );
+      const r = await get();
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: { id: 2 ** 40 + 1025, login: "mona/scout" },
+          text: "On the carriers",
+          issue: { number: 7 },
+        },
+      ]);
+      const reads = () => w.sent.filter((s) => s.path === "/agents/now").length;
+      expect(reads()).toBe(1);
+      // A stranger is charged to the page's own limit, never their 60 a minute.
+      expect(w.now.keys.length).toBe(who === null ? 1 : 0);
+      expect(w.anon.keys).toEqual([]);
+      const first = w.subrequests();
+      const made = w.sent.length;
+      // The next stranger gets the copy kept: the repository isn't asked again.
+      expect((await get("?page=2")).body).toEqual([]);
+      expect(reads()).toBe(who === null ? 1 : 2);
+      // Nor the owner's Tenant: whether it's still public is all that's asked.
+      if (who === null)
+        expect(w.sent.slice(made).map((s) => s.path)).toEqual([
+          "/-/vis/acceptance/pin",
+        ]);
+      expect(w.subrequests() - first).toBeLessThanOrEqual(first);
+      // Where the page isn't open to them, strangers share the refusal too.
+      if (who === null) {
+        const shut = fakeWorld({
+          service: (x) =>
+            x.path === "/-/vis/acceptance/pin"
+              ? { status: 200, body: { public: true, repoId: 502 } }
+              : undefined,
+          repo: (x) =>
+            x.path === "/agents/now"
+              ? {
+                  status: 404,
+                  body: { type: "not-found", message: "Not Found" },
+                }
+              : undefined,
+        });
+        for (let i = 0; i < 3; i++)
+          expect((await call(shut, "GET", PIN_ + "/agents/now")).status).toBe(
+            404,
+          );
+        expect(shut.sent.filter((x) => x.path === "/agents/now").length).toBe(
+          1,
+        );
+      }
+      w.sent.length = 0;
+      return w;
+    },
+  })),
   ...(
     [
       [
@@ -5060,6 +5193,14 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.removeSubIssue,
       "PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority":
         3 + Issues.BOUNDS.reprioritizeSubIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by":
+        3 + Issues.BOUNDS.listDependencies,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking":
+        3 + Issues.BOUNDS.listDependencies,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by":
+        3 + Issues.BOUNDS.addBlockedBy,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by/:issue_id":
+        3 + Issues.BOUNDS.removeBlockedBy,
       "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
         3 + Issues.BOUNDS.getParent,
       "POST /api/v3/repos/:owner/:repo/issues/import":
@@ -5093,7 +5234,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; a pull request with its body rendered is api's most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 11; a pull request with its body rendered is api's most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -5181,6 +5322,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
+      "GET /api/runner/channel": 2,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
@@ -5224,7 +5366,7 @@ describe("each route's subrequest bound", () => {
           return [m + " /api/runner/ci/jobs/:repoId/:jobId" + suffix, 1];
         }),
       ),
-      "POST /api/graphql": 10,
+      "POST /api/graphql": 11,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(
           (p) => [
@@ -5272,6 +5414,7 @@ describe("each route's subrequest bound", () => {
             }),
         ),
       ),
+      "POST /api/repos/:owner/:repo/restore/publish": 3 + 2,
     });
     // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
     expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);

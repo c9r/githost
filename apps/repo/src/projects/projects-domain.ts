@@ -168,6 +168,14 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         number,
         projectId,
       ),
+    agentsGone: async (ids) => {
+      const named = await namedByIds(directory, ids);
+      const gone = new Map<number, "retired" | "revoked">();
+      for (const [id, a] of named.agents)
+        if (a.retiredAt !== undefined) gone.set(id, "retired");
+        else if (a.revoked) gone.set(id, "revoked");
+      return gone;
+    },
     people: async (ids) => {
       const named = await namedByIds(directory, ids);
       return ids.flatMap((id): Projects.ProjectPerson[] => {

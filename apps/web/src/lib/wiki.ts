@@ -37,6 +37,23 @@ export type { Resolved };
 export const fits = (name: string): boolean =>
   new TextEncoder().encode(`${name}.md`).length <= 255;
 
+/** Why a new page's name can't be used, or undefined when it can (GitHub's rule: no slash in a title). */
+export function nameProblem(title: string): string | undefined {
+  const t = title.trim();
+  if (t.includes("/"))
+    return "A page's title can't have a slash. Pages are organized in the sidebar.";
+  // `.md` alone too: the name is what's before it, and a file called `.md` is no page.
+  if (nameOfTitle(t) === "") return "Give the page a title.";
+  if (t.startsWith("_"))
+    return "A title starting with _ is the wiki's own (_Sidebar, _Footer).";
+  if (!fits(nameOfTitle(t))) return "That title is too long.";
+  return undefined;
+}
+
+/** Whether an edit's form gives the page another name: its title typed differently. */
+export const renames = (from: string, typed: string): boolean =>
+  nameOfTitle(typed) !== nameOfTitle(titleOf(from));
+
 /** The repository that holds `repo`'s wiki. */
 export const wikiRepo = (repo: string): string => `${repo}.wiki`;
 
