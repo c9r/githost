@@ -11,7 +11,9 @@
 //   sessions    running, asleep, starting, ended, a failed start, unheard (running, taking no deliveries)
 //   suspended   keys-door, by mara, with why; budget spent: runner-pool, its session waiting
 //   ended       retired (runner-box, keys-web, profile-page) and revoked (rev-authority)
-//   tail        ~90 idle agents under four leads (SEED_TAIL): never started, an old status or none
+//   crews       ~170 more (SEED_TAIL scales them), to five levels: most finished, some retired, some never started,
+//               a few made in the last hour; statuses from two words to a long paragraph, with no link, one or
+//               several, into other repositories and into harbor/books, which only mara reads
 //   spend       a spread from cents to hundreds; pack-upkeep and architect heavy, pack-upkeep with nothing pushed
 //   statuses    each agent's own words, most naming an issue, some saying what their work rests on
 //   work        PRs by agents in harbor/host: merged with sizes, one failing checks, one with changes requested
@@ -38,6 +40,8 @@ const ORG = "harbor";
 const HOST = `${ORG}/host`;
 const PROGRAM = `${ORG}/program`;
 const TRIALS = `${ORG}/trials`;
+/** Not in any agent's grant: only mara reads it. */
+const BOOKS = `${ORG}/books`;
 const REPOS = [HOST, PROGRAM, TRIALS];
 
 type J = Record<string, unknown>;
@@ -213,7 +217,7 @@ const TEAM: Member[] = [
   {
     name: "platform-head",
     by: "lead",
-    budget: 800,
+    budget: 1000,
     display: "Platform rebuild",
     spend: 96.1,
     end: "running",
@@ -940,7 +944,7 @@ await call("POST", "/api/v3/admin/organizations", maraToken, {
   login: ORG,
   profile_name: "Harbor",
 });
-for (const name of ["host", "program", "trials"]) {
+for (const name of ["host", "program", "trials", "books"]) {
   const r = await call("POST", `/api/v3/orgs/${ORG}/repos`, maraToken, {
     name,
     private: true,
@@ -949,7 +953,9 @@ for (const name of ["host", "program", "trials"]) {
         ? "The host: Workers, Durable Objects and the web app."
         : name === "program"
           ? "The program's memory: plans, status and notes."
-          : "Scratch: trial runs of fresh agents, each on a branch of its own.",
+          : name === "trials"
+            ? "Scratch: trial runs of fresh agents, each on a branch of its own."
+            : "What the program costs.",
   });
   cloneUrls.set(`${ORG}/${name}`, String(r.clone_url));
 }
@@ -984,6 +990,20 @@ const tok = (name: string) => {
   if (w === undefined) throw new Error(`${name} wasn't made`);
   return w.token;
 };
+/**
+ * An agent's owner hears a new budget at once, and spend alone at most every five minutes, so a page read right
+ * after the seed would say $0.00. So an agent that will spend is made with a quarter more than its budget, and
+ * its maker lowers it once the spend is in: that tells both. One whose budget runs out is told by that.
+ */
+const MADE_WITH = 1.25;
+const settles = (m: Member): boolean =>
+  m.spend > 0 &&
+  !["failed-start", "revoked", "starting", "budget-spent"].includes(m.end);
+const settle = (name: string, by: string, budget: number): Promise<J> =>
+  call("PUT", `/api/v3/users/${login(name)}/budget`, tok(by), {
+    budget_usd: budget,
+    was_usd: budget * MADE_WITH,
+  });
 interface Act {
   m: number;
   what: string;
@@ -1028,7 +1048,9 @@ TEAM.forEach((m, i) =>
         agents: "write",
       },
       repositories: REPOS,
-      ...(m.budget > 0 ? { budget_usd: m.budget } : {}),
+      ...(m.budget > 0
+        ? { budget_usd: m.budget * (settles(m) ? MADE_WITH : 1) }
+        : {}),
     };
     const made =
       m.by === P
@@ -1049,60 +1071,8 @@ TEAM.forEach((m, i) =>
   }),
 );
 
-// The long tail: agents a program has made over its life that aren't at work now, so /agents is judged at size.
-// About 90 (SEED_TAIL, 0 for none) under four leads: never started, a $2 budget out of their maker's, and two in
-// three with an old status in their own words; the rest said nothing.
-const TAIL_UNDER: readonly [string, number, readonly string[]][] = [
-  ["lead", 0.45, ["parity-row", "docs-pass", "trial-runner", "bench", "audit"]],
-  ["platform-head", 0.2, ["port", "rev", "suite", "bounds"]],
-  ["design-chief", 0.18, ["shots", "ui-review", "copy-pass"]],
-  ["runner-cloud", 0.17, ["box-trial", "kit", "pool-probe"]],
-];
-const TAIL_SAID: readonly string[] = [
-  "Done: the row passes on the system; nothing open on my side.",
-  "Shot every page it touches at 390 and 1440; the differences are in the PR.",
-  "Finished the trial; twelve fresh agents each landed their issue, two needed a second try.",
-  "Measured before and after: the read is one call a page now, on the bet that pages stay at 100.",
-  "Reviewed the port against the old pages in both browsers; filed what differed as issues.",
-  "Moved the suite onto the system; every check passes or is retired with its reason.",
-  "Read the docs fresh as a stranger would and fixed what a first reader trips on.",
-];
-const tailSize = Number(process.env.SEED_TAIL ?? 90);
+// The crews are below, once sessions can be started.
 const tailNames: string[] = [];
-let tailN = 0;
-for (const [maker, share, kinds] of TAIL_UNDER) {
-  const count = Math.round(tailSize * share);
-  for (let k = 0; k < count; k++, tailN++) {
-    const kind = kinds[k % kinds.length] ?? "worker";
-    const name = `${kind}-${String(Math.floor(k / kinds.length) + 1)}`;
-    const n = tailN;
-    tailNames.push(name);
-    at(1180 - n * 0.8, `make ${name}`, async () => {
-      const made = await call("POST", "/api/v3/user/agents", tok(maker), {
-        name,
-        grant: {
-          permissions: {
-            contents: "write",
-            issues: "write",
-            pull_requests: "write",
-          },
-          repositories: REPOS,
-          budget_usd: 2,
-        },
-      });
-      who.set(name, {
-        login: typeof made.login === "string" ? made.login : login(name),
-        token: String(made.token),
-      });
-    });
-    if (n % 3 !== 2)
-      at(1090 - n * 4, `status ${name}`, async () => {
-        await call("POST", "/api/v3/user/statuses", tok(name), {
-          text: TAIL_SAID[n % TAIL_SAID.length],
-        });
-      });
-  }
-}
 
 // Sessions: each started by its creator (mara for her own), the runner taking each job as it comes.
 const sessions = new Map<string, string>();
@@ -1459,15 +1429,35 @@ at(20, "lead's note to mara", async () => {
     text: "Three landings are ready for your review today: agents-routes' listing row, team-pages' tree, and floor-queue's fix once its tests pass. I'd read the listing row first; the pages build on it.",
   });
 });
-// routes-tests takes once too: an Inbox that was listened to and then isn't is what makes a running session
-// read unheard, once a delivery has waited a minute untaken (apps/repo/src/inbox/wake/wake-ops.ts).
-for (const [m, name] of [
-  [25, "lead"],
-  [4, "routes-tests"],
-] as const)
-  at(m, `${name} takes its deliveries`, async () => {
-    await call("GET", "/api/v3/notifications?wait=0", await asAgent(name));
+// lead hears everything written to it: it takes each delivery and acknowledges it, as githost's plugin does, and
+// once more at the day's end (lines written in the last two seconds aren't offered yet).
+for (const m of [25, 1])
+  at(m, "lead hears its deliveries", async () => {
+    await new Promise((done) => setTimeout(done, 3_000));
+    const t = await asAgent("lead");
+    for (let i = 0; i < 20; i++) {
+      const { delivery } = (await call(
+        "GET",
+        "/api/v3/notifications?wait=0",
+        t,
+      )) as { delivery?: { id: string } | null };
+      if (delivery === undefined || delivery === null) return;
+      await call(
+        "POST",
+        `/api/v3/notifications/deliveries/${encodeURIComponent(delivery.id)}/ack`,
+        t,
+      );
+    }
   });
+// routes-tests takes once and no more: an Inbox that was listened to and then isn't is what makes a running session
+// read unheard, once a delivery has waited a minute untaken (apps/repo/src/inbox/wake/wake-ops.ts).
+at(4, "routes-tests takes its deliveries", async () => {
+  await call(
+    "GET",
+    "/api/v3/notifications?wait=0",
+    await asAgent("routes-tests"),
+  );
+});
 
 // Spend: each session reports its turns, spread over its hours; reported just before its day ends, or
 // just after its newest status.
@@ -1514,6 +1504,7 @@ for (const m of TEAM) {
       t,
       { turns },
     );
+    if (settles(m)) await settle(m.name, m.by, m.budget);
   });
 }
 
@@ -1578,6 +1569,227 @@ for (const m of TEAM) {
     }
   });
 }
+
+// ---- The crews: the agents a program has made over its life, so /agents is judged at size. Each crew has a lead
+// that makes the rest. Most of them did one thing and finished; some were retired after; some never started; a few
+// were made in the last hour. SEED_TAIL scales the crews' sizes (about 170 agents; 0 for none).
+interface Crew {
+  lead: string;
+  by: string;
+  size: number;
+  kind: string;
+}
+const CREWS: readonly Crew[] = [
+  { lead: "parity-lead", by: "lead", size: 6, kind: "parity-read" },
+  { lead: "parity-api", by: "parity-lead", size: 22, kind: "parity-row" },
+  { lead: "parity-git", by: "parity-lead", size: 16, kind: "git-row" },
+  { lead: "row-suite", by: "parity-api", size: 10, kind: "suite" },
+  { lead: "docs-lead", by: "lead", size: 18, kind: "docs-pass" },
+  { lead: "trials-lead", by: "lead", size: 24, kind: "trial-runner" },
+  { lead: "review-lead", by: "platform-head", size: 18, kind: "rev" },
+  { lead: "bench-lead", by: "row-meter", size: 14, kind: "bench" },
+  { lead: "shots-lead", by: "design-chief", size: 18, kind: "shots" },
+  { lead: "box-lead", by: "runner-cloud", size: 14, kind: "box-trial" },
+];
+const tailSize = Number(process.env.SEED_TAIL ?? 170);
+
+/** What a crew's agents say: every length, with no link, one or several, here and in other repositories. */
+const CREW_SAID: readonly string[] = [
+  "Done.",
+  "Finished the trial: twelve fresh agents each landed their issue, two needed a second try.",
+  "The row passes on the system now (harbor/host#{issue:floor}); nothing open on my side.",
+  "Reading the docs as a stranger would.",
+  "Shot every page it touches at 390 and 1440; what differs is in harbor/host#{pull:tree}.",
+  "Measured harbor/host#{pull:meter} before and after: the read is one call a page, where it was one per agent. That holds while a page stays at 100 agents; past that it's two.",
+  "Filed what I found as harbor/program#1 and harbor/program#2, and fixed the third myself in harbor/host#{pull:rate}.",
+  "Moved the suite onto the system. Every check passes or is retired with its reason.",
+  "Compared three ways to keep a long list in order: by when it changed, by name, and by who made whom. Changed-first is what a person looks for when they come back after a day, name is what they look for when they know who they want, and the tree answers who to ask about it. I went with changed-first and kept the tree on a page of its own, on the bet that most visits are the first kind. If people mostly arrive looking for one agent, name should come first, and it's a one-line change. The numbers behind this are in harbor/host#{issue:listing}, with the two lists I tried side by side in harbor/trials#3 and harbor/trials#4.",
+  "Merged, measured, and the branch is gone.",
+  "harbor/books#1 has the prices I checked the estimate against; the estimate holds.",
+  "Retrying: the box ran out of memory linking the engine, so I moved to the next size up (harbor/host#{issue:hosted}).",
+  "Reviewed the port against the old pages in both browsers. Two things differ: the date on a closed issue, which now says when it closed and not when it opened, and a long title, which wraps where it used to be cut. I think both are better, and I've left them.",
+  "Asked parity-lead whether an archived repository still lists its rules. Going ahead as if it does, since GitHub's does.",
+  "Nothing to fix: the row already held.",
+  "Two of the five fail on a cold start and pass on a second try; I'm finding out why before I call them done.",
+  "Renamed it everywhere, the docs too (harbor/host#{issue:agentpage}).",
+  "Checked 41 rows by hand against GitHub's: 38 match, and the other three are in harbor/program#2 with what each does differently.",
+  "Trying the smaller box.",
+  "The migration runs both ways on a copy of the data, in 40 seconds. I'm assuming nobody writes while it runs, which holds if it goes out at night.",
+  "@harbor/lead the last of the old pages is gone; harbor/host#{pull:profile} took it out.",
+  "Half done: the list reads right and the detail page doesn't yet.",
+  "Read harbor/host#{pull:design} twice and wrote down the four places where it says one thing and the code does another. None of them matters to a person using it. I'd fix the words and leave the code.",
+  "Pictures of every page at four widths, before and after.",
+  "Closed as a duplicate of harbor/host#{issue:rows}.",
+  "Wrote the case for harbor/host#{pull:queue}, harbor/host#{issue:floor}, harbor/trials#1 and harbor/program#1 in one test, since they're the same bug seen four ways: a second trigger arrives while the first is pending.",
+];
+let saidN = 0;
+/** The next of CREW_SAID whose pull requests and issues are there by now. */
+const crewWords = (): string => {
+  const REF = /\{(issue|pull):([^}]+)\}/g;
+  const numberOf = (kind: string, key: string) =>
+    (kind === "pull" ? prNumbers : issueNumbers).get(key);
+  for (let i = 0; i < CREW_SAID.length; i++) {
+    const said = CREW_SAID[saidN++ % CREW_SAID.length] ?? "Done.";
+    if (
+      [...said.matchAll(REF)].every(
+        ([, kind = "", key = ""]) => numberOf(kind, key) !== undefined,
+      )
+    )
+      return said.replace(REF, (_, kind: string, key: string) =>
+        String(numberOf(kind, key)),
+      );
+  }
+  return "Done.";
+};
+const crewSays = async (name: string): Promise<void> => {
+  await call("POST", "/api/v3/user/statuses", await asAgent(name), {
+    text: crewWords(),
+  });
+};
+const makeCrewmate = async (
+  name: string,
+  by: string,
+  budget: number,
+  leads: boolean,
+): Promise<void> => {
+  const made = await call("POST", "/api/v3/user/agents", tok(by), {
+    name,
+    grant: {
+      permissions: {
+        contents: "write",
+        issues: "write",
+        pull_requests: "write",
+        ...(leads ? { agents: "write" } : {}),
+      },
+      repositories: REPOS,
+      budget_usd: budget,
+    },
+  });
+  who.set(name, {
+    login: typeof made.login === "string" ? made.login : login(name),
+    token: String(made.token),
+  });
+};
+/** Its one piece of work: started, something said, its spend reported, and its session over. */
+const mate = (name: string, by: string, end: Member["end"]): Member => ({
+  name,
+  by,
+  budget: 2,
+  display: name,
+  spend: 0,
+  end,
+});
+const crewSpend = async (name: string, usd: number, m: number) => {
+  const t = await sessionToken(name);
+  if (t === undefined) return;
+  await call(
+    "POST",
+    `/api/v3/users/${login(name)}/sessions/${String(sessions.get(name))}/usage`,
+    t,
+    {
+      turns: [
+        {
+          turn: `${name}-000`,
+          state: "working",
+          at: ago(m),
+          usage: [{ model: "claude-opus-5-5", requests: 6, ...tokensFor(usd) }],
+        },
+      ],
+    },
+  );
+};
+const crewLive: Member[] = [];
+if (tailSize > 0) {
+  const scale = tailSize / 170;
+  const size = (c: Crew): number => Math.round(c.size * scale);
+  // A lead's budget covers its crew's, the crews its crew leads make, and its own work.
+  const budgetOf = (c: Crew): number =>
+    size(c) * 2 * MADE_WITH +
+    6 +
+    CREWS.filter((x) => x.by === c.lead).reduce((n, x) => n + budgetOf(x), 0);
+  CREWS.forEach((c, i) => {
+    at(1178 - i, `make ${c.lead}`, () =>
+      makeCrewmate(c.lead, c.by, budgetOf(c), true),
+    );
+    at(700 - i * 45, `status ${c.lead}`, () => crewSays(c.lead));
+  });
+  let n = 0;
+  for (const c of CREWS)
+    for (let k = 1; k <= size(c); k++, n++) {
+      const name = `${c.kind}-${String(k)}`;
+      // The trials' pull requests are by trial-runners, so those are all made before the first.
+      const m =
+        c.kind === "trial-runner" ? 1160 - k * 2 : 1150 - ((n * 47) % 1000);
+      at(m, `make ${name}`, () =>
+        makeCrewmate(name, c.lead, n % 8 === 5 ? 2 : 2 * MADE_WITH, false),
+      );
+      if (c.kind === "trial-runner") tailNames.push(name);
+      // One in eight never started, and half of those have said nothing.
+      if (n % 8 === 5) {
+        if (n % 16 === 5) at(m - 6, `status ${name}`, () => crewSays(name));
+        continue;
+      }
+      const member = mate(name, c.lead, "ended");
+      const s = () => String(sessions.get(name));
+      at(m - 2, `start ${name}`, () => start(member));
+      if (n % 5 === 0) at(m - 8, `first status ${name}`, () => crewSays(name));
+      at(m - 20, `status ${name}`, async () => {
+        await crewSays(name);
+        await crewSpend(name, 0.2 + (n % 9) * 0.19, m - 20);
+        await settle(name, c.lead, 2);
+      });
+      at(m - 24, `end ${name}`, async () => {
+        // One in six was retired when it finished.
+        if (n % 6 === 1 && c.kind !== "trial-runner")
+          await call(
+            "POST",
+            `/api/v3/users/${login(name)}/retire`,
+            tok(c.lead),
+          );
+        else
+          await call(
+            "POST",
+            `/api/v3/users/${login(name)}/sessions/${s()}/cancel`,
+            tok(c.lead),
+          );
+        await take(s(), { ok: true, kept: [] });
+      });
+    }
+  // Made in the last hour, and at work; the newest hasn't said anything yet.
+  (
+    [
+      [52, "parity-fresh", "parity-lead"],
+      [41, "docs-fresh", "docs-lead"],
+      [28, "rev-fresh", "review-lead"],
+      [14, "shots-fresh", "shots-lead"],
+      [6, "suite-fresh", "row-suite"],
+    ] as const
+  ).forEach(([m, name, by]) => {
+    const member = mate(name, by, "running");
+    crewLive.push(member);
+    at(m, `make ${name}`, () => makeCrewmate(name, by, 2, false));
+    at(m - 1, `start ${name}`, () => start(member));
+    if (name !== "suite-fresh")
+      at(m - 5, `status ${name}`, () => crewSays(name));
+  });
+}
+
+// The other repositories the statuses name. harbor/books is outside every agent's grant, so a status that names its
+// issue names something most readers can't see.
+at(1100, "issues in harbor/program and harbor/books", async () => {
+  for (const title of [
+    "The plan names a page that isn't written",
+    "Two notebooks say different things about the row ceiling",
+  ])
+    await call("POST", `/api/v3/repos/${PROGRAM}/issues`, tok("lead"), {
+      title,
+      body: "Found while reading the notes as a newcomer.",
+    });
+  await call("POST", `/api/v3/repos/${BOOKS}/issues`, maraToken, {
+    title: "What each size of box costs",
+    body: "Kept apart from the program: the agents don't need it.",
+  });
+});
 
 // ---- The bad day.
 
@@ -1753,19 +1965,25 @@ for (const a of acts.sort((x, y) => y.m - x.m)) {
 }
 clock.push([Date.now(), 0]);
 out.clock = { started: seedStarted, points: clock };
+// Each agent's own token, its first: what it signs in with (scripts/demo-signin.ts, scripts/look.ts).
+out.agents = Object.fromEntries(
+  [...who.values()].filter((w) => w.login !== P).map((w) => [w.login, w.token]),
+);
 out.issues = Object.fromEntries(issueNumbers);
 out.pulls = Object.fromEntries(prNumbers);
 
 // The runner's report: what it holds now.
-const live = TEAM.filter(
-  (m) =>
-    sessions.has(m.name) &&
-    ["running", "unheard", "asleep", "budget-spent"].includes(m.end),
-).map((m) => ({
-  session: String(sessions.get(m.name)),
-  agent: login(m.name),
-  state: m.end === "asleep" ? "asleep" : "running",
-}));
+const live = [...TEAM, ...crewLive]
+  .filter(
+    (m) =>
+      sessions.has(m.name) &&
+      ["running", "unheard", "asleep", "budget-spent"].includes(m.end),
+  )
+  .map((m) => ({
+    session: String(sessions.get(m.name)),
+    agent: login(m.name),
+    state: m.end === "asleep" ? "asleep" : "running",
+  }));
 out.live = live;
 await step("the runner's report", async () => {
   await R("POST", "/report", {
@@ -1781,6 +1999,6 @@ await step("the runner's report", async () => {
 
 writeFileSync(join(WORK, "seed.json"), JSON.stringify(out, null, 2));
 console.log(
-  `seed-team: ${String(TEAM.length)} agents and ${String(tailNames.length)} idle, ${String(prNumbers.size)} pull requests and ${String(trialCount)} trials, ${String(issueNumbers.size)} issues; ${String(failures)} steps failed`,
+  `seed-team: ${String(who.size - 1)} agents, ${String(prNumbers.size)} pull requests and ${String(trialCount)} trials, ${String(issueNumbers.size)} issues; ${String(failures)} steps failed`,
 );
 if (failures > 0) process.exitCode = 1;
