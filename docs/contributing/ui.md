@@ -978,8 +978,8 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 
 ### The UI gate: layout defects on every page (`pnpm test:ui`)
 
-`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts --rule all --every-page`); `pnpm test:ui`
-runs it alone. It serves and seeds the demo (`scripts/demo-system.ts`),
+It's the gate's suite `ui` (`tests/ui/run.ts --rule all --every-page`), which runs on main and not on a landing;
+`pnpm test:ui` runs it. It serves and seeds the demo (`scripts/demo-system.ts`),
 takes the session of the story's first administrator and opens every page `scripts/ui-pages.ts` lists at 1440
 and 390, six at a time per width, by day (the checks measure geometry, which the moods share;
 axe checks contrast in both). Each must answer its expected status and pass the checks in the DOM: the overflow
@@ -1017,11 +1017,8 @@ the flakes a loaded machine makes are handled inside one run, never by rerunning
   the second time.
 - _A screencast that sends nothing_ is restarted once.
 
-`ui` runs in gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
-"skipped". `node tests/ui/run.ts --dry-run` prints the plan with no browser. In gate:quick, `web`'s
-in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
-when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
-(`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
+`node tests/ui/run.ts --dry-run` prints the plan with no browser. `web`'s in-browser axe pass and `unit`'s
+in-browser checks (axe and keyboard, in the platform browser) run with every suite on main, not on a landing. Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
 (opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
 
 `pnpm ui:shots --webkit` shoots the pages in WebKit (Safari's look, captions say so); WebKit has no

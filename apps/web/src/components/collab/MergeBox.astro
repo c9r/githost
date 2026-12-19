@@ -265,6 +265,13 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       ) : clean ? (
         <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>.</span></div></li>
       ) : null}
+      {/* A fork's head this repository couldn't copy: not a blocker, but its author has to know. */}
+      {pull.head_not_copied && (
+        <li class="also" data-head-not-copied>
+          <span class="disc" aria-hidden="true"><Icon name="info" /></span>
+          <div class="mb-row"><span class="mb-row-t">Only in the fork</span><span class="mb-row-d">{pull.head_not_copied}</span></div>
+        </li>
+      )}
       {/* Informational, the same kind of fact as a conflict (what else touches this before it
           lands): a neutral disc, never a state color. One MetaLine per group, its paths below. */}
       {overlaps.length > 0 && (

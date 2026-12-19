@@ -9,7 +9,7 @@ import {
 
 /** The fronts' writes on the caller's seal. */
 const COLLAB = service(FRONTS, "collab");
-/** A parent telling its wiki what changed (wiki/sync). */
+/** A parent telling its wiki what changed (wiki/sync), and a wiki asking (wiki/state). */
 const SYNC = service(["repo"], "wiki");
 
 const WIKI_ROUTES: readonly Route[] = [
@@ -27,18 +27,27 @@ const WIKI_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/wiki/pages",
     accepts: [principal, COLLAB],
-    subrequests: 71,
+    subrequests: 72,
     summary:
-      "In a wiki: one page saved as one commit by the caller ({page, content, base, message?} → Wiki.Saved), on its default branch, through the commits path (commits-routes.ts's ≤32 a try). `page` is a name, found among the files (the engine's tree 1) or a new `<Name>.md` at the root, or a path ending `.md`. A page that moved since `base` is merged three ways with the edit that landed (contents 1, merge3 1, `base` listed for its read-by-id check) and committed once more; overlapping lines, or a page that moved again, answer saved: false with the page now, the draft and the passages. At most two tries: can() ≤2 + tree 1 + 2 × (commit ≤32 + contents 1 + merge3 1). 422 a page that can't be one (`*.md`, no `..`; a name without `/`), content over 1 MiB, or a repository that isn't a wiki.",
+      "In a wiki: one page saved as one commit by the caller ({page, content, base, message?} → Wiki.Saved), on its default branch, through the commits path (commits-routes.ts's ≤32 a try). `page` is a name, found among the files (the engine's tree 1) or a new `<Name>.md` at the root, or a path ending `.md`. A page that moved since `base` is merged three ways with the edit that landed (contents 1, merge3 1, `base` listed for its read-by-id check) and committed once more; overlapping lines, or a page that moved again, answer saved: false with the page now, the draft and the passages. At most two tries: its repository asked 1 + can() ≤2 + tree 1 + 2 × (commit ≤32 + contents 1 + merge3 1). 422 a page that can't be one (`*.md`, no `..`; a name without `/`), content over 1 MiB, or a repository that isn't a wiki.",
   },
   {
     aspect: "wiki",
     method: "GET",
     path: "/wiki/pages",
     accepts: [principal, COLLAB],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "In a wiki: its pages by name (Wiki.Pages: each page's name, file, blob and size; _Sidebar and _Footer), at the default branch's tip, for a reader (contents:read). can() ≤2, the engine's tree 1 (recursive, at most MAX_WIKI_FILES files).",
+      "In a wiki: its pages by name (Wiki.Pages: each page's name, file, blob and size; _Sidebar and _Footer), at the default branch's tip, for a reader (contents:read). Its repository asked 1, can() ≤2, the engine's tree 1 (recursive, at most MAX_WIKI_FILES files).",
+  },
+  {
+    aspect: "wiki",
+    method: "GET",
+    path: "/wiki/state",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a repository, asked by its wiki before the wiki answers anything: what the wiki follows, as it is now (Wiki.Sync), a deleted repository's too. 404 when the repository is gone.",
   },
   {
     aspect: "wiki",

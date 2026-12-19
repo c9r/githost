@@ -2,7 +2,7 @@
 // (requirements §7): the agent itself begins its run there, idempotent on Claude Code's session id;
 // nothing of its transcript is taken until the person has said its machine's transcripts go to
 // githost; then the agent appends to its own run, which its owner reads and a stranger can't find.
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -281,6 +281,29 @@ describe("an agent's session on a person's own machine", () => {
     expect(ended.status).toBe(204);
     expect((await sessionOf(next.session, await person())).body).toMatchObject({
       state: "ended",
+    });
+  });
+
+  it("closed by its person, isn't counted among the agents something stopped", async () => {
+    await makeWorld(SESSION_FIXTURES.start);
+    const { session } = await begin();
+    const ended = await call(
+      AGENT,
+      await agent(),
+      "POST",
+      "/session/machine/end",
+      { session, how: "ended" },
+    );
+    expect(ended.status).toBe(204);
+    const stub = env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    );
+    await runInDurableObject(stub, (_instance, state) => {
+      expect(
+        state.storage.sql
+          .exec("SELECT stopped FROM SessionState WHERE accountId = ?", AGENT)
+          .toArray(),
+      ).toEqual([{ stopped: null }]);
     });
   });
 

@@ -15,7 +15,7 @@
 // update_pull_request likewise, since PATCH takes the base's commit.
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
-import type * as Pulls from "@githost/repo/pulls";
+import * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
 import { leftOutNotice, loginsIn } from "@githost/rest/bodies";
@@ -85,6 +85,10 @@ function pullView(
     draft: p.draft,
     author: loginOf(named, p.issue.author.accountId),
     head: { ref: p.head.ref, sha: p.head.oid, repo_id: p.head.repoId },
+    // A fork's head this repository has no copy of, and why: the pull request needs its fork.
+    ...(p.headCopy === null || p.headCopy.missing === null
+      ? {}
+      : { head_not_copied: Pulls.HEAD_MISSING[p.headCopy.missing] }),
     base: { ref: p.base.ref, sha: p.base.oid },
     merged:
       p.merged === null

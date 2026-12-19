@@ -5,7 +5,12 @@ import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import { storageKey } from "../git/git-fetch.ts";
 import type { Env } from "../cloudflare.ts";
 import { reads } from "@githost/directory/d1";
-import { answersFor, messageSender, standIns } from "@githost/directory/read";
+import {
+  answersFor,
+  messageSender,
+  standIns,
+  tenantsOf,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
@@ -86,6 +91,9 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
       },
     },
     tenant: {
+      async ofRepos(repoIds) {
+        return (await tenantsOf(reads(env.directory), [], repoIds)).repos;
+      },
       async grant(homeId, accountId) {
         const home: Tenant.Ref = { tenantId: homeId };
         try {
