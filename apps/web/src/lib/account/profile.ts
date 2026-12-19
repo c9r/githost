@@ -43,6 +43,8 @@ import { people } from "../repo/collab";
 import { namedOf, readReviews, repoNames } from "../reviews/read";
 import { PULLS_READ, pullOf, type AgentPull } from "./agent-pulls";
 import { readSaidTo, type SaidTo } from "../said-to";
+import { readStatusLinks } from "../status-links";
+import type { RefsNow } from "../status-refs";
 import type {
   AgentSession,
   Compact,
@@ -483,6 +485,8 @@ export interface AgentProfile {
    * (lib/said-to.ts), newest first; null when the read failed.
    */
   readonly saidTo: readonly SaidTo[] | null;
+  /** What its statuses, and those of the agents it made, point to (lib/status-links.ts). */
+  readonly links: RefsNow;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
   /** It has older pull requests than `pulls` read, so one left open for long may be among them. */
@@ -789,7 +793,7 @@ async function readableOf(
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
  * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
  * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
- * it started 1, then which repositories the viewer reads 1: 18 at most.
+ * it started 1, then which repositories the viewer reads 1 and what its statuses name 1: 19 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -1099,6 +1103,16 @@ export async function agentProfile(
   const leftRuns = named(left?.runs ?? []);
   // What the viewer said to it in the repository its newest status names (lib/said-to.ts): 1, the
   // overview's, beside the last round's.
+  const namedOn = (
+    on: NonNullable<Tenant.Timeline.Page["latest"]>["issue"],
+  ): StreamStatus["issue"] => {
+    const name = on === null ? undefined : repo(on.repoId);
+    return on === null || name === undefined
+      ? null
+      : "number" in on
+        ? { repo: name, number: on.number }
+        : { repo: name, path: on.path };
+  };
   const saidWhere = (() => {
     const on = latestRead?.issue ?? null;
     const name = on === null ? undefined : repo(on.repoId);
@@ -1112,6 +1126,12 @@ export async function agentProfile(
     tab === "overview" && saidWhere !== null && halted === null
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
+  // What its statuses name, each with its title and state: 1. Which of them the viewer sees is that
+  // read's own to say.
+  const linksRead = readStatusLinks(
+    s,
+    saidOn.map((st) => ({ text: st.text, issue: namedOn(st.issue) })),
+  );
   const readable = await readableOf(s, [
     ...rows.map((r) => r.repo),
     ...repoRows.map((r) => r.name),
@@ -1125,25 +1145,19 @@ export async function agentProfile(
       return name === undefined ? [] : [name];
     }),
   ]);
-  const saidToIt = await saidToRead;
+  const [saidToIt, links] = await Promise.all([saidToRead, linksRead]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
   const statusOf = (
     st: NonNullable<Tenant.Timeline.Page["latest"]>,
   ): StreamStatus => {
-    const on = st.issue;
-    const repoName = on === null ? undefined : repo(on.repoId);
+    const on = namedOn(st.issue);
     return {
       kind: "status",
       id: "s" + String(st.id),
       at: st.at,
       text: st.text,
-      issue:
-        on === null || repoName === undefined || !reads(repoName)
-          ? null
-          : "number" in on
-            ? { repo: repoName, number: on.number }
-            : { repo: repoName, path: on.path },
+      issue: on === null || !reads(on.repo) ? null : on,
     };
   };
   const isPublic = (n: string) => readable.get(n.toLowerCase()) === true;
@@ -1331,6 +1345,7 @@ export async function agentProfile(
             // Who said something lately first, then the rest by name.
             .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
     uses,
+    links,
     saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
     writeTo: tab !== "overview" ? null : writeToOf(),
     pulls:

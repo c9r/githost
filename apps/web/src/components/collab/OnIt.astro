@@ -6,7 +6,7 @@
  * own words off the first screen. The line holds plain words, and the status's links are in what it
  * opens, so a tap on the line only ever opens it. Nothing when none said.
  *
- * @example <OnIt said={said} who={who} />
+ * @example <OnIt said={said} who={who} repo="ines/atlas" />
  */
 import IdentityMark from "../IdentityMark.astro";
 import StatusText from "../StatusText.astro";
@@ -17,8 +17,10 @@ import { SHOWN, type OnIt } from "../../lib/repo/on-it";
 interface Props {
   said: readonly OnIt[];
   who: People;
+  /** This issue's repository, `owner/name`: where a `#12` alone in these statuses is. */
+  repo: string;
 }
-const { said, who } = Astro.props;
+const { said, who, repo } = Astro.props;
 const lines = said.slice(0, SHOWN).map((x) => {
   const agent = who(x.agentId);
   const bot = agent.type === "Bot";
@@ -44,7 +46,7 @@ const lines = said.slice(0, SHOWN).map((x) => {
               <span class="on-it-words">{x.text}</span>
             </summary>
             <div class="on-it-whole">
-              <p><StatusText text={x.text} /></p>
+              <p><StatusText text={x.text} home={repo} /></p>
               <p class="on-it-page"><a href={x.href}>{x.shown}'s page</a></p>
             </div>
           </details>
