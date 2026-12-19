@@ -4,6 +4,7 @@
 import { GoalCheck } from "../../plugins/githost/hooks/register.ts";
 import { session } from "../../plugins/githost/test/live.ts";
 import { obj, type Helpers } from "./types.ts";
+import { mcpTool } from "./mcp-tool.ts";
 
 interface Goal {
   goal: {
@@ -326,6 +327,76 @@ export async function run(t: Helpers): Promise<void> {
       } finally {
         await s.client.close();
       }
+    },
+  );
+
+  await check(
+    "goal: by tool, a lead sets it with no session, the worker says it's done, and the lead answers",
+    async () => {
+      const set = await mcpTool<{ goal: { sentence: string } }>(
+        t,
+        lead,
+        "set_goal",
+        {
+          agent: worker.login,
+          goal: { text: "New customers can sign up with an email link" },
+          message: "The old link keeps working.",
+        },
+      );
+      eq(
+        [set.isError, set.structured.goal.sentence],
+        [false, "New customers can sign up with an email link"],
+        set.text,
+      );
+      eq(
+        (await read(worker.token)).goal?.body,
+        "The old link keeps working.",
+        "its brief is kept with it",
+      );
+      const said = await mcpTool<{ goal: { state: string } }>(
+        t,
+        worker,
+        "goal_done",
+        { evidence: [{ kind: "pull_request", ref: "acme/shop#12" }] },
+      );
+      eq(
+        [said.isError, said.structured.goal.state],
+        [false, "says_done"],
+        said.text,
+      );
+      await hears(lead.token, "`answer_goal`");
+      const own = await mcpTool(t, worker, "answer_goal", {
+        agent: worker.login,
+        answer: "done",
+        reason: "It is.",
+      });
+      eq(own.isError, true, "never its own to answer");
+      const notYet = await mcpTool<{ goal: { state: string } }>(
+        t,
+        lead,
+        "answer_goal",
+        {
+          agent: worker.login,
+          answer: "not_yet",
+          reason: "The phone layout is broken.",
+        },
+      );
+      eq(
+        [notYet.isError, notYet.structured.goal.state],
+        [false, "working"],
+        notYet.text,
+      );
+      eq(
+        (await read(worker.token)).last_call?.reason,
+        "The phone layout is broken.",
+        "the worker reads why",
+      );
+      const done = await mcpTool<{ goal: null }>(t, lead, "answer_goal", {
+        agent: worker.login,
+        answer: "done",
+        reason: "I signed up on a phone.",
+      });
+      eq([done.isError, done.structured.goal], [false, null], done.text);
     },
   );
 }
