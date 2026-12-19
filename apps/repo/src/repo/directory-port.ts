@@ -73,9 +73,13 @@ interface DirectoryPort {
   /**
    * Ids by login, the other way (a person's or an organization's login, a renamed one through its
    * redirect, an agent's `owner/name`), lowercased, in one D1 batch (the directory's MAX_LOOKUP a query): a
-   * restore's people. Retired agents and logins not found are left out.
+   * restore's people. Logins not found are left out, and so are retired agents unless asked for.
    */
-  ids(logins: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  ids(
+    logins: readonly string[],
+    /** "retired-too" for naming who acted (a restore's history), never for who may act. */
+    agents?: "live" | "retired-too",
+  ): Promise<ReadonlyMap<string, number>>;
   /**
    * Which of `ids` (at most the directory's MAX_NAMED) are revoked or retired, people and agents
    * alike, in one D1 batch: whom a decision mustn't be asked of or handed to. An id not found is

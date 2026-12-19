@@ -1,17 +1,17 @@
 # Our own suites, each command on a machine of its own. The program's agents start it on GitHub for a
 # commit that isn't on main yet (program repo: projects/platform/tools/away.ts), so that dozens of them
-# don't wait for one machine. A push to main runs it on githost, which is where main is pushed first:
-# githost's Actions testing githost. GitHub sees main later, as a mirror's push, and leaves it alone.
+# don't wait for one machine. Once a night it runs the whole system's tests on main, on githost: githost's
+# Actions testing githost. GitHub's copy leaves that alone.
 #
 # It uses no secret, and its token only reads. What it may run is decided by who may start it:
 # people who can push here.
 name: suites
-# Started by hand, the title it's given; on a push, the head commit's subject (an empty run-name keeps it).
-run-name: ${{ inputs.title }}
+# Started by hand, the title it's given.
+run-name: ${{ inputs.title || 'nightly' }}
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "47 10 * * *"
   workflow_dispatch:
     inputs:
       title:
@@ -27,26 +27,24 @@ on:
 permissions:
   contents: read
 
-# On main, one run at a time, and it finishes: a run takes longer than main stands still, so cancelling
-# it for the next push would leave none finished. The newest push waits, and replaces any older one
-# waiting. A run started by hand has a group of its own: by its run's id on GitHub; on githost, where
+# The nightly run has one group. A run started by hand has a group of its own: by its run's id on GitHub; on githost, where
 # the id isn't known yet when the group is named, by its commit and title (away.ts and onhost.ts put
 # a time in every title).
 concurrency:
-  group: ${{ github.event_name == 'push' && format('suites-{0}', github.ref) || format('suites-{0}-{1}-{2}', github.run_id, inputs.sha, inputs.title) }}
+  group: ${{ github.event_name == 'schedule' && format('suites-{0}', github.ref) || format('suites-{0}-{1}-{2}', github.run_id, inputs.sha, inputs.title) }}
   cancel-in-progress: false
 
 jobs:
   suite:
     name: ${{ matrix.command }}
-    if: github.event_name != 'push' || github.server_url != 'https://github.com'
+    if: github.event_name != 'schedule' || github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # On a push: the Rust workspace's tests, and the whole system's.
-        command: ${{ fromJSON(inputs.commands || '["cargo test --workspace --locked --no-fail-fast", "pnpm test:system"]') }}
+        # At night, the whole system's tests. The Rust workspace's are in the nightly gate.
+        command: ${{ fromJSON(inputs.commands || '["pnpm test:system"]') }}
     env:
       COMMAND: ${{ matrix.command }}
       GITHOST_SKIP_PREBUILD: "1"

@@ -376,7 +376,7 @@ function directoryPort(env: Env): Directory.Port {
         names,
       );
     },
-    async ids(logins) {
+    async ids(logins, which = "live") {
       const chunks = (xs: readonly string[]): string[][] =>
         Array.from(
           { length: Math.ceil(xs.length / DirectoryRead.MAX_LOOKUP) },
@@ -392,7 +392,7 @@ function directoryPort(env: Env): Directory.Port {
         DirectoryRead.reads(env.directory),
         [
           ...people.map((c) => DirectoryRead.accountsByLoginsQuery(c)),
-          ...agents.map((c) => DirectoryRead.agentsByLoginsQuery(c)),
+          ...agents.map((c) => DirectoryRead.agentsByLoginsQuery(c, which)),
         ],
       );
       const out = new Map<string, number>();
