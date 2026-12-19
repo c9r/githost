@@ -228,8 +228,8 @@ const listRole = (
   role === "owner" ? "admin" : role === "member" ? "member" : undefined;
 
 /**
- * `GET /user/orgs`: the caller's organizations, by id: the sources their home Tenant reads
- * (each org they're a member of), each with the caller's role as the source last said it. None for an anonymous caller or an agent, which has no home of
+ * `GET /user/orgs`: the caller's organizations, by id: the sources their home Tenant reads where it
+ * knows them as a member (GitHub lists only those; a repository's collaborator isn't one), each with the caller's role as the source last said it. None for an anonymous caller or an agent, which has no home of
  * its own (0 calls). Calls: Tenant viewSources at the caller's home, then directory
  * accountsByIds for the page (2).
  */
@@ -244,8 +244,9 @@ export async function userOrgs(
   const { sources } = await viewSources(deps.tenant, {
     tenantId: v.accountId,
   });
-  const roles = new Map(sources.map((s) => [s.sourceId, s.role]));
-  const ids = sources
+  const member = sources.filter((s) => s.role !== null);
+  const roles = new Map(member.map((s) => [s.sourceId, s.role]));
+  const ids = member
     .map((s) => s.sourceId)
     .filter((id) => id > after)
     .sort((a, b) => a - b);
