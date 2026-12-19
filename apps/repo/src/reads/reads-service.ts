@@ -130,8 +130,9 @@ function readerOf(
 }
 
 /**
- * The reader of a read a stranger may make too: the reader, or null for a front's claim on no seal
- * (a stranger), whom a Tenant ranks as public.
+ * The reader of a read a stranger may make too: the reader, or null for one a Tenant ranks as public:
+ * a front's claim on no seal (a stranger), or on a CI job's, whose token is no account's and whose own
+ * repository its own object answers for.
  */
 function readerOrStranger(
   opened: OpenedClaims | undefined,
@@ -139,7 +140,9 @@ function readerOrStranger(
   purpose: string,
 ): Reader | null {
   const claims = requireService(opened, { iss, purpose });
-  return claims.acting.kind === "anonymous"
+  const { acting } = claims;
+  return acting.kind === "anonymous" ||
+    (acting.kind === "on" && acting.claims.kind === "job")
     ? null
     : readerOf(opened, iss, purpose);
 }
@@ -846,7 +849,7 @@ async function assignablePage(
 // ---- which names the reader reads ----
 
 /**
- * The repositories each group's Tenant lists for the reader, by name, on the reader's seal: each
+ * The repositories each group's Tenant lists for the reader (null, a stranger), by name, on the reader's seal: each
  * Tenant's by-name read (≤ MAX_CHILD_SOURCES calls), or past that the groups split among at most
  * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing: its names read
  * as unreadable, never as readable.
@@ -854,7 +857,7 @@ async function assignablePage(
 async function readableParts(
   env: Env,
   ports: ReadsPorts,
-  reader: Reader,
+  reader: Reader | null,
   body: Reads.ReadablePartBody,
 ): Promise<Reads.ReadablePartAnswer> {
   if (body.groups.length > MAX_CHILD_SOURCES) {
@@ -867,7 +870,7 @@ async function readableParts(
         ReadsClient.readablePart(
           {
             RepoService: ports.self,
-            token: await onSeal(env, reader, "readable"),
+            token: await sealFor(env, reader, "readable"),
           },
           { groups },
         ),
@@ -875,7 +878,7 @@ async function readableParts(
     );
     return { repos: answers.flatMap((a) => a.repos) };
   }
-  const token = await onSeal(env, reader, "resolve");
+  const token = await sealFor(env, reader, "resolve");
   const answers = await Promise.all(
     body.groups.map(async (g) => {
       try {
@@ -896,7 +899,8 @@ async function readableParts(
 }
 
 /**
- * `POST /reads/readable`: which of the names and ids the reader reads. The directory finds each (an
+ * `POST /reads/readable`: which of the names and ids the reader reads, a stranger or a CI job the
+ * public ones (a public pull request's page reads here too). The directory finds each (an
  * old name too, an id by its current name) in one batch; an agent's repository lives in its person's Tenant (one more batch);
  * then each owner's Tenant ranks its names for the reader. A repository the reader can't see is
  * left out exactly as a missing one is.
@@ -904,7 +908,7 @@ async function readableParts(
 async function readable(
   env: Env,
   ports: ReadsPorts,
-  reader: Reader,
+  reader: Reader | null,
   body: Reads.ReadableBody,
 ): Promise<Reads.ReadableAnswer> {
   const ids = [...new Set(body.ids ?? [])];
@@ -1425,12 +1429,12 @@ async function routeReadsService(
     const [part] = nextPathSegment(nextPathSegment(routing.path)[1]);
     const body: unknown = await request.json();
     if (part === "part") {
-      const reader = readerOf(opened, ["repo"], "readable");
+      const reader = readerOrStranger(opened, ["repo"], "readable");
       return json(
         await readableParts(env, ports, reader, readablePartBodyOf(body)),
       );
     }
-    const reader = readerOf(opened, FRONTS, "reads");
+    const reader = readerOrStranger(opened, FRONTS, "reads");
     return json(await readable(env, ports, reader, readableBodyOf(body)));
   }
   if (segment === "sources" && method === "POST") {
