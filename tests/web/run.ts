@@ -6617,13 +6617,15 @@ jobs:
           !p.html.slice(row, msg).includes('<tr class="ctx"'),
         `annotation not under README.md:${line} (row ${row}, message ${msg})`,
       );
+      // A scoped style may give the component's tags an attribute (data-astro-cid-…): match the tag.
       expect(
-        !p.html.includes("<code>RFC 4180</code>"),
+        !/<code[^>]*>RFC 4180<\/code>/.test(p.html),
         "annotation text not escaped",
       );
       // Its `code` is set as code; its title (a rule id) is meta after the message, not a prefix.
       expect(
-        p.html.includes("<code>csv.ts</code>") && !p.html.includes("`csv.ts`"),
+        /<code[^>]*>csv\.ts<\/code>/.test(p.html) &&
+          !p.html.includes("`csv.ts`"),
         "the annotation's `code` isn't set as code",
       );
       expect(
@@ -6960,7 +6962,8 @@ jobs:
       expect(
         box.includes('data-blocker="required_status_checks"') &&
           box.includes("Required check failing") &&
-          box.includes('href="https://ci.example/gate/1"'),
+          // A check that wrote a summary links to its own page here (lib/format.ts checkHref).
+          /href="\/acceptance\/gated\/runs\/\d+"/.test(box),
         "the failing required check isn't listed with a link to its run",
       );
       expect(
