@@ -410,6 +410,8 @@ async function receiveRepoMessage(
       return receiveRepoRestore(access.context);
     case "repo/transfer":
       return receiveRepoTransfer(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
