@@ -294,6 +294,45 @@ void describe("a fork's pull request, once its fork is out of reach", () => {
     await worksAlone(at, sha, "two");
   });
 
+  void it("the fork is deleted, and restored: the pull request follows it again", async () => {
+    const at = await forked("restored");
+    await kept(at, await push(at, "two"));
+    const fork = await did(cal, "GET", `/api/v3/repos/${at.fork}`);
+    /** Wait until the pull request names its fork, or no longer does. */
+    const names = async (there: boolean): Promise<void> => {
+      const end = Date.now() + 60_000;
+      for (;;) {
+        const pull = await did(bob, "GET", at.pull);
+        const repo = field(pull, "head", "repo") ?? null;
+        if ((repo !== null) === there) return;
+        ok(Date.now() < end, `the head's repository: ${JSON.stringify(repo)}`);
+        await sleep(500);
+      }
+    };
+    await did(cal, "DELETE", `/api/v3/repos/${at.fork}`);
+    await names(false);
+    // Refused while the deletion is still under way.
+    const end = Date.now() + 60_000;
+    for (;;) {
+      const res = await call(
+        cal,
+        "POST",
+        `/api/v3/deleted-repos/${String(field(fork, "id"))}/restore`,
+      );
+      const text = await res.text();
+      if (res.ok) break;
+      ok(
+        res.status === 409 && Date.now() < end,
+        `${String(res.status)} ${text}`,
+      );
+      await sleep(1_000);
+    }
+    await names(true);
+    const sha = await push(at, "three");
+    await kept(at, sha);
+    await worksAlone(at, sha, "three");
+  });
+
   void it("twenty pushes follow one another, and the last is the one kept", async () => {
     const at = await forked("busy");
     let sha = "";

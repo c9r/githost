@@ -95,6 +95,8 @@ function receiveRecordMessage(
       return RecordEvents.receive(receive.context, message);
     case "record/close":
       return receiveClose(access, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

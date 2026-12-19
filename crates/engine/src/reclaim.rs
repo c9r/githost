@@ -743,6 +743,9 @@ fn walk_missing(all: &gix::odb::Handle, shown: &gix::odb::Handle, roots: &[Strin
     let mut missing: Vec<serde_json::Value> = Vec::new();
     let mut apart: Vec<serde_json::Value> = Vec::new();
     let (mut missing_total, mut apart_total) = (0usize, 0usize);
+    // The entries of the trees walked whose names a push is refused for (githost_commit's check_name), by
+    // NameFault: counts alone, never a name, a path or which tree.
+    let mut names = [0usize; 4];
     let mut buf = Vec::new();
     let named = |id: &ObjectId, root: usize| {
         let r = ids[root];
@@ -786,6 +789,10 @@ fn walk_missing(all: &gix::odb::Handle, shown: &gix::odb::Handle, roots: &[Strin
                     let t = o.decode()?.into_tree().ok_or("bad tree")?;
                     let mut blobs = Vec::new();
                     for e in &t.entries {
+                        // Counted before anything's skipped: a submodule's name is checked out too.
+                        if let Some(kind) = githost_commit::commit::name_fault(e.filename, e.mode.is_link()) {
+                            names[kind as usize] += 1;
+                        }
                         if e.mode.is_commit() {
                             continue;
                         }
@@ -822,6 +829,7 @@ fn walk_missing(all: &gix::odb::Handle, shown: &gix::odb::Handle, roots: &[Strin
         "complete": missing_total <= CHECK_MISSING && apart_total <= CHECK_MISSING,
         "missing": missing,
         "set_apart": apart,
+        "names": {"dot_git": names[0], "linked_gitmodules": names[1], "too_long": names[2], "other": names[3]},
     }))
 }
 
@@ -950,6 +958,49 @@ pub(crate) mod tests {
         let out = run(&["p", "q"]);
         assert_eq!(out["missing_total"], 1, "{out}");
         assert_eq!(out["missing"][0]["id"], gone.as_str());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A check counts the entries of the trees it walks whose names a push is now refused for, by kind,
+    /// each tree once however many commits reach it, and names none of them: what's stored before the
+    /// receive checked names, counted without opening anyone's files.
+    #[test]
+    fn a_check_counts_stored_names_a_push_is_refused_for_by_kind() {
+        let root = std::env::temp_dir().join(format!("check-names-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, _seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], "x\n");
+        let sub = git(&src, &["mktree"], &format!("100644 blob {blob}\tconfig\n"));
+        // A folder whose own tree holds a `.GIT`: reached from both commits, counted once.
+        let nested = git(&src, &["mktree"], &format!("040000 tree {sub}\t.GIT\n100644 blob {blob}\tREADME\n"));
+        let long = "x".repeat(256);
+        let tree_a = git(
+            &src,
+            &["mktree"],
+            &format!("040000 tree {sub}\tgit~1\n040000 tree {nested}\tdocs\n120000 blob {blob}\t.gitmodules\n100644 blob {blob}\t{long}\n100644 blob {blob}\taux\n"),
+        );
+        let a = git(&src, &["commit-tree", &tree_a, "-m", "a"], "");
+        let tree_b = git(&src, &["mktree"], &format!("040000 tree {nested}\tdocs\n100644 blob {blob}\tREADME\n"));
+        let b = git(&src, &["commit-tree", &tree_b, "-p", &a, "-m", "b"], "");
+        let (repo, key) = ("r", "r/p.pack");
+        pack(&cfg, repo, &src, key, &[&a, &tree_a, &b, &tree_b, &nested, &sub, &blob]);
+        let body = serde_json::to_vec(&serde_json::json!({"packs": [key], "roots": [b.clone()]})).unwrap();
+        let out = check(&cfg, repo, &body).unwrap();
+        assert_eq!(out["missing_total"], 0, "{out}");
+        assert_eq!(out["names"], serde_json::json!({"dot_git": 2, "linked_gitmodules": 1, "too_long": 1, "other": 0}), "{out}");
+        assert!(!out.to_string().contains(".GIT") && !out.to_string().contains(&long[..40]), "never a name: {out}");
+
+        // A plain repository counts nothing.
+        let clean = git(&src, &["mktree"], &format!("100644 blob {blob}\tREADME\n040000 tree {sub}\t.github\n"));
+        let c = git(&src, &["commit-tree", &clean, "-m", "c"], "");
+        pack(&cfg, "s", &src, "s/p.pack", &[&c, &clean, &sub, &blob]);
+        let body = serde_json::to_vec(&serde_json::json!({"packs": ["s/p.pack"], "roots": [c]})).unwrap();
+        let out = check(&cfg, "s", &body).unwrap();
+        assert_eq!(out["names"], serde_json::json!({"dot_git": 0, "linked_gitmodules": 0, "too_long": 0, "other": 0}), "{out}");
         std::fs::remove_dir_all(&root).ok();
     }
 
