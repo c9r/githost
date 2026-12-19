@@ -3916,6 +3916,93 @@ describe("roles for an Inbox's settle", () => {
     expect(await asked([])).toEqual([]);
   });
 
+  it("puts an organization's agent on a repository's Agents page while everyone up its chain has a role there", async () => {
+    const o = tenantName("org");
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    // Another of the organization's agents, with the same grant, made it.
+    const LEAD = 2 ** 40 + 3;
+    const sql = (q: string, ...args: (number | string | null)[]) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(o),
+        (_: TenantDomain, state: DurableObjectState) => {
+          seeded(state, () => {
+            state.storage.sql.exec(q, ...args);
+          });
+        },
+      );
+    const copy = async (table: string, key: string): Promise<void> => {
+      const cols = await runInDurableObject(
+        env.TenantDomain.getByName(o),
+        (_: TenantDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ name: string }>(
+              "SELECT name FROM pragma_table_info(?)",
+              table,
+            )
+            .toArray()
+            .map((c) => c.name),
+      );
+      const picked = cols.map((c) =>
+        c === key ? "?" : c === "login" ? "login || '-lead'" : c,
+      );
+      await sql(
+        "INSERT INTO " +
+          table +
+          " (" +
+          cols.join(", ") +
+          ") SELECT " +
+          picked.join(", ") +
+          " FROM " +
+          table +
+          " WHERE " +
+          key +
+          " = ?",
+        LEAD,
+        A.orgAgent,
+      );
+    };
+    await copy("accounts", "account_id");
+    await copy("agent_grants", "account_id");
+    await sql(
+      "UPDATE accounts SET chain = ? WHERE account_id = ?",
+      JSON.stringify([A.person]),
+      LEAD,
+    );
+    const shown = async (root: number | null): Promise<unknown> => {
+      await sql(
+        "UPDATE accounts SET chain = ? WHERE account_id = ?",
+        root === null ? null : JSON.stringify([LEAD, root]),
+        A.orgAgent,
+      );
+      return Reflect.get(
+        Object(
+          await ok(
+            o,
+            "GET",
+            "/directory/repos/" +
+              String(REPOS.orgRepo) +
+              "/agents?ids=" +
+              String(A.orgAgent),
+            repoSvc("shown"),
+          ),
+        ),
+        "agents",
+      );
+    };
+    expect(await shown(A.person)).toEqual([A.orgAgent]);
+    expect(await shown(A.member)).toEqual([A.orgAgent]);
+    // Its person has no role there: it goes with them.
+    expect(await shown(A.stranger)).toEqual([]);
+    // Nothing known of its chain: its own role, as before.
+    expect(await shown(null)).toEqual([A.orgAgent]);
+  });
+
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
     // Agents hold their owner's repositories by explicit grants (A-339).
     await ok(
