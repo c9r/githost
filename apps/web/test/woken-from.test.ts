@@ -3,7 +3,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { HttpError } from "@githost/lib/http-error";
-import { wokenFromOf, wokenOn } from "../src/lib/account/woken-from.ts";
+import {
+  wokenFromOf,
+  wokenOn,
+  wokenWhen,
+} from "../src/lib/account/woken-from.ts";
 
 const AGENT = 900;
 const from = {
@@ -65,4 +69,29 @@ void test("reads nothing when no one's writing woke it, or its own did", async (
   });
   assert.equal(asked, 0);
   assert.equal(wokenFromOf(from, issue, undefined), null);
+});
+
+void test("the woken line agrees with the state: waking until the wake is taken, then woken, then last woken", () => {
+  const at = 1_000_000;
+  assert.equal(wokenWhen({ state: "asleep", since: at, wokenAt: null }), null);
+  assert.equal(
+    wokenWhen({ state: "asleep", since: at - 5 * 3_600_000, wokenAt: at }),
+    "waking",
+  );
+  assert.equal(
+    wokenWhen({ state: "starting", since: at + 1_000, wokenAt: at }),
+    "waking",
+  );
+  assert.equal(
+    wokenWhen({ state: "running", since: at + 2_000, wokenAt: at }),
+    "woken",
+  );
+  assert.equal(
+    wokenWhen({ state: "asleep", since: at + 60_000, wokenAt: at }),
+    "last",
+  );
+  assert.equal(
+    wokenWhen({ state: "ended", since: at + 60_000, wokenAt: at }),
+    "last",
+  );
 });
