@@ -393,7 +393,7 @@ async function receiveStart(
     if (landerId === null || lander === undefined)
       return refuse(
         agent,
-        "whoever landed register.ts no longer has an account",
+        "whoever put register.ts in place no longer has an account",
       );
     await sender(context).send({
       kind: "mod-start",

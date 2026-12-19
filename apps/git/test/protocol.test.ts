@@ -907,14 +907,14 @@ describe("receive", () => {
     const cut = pkts(await all(renderReceive(new Framed(broken), call)), true);
     expect(cut).toEqual([
       "2|Resolving deltas\n",
-      "3|githost: the push's answer was cut short (Network connection lost.); fetch to see whether it landed, then push again\n",
+      "3|githost: the push's answer was cut short (Network connection lost.); fetch to see whether it arrived, then push again\n",
     ]);
     const ended = pkts(
       await all(renderReceive(new Framed(answer([], raw)), call)),
       true,
     );
     expect(ended).toEqual([
-      "3|githost: the push's answer was cut short (it ended before its report); fetch to see whether it landed, then push again\n",
+      "3|githost: the push's answer was cut short (it ended before its report); fetch to see whether it arrived, then push again\n",
     ]);
   });
 
