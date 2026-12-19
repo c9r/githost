@@ -1,5 +1,6 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
+import { issueId } from "@githost/github-shapes/ids";
 import { describe, expect, it } from "vitest";
 import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
@@ -1553,19 +1554,19 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/sub_issues",
     PIN_ + "/issues/1/sub_issues",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/sub_issue",
     PIN_ + "/issues/1/sub_issue",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "PATCH",
     R_ + "/issues/:number/sub_issues/priority",
     PIN_ + "/issues/1/sub_issues/priority",
-    { sub_issue_id: 2, before_id: 3 },
+    { sub_issue_id: issueId(501, 2), before_id: issueId(501, 3) },
   ],
   [
     "GET",
@@ -1583,12 +1584,12 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/dependencies/blocked_by",
     PIN_ + "/issues/1/dependencies/blocked_by",
-    { issue_id: 2 },
+    { issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/dependencies/blocked_by/:issue_id",
-    PIN_ + "/issues/1/dependencies/blocked_by/2",
+    PIN_ + "/issues/1/dependencies/blocked_by/" + String(issueId(501, 2)),
     undefined,
   ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],

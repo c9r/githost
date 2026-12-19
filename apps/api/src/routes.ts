@@ -4584,7 +4584,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{sub_issue_id, replace_parent?}: that issue (its id, which is its number here) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
+      "{sub_issue_id, replace_parent?}: that issue (by its id) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
   },
   {
     aspect: "rest",
@@ -4629,7 +4629,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{issue_id}: that issue (its id, which is its number here) blocks this one, this one after (201): rest addBlockedBy (≤3). 422 for a pull request, an issue file, the issue itself, or past 50 each way.",
+      "{issue_id}: that issue (by its id) blocks this one, this one after (201): rest addBlockedBy (≤3). 422 for a pull request, an issue file, the issue itself, or past 50 each way.",
   },
   {
     aspect: "rest",
