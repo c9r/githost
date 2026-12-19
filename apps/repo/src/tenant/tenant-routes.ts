@@ -1062,6 +1062,18 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "status",
     method: "GET",
+    path: "/statuses/newest",
+    // A front only, acting on its caller's seal or for a stranger: the repositories it answers are
+    // ids the caller may not read, which only the front, asking each as the caller, may hold.
+    accepts: [service(FRONTS, "newest-status")],
+    subrequests: 1,
+    summary:
+      "The newest thing an agent said that the caller may read (?accountId=): judged here from the caller's seal, {reads: true, status} (its newest, or null where it said nothing or removed it) for whoever reads its statuses; for anyone else, {reads: false, named: [{repoId, statusId}]}, the repositories its newest 10 statuses named, at most 4, newest first, each with the newest status that named it, ids only, for the front to ask each as the caller for that status.",
+    rows: { read: 40, written: 0 },
+  },
+  {
+    aspect: "status",
+    method: "GET",
     path: "/statuses/around",
     accepts: [service(["mcp"], "status")],
     subrequests: 0,

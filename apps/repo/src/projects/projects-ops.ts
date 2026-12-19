@@ -1637,6 +1637,17 @@ function archiveNext(sql: SqlStorage): number | null {
 }
 
 /**
+ * After a write, auto-archive looks again within ARCHIVE_SOON, if it's on and would look later: what
+ * the write made match its filter goes then. Every write to the Project comes through here (the
+ * Domain's fetch).
+ */
+function archiveSoon(sql: SqlStorage, now: number): void {
+  const due = archiveNext(sql);
+  if (due !== null && due > now + Projects.ARCHIVE_SOON)
+    ProjectsSql.setArchiveNext(sql, now + Projects.ARCHIVE_SOON);
+}
+
+/**
  * Auto-archive, when it's due (the object's alarm): every live item the filter matches is archived,
  * MAX_ARCHIVE_PASS at a time, then it's due again in ARCHIVE_EVERY, or at once with more to archive.
  * An item someone restored stays until the filter stops matching it; matched again after that, it goes.
@@ -3133,6 +3144,7 @@ export {
   setAutoArchive,
   archiveNext,
   archiveDue,
+  archiveSoon,
   createAutoAdd,
   patchAutoAdd,
   deleteAutoAdd,
