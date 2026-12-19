@@ -14,6 +14,7 @@ import migration0003 from "../../migrations/forks/0003-held.sql";
 import migration0004 from "../../migrations/forks/0004-made-by.sql";
 import migration0005 from "../../migrations/forks/0005-reserved.sql";
 import migration0006 from "../../migrations/forks/0006-head-told.sql";
+import migration0008 from "../../migrations/forks/0008-count.sql";
 import pullHeads0001 from "../../migrations/fork-pull-heads/0001-fork-pull-heads.sql";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -39,6 +40,7 @@ const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 5, name: "reserved", sql: migration0005 },
   { aspect: "forks", version: 6, name: "head-told", sql: migration0006 },
   { aspect: "forks", version: 7, name: "made-by-column", run: madeByColumn },
+  { aspect: "forks", version: 8, name: "count", sql: migration0008 },
   {
     aspect: "fork-pull-heads",
     version: 1,
@@ -202,7 +204,7 @@ function insertFork(
   fork: Forks.Val,
   madeBy: Repo.AccountId | null,
 ): void {
-  sql.exec(
+  const added = sql.exec(
     "INSERT OR IGNORE INTO forks (repo_id, owner_id, name, visibility, created_at, made_by) VALUES (?, ?, ?, ?, ?, ?)",
     fork.repoId,
     fork.ownerId,
@@ -210,7 +212,39 @@ function insertFork(
     fork.visibility,
     fork.createdAt,
     madeBy,
+  ).rowsWritten;
+  if (added > 0 && fork.visibility === "public") countFork(sql, 1);
+}
+
+/** fork_count moves by `by` (the migration made its row). */
+function countFork(sql: SqlStorage, by: 1 | -1): void {
+  sql.exec(
+    "UPDATE fork_count SET public = max(public + ?, 0) WHERE one = 1",
+    by,
   );
+}
+
+/**
+ * Fork `repoId` was deleted (`gone`), or restored: its row says so, and a public one moves the count.
+ * Nothing for a repository that isn't a fork of this one, or a telling that changes nothing.
+ */
+function markForkGone(sql: SqlStorage, repoId: number, gone: boolean): void {
+  const [row] = sql
+    .exec<{ visibility: string }>(
+      "UPDATE forks SET gone = ?1 WHERE repo_id = ?2 AND gone != ?1 RETURNING visibility",
+      gone ? 1 : 0,
+      repoId,
+    )
+    .toArray();
+  if (row?.visibility === "public") countFork(sql, gone ? -1 : 1);
+}
+
+/** GitHub's forks_count: this repository's public direct forks not deleted. One row. */
+function selectForkCount(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ public: number }>("SELECT public FROM fork_count WHERE one = 1")
+    .toArray();
+  return row?.public ?? 0;
 }
 
 const hasFork = (sql: SqlStorage, repoId: number): boolean =>
@@ -445,6 +479,8 @@ export {
   hold,
   insertFork,
   isHeld,
+  markForkGone,
+  selectForkCount,
   letGo,
   parseCursor,
   selectForks,

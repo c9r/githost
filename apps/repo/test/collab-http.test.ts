@@ -2326,6 +2326,20 @@ describe("the record over HTTP", () => {
     const list = await call(pub.stub, null, "GET", "/record/board?layout=list");
     expect(list.status).toBe(200);
     expect(list.body).toMatchObject({ layout: "list", cards: [], next: null });
+    // And the Projects grid of it: the built-in board by Status, read-only to an anonymous reader.
+    const grid = await call(pub.stub, null, "GET", "/record/board/grid");
+    expect(grid.status).toBe(200);
+    expect(grid.body).toMatchObject({
+      page: {
+        kind: "grid",
+        grid: { view: { name: "Board", layout: "board" }, role: "read" },
+      },
+      truncated: false,
+    });
+    expect(
+      (await call(pub.stub, null, "GET", "/record/board/grid?project=nowhere"))
+        .status,
+    ).toBe(404);
     // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
     const long = "x".repeat(1025);
     const tooLong = await call(pub.stub, OWNER, "POST", "/record/views", {

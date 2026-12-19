@@ -87,7 +87,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/tree/[...path].ts": 5,
   "[owner]/[repo]/edit.astro": 10, // the repository (2), then the branch's tip and the file (2); a post saves instead (1) and asks who else did when the edits overlap (1); a preview renders (≤3); plus the shell's fixed calls
   "[owner]/[repo]/upload.astro": 12, // the repository (2), then the branch's tip and the folder (2); a post reads the folder as it was opened (1) and commits (1), and only when it's refused the tip and folder again (2) and who changed the file meanwhile (1); plus the shell's fixed calls
-  "[owner]/[repo]/upload/file.ts": 3, // one file before the upload page's commit: the repository (2, its id), then RepoService's upload (1), which streams it to its pack
+  "[owner]/[repo]/upload/file.ts": 5, // a file the upload page sends ahead of its commit: the repository (2), then RepoService streaming it to storage (1), plus the shell's 2
   "[owner]/[repo]/agents.astro": 8, // the repository (2), what agents said and their merged pull requests (2), the names (1), what the words point to (1), plus the shell's 2
   "[owner]/[repo]/branches.astro": 12, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name; a new branch's post +2 (the source's tip, the ref), with the lists again when it's refused
   "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
@@ -278,6 +278,9 @@ export const CEILINGS: Record<string, number> = {
   "settings/agents.astro": 9, // the viewer's agents (with stats), plus the orgs they're in and their names (2), and the shell's
   // The owner's connector: the shell's 2, then one call (the list, or a revoke that redirects).
   "settings/connections.astro": 4,
+  "settings/codespaces/[...path].astro": 12, // a secret's form (8): auth's claim, the secret, the key, the repositories and the agents it's selected for and their names, and those to choose from (2), plus the shell's; a refused save: both claims, the secret, the store, then the form again
+  "orgs/[org]/settings/secrets/[kind]/[...path].astro": 14, // the org (3) and the sign-in switches (whether Billing is listed); a secret's form (6): auth's claim, the secret, the key, the repositories it's selected for and their names, and those to choose from, plus the shell's; a refused save as a person's
+  "[owner]/[repo]/settings/secrets/[kind]/[...path].astro": 8, // the repository's page reads; a secret's form: it and the key (2), plus the shell's; a save and its reply, 2
   // The shell's 2, then the sealed request's view; an answer that's refused, then shows it again (+1).
   "connect.astro": 4,
   // gh's device flow: the shell's 2, then a look (the address's charge, auth's look), or an approve
@@ -288,6 +291,10 @@ export const CEILINGS: Record<string, number> = {
   // Sign-in (src/signin/): the shell's 2, the instance's settings and who its invites and links
   // name; a new sign-in link is made, then shown on the page itself (+1).
   "settings/instance/sign-in.astro": 6,
+  // The shell's 2 and the sign-in info, auth's word that they administer, and the list; a name
+  // refused (auth, the directory, the Tenant: 3) draws the list again. While some organizations haven't
+  // told their owners, the list asks four of them and is read again (+6).
+  "settings/instance/organizations.astro": 14,
   // The shell's 2, the person's identities, the enabled providers.
   "settings/sign-in.astro": 4,
   "settings/index.astro": 2,

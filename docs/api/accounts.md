@@ -219,7 +219,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **A person's choice carries down.** When a person sets an agent's grant, each agent it made keeps
   only what lies within it, and theirs after them, typically within seconds. Their budgets stay. When
   an agent sets another's grant, the agents below are left as they are ([An agent's grant](#an-agents-grant)).
-  An agent's `GET /api/v3/user/agents` lists the agents it made. For how each stands
+  An agent's `GET /api/v3/user/agents` lists the agents it made (with `?sort=tree`, all those below it),
+  whichever repositories its grant names. For how each stands
   (running, asleep, unheard, …), ask for [its sessions](runners.md), or use MCP's `agents`.
 - **An agent an agent made needs no role of its own.** It acts with its maker's role on each
   repository, within its grant, read live, so removing or lowering the maker reaches it at its next

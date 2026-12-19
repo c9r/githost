@@ -1017,7 +1017,7 @@ describe("the one rule", () => {
 describe("ingest", () => {
   beforeEach(buildWorld);
 
-  it("acks a resend again without applying it, and asks for a gap to be resent", async () => {
+  it("acks a resend again without applying it, and applies past a gap", async () => {
     const t = tenantName("person");
     const stream = { kind: "repo" as const, id: REPOS.personRepo };
     const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
@@ -1033,8 +1033,14 @@ describe("ingest", () => {
       acked: 2,
       refused: [],
     });
-    expect(await deliver(t, stream, [renamed(4, "too-far")])).toEqual({
-      resendFrom: 3,
+    // A Repo numbers its items by its log, so its seqs increase with gaps.
+    expect(await deliver(t, stream, [renamed(4, "kiosk-4")])).toEqual({
+      acked: 4,
+      refused: [],
+    });
+    expect(await deliver(t, stream, [renamed(3, "too-late")])).toEqual({
+      acked: 4,
+      refused: [],
     });
     const list = await ok(
       t,
@@ -1042,7 +1048,7 @@ describe("ingest", () => {
       "/directory/repos?after=0&limit=100",
       auth("list"),
     );
-    expect(list).toMatchObject({ repos: [{ name: "kiosk-2" }] });
+    expect(list).toMatchObject({ repos: [{ name: "kiosk-4" }] });
   });
 
   it("refuses an event that isn't its stream's, and acks past it", async () => {
@@ -1288,7 +1294,7 @@ describe("ingest", () => {
     ).toEqual(["account 53", "repo 2", "repo 52"]);
   });
 
-  it("refuses a batch that isn't contiguous", async () => {
+  it("refuses a batch whose seqs don't increase", async () => {
     const res = await call(
       tenantName("person"),
       "POST",
@@ -1299,14 +1305,14 @@ describe("ingest", () => {
         events: [
           {
             type: "repo/renamed",
-            seq: 2,
+            seq: 4,
             at: 0,
             repoId: REPOS.personRepo,
             name: "a",
           },
           {
             type: "repo/renamed",
-            seq: 4,
+            seq: 2,
             at: 0,
             repoId: REPOS.personRepo,
             name: "b",
@@ -6433,7 +6439,52 @@ describe("an organization whose owners can't all act", () => {
     ]);
   });
 
-  it("names nobody who couldn't act either, and takes no caller but api's administrator", async () => {
+  it("takes web's administrator as api's, on their own seal, for naming an owner and telling the directory, and nothing else", async () => {
+    const web: Caller = {
+      kind: "service",
+      iss: "web",
+      purpose: "admin",
+      for: null,
+      on: "stranger",
+    };
+    expect((await call(t(), "PUT", owner(A.stranger), web)).status).toBe(409);
+    await revoke(A.person);
+    for (const [method, path] of [
+      ["PUT", member(A.stranger) + "/restore"],
+      ["DELETE", member(A.member)],
+      ["GET", "/audit"],
+    ] as const)
+      expect(
+        (
+          await call(
+            t(),
+            method,
+            path,
+            web,
+            method === "PUT" ? { role: "member" } : null,
+          )
+        ).status,
+        path,
+      ).toBe(401);
+    await ok(t(), "POST", "/reach/owners/tell", web);
+    expect(await ownersTold()).toEqual([A.person]);
+    expect(await ok(t(), "PUT", owner(A.stranger), web)).toMatchObject({
+      accountId: A.stranger,
+      role: "owner",
+    });
+    // The log names them, and says they did it as an administrator.
+    const log = (await ok(
+      t(),
+      "GET",
+      "/audit?why=no-owner",
+      as("stranger"),
+    )) as Audit.Page;
+    // Naming them owner also took back their open invitation, in the same act.
+    expect(log.entries).toHaveLength(2);
+    expect(log.entries.every((e) => e.entry.admin)).toBe(true);
+  });
+
+  it("names nobody who couldn't act either, and takes no caller but an administrator's", async () => {
     await revoke(A.person);
     await revoke(A.member);
     for (const id of [A.member, A.orgAgent, A.org, 987_654])

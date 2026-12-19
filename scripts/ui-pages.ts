@@ -243,6 +243,11 @@ export function shots(s: Seed): Shot[] {
       title: "Instance settings: Sign-in (join mode, invites, providers)",
       path: "/settings/instance/sign-in",
     },
+    {
+      id: "settings-instance-organizations",
+      title: "Instance settings: Organizations with no owner",
+      path: "/settings/instance/organizations",
+    },
     // Plans exist only on a host served with GITHOST_PLANS; elsewhere the page is a 404, so it is listed only then.
     ...((process.env.GITHOST_PLANS ?? "") !== ""
       ? [

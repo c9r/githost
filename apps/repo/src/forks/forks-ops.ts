@@ -830,7 +830,9 @@ async function readersOf(
 
 /**
  * A repository deleted or restored telling the bases its branches head pulls in, one a step: each
- * marks its pulls from here, and stores of the deleted one's packs what those pulls reach.
+ * marks its pulls from here, and stores of the deleted one's packs what those pulls reach. A fork's
+ * parent is told too, in the same walk and under the same seq, so its forks row and forks_count follow;
+ * a parent with no pulls from here is told only that (`pulls: false`).
  */
 interface ForksHeadGoneMessage {
   readonly type: "forks/head-gone";
@@ -860,7 +862,7 @@ function tellBases(
   seq: number,
   live: boolean,
 ): void {
-  if (ForksSql.selectOutgoingBases(context.sql, 0, 1).length === 0) return;
+  if (nextTold(context, 0) === undefined) return;
   QueueSql.enqueue<ForksHeadGoneMessage>(
     context.sql,
     {
@@ -872,6 +874,25 @@ function tellBases(
     },
     { priority: Queue.PRIORITY_BACKGROUND },
   );
+}
+
+/**
+ * The next repository past `cursor` (by id) to tell of this one's deletion or restoring: a base its
+ * branches head pulls in, or its parent; `pulls` false for a parent that's no base. One row.
+ */
+function nextTold(
+  context: Repo.Context,
+  cursor: number,
+): { readonly id: number; readonly pulls: boolean } | undefined {
+  const [base] = ForksSql.selectOutgoingBases(context.sql, cursor, 1);
+  const parent = context.entity.parentId;
+  if (
+    parent !== null &&
+    parent > cursor &&
+    (base === undefined || parent < base)
+  )
+    return { id: parent, pulls: false };
+  return base === undefined ? undefined : { id: base, pulls: true };
 }
 
 /**
@@ -917,20 +938,24 @@ async function headGoneStep(
 ): Promise<void> {
   const live = message.live === true;
   if (live !== (context.entity.state === "live")) return;
-  const [base] = ForksSql.selectOutgoingBases(context.sql, message.cursor, 1);
-  if (base === undefined) return;
+  const told = nextTold(context, message.cursor);
+  if (told === undefined) return;
+  const base = told.id;
   const networkId = ForksSql.selectNetwork(context.sql);
   const answer = await context.ports.forks.headGone(base, {
     head: context.entity.repoId,
     live,
     seq: message.seq ?? 0,
-    packs: live || networkId === undefined ? [] : keptBy(context.sql, base),
+    packs:
+      live || networkId === undefined || !told.pulls
+        ? []
+        : keptBy(context.sql, base),
     by: message.by ?? null,
+    ...(told.pulls ? {} : { pulls: false }),
   });
   const cursor = answer !== "gone" && answer.more ? message.cursor : base;
   const more =
-    cursor === message.cursor ||
-    ForksSql.selectOutgoingBases(context.sql, cursor, 1).length > 0;
+    cursor === message.cursor || nextTold(context, cursor) !== undefined;
   if (more)
     context.storage.transactionSync(() =>
       QueueSql.enqueue<ForksHeadGoneMessage>(
@@ -958,6 +983,12 @@ function headGone(
   const { head, live, packs, by } = told;
   if (!ForksSql.hearHead(sql, head, told.seq))
     return { marked: 0, more: false };
+  // A fork of this one: its row and forks_count follow, under the same seq.
+  context.storage.transactionSync(() =>
+    ForksSql.markForkGone(sql, head, !live),
+  );
+  // Told only as its parent: none of its branches head pulls here.
+  if (told.pulls === false) return { marked: 0, more: false };
   const pulls = PullsSql.selectPullsHeadedIn(
     sql,
     head,
