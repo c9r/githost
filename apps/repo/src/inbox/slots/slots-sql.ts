@@ -135,6 +135,9 @@ interface SlotWords {
   readonly now: Held;
   readonly leased: Held | null;
   readonly change: string | null;
+  readonly repo: string | null;
+  /** When to settle for them, where nothing pending does already; null leaves it. */
+  readonly due: number | null;
 }
 
 /** The words as a lease and the line keep them, for an edit to replace. */
@@ -152,15 +155,19 @@ function selectLine(
     .toArray()[0];
 }
 
-/** An edit or a delete of words the slot holds: nothing about when it settles or rings moves. */
+/** An edit or a delete of words the slot holds. */
 function rewriteSlot(sql: SqlStorage, key: string, w: SlotWords): void {
   sql
     .exec(
-      "UPDATE slots SET seen_facets = ?, now_facets = ?, leased_facets = ?, change = ? WHERE key = ? RETURNING key",
+      "UPDATE slots SET seen_facets = ?, now_facets = ?, leased_facets = ?, change = ?, repo = ?, " +
+        "due = COALESCE(due, ?), first_at = COALESCE(first_at, ?) WHERE key = ? RETURNING key",
       JSON.stringify(w.seen),
       JSON.stringify(w.now),
       w.leased === null ? null : JSON.stringify(w.leased),
       w.change,
+      w.repo,
+      w.due,
+      w.due,
       key,
     )
     .toArray();

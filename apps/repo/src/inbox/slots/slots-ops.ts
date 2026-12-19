@@ -467,10 +467,15 @@ function lookSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
 }
 
 /**
- * What was written and already told of was edited or deleted (`rewrite`): its words are replaced, or
- * taken back, wherever this Inbox keeps them: the pending change, a delivery a session holds, the
- * unread line and the pushes waiting for it. Nobody is told: the slot doesn't settle or ring for it,
- * and whoever heard the old words, or never heard of them, hears nothing.
+ * What was written and already told of was edited or deleted (`rewrite`). The old words go at once,
+ * from wherever this Inbox keeps them: the pending change, a delivery a session holds, the unread line
+ * and the pushes waiting for it. The new ones only go into the pending change, and an unread line
+ * settles again for them: that folds them in without ringing, and it's what asks whether the
+ * principal still reads the repository, so nobody is given words written after they lost it.
+ *
+ * Nobody is told: whoever heard the old words, or never heard of them, hears nothing. An older edit
+ * that arrives late, by way of a retired agent's Inbox, changes nothing newer: new words are taken
+ * only where an older version is held.
  */
 function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
   const sql = context.sql;
@@ -486,25 +491,17 @@ function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
       ? null
       : SlotsSql.heldOf(line?.leased ?? "{}");
   const was = stored(line?.change ?? null, netChangeOf);
-  // A line already read shows no change, so it keeps none of the new words.
-  const thread = ThreadsSql.getByKey(sql, key);
-  const open = thread !== undefined && thread.unread;
   let items = was?.items ?? [];
   let held = false;
   let said = false;
+  let renewed = false;
   for (const [k, value] of Object.entries(st.now)) {
     const n0 = now[k];
     if (n0 !== undefined && n0[1] >= st.v) continue;
-    const next =
-      value === "" || !open
-        ? undefined
-        : changeFor(k, "", value, n0?.[2] ?? row.reason, undefined);
     const same = sameText(k, n0);
     if (items.some(same)) {
       said = true;
-      items = items.flatMap((c) =>
-        !same(c) ? [c] : next === undefined ? [] : [next],
-      );
+      items = items.filter((c) => !same(c));
     }
     const heard = n0 !== undefined && seen[k]?.[0] === n0[0];
     for (const at of [now, leased]) {
@@ -515,33 +512,56 @@ function rewriteSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
       else at[k] = [value, st.v, h[2]];
     }
     if (now[k] === undefined) delete seen[k];
+    else renewed = true;
   }
   if (!held && !said) return;
-  const change: Inbox.NetChange | null =
-    was === undefined ? null : { by: was.by, items, text: textOf(items) };
+  const thread = ThreadsSql.selectByKey(sql, key);
+  const open = thread !== undefined && thread.unread === 1 && thread.done === 0;
+  const again = renewed && open && row.due === null;
   SlotsSql.rewrite(sql, key, {
     seen,
     now,
     leased,
-    change: change === null ? null : JSON.stringify(change),
+    change:
+      was === undefined
+        ? null
+        : JSON.stringify({ by: was.by, items, text: textOf(items) }),
+    // As it is now: whether the settle asks for access is its visibility's to say.
+    repo: d.repo === null ? row.repo : JSON.stringify(d.repo),
+    due: again ? t : null,
   });
-  if (!said || change === null || !open) return;
-  if (items.length === 0) {
-    // It said nothing else. What's still pending rings on its own.
-    ThreadsSql.withdraw(sql, key);
-    if (row.due === null) {
-      SlotsSql.settleNothing(sql, key, t);
-      AsksSql.forget(sql, key);
-    }
+  if (again)
+    armMark(
+      sql,
+      SlotsSql.SETTLE_MARK,
+      t,
+      SETTLE_BIT.ask,
+      settleMessage(SETTLE_BIT.ask),
+    );
+  if (!said || !open) return;
+  if (items.length > 0) {
+    pushAsItStands(context, key);
     return;
   }
+  PushSql.dropKey(sql, key);
+  // It said nothing else. What's pending still settles, and folds into it.
+  if (renewed || row.due !== null) return;
+  ThreadsSql.withdraw(sql, key);
+  SlotsSql.settleNothing(sql, key, t);
+  AsksSql.forget(sql, key);
+}
+
+/** The pushes waiting for an unread line say what it says now. */
+function pushAsItStands(context: Ctx.Context, key: string): void {
+  const thread = ThreadsSql.getByKey(context.sql, key);
+  if (thread === undefined || thread.change === null) return;
   PushOps.rewrite(context, {
     threadId: thread.threadId,
     key,
     repo: thread.repo,
     subject: thread.subject,
     reason: thread.reason,
-    change,
+    change: thread.change,
     actor: thread.actor,
     at: thread.updatedAt,
   });
@@ -732,6 +752,7 @@ function fireSlot(
   if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     ThreadsSql.fold(sql, write);
     SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));
+    pushAsItStands(context, key);
     PushSql.count(sql, "fold", 1, t);
     return undefined;
   }
