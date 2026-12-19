@@ -2267,11 +2267,15 @@ describe("its items follow their issues", () => {
       ok(
         call(P, owner, "PATCH", "/items/" + String(id), {
           values: [
-            { fieldId: points.fieldId, value: n === null ? null : { number: n } },
+            {
+              fieldId: points.fieldId,
+              value: n === null ? null : { number: n },
+            },
           ],
         }),
       );
-    for (const [i, id] of ids.slice(0, 20).entries()) await setPoints(id, i % 7);
+    for (const [i, id] of ids.slice(0, 20).entries())
+      await setPoints(id, i % 7);
     const pageOf = (n: number, after: string | null) =>
       ok(
         call<Projects.FramedViewItems>(
@@ -2368,7 +2372,9 @@ describe("its items follow their issues", () => {
     // Twice the items: a cold page in the Project's order, and a warm page of the sorted view, read
     // what they read at 60 (a page's rows and values, what the object keeps), not the items.
     for (let i = 1; i <= 60; i++)
-      await ok(call(P, owner, "POST", "/drafts", { title: "More " + String(i) }));
+      await ok(
+        call(P, owner, "POST", "/drafts", { title: "More " + String(i) }),
+      );
     const coldAt120 = await coldPage();
     await pageOf(view.number, null);
     const warmAt120 = await rowsOf(P, () => pageOf(view.number, null));
@@ -2409,19 +2415,28 @@ describe("its items follow their issues", () => {
           creator,
           i,
         );
-        ProjectsSql.setValue(sql, id, points.fieldId, { kind: "number", number: i % 13 }, i);
-        ProjectsSql.setValue(sql, id, note.fieldId, { kind: "text", text: "n" + String(i) }, i);
+        ProjectsSql.setValue(
+          sql,
+          id,
+          points.fieldId,
+          { kind: "number", number: i % 13 },
+          i,
+        );
+        ProjectsSql.setValue(
+          sql,
+          id,
+          note.fieldId,
+          { kind: "text", text: "n" + String(i) },
+          i,
+        );
         if (i >= open) ProjectsSql.setArchived(sql, id, i, i);
       });
     });
-    let took = 0;
     let count = 0;
     const read = await rowsOf(P, () =>
       runInDurableObject(P, (_o, state: DurableObjectState) => {
         ProjectsSql.forget(state.storage.sql);
-        const t = performance.now();
         count = ProjectsSql.selectLiveItems(state.storage.sql).length;
-        took = performance.now() - t;
       }),
     );
     expect(count).toBe(open);

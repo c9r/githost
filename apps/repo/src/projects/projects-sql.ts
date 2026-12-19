@@ -957,8 +957,7 @@ function selectLiveItems(sql: SqlStorage): Projects.ItemVal[] {
     k.live = new Map(readLiveItems(sql).map((i) => [i.itemId, i]));
     k.order = undefined;
   }
-  if (k.order === undefined)
-    k.order = [...k.live.values()].sort(inOrder);
+  if (k.order === undefined) k.order = [...k.live.values()].sort(inOrder);
   return [...k.order];
 }
 
@@ -975,7 +974,8 @@ function readLiveItems(sql: SqlStorage): Projects.ItemVal[] {
   const items: Projects.ItemVal[] = [];
   let at: { row: ItemRow; values: Projects.ItemValue[] } | undefined;
   const done = (): void => {
-    if (at !== undefined) items.push({ ...itemOfRow(at.row), values: at.values });
+    if (at !== undefined)
+      items.push({ ...itemOfRow(at.row), values: at.values });
   };
   for (const r of sql.exec<
     ItemRow & {
@@ -1439,9 +1439,7 @@ function convertItem(
     itemId,
   );
   liveChanged(sql, itemId, (was) =>
-    was?.content.type === "DraftIssue"
-      ? restated(was, "Issue", f, at)
-      : was,
+    was?.content.type === "DraftIssue" ? restated(was, "Issue", f, at) : was,
   );
 }
 
