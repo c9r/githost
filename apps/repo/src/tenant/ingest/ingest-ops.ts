@@ -7,6 +7,7 @@
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
 // throws denies its agent (fails closed) or, where it can't, stalls the stream as before (AUTHORITY).
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
+import { failedCause, failedWhy } from "@githost/lib/failed-turn";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -28,6 +29,7 @@ import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
 import { excerptIn } from "../../events/excerpt.ts";
+import { withoutSentence } from "../../events/words.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
@@ -59,6 +61,12 @@ const isObject = (v: unknown): v is Json =>
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** A session moment's detail: a failed turn's as its cause (failed-turn.ts), whatever was sent. */
+function detailOf(v: unknown, why: Ingest.SessionWhy | null): string | null {
+  if (!isStr(v) || v.trim() === "") return null;
+  return why === "turn" ? failedCause(v) : failedWhy(v);
+}
 
 /** A feed event's subject, or null where it's absent or malformed: the event stands without it. */
 function parseSubject(v: unknown): Subject | null {
@@ -308,7 +316,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             moment,
             why,
             until: moment === "waiting" && isInt(v.until) ? v.until : null,
-            detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
+            detail: detailOf(v.detail, why),
             // Absent from a moment its Account wrote before it said who.
             by: moment === "ended" && isInt(v.by) ? v.by : null,
           }
@@ -481,7 +489,9 @@ function parseEvent(v: unknown): StreamEvent | null {
         isLastPush(v.lastPush) &&
         isInt(v.refs) &&
         isInt(v.openPulls) &&
-        (v.archived === undefined || typeof v.archived === "boolean")
+        (v.archived === undefined || typeof v.archived === "boolean") &&
+        (v.publicStatuses === undefined ||
+          typeof v.publicStatuses === "boolean")
         ? {
             ...base,
             type: v.type,
@@ -495,6 +505,9 @@ function parseEvent(v: unknown): StreamEvent | null {
             refs: v.refs,
             openPulls: v.openPulls,
             ...(v.archived === undefined ? {} : { archived: v.archived }),
+            ...(v.publicStatuses === undefined
+              ? {}
+              : { publicStatuses: v.publicStatuses }),
           }
         : null;
     case "repo/label": {
@@ -533,7 +546,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             actorId: v.actorId,
             actorHome: v.actorHome,
             kind: v.kind,
-            payload: v.payload,
+            payload: withoutSentence(v.payload),
             involved: v.involved,
             subject: parseSubject(v.subject),
             title: isStr(v.title) ? v.title : null,
@@ -875,6 +888,7 @@ function applyEvent(
         refs: e.refs,
         openPulls: e.openPulls,
         archived: e.archived ?? null,
+        publicStatuses: e.publicStatuses ?? null,
       });
       return true;
     case "repo/label":

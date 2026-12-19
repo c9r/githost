@@ -8,10 +8,15 @@
 // owners), or for the agents one account made, whoever reads that account's. And the other end of a
 // conversation reads that conversation alone: `with` set to itself, messages only.
 //
+// Who reads the messages among them is narrower (MECHANISMS.md section 6; ViewsOps.readsWords): the
+// agent itself, its person owner and its chain, with a full credential. An organization's owner
+// outside the chain reads the rest of the list, and of its messages only their own with the agent.
+// A fine-grained token reads no message.
+//
 // Pushes are the agent's own acts wherever it acted, as views keeps them (90 days); the front
 // leaves out the repositories its caller doesn't read, as it does for activity.
 //
-// No calls. A page is at most five index reads, one per kind, each of at most `limit + 1` rows,
+// No calls. A page is at most six index reads, one per kind (two for messages), each of at most `limit + 1` rows,
 // merged by (at, kind, row) so a cursor lands exactly between two events; and for one agent's,
 // a count of the steering notes it hasn't heard, over a partial index of only those.
 //
@@ -26,6 +31,7 @@ import * as StatusSql from "../status/status-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import { isInt, isObject, isStr, type Json } from "../tenant-parse.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import * as ViewsSql from "../views/views-sql.ts";
 import * as Timeline from "./timeline.ts";
 import * as TimelineSql from "./timeline-sql.ts";
@@ -326,6 +332,7 @@ function readersOf(
     if (
       q.with === null ||
       q.with !== p.id ||
+      p.token !== null ||
       agent?.kind !== "Bot" ||
       agent.ownerId !== entity.tenantId ||
       !TimelineSql.spokeWith(sql, agentId, p.id)
@@ -335,10 +342,32 @@ function readersOf(
   }
 }
 
-/** `GET /timeline`: newest first. */
+/**
+ * The messages the caller may read of `ids`' timelines, as sets to read: whole for the agents whose
+ * words are theirs to read, and their own conversation with each of the others.
+ */
+function wordsOf(
+  access: Tenant.ContextAccess,
+  ids: readonly number[],
+  other: number | null,
+): readonly {
+  readonly ids: readonly number[];
+  readonly with: number | null;
+}[] {
+  const p = TenantAuth.principalOf(access);
+  if (p.token !== null) return [];
+  const whole = ids.filter((id) => ViewsOps.readsWords(access, id));
+  const rest = ids.filter((id) => !whole.includes(id));
+  return [
+    { ids: whole, with: other },
+    ...(other === null || other === p.id ? [{ ids: rest, with: p.id }] : []),
+  ].filter((set) => set.ids.length > 0);
+}
+
 /** How many of the agents it made a whole read says the newest words of. */
 const MADE_SAID = 20;
 
+/** `GET /timeline`: newest first. */
 function list(
   access: Tenant.ContextAccess,
   q: Timeline.Query,
@@ -357,13 +386,15 @@ function list(
   const keyed: Keyed[] = [];
   if (wanted("message")) {
     const [at, a] = boundFor(place, RANK.message);
-    for (const m of TimelineSql.selectMessages(
-      sql,
-      readers.ids,
-      readers.with,
-      q.steering,
-      [at, a],
-      take,
+    for (const m of wordsOf(access, readers.ids, readers.with).flatMap((set) =>
+      TimelineSql.selectMessages(
+        sql,
+        set.ids,
+        set.with,
+        q.steering,
+        [at, a],
+        take,
+      ),
     ))
       keyed.push({
         key: [m.at, RANK.message, m.seq, 0],

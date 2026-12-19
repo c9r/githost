@@ -91,6 +91,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RunnerSql.migrations,
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
+  ...SessionSql.causesMigrations,
   ...StopSql.migrations,
   ...GoalSql.migrations,
   ...TranscriptSql.migrations,
@@ -466,6 +467,10 @@ class AccountDomain extends DurableObject<Env> {
         return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
+      case "PUT /session/model":
+        return await SessionDomain.putModel(access, request);
+      case "GET /session/runs-on":
+        return SessionDomain.getRunsOn(access);
       case "PUT /session/role":
         return await SessionDomain.putRole(access, request);
       case "GET /machine/:op":
@@ -520,16 +525,7 @@ class AccountDomain extends DurableObject<Env> {
           url,
         );
       case "GET /transcripts/:session/whole":
-        return await TranscriptDomain.getWhole(
-          access,
-          params["session"] ?? "",
-          url,
-        );
-      case "POST /transcripts/:session/whole/link":
-        return await TranscriptDomain.postWholeLink(
-          access,
-          params["session"] ?? "",
-        );
+        return await TranscriptDomain.getWhole(access, params["session"] ?? "");
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
           access,

@@ -140,11 +140,16 @@ function runnerWorld(): FakeWorld {
               }
             : s.path === "/report"
               ? { status: 200, body: { stop: [], unknown: [] } }
-              : s.path.endsWith("/state")
-                ? { status: 204, body: null }
-                : s.path.endsWith("/agent")
-                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
-                  : undefined,
+              : s.path === "/socket"
+                ? {
+                    status: 409,
+                    body: { message: "a container takes over HTTP" },
+                  }
+                : s.path.endsWith("/state")
+                  ? { status: 204, body: null }
+                  : s.path.endsWith("/agent")
+                    ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                    : undefined,
   });
 }
 
@@ -1210,6 +1215,12 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/pulls/:number/merge",
     PIN_ + "/pulls/5/merge",
     { merge_method: "squash" },
+  ],
+  [
+    "PUT",
+    R_ + "/pulls/:number/update-branch",
+    PIN_ + "/pulls/5/update-branch",
+    {},
   ],
   [
     "POST",
@@ -3149,6 +3160,7 @@ const CASES: readonly Case[] = [
           session: {
             state: "running",
             goal: { repo: "acceptance/pin", number: 7 },
+            machine: false,
           },
           exhausted: false,
           roles: { 101: "admin", [SCOUT_ID]: "write" },
@@ -3762,6 +3774,22 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/runner/channel",
+    // The fakes hand over no socket. Its queue is asked once, and the socket is in that answer.
+    name: "a computer's socket, which its queue refuses",
+    exact: true,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, "GET", "/api/runner/channel", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        headers: { Upgrade: "websocket" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3959,7 +3987,8 @@ const CASES: readonly Case[] = [
       // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
-        readers: "Anyone can read it, because acceptance/pin is public.",
+        readers:
+          "Anyone can read it: acceptance/pin shows what its agents say to whoever can read it.",
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -4329,6 +4358,12 @@ const CASES: readonly Case[] = [
       ],
       [
         "PUT",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        { effort: "high" },
+      ],
+      [
+        "PUT",
         "/api/v3/users/:agent/suspended",
         "/api/v3/users/mona/scout/suspended",
         undefined,
@@ -4664,6 +4699,7 @@ describe("each route's subrequest bound", () => {
       "GET /commits/:commit_sha/pulls": 3 + Pulls.BOUNDS.listCommitPulls,
       "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
       "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
+      "PUT /pulls/:number/update-branch": 3 + Pulls.BOUNDS.updateBranch,
       "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
       "GET /pulls/:number/reviews": 3 + Pulls.BOUNDS.listReviews,
       "GET /pulls/:number/comments": 3 + Pulls.BOUNDS.listReviewComments,
@@ -5166,6 +5202,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
+      "GET /api/runner/channel": 2,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,

@@ -133,7 +133,13 @@ const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
  */
 function withoutWords(payload: unknown): unknown {
   if (!isObject(payload)) return payload;
-  const { excerpt: _, note: __, ...rest } = payload;
+  const {
+    excerpt: _,
+    note: __,
+    sentence: ___,
+    sourceSentence: ____,
+    ...rest
+  } = payload;
   const { changes, chain } = rest;
   return {
     ...rest,
@@ -158,5 +164,16 @@ function withoutWords(payload: unknown): unknown {
   };
 }
 
+/**
+ * A feed event's payload as a Tenant or an agent's home takes it in, without the sentence a
+ * cross-reference sent by a Repo from before it stopped (a deploy's overlap, a queue that waited).
+ */
+function withoutSentence(
+  payload: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const { sentence: _, ...rest } = payload;
+  return rest;
+}
+
 export type { Written };
-export { replacedBody, withoutWords, written, wrote };
+export { withoutSentence, replacedBody, withoutWords, written, wrote };

@@ -400,10 +400,7 @@ pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tre
 }
 
 pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
-    use gix::diff::blob::{
-        Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
-        unified_diff::{ConsumeBinaryHunk, ContextSize},
-    };
+    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
     if is_binary(old) || is_binary(new) {
         return json!({"path": path, "oldPath": old_path, "status": status, "additions": 0, "deletions": 0,
             "binary": true, "patch": null});
@@ -413,10 +410,7 @@ pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, ol
     let patch = if old.len() + new.len() > 4 * PATCH_LIMIT {
         None
     } else {
-        UnifiedDiff::new(&d, &input, ConsumeBinaryHunk::new(String::new(), "\n"), ContextSize::symmetrical(3))
-            .consume()
-            .ok()
-            .filter(|p| p.len() <= PATCH_LIMIT)
+        crate::rawdiff::hunks(&d, &input).ok().filter(|p| p.len() <= PATCH_LIMIT)
     };
     json!({"path": path, "oldPath": old_path, "status": status, "additions": d.count_additions(),
         "deletions": d.count_removals(), "binary": false, "patch": patch})
@@ -1156,6 +1150,15 @@ mod tests {
     use std::process::{Command, Stdio};
 
     /// Past REBASE_LIMIT, only the rebase is unavailable: merge and squash still answer.
+    /// GitHub's `patch`: a new file from nothing, one line without its count, carriage returns kept.
+    #[test]
+    fn patch_headers_as_git_writes_them() {
+        let patch = |old: &str, new: &str| super::file_diff("a".into(), None, "modified", old.as_bytes(), new.as_bytes())["patch"].clone();
+        assert_eq!(patch("", "x\n"), "@@ -0,0 +1 @@\n+x\n");
+        assert_eq!(patch("x\n", ""), "@@ -1 +0,0 @@\n-x\n");
+        assert_eq!(patch("x\r\n", "y\r\n"), "@@ -1 +1 @@\n-x\r\n+y\r\n");
+    }
+
     #[test]
     fn mergeability_past_the_rebase_cap_reports_rebase_alone_unavailable() {
         let r = crate::merge::tests::Repo::new("rebase-cap");

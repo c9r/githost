@@ -6,6 +6,8 @@
 // each route's calls counted against its row in routes.ts.
 import type {
   DurableObjectNamespace,
+  DurableObjectState,
+  SqlStorageValue,
   Message,
   MessageBatch,
 } from "@cloudflare/workers-types";
@@ -51,6 +53,7 @@ import * as StopOps from "../../src/stop/stop-ops.ts";
 import * as StopSql from "../../src/stop/stop-sql.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
+import FAILED_CAUSES from "../../migrations/session-causes/0001-failed-causes.sql";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
   ACCOUNTS,
@@ -450,6 +453,27 @@ describe("a fine-grained token", () => {
           (await call(ACCOUNTS.agent, narrow, method, path, body)).status,
           as + " " + method + " " + path,
         ).toBe(403);
+    }
+  });
+});
+
+describe("what a session was told as it started", () => {
+  it("is read, as its transcript is, with a full credential: its owner's fine-grained token gets the session without it", async () => {
+    await world();
+    const id = await started({ message: "the words it began with" });
+    const full = await seal("person");
+    const narrow = await principalSeal("person", "fine-grained");
+    for (const [bearer, message] of [
+      [full, "the words it began with"],
+      [narrow, null],
+    ] as const) {
+      const one = await call(AGENT, bearer, "GET", "/session", null);
+      const byId = await call(AGENT, bearer, "GET", "/session/" + id, null);
+      const list = await call(AGENT, bearer, "GET", "/session/list", null);
+      expect([one.status, byId.status, list.status]).toEqual([200, 200, 200]);
+      expect(one.body).toMatchObject({ id, message });
+      expect(byId.body).toMatchObject({ id, message });
+      expect(list.body).toMatchObject({ sessions: [{ id, message }] });
     }
   });
 });
@@ -2036,6 +2060,10 @@ describe("a stopped agent", () => {
     // An owner outside its chain reads its sessions, as it reads and funds its budget.
     expect((await as("admin", "GET", "/session/list")).status).toBe(200);
     expect((await as("admin", "GET", "/budget")).status).toBe(200);
+    // And may choose what it runs on, as they may start it.
+    expect(
+      await as("admin", "PUT", "/session/model", { effort: "high" }),
+    ).toMatchObject({ status: 200, body: { effort: "high" } });
     expect((await as("stranger", "PUT", "/stop")).status).toBe(200);
     expect((await as("stranger", "DELETE", "/stop")).status).toBe(204);
 
@@ -2045,6 +2073,7 @@ describe("a stopped agent", () => {
       ["DELETE", "/stop", null],
       ["DELETE", "/session", null],
       ["POST", "/session", startBody()],
+      ["PUT", "/session/model", { effort: "low" }],
       ["GET", "/session/list", null],
     ] as const)
       expect((await as("stranger", method, path, body)).status, path).toBe(404);
@@ -2283,6 +2312,242 @@ describe("goal and role", () => {
     );
     expect((await start({ fresh: true, goal: null })).status).toBe(202);
     expect(kitOfJob((await jobs()).at(-1))).toBeUndefined();
+  });
+
+  describe("a model and an effort", () => {
+    const ranOn = async (): Promise<unknown> => {
+      const s = await newest();
+      return {
+        model: field(s, "model"),
+        effort: field(s, "effort"),
+        from: [field(s, "modelFrom"), field(s, "effortFrom")],
+      };
+    };
+    const jobOn = async (): Promise<unknown[]> => {
+      const agent = field((await jobs()).at(-1), "spec", "agent");
+      return [field(agent, "model"), field(agent, "effort")];
+    };
+    const choose = async (body: object) =>
+      await call(AGENT, await seal("person"), "PUT", "/session/model", body);
+    const roleNames = async (runsOn: object): Promise<void> => {
+      await runInDurableObject(
+        env.RepoDomain.getByName("r" + String(PROGRAM)),
+        async (_instance, state) => state.storage.put("runsOn", runsOn),
+      );
+    };
+    /** An agent that made this one, running on `runs` (null: it never ran). */
+    const MAKER = 2 ** 40 + 77;
+    const madeBy = async (runs: object | null): Promise<void> => {
+      await runInDurableObject(
+        env.AccountDomain.getByName(Account.objectName({ accountId: MAKER })),
+        async (instance, state) => {
+          await state.storage.deleteAll();
+          if (instance instanceof AccountDomain) {
+            instance.context = undefined;
+            instance.schema.forget();
+          }
+        },
+      );
+      const made = await call(
+        MAKER,
+        await serviceSeal("auth", "create", { for: MAKER }),
+        "POST",
+        "/",
+        {
+          accountId: MAKER,
+          login: "mona/maker",
+          type: "Bot",
+          name: "maker",
+          ownerId: ACCOUNTS.person,
+          grant: {
+            scopes: { contents: "read" },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+          },
+          creatorId: ACCOUNTS.person,
+          chain: [ACCOUNTS.person],
+        },
+      );
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      if (runs !== null)
+        await inAccount(MAKER, (c) => {
+          const ref = { accountId: MAKER, id: "m".repeat(20) };
+          SessionSql.insert(
+            c.sql,
+            {
+              ...ref,
+              runner: "r1",
+              runnerOwnerId: ACCOUNTS.person,
+              startedBy: ACCOUNTS.person,
+              goal: null,
+              message: null,
+              renews: null,
+              resumes: null,
+              metered: false,
+              chosen: runs as { model: string; effort: string },
+            },
+            1,
+          );
+        });
+      await inAccount(AGENT, (c) => {
+        c.sql.exec(
+          "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+            "ON CONFLICT (accountId) DO UPDATE SET creatorId = excluded.creatorId, chain = excluded.chain",
+          AGENT,
+          MAKER,
+          JSON.stringify([MAKER, ACCOUNTS.person]),
+        );
+      });
+    };
+
+    it("nobody chose: githost's default, recorded and named in the job", async () => {
+      await world();
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-opus-5-5",
+        effort: "medium",
+        from: ["default", "default"],
+      });
+      expect(await jobOn()).toEqual(["claude-opus-5-5", "medium"]);
+    });
+
+    it("chosen at a start, it's kept by a renew, and a wake's job names it", async () => {
+      await world();
+      const id = await started({ model: "claude-sonnet-5-5", effort: "high" });
+      const on = {
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        from: ["chosen", "chosen"],
+      };
+      expect(await ranOn()).toEqual(on);
+      await move(moveOf(id, 1, "asleep"));
+      expect(await wakeCheck({})).toMatchObject({
+        agent: { model: "claude-sonnet-5-5", effort: "high" },
+      });
+      expect((await start({ fresh: true, goal: null })).status).toBe(202);
+      expect(await ranOn()).toEqual(on);
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+    });
+
+    it("a change starts nothing and holds from the next session; null chooses none again", async () => {
+      await world();
+      const id = await started();
+      await move(moveOf(id, 1, "running"));
+      const count = (await jobs()).length;
+      expect(await choose({ effort: "high" })).toEqual({
+        status: 200,
+        body: { model: null, effort: "high" },
+      });
+      expect(await jobs()).toHaveLength(count);
+      expect(await ranOn()).toMatchObject({ effort: "medium" });
+      const list = await call(
+        AGENT,
+        await seal("person"),
+        "GET",
+        "/session/list",
+        null,
+      );
+      expect(field(list.body, "chosen")).toEqual({
+        model: null,
+        effort: "high",
+      });
+      await start({ fresh: true, goal: null });
+      expect(await ranOn()).toMatchObject({
+        effort: "high",
+        from: ["default", "chosen"],
+      });
+      await choose({ effort: null });
+      await start({ fresh: true, goal: null, message: "again" });
+      expect(await ranOn()).toMatchObject({ effort: "medium" });
+    });
+
+    it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {
+      await world();
+      await roleNames({ model: null, effort: "high" });
+      const id = await started({
+        role: role("lead"),
+        model: "claude-sonnet-5-5",
+      });
+      expect(await ranOn()).toEqual({
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        from: ["chosen", "role"],
+      });
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+      await move(moveOf(id, 1, "running"));
+      await roleNames({ model: "claude-haiku-5-5", effort: "low" });
+      await start({ fresh: true, goal: null });
+      expect(await ranOn()).toEqual({
+        model: "claude-sonnet-5-5",
+        effort: "low",
+        from: ["chosen", "role"],
+      });
+    });
+
+    it("with neither, it's its maker's own, though a person starts it", async () => {
+      await world();
+      await madeBy({ model: "claude-fable-5-2", effort: "high" });
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-fable-5-2",
+        effort: "high",
+        from: ["creator", "creator"],
+      });
+      expect(await jobOn()).toEqual(["claude-fable-5-2", "high"]);
+    });
+
+    it("a maker githost has seen run nothing isn't said to be where it came from", async () => {
+      await world();
+      await madeBy(null);
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-opus-5-5",
+        effort: "medium",
+        from: ["default", "default"],
+      });
+    });
+
+    it("what isn't a harness's word is refused in the answer, naming what is; a stranger chooses nothing", async () => {
+      await world();
+      for (const bad of [
+        { model: "--dangerously-skip-permissions" },
+        { model: "a b" },
+        { effort: "-x" },
+        { effort: 3 },
+      ]) {
+        const answer = await choose(bad);
+        expect(answer.status, JSON.stringify(bad)).toBe(422);
+        expect(text(answer.body, "message")).toMatch(/as its harness names it/);
+        expect(
+          (await start(bad as Partial<Session.StartBody>)).status,
+          JSON.stringify(bad),
+        ).toBe(422);
+      }
+      expect((await choose({})).status).toBe(422);
+      const stranger = await call(
+        AGENT,
+        await seal("stranger"),
+        "PUT",
+        "/session/model",
+        { effort: "max" },
+      );
+      expect(stranger.status).toBe(404);
+      // What an agent runs on is auth's own to ask.
+      expect(
+        (
+          await call(
+            AGENT,
+            await seal("person"),
+            "GET",
+            "/session/runs-on",
+            null,
+          )
+        ).status,
+      ).toBeGreaterThanOrEqual(400);
+    });
   });
 
   it("a role set while a renew reads the old one is the one it keeps", async () => {
@@ -2784,7 +3049,8 @@ describe("a turn the model proxy refused for a spent budget (githost#126)", () =
     await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
     expect(await newest()).toMatchObject({
       state: "asleep",
-      wakeRefused: refusedWhy,
+      wakeRefused:
+        "failed: its last turn failed: this agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
     });
     const told = async (): Promise<unknown[]> =>
       (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter((s) =>
@@ -3181,9 +3447,9 @@ describe("a session's moments, for its supervisors", () => {
     await move(moveOf(id, 5, "running"));
     const failed = { why: "failed: its last turn failed: API Error: 400 away" };
     await move(moveOf(id, 6, "asleep", failed));
-    // While it lasts, its session says so, in the runner's own words.
+    // While it lasts, its session says so: the cause, never the turn's own text.
     expect(await newest()).toMatchObject({
-      failed: { why: "turn", detail: "API Error: 400 away" },
+      failed: { why: "turn", detail: "Claude's API refused the turn (400)" },
     });
     await move(moveOf(id, 7, "running"));
     // Woken, it's refused: running, then asleep with why. While it's refused, nothing more is said.
@@ -3208,7 +3474,7 @@ describe("a session's moments, for its supervisors", () => {
         moment: "failed",
         why: "turn",
         until: null,
-        detail: "API Error: 400 away",
+        detail: "Claude's API refused the turn (400)",
       },
       { moment: "resumed", ...plain },
       { moment: "ended", why: "stopped", until: null, detail: null },
@@ -3290,7 +3556,7 @@ describe("a session's moments, for its supervisors", () => {
         moment: "failed",
         why: "turn",
         until: null,
-        detail: "You've hit your weekly limit",
+        detail: "Claude's usage limit was reached",
       },
       { moment: "resumed", ...plain },
     ]);
@@ -5570,5 +5836,132 @@ describe("a session on a person's own machine, beside the runners' (its plugin b
       why: "revoked",
     });
     expect(await jobs()).toEqual([]);
+  });
+});
+
+/** A failed turn's raw words as older code kept them, and the cause each becomes. */
+const RAW_CAUSES: readonly (readonly [string, string])[] = [
+  [
+    "API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
+    "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
+  ],
+  [
+    "You've hit your weekly limit · resets 2am (UTC)",
+    "Claude's usage limit was reached",
+  ],
+  ["5-hour limit reached", "Claude's usage limit was reached"],
+  ["API Error: 401 tgraw key", "Claude refused its sign-in"],
+  ["API Error: 429 tgraw", "Claude was busy and asked it to wait"],
+  ["API Error: 529 tgraw", "Claude was unavailable (529)"],
+  [
+    "API Error: 400 tgraw too long: 210000 > 200000",
+    "Claude's API refused the turn (400)",
+  ],
+  ["context limit reached tgraw", "Claude's API refused the turn"],
+  ["You've hit your context limit tgraw", "Claude's API refused the turn"],
+  ["tgraw words nobody can place", "Claude's API refused the turn"],
+  // Said by githostd already: as it is.
+  ["Claude was unavailable (503)", "Claude was unavailable (503)"],
+  [
+    "Claude's API refused the turn (413)",
+    "Claude's API refused the turn (413)",
+  ],
+  ["Claude's usage limit was reached", "Claude's usage limit was reached"],
+  [
+    "It has no working sign-in for the model.",
+    "It has no working sign-in for the model.",
+  ],
+  [
+    "The model refused its last turn, and would refuse it again.",
+    "The model refused its last turn, and would refuse it again.",
+  ],
+  // Shapes nobody expected: every one still ends as a cause, with none of its own words.
+  ["", "Claude's API refused the turn"],
+  ["API Error: tgraw then API Error: 500", "Claude's API refused the turn"],
+  ["API Error: 40", "Claude's API refused the turn"],
+  ["api error: 500 tgraw", "Claude's API refused the turn"],
+  [
+    "tgraw 429\nAPI Error: 503\n{'a': \"%_*[0-9]\"} é🙂",
+    "Claude was unavailable (503)",
+  ],
+  ["Claude was unavailable (503) tgraw", "Claude's API refused the turn"],
+  ["tgraw ".repeat(5000), "Claude's API refused the turn"],
+];
+const GAVE_UP =
+  "still on its owner's Claude usage limit after 24 waits in a row, so it isn't woken again until someone does";
+
+describe("the migration of failed turns' raw words (session-causes 0001)", () => {
+  it("turns each into its cause and leaves every other row and column as it was", async () => {
+    const rows = await runInDurableObject(
+      stubOf("person"),
+      (_instance: unknown, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const turn = "failed: its last turn failed: ";
+        const others: readonly (readonly [string, string])[] = [
+          [
+            "failed: " + GAVE_UP + " (its last turn failed: tgraw)",
+            "failed: " + GAVE_UP,
+          ],
+          ["failed: " + GAVE_UP, "failed: " + GAVE_UP],
+          [
+            "failed: every container is in use",
+            "failed: every container is in use",
+          ],
+          ["stopped", "stopped"],
+          [
+            "failed: its last turn failed:tgraw",
+            turn + "Claude's API refused the turn",
+          ],
+          ["", ""],
+          [
+            "renewed; its last turn failed: kept",
+            "renewed; its last turn failed: kept",
+          ],
+        ];
+        const cases = [
+          ...RAW_CAUSES.map(
+            ([raw, cause]) => [turn + raw, turn + cause] as const,
+          ),
+          ...others,
+        ];
+        // An account each: only one session of an agent's is live.
+        cases.forEach(([raw], i) => {
+          for (const [id, state] of [
+            ["asleep", "asleep"],
+            ["ended", "ended"],
+          ] as const)
+            sql.exec(
+              "INSERT INTO Session (accountId, id, runner, runnerOwnerId, harness, state, since, " +
+                "startedAt, startedBy, goalSetAt, goalSetBy, goalVersion, lastMoveSeq, wakeRefused, endedWhy) " +
+                "VALUES (?, ?, 'r', 1, 'h', ?, 7, 5, 1, 5, 1, 0, 3, ?, ?)",
+              900_000 + i,
+              id,
+              state,
+              state === "asleep" ? raw : null,
+              state === "ended" ? raw : null,
+            );
+        });
+        const read = () =>
+          sql
+            .exec<Record<string, SqlStorageValue>>(
+              "SELECT * FROM Session WHERE accountId >= 900000 ORDER BY accountId, id",
+            )
+            .toArray();
+        const before = read();
+        sql.exec(FAILED_CAUSES);
+        const once = read();
+        sql.exec(FAILED_CAUSES);
+        return { cases, before, once, twice: read() };
+      },
+    );
+    // Only a wake's refusal carries the limit it gave up on.
+    const want = rows.before.map((r, i) => {
+      const [raw, cause] = rows.cases[Math.floor(i / 2)] ?? ["", ""];
+      return r["id"] === "asleep"
+        ? { ...r, wakeRefused: cause }
+        : { ...r, endedWhy: raw.includes(" (its last") ? raw : cause };
+    });
+    expect(rows.once).toEqual(want);
+    expect(rows.twice).toEqual(rows.once);
   });
 });
