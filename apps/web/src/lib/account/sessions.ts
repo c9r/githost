@@ -316,38 +316,34 @@ export async function sessionPage(
         );
   // Its budget is the agent's, shown on its current session: live and not renewed.
   const live = d.state !== "ended" && d.renewedBy === null;
-  let deleted = false;
-  const [older, resumed, budget, transcript, runners, feed] = await Promise.all(
-    [
-      byId(d.renews),
-      d.resumes === d.renews ? Promise.resolve(undefined) : byId(d.resumes),
-      live
-        ? onAccount(s, "auth budget", (a) =>
-            BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
-          ).then((b) => b.state)
-        : Promise.resolve(null),
-      transcriptPage(s, agent.id, id, from).catch(
-        (e: unknown): TranscriptChunk | null => {
-          if (e instanceof HttpError && e.status === 404) return null;
-          // Deleted for good by a person (requirements §7): said as that, not as unreadable.
-          if (e instanceof HttpError && e.status === 410) {
-            deleted = true;
-            return null;
-          }
-          throw e;
-        },
-      ),
-      listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
-        (e: unknown): Runner[] => {
-          // Another owner's runners aren't the viewer's to list: the page names the runner by id.
-          if (e instanceof HttpError && e.status < 500) return [];
-          throw e;
-        },
-      ),
-      // Its acts, wherever it acted, in repositories the viewer reads.
-      agentActivity(s, agent, null, ACTS_SHOWN),
-    ],
-  );
+  const [older, resumed, budget, read, runners, feed] = await Promise.all([
+    byId(d.renews),
+    d.resumes === d.renews ? Promise.resolve(undefined) : byId(d.resumes),
+    live
+      ? onAccount(s, "auth budget", (a) =>
+          BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
+        ).then((b) => b.state)
+      : Promise.resolve(null),
+    transcriptPage(s, agent.id, id, from).catch(
+      (e: unknown): TranscriptChunk | null | "deleted" => {
+        if (e instanceof HttpError && e.status === 404) return null;
+        // Deleted for good by a person (requirements §7): said as that, not as unreadable.
+        if (e instanceof HttpError && e.status === 410) return "deleted";
+        throw e;
+      },
+    ),
+    listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
+      (e: unknown): Runner[] => {
+        // Another owner's runners aren't the viewer's to list: the page names the runner by id.
+        if (e instanceof HttpError && e.status < 500) return [];
+        throw e;
+      },
+    ),
+    // Its acts, wherever it acted, in repositories the viewer reads.
+    agentActivity(s, agent, null, ACTS_SHOWN),
+  ]);
+  const deleted = read === "deleted";
+  const transcript = deleted ? null : read;
   const viewer = s.viewerId;
   const answersSince =
     transcript === null &&
