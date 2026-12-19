@@ -2728,7 +2728,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:446",
+    system: "apps/api/src/runner/runner-protocol.ts:454",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",
@@ -2845,7 +2845,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:169",
     check:
       "a capacity change is written to the RunnerQueue too, so takeJob's room follows it.",
-    system: "apps/web/src/lib/account/runners.ts:242",
+    system: "apps/web/src/lib/account/runners.ts:330",
     anchor: "return RunnerQueueClient.setCapacity(",
     status: "same",
     how: "[G-ci-70] Same: the runner settings pages (account/runners.ts runnersPost, used by the person's and the org's pages) set the capacity on auth's row, then on the runner's RunnerQueue (PUT /capacity), whose take leases no more than it (jobs-ops.ts takeJob's room). lib/sessions.ts's older runnersPost, which wrote auth's row only, is no page's.",
@@ -2857,7 +2857,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:181",
     check:
       'remove revokes the credential and calls RunnerQueue.revoke, so take returns null and enqueue refuses "revoked".',
-    system: "apps/web/src/lib/account/runners.ts:262",
+    system: "apps/web/src/lib/account/runners.ts:360",
     anchor: "return RunnerQueueClient.revoke(",
     status: "same",
     how: '[G-ci-71] Same: removing a runner revokes auth\'s row (the credential stops verifying), then the RunnerQueue (POST /revoke), so take returns nothing and enqueue refuses "revoked", even on a runner seal minted before.',
@@ -2868,7 +2868,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:121",
     check: "registration constructs the runner's queue (init with its owner)",
-    system: "apps/web/src/lib/account/runners.ts:210",
+    system: "apps/web/src/lib/account/runners.ts:298",
     anchor: "return RunnerQueueClient.create(await queueAccess(s, on), {",
     status: "same",
     how: "[G-ci-72] Registration constructs the runner's queue with its owner (409 when it already is).",
@@ -3022,7 +3022,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3043",
+    system: "apps/auth/src/session/session-ops.ts:3000",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3163,7 +3163,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:358",
+    system: "apps/auth/src/session/session-ops.ts:296",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
@@ -4548,7 +4548,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:671",
     check:
       "Legacy PUT /api/repos/:name/protected: settings:write; patterns valid; at most MAX_RULES=100.",
-    system: "apps/repo/src/protection/protection-ops.ts:124",
+    system: "apps/repo/src/protection/protection-ops.ts:161",
     anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
     status: "different",
     how: "[G-rest-103] PUT /repos/:owner/:repo/branches/:branch/protection writes one pattern's rule at a time rather than replacing the list: Repo asks settings:write, checks the pattern, and refuses a 101st with 422 (MAX_RULES=100), main's limit. The legacy route itself is 404.",
@@ -5659,7 +5659,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/protection.ts:934",
     check: "PUT .../branches/*rest/protection requires settings:write.",
-    system: "packages/rest/src/names.ts:254",
+    system: "packages/rest/src/names.ts:270",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-198] As strong since 77dc78c99 (rest-parity-2): an unknown bypass login is answered only after the Repo has read the repository to the caller, so a stranger gets 404 whether or not the private repository exists, as on main; settings:write is then the Repo's (G-472). Only a reader without settings:write who names an unknown login gets 422 where main said 403: refused either way, and nothing they can't read is disclosed.",
@@ -5694,7 +5694,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1692",
+    system: "apps/api/src/service.ts:1696",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
@@ -5859,7 +5859,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:1625",
     check:
       "at most MAX_RULES=100 protected patterns, checked in the Repo transaction.",
-    system: "apps/repo/src/protection/protection-ops.ts:124",
+    system: "apps/repo/src/protection/protection-ops.ts:161",
     anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
     status: "same",
     how: "[G-rest-215] ",
@@ -6159,7 +6159,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:738",
     check:
       "PUT collaborators/:username: authorize()+can(members:admin) run before any lookup of the login, so a caller who can't read the repo gets 404 whatever the body.",
-    system: "packages/rest/src/names.ts:254",
+    system: "packages/rest/src/names.ts:270",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-241] Since rest-parity-2 (77dc78c99, 050e33d13), as strong: every answer that depends on the repository existing comes after a read to the caller: an unknown login and an agent-owned repository are read by the Repo first (404 to a stranger), and a known login reaches the Tenant's requireRepoAdmin, rank 0 is 404. Only a malformed body is refused (422) before any lookup, the same for a missing repository, so it reveals nothing; main answered that 404 to a stranger.",
