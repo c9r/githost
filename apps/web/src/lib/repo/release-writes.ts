@@ -67,7 +67,8 @@ function postedOpened(form: FormData): OpenedRelease | undefined {
 }
 
 /** A branch as people name it: `main`, not `refs/heads/main`. */
-export const shortTarget = (t: string): string => t.replace(/^refs\/heads\//, "");
+export const shortTarget = (t: string): string =>
+  t.replace(/^refs\/heads\//, "");
 
 export function fieldsOf(r: Releases.Val, latest: boolean): ReleaseFields {
   return {
