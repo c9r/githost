@@ -103,19 +103,24 @@ export type MergeSettings = Pick<
 export async function setMergeSettings(
   s: Services,
   repoId: number,
-  settings: MergeSettings,
+  now: MergeSettings,
+  changed: Partial<MergeSettings>,
 ): Promise<void> {
+  const after = { ...now, ...changed };
   if (
-    !settings.allowMergeCommit &&
-    !settings.allowSquashMerge &&
-    !settings.allowRebaseMerge
+    !after.allowMergeCommit &&
+    !after.allowSquashMerge &&
+    !after.allowRebaseMerge
   )
     throw new HttpError({
       status: 422,
       type: "validation",
       message: "at least one merge method must be allowed",
     });
-  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { settings }));
+  if (Object.keys(changed).length === 0) return;
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: changed }),
+  );
 }
 
 /** Turns the repository's wiki on or off (GitHub's `has_wiki`). Off hides it; its pages are kept. */

@@ -5118,6 +5118,7 @@ void describe("server rendering", () => {
         id: "d1",
         name: "Work phone",
         quiet: "on",
+        quiet_was: "on",
         start: "21:00",
         end: "06:30",
         zone: "Europe/Berlin",
@@ -5130,6 +5131,7 @@ void describe("server rendering", () => {
         id: "d1",
         name: "Work phone",
         quiet: "on",
+        quiet_was: "on",
         start: "9pm",
         end: "06:30",
         zone: "Europe/Berlin",
@@ -5203,6 +5205,15 @@ void describe("server rendering", () => {
     // Pull requests: how they merge, as atlas's settings say; at least one way stays allowed.
     assert.match(atlas, /<h2 id="pulls-h"[^>]*>Pull requests<\/h2>/);
     assert.match(atlas, /name="squash" checked/);
+    // What each box showed goes with the form (BoxWas.astro).
+    const boxes = Object.fromEntries(
+      [...atlas.matchAll(/name="(\w+_was)" value="(on|off)"/g)].map((m) => [
+        m[1] ?? "",
+        m[2] ?? "",
+      ]),
+    );
+    assert.equal(boxes.squash_was, "on");
+    assert.equal(boxes.auto_merge_was, "off");
     assert.doesNotMatch(atlas, /name="auto_merge" checked/);
     assert.match(
       where(
@@ -5210,15 +5221,31 @@ void describe("server rendering", () => {
           action: "merging",
           squash: "on",
           auto_merge: "on",
+          ...boxes,
         }),
       ),
       /done=Saved\./,
+    );
+    // A form that came without its boxes doesn't read as every one of them off.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "merging",
+          squash: "on",
+        }),
+      ),
+      /failed=That form had no merge commit box/,
+    );
+    assert.match(
+      where(await post("/acceptance/atlas/settings", { action: "wiki" })),
+      /failed=That form had no wiki box, so nothing changed\./,
     );
     assert.match(
       where(
         await post("/acceptance/atlas/settings", {
           action: "merging",
           auto_merge: "on",
+          ...boxes,
         }),
       ),
       /failed=Pull requests need at least one way to merge: nothing was changed\./,
