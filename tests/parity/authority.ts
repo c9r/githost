@@ -6516,7 +6516,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:1064",
+      system: "apps/repo/src/record/record-http.ts:1057",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6528,10 +6528,10 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:744",
-      anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
-      status: "same",
-      how: "",
+      system: "apps/repo/src/issues/issues-http.ts:454",
+      anchor: 'if (title.trim() === "" || title.length > Issues.MAX_TITLE)',
+      status: "different",
+      how: "GET /issues/similar refuses a title past 1,024 characters (400) instead of cutting it: the longest an issue's title can be. The web's New issue hint still sends the first 256.",
       owner: "collab-port",
     },
     {
