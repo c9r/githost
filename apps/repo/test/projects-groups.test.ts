@@ -209,3 +209,53 @@ describe('"No <field>"', () => {
     ]);
   });
 });
+
+describe("a row's Blocked", () => {
+  const issue = (
+    state: "open" | "closed",
+    blocked?: boolean,
+  ): Projects.ItemVal => ({
+    itemId: 1,
+    content: {
+      type: "Issue",
+      facts: {
+        repoId: 7,
+        owner: "acme",
+        repo: "harbor",
+        number: 3,
+        isPull: false,
+        title: "Berths",
+        state,
+        stateReason: null,
+        merged: false,
+        type: null,
+        author: null,
+        assignees: [],
+        labels: [],
+        milestone: null,
+        parent: null,
+        subIssues: { total: 0, completed: 0 },
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+        ...(blocked === undefined ? {} : { blocked }),
+      },
+    },
+    creator: PERSON,
+    position: 1,
+    archivedAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    values: [],
+  });
+  const blockedOf = (i: Projects.ItemVal) =>
+    grid(inputOf([i], null)).groups[0]?.cells[0]?.rows[0]?.blocked;
+
+  it("is an open issue's that waits on another, never a closed one's", () => {
+    expect([
+      blockedOf(issue("open", true)),
+      blockedOf(issue("open")),
+      blockedOf(issue("closed", true)),
+    ]).toEqual([true, false, false]);
+  });
+});
