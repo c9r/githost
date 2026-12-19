@@ -39,8 +39,15 @@ describe("a wiki over REST", () => {
           const repo = w.sent.filter((s) => s.to === "repo");
           return {
             status: r.status,
-            headers: [...r.headers].filter(([k]) => k !== "date"),
-            body: JSON.stringify(r.body).replaceAll(name, "<name>"),
+            // The fake's code service answers any name, and its URLs say the name it was asked, so
+            // the name a wiki goes on under shows there. A real missing repository says no name:
+            // githost.ai's answers for a name none can have were byte for byte a missing one's.
+            headers: [...r.headers].filter(
+              ([k]) => k !== "date" && k !== "etag",
+            ),
+            body: JSON.stringify(r.body)
+              .replaceAll("~" + name, name)
+              .replaceAll(name, "<name>"),
             repo: repo.length,
             directory: w.sent.filter((s) => s.to === "directory").length,
           };
