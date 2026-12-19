@@ -37,6 +37,7 @@ import {
   cpSync,
   createWriteStream,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -151,6 +152,13 @@ const unitParts: Suite[] = [
     ] as [string, ...string[]],
   },
 ].map(({ cmd }, i) => ({ name: `unit/${String(i + 1)}`, cmd, env: unitEnv }));
+/** The test files each pattern names. node passes a pattern that matches none, so a folder that moved would go untested. */
+const filesOf = (...patterns: string[]): string[] =>
+  patterns.flatMap((pattern) => {
+    const found = globSync(pattern, { cwd: root });
+    if (found.length === 0) throw new Error(`no test file matches ${pattern}`);
+    return found.sort();
+  });
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
   {
@@ -159,8 +167,7 @@ const SUITES: Suite[] = [
       node,
       "--test",
       "--test-reporter=spec",
-      "tests/paths/*.test.ts",
-      "tests/build/*.test.ts",
+      ...filesOf("tests/paths/*.test.ts", "tests/build/*.test.ts"),
     ],
     build: false,
     light: true,
@@ -172,7 +179,7 @@ const SUITES: Suite[] = [
       node,
       "--test",
       "--test-reporter=spec",
-      "plugins/githost/test/*.test.ts",
+      ...filesOf("plugins/githost/test/*.test.ts"),
     ],
     build: false,
     light: true,
@@ -181,7 +188,12 @@ const SUITES: Suite[] = [
   // vector files against the masters that draw them.
   {
     name: "brand",
-    cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
+    cmd: [
+      node,
+      "--test",
+      "--test-reporter=spec",
+      ...filesOf("brand/test/*.test.ts"),
+    ],
     build: false,
     light: true,
   },
@@ -192,6 +204,8 @@ const SUITES: Suite[] = [
   // generated types (apps/web/.astro): run beside it, a fresh checkout linted the content
   // collections as `any` (scripts/astro-types.ts).
   { name: "lint", cmd: ["pnpm", "lint"] },
+  // The Workers' config: what it reaches, its bindings, and each route's bound against the subrequest limit.
+  { name: "config", cmd: [node, "--test", "config/check.ts"], build: false },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard), in the platform
   // browser: opt-in (UI_TEST_BROWSER), so a bare test run starts no Chrome.
   {
@@ -206,6 +220,23 @@ const SUITES: Suite[] = [
     name: "cargo",
     cmd: ["cargo", "test", "--workspace", "--offline"],
     build: false,
+    env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
+  },
+  // After cargo: two at once would wait on one target's lock.
+  {
+    name: "clippy",
+    cmd: [
+      "cargo",
+      "clippy",
+      "--workspace",
+      "--all-targets",
+      "--offline",
+      "--",
+      "-D",
+      "warnings",
+    ],
+    build: false,
+    after: "cargo",
     env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
   },
   ...apiSuites,
@@ -403,9 +434,10 @@ async function slot(): Promise<() => void> {
 if (args.includes("--plan")) {
   const names = new Set(chosen.map((s) => s.name));
   const MACHINES: readonly (readonly string[])[] = [
-    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost"],
-    ["cargo"],
-    ["api/1", "api/2", "api"],
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost", "config"],
+    ["cargo", "clippy"],
+    ["api/1", "api"],
+    ["api/2"],
     ["web", "battery", "gh"],
     ["billing", "backup", "backup-scheduled", "rows"],
     ["serve"],

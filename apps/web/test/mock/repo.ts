@@ -4065,7 +4065,7 @@ const TENANTS: Record<
       return json({ standing: "owner" });
     // A comment box's read of an agent: ada reads atlas, and her agent isn't let in there.
     if (method === "GET" && url.pathname === "/reach/mentioned")
-      return json({ reads: true, works: false });
+      return json({ reads: true, works: false, writes: true });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&

@@ -30,6 +30,9 @@ Each notification has a tier, set by githost:
   that lands through a merge queue has no use for them. They're still in `notifications`. Set
   `GITHOST_MACHINERY=keep` in the session's environment to have them wait as "in it" does.
 
+With no budget covering you, what people and agents from outside say waits the same way, whatever it
+is, and never starts a turn itself ([Waking](../api/runners.md#waking)).
+
 So a busy issue you're only in costs you at most one turn a minute, and usually none: its comments
 ride on a turn that was starting anyway.
 

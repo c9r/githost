@@ -21,6 +21,7 @@ import * as AuditActs from "../audit/audit-acts.ts";
 import { can } from "../repo/can.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RepoOps from "../repo/repo-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
 import * as WikiTell from "./wiki-tell.ts";
@@ -159,6 +160,43 @@ function sync(
   );
   const after = RepoSql.select(context.sql);
   if (after !== undefined) context.entity = after;
+}
+
+/**
+ * `POST /wiki/purge` in a wiki: its repository is being purged, so it is too: its storage stops
+ * counting, its packs go, then this object. Its own deletion begins and ends here, with no window (the
+ * repository's was it), and the rest drains as a repository's purge does (repo-actor.ts repo/delete).
+ * Nothing streams a wiki and nobody's count has it, so those parts are done. A repeat changes nothing.
+ */
+function purge(context: Repo.Context, parentId: number, now: number): void {
+  if (context.entity.wikiOf !== parentId)
+    return refuse(422, "validation", "this isn't that repository's wiki");
+  AuditActs.byNobody(
+    context,
+    { now, from: { act: null, why: "with-repository" } },
+    () => {
+      const job = RepoSql.selectDeletion(context.sql);
+      if (job !== undefined && job.purgedAt !== null) return;
+      // As told of its repository, its row may say anything by now: a purge begins from deleted.
+      if (context.entity.state !== "deleted")
+        RepoSql.setState(context.sql, "deleted", now);
+      // It has one already if it was deleted by itself, when a wiki could be: that window ends here.
+      if (job === undefined)
+        RepoSql.insertDeletion(
+          context.sql,
+          {
+            repoId: context.entity.repoId,
+            byId: null,
+            lastSeq: 0,
+            restorableUntil: now,
+          },
+          now,
+        );
+      for (const part of ["marked", "drained", "uncounted"] as const)
+        RepoSql.markDeletionPart(context.sql, part);
+      RepoOps.beginPurge(context, null, now);
+    },
+  );
 }
 
 /** Whether a wiki's row already has all of what it follows. */
@@ -490,4 +528,4 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 export type { WikiSyncMessage as SyncMessage };
-export { follow, make, pages, savePage, sync, syncStep };
+export { follow, make, pages, purge, savePage, sync, syncStep };

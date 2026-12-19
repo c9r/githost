@@ -5136,6 +5136,9 @@ async function fakeTenantMentioned(s: Sent, reach: FakeReach): Promise<Answer> {
     body: {
       reads,
       works: reads && reach.roles[agentId] !== undefined,
+      writes: ["write", "maintain", "admin"].includes(
+        reach.roles[viewer] ?? "",
+      ),
     } satisfies Reach.MentionedAnswer,
   };
 }
