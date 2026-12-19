@@ -492,7 +492,10 @@ void describe("server rendering", () => {
       on,
       /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
-    assert.match(on, /Is the index still slow to load\?[\s\S]*?Heard <time/);
+    assert.match(
+      on,
+      /Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
+    );
     assert.match(
       on,
       /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
@@ -618,7 +621,7 @@ void describe("server rendering", () => {
       old,
       /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
     );
-    assert.match(old, /class="label[^"]*"[^>]*>Revoked</);
+    assert.match(old, /class="state [^"]*"[^>]*><svg[^]*?<\/svg>Revoked</);
     assert.doesNotMatch(old, /Start a session…/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (

@@ -138,7 +138,10 @@ export async function located(
     Number(route.number),
   );
   const ownerType = route.kind === "orgs" ? "Organization" : "User";
-  return found?.ownerType === ownerType ? found : undefined;
+  if (found?.ownerType !== ownerType) return undefined;
+  // Signed out, a private one is answered here, after the same one call as a number that names
+  // none, so nothing about the answer tells them apart. The Project itself refuses it too.
+  return found.public || s.viewerId !== null ? found : undefined;
 }
 
 /** The views in their order (the Domain answers them so; sorted again, as the tabs depend on it). */
