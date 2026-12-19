@@ -632,6 +632,8 @@ interface IssueEdit {
   readonly path: string;
   readonly base: string;
   readonly state?: string | null | undefined;
+  /** Why it's closed, where that isn't "completed" (`state_reason`, GitHub's values); null removes it. */
+  readonly stateReason?: string | null | undefined;
   readonly assignees?: readonly string[] | null | undefined;
   readonly labels?: readonly string[] | null | undefined;
   readonly body?: string | undefined;

@@ -109,7 +109,9 @@ type MetaKey =
   /** The sweep under way has found some. */
   | "seek_found"
   /** A whole sweep found none: passes seek no more until a rebuild. */
-  | "seek_idle";
+  | "seek_idle"
+  /** Every issue file's row in `issues` was derived from this index once (issue-rows.ts). */
+  | "issue_rows";
 
 function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
   return sql

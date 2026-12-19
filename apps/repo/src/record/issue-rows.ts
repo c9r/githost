@@ -25,6 +25,13 @@ function labelNames(front: Record_.Front): string[] {
   return [...new Set(list.map((l) => l.trim()).filter((l) => l !== ""))];
 }
 
+/** Why a file says it's closed (`state_reason`, GitHub's values); "completed" where it says none. */
+function reasonOf(front: Record_.Front): Issues.StateReason {
+  const v = front["state_reason"];
+  const first = Array.isArray(v) ? v[0] : v;
+  return first === "not_planned" || first === "duplicate" ? first : "completed";
+}
+
 /** A file's text without its title's heading, which is the issue's `title`. */
 const withoutHeading = (body: string): string =>
   body.replace(/^\s*#[ \t]+[^\n]*\n?/, "").trim();
@@ -111,7 +118,7 @@ function valsOf(
         }) ?? null
     );
   };
-  return rows.map((r) => {
+  return rows.map((r): Issues.Val => {
     const front = RecordSql.frontOf(r.front);
     const assignees = RecordOps.assigneesOf(front);
     const author = whoOf(r.added_by);
@@ -133,7 +140,7 @@ function valsOf(
       isPull: false,
       authorRelation: "collaborator",
       state: closed ? "closed" : "open",
-      stateReason: closed ? "completed" : null,
+      stateReason: closed ? reasonOf(front) : null,
       locked: false,
       lockReason: null,
       labels: labelNames(front).map(
@@ -188,8 +195,16 @@ function remove(sql: SqlStorage, path: string): void {
   sql.exec("DELETE FROM issues WHERE path = ? RETURNING number", path).toArray();
 }
 
-/** Write one issue file's row as `v` says, its labels and assignees with it. */
-function write(sql: SqlStorage, v: Issues.Val, now: number): void {
+/**
+ * Write one issue file's row as `v` says, its labels and assignees with it. `keepAssignees`: a name it
+ * assigns wasn't looked up (a write's note, before the pass), so the row's assignees stay as they are.
+ */
+function write(
+  sql: SqlStorage,
+  v: Issues.Val,
+  now: number,
+  keepAssignees: boolean,
+): void {
   const file = v.file;
   if (file === undefined) return;
   // A path is one issue's: a row another number left there (a file deleted and brought back) goes.
@@ -250,13 +265,14 @@ function write(sql: SqlStorage, v: Issues.Val, now: number): void {
       JSON.stringify(labels),
     )
     .toArray();
-  sql
-    .exec(
-      "DELETE FROM issue_assignees WHERE number = ? AND account_id NOT IN (SELECT value FROM json_each(?)) RETURNING number",
-      v.number,
-      JSON.stringify(v.assignees),
-    )
-    .toArray();
+  if (!keepAssignees)
+    sql
+      .exec(
+        "DELETE FROM issue_assignees WHERE number = ? AND account_id NOT IN (SELECT value FROM json_each(?)) RETURNING number",
+        v.number,
+        JSON.stringify(v.assignees),
+      )
+      .toArray();
   sql
     .exec(
       "INSERT OR IGNORE INTO issue_assignees (number, account_id, act) SELECT ?, value, ? FROM json_each(?) RETURNING number",
@@ -269,7 +285,8 @@ function write(sql: SqlStorage, v: Issues.Val, now: number): void {
 
 /**
  * The rows of issue files `paths` as the record now has them: written where the path is a numbered
- * issue file, taken away where it isn't (deleted, moved off, or no longer an issue).
+ * issue file, taken away where it isn't (deleted, moved off, or no longer an issue). `account` says
+ * whose a name is: null for no account here, undefined for a name not looked up.
  */
 function derive(
   sql: SqlStorage,
@@ -285,8 +302,16 @@ function derive(
         : numberedRow(sql, path);
     const [v] =
       numbered === undefined ? [] : valsOf(sql, repoId, [numbered], account);
-    if (v === undefined) remove(sql, path);
-    else write(sql, v, now);
+    if (v === undefined || numbered === undefined) remove(sql, path);
+    else
+      write(
+        sql,
+        v,
+        now,
+        RecordOps.assigneesOf(RecordSql.frontOf(numbered.front)).some(
+          (n) => account(n) === undefined,
+        ),
+      );
   }
 }
 
@@ -350,6 +375,7 @@ export {
   derivedOnce,
   labelNames,
   numberedRow,
+  reasonOf,
   valsOf,
   whoOf,
   withoutHeading,

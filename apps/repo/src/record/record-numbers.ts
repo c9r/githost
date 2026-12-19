@@ -120,7 +120,7 @@ async function issueAt(
   const row =
     number === undefined
       ? undefined
-      : IssuesSql.selectIssue(sql, entity.repoId, number);
+      : IssuesSql.select(sql, entity.repoId, number);
   if (row?.file !== undefined) return row;
   const [issue] = await issuesOf(context, [rowAt(sql, path)]);
   return issue ?? gone("issue");
@@ -757,6 +757,8 @@ function commentNumbered(
 /** What an edit by number may set: a list of names given whole, or added to or taken from. */
 interface Change {
   readonly state?: Issues.State | undefined;
+  /** Why a close is: kept in the file's front matter as `state_reason` where it isn't "completed". */
+  readonly stateReason?: Issues.StateReason | null | undefined;
   readonly labels?: ((now: readonly string[]) => readonly string[]) | undefined;
   readonly assignees?:
     | {
@@ -865,11 +867,24 @@ async function changeOnce(
     }
   }
   const labels = c.labels?.(IssueRows.labelNames(front));
-  if (state !== undefined || assignees !== undefined || labels !== undefined)
+  // Why it's closed, as GitHub keeps it: written where it isn't "completed", and gone when it
+  // reopens or closes as completed. Only what differs from the file is written.
+  const closes = c.state === undefined ? closed : c.state === "closed";
+  const why = closes ? (c.stateReason ?? (closed ? IssueRows.reasonOf(front) : "completed")) : null;
+  const written = IssueRows.reasonOf(front);
+  const want = why === "completed" || why === "reopened" ? null : why;
+  const stateReason =
+    (written === "completed" ? null : written) === want ? undefined : want;
+  if (
+    state !== undefined ||
+    stateReason !== undefined ||
+    assignees !== undefined ||
+    labels !== undefined
+  )
     await RecordWrites.editIssue(
       access,
       { ...answer, few: true },
-      { path: f.path, base: row.oid, state, assignees, labels },
+      { path: f.path, base: row.oid, state, stateReason, assignees, labels },
       now,
     );
   return issueAt(context, f.path);
@@ -892,6 +907,7 @@ function edit(
     f,
     {
       state: patch.state,
+      stateReason: patch.stateReason,
       labels: labels === undefined ? undefined : () => labels,
       assignees:
         assignees === undefined

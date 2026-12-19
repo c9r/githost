@@ -190,6 +190,8 @@ function note(
   message: string,
   files: readonly Noted[],
   now: number,
+  /** The accounts of names the write assigns, by lowercased name, where the caller resolved them. */
+  accounts?: ReadonlyMap<string, Repo.AccountId>,
 ): void {
   const { sql } = context;
   const commit = {
@@ -252,6 +254,18 @@ function note(
     }
     // A new issue can be the parent another names from the top.
     RecordSql.settleParents(sql);
+    // Their issue rows (issue-rows.ts), so the write reads back at once: names it assigns that the
+    // caller didn't resolve keep the row's assignees until the pass looks them up.
+    if (IssueRows.derivedOnce(sql))
+      IssueRows.derive(
+        sql,
+        context.entity.repoId,
+        files.flatMap((f) =>
+          f.issue === undefined ? [f.path] : [f.path, f.issue],
+        ),
+        (name) => accounts?.get(name.toLowerCase()),
+        now,
+      );
   });
 }
 
@@ -597,6 +611,7 @@ async function editIssue(
   if (
     comment &&
     (input.state !== undefined ||
+      input.stateReason !== undefined ||
       input.assignees !== undefined ||
       input.labels !== undefined)
   )
@@ -618,10 +633,10 @@ async function editIssue(
         issuesFolder(context),
       ).state.key;
   const set: Record<string, string | string[] | undefined> = {};
-  for (const k of ["state", "assignees", "labels"] as const) {
+  for (const k of ["state", "stateReason", "assignees", "labels"] as const) {
     const v = input[k];
     if (v !== undefined)
-      set[k === "state" ? stateKey : k] =
+      set[k === "state" ? stateKey : k === "stateReason" ? "state_reason" : k] =
         v === null ? undefined : typeof v === "string" ? v : [...v];
   }
   let text = comment ? current.text : RecordText.withFront(current.text, set);
