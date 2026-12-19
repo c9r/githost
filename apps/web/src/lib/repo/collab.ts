@@ -437,12 +437,10 @@ export function pullOf(
       ref: p.head.ref.replace(/^refs\/heads\//, ""),
       sha: p.head.oid,
       fork: p.head.repoId !== p.repoId,
+      gone: p.head.goneAt !== null,
     },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
-    head_not_copied:
-      p.headCopy?.missing == null
-        ? null
-        : Pulls.HEAD_MISSING[p.headCopy.missing],
+    head_not_copied: Pulls.headMissing(p),
     draft: p.draft,
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
