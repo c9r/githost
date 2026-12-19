@@ -11,7 +11,12 @@ import {
 } from "@githost/github-shapes/notifications";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
-import { repoByName } from "@githost/directory/read";
+import {
+  answeringToQuery,
+  isAgentId,
+  repoByName,
+} from "@githost/directory/read";
+import { primary } from "@githost/directory/d1";
 import {
   ack,
   count,
@@ -61,7 +66,7 @@ export const BOUNDS = {
   setThreadSubscription: 2,
   deleteThreadSubscription: 2,
   countNotifications: 1,
-  takeDelivery: 2,
+  takeDelivery: 3,
   ackDelivery: 1,
   readSubject: 2,
 };
@@ -441,11 +446,118 @@ export interface DeliveryAnswer {
   readonly delivery: ReturnType<typeof deliveryShape>;
   /** What the caller's token or grant keeps from it; absent when nothing is. */
   readonly withheld?: readonly string[];
+  /**
+   * A person's: what came for them from anyone but their own agents, counted and left on githost
+   * (githost#287), with the delivery's id to acknowledge when no line came with it. Absent when none.
+   */
+  readonly elsewhere?: { readonly count: number; readonly id: string };
+}
+
+/** Everyone a thread's words could be from: its actor, and each author of what it quotes. */
+function authorsOf(t: Thread): number[] {
+  const ids: number[] = [...(t.change?.by ?? [])];
+  for (const c of t.change?.items ?? []) if (c.kind === "wrote") ids.push(c.by);
+  if (t.actor !== null) ids.push(t.actor.accountId);
+  return ids;
+}
+
+/**
+ * A person's delivery as their own session may have it (githost#287): only what their own agents
+ * wrote or did, each sender read now on the primary, by the id stored with the thread and never a
+ * name in its words. The rest is counted. Calls: the directory (1), or none when no line has an
+ * agent's hand in it.
+ */
+async function ownAgentsOnly(
+  deps: Pick<Deps, "directory">,
+  taken: TakeAnswer,
+  person: number,
+): Promise<{ taken: TakeAnswer; others: number }> {
+  const d = taken.delivery;
+  if (d === null) return { taken, others: 0 };
+  const senders = [...new Set(d.threads.flatMap(authorsOf))].filter(isAgentId);
+  const own =
+    senders.length === 0
+      ? new Set<number>()
+      : new Set(
+          (
+            await primary(deps.directory, [answeringToQuery(person, senders)])
+          )[0].map((r) => r.id),
+        );
+  // The person's own words beside their agents' are theirs too; anyone else's drop the line.
+  own.add(person);
+  const kept = d.threads.filter(
+    (t) => t.actor !== null && authorsOf(t).every((id) => own.has(id)),
+  );
+  return {
+    taken: {
+      ...taken,
+      delivery: { ...d, threads: kept.map((t) => structureOnly(t, person)) },
+    },
+    others: d.threads.length - kept.length,
+  };
+}
+
+/** What a change says without quoting anyone: kept on a person's line. */
+const STRUCTURE: ReadonlySet<string> = new Set([
+  "assigned",
+  "review_requested",
+  "comments",
+  "mentioned",
+  "wrote",
+  "message",
+  "edited",
+  "state",
+  "draft",
+  "reviewed",
+  "head",
+  "range",
+]);
+
+/**
+ * A kept line as a person's session may have it: their agents' words and its structure, nothing
+ * else anyone wrote. A subject's title can be a stranger's (an issue they opened that the agent
+ * commented on), so a line names its subject by number; a message's is its sender's own. A file's
+ * path, and a watch's, and a page named by words, are kept only in a repository the person owns,
+ * since anyone can name a file or a tag.
+ * A reference's title, a goal and who put a merge down go, and with them the summary that could
+ * quote them. The repository's `owner/name` stays: a name can't carry an instruction.
+ */
+function structureOnly(t: Thread, person: number): Thread {
+  const items = t.change?.items ?? [];
+  const plain = items.filter((c) => STRUCTURE.has(c.kind));
+  const theirs = t.repo !== null && t.repo.tenantId === person;
+  const path = theirs ? t.subject.path : undefined;
+  const title =
+    t.subject.type === "Message"
+      ? t.subject.title
+      : t.subject.number !== undefined
+        ? "#" + String(t.subject.number)
+        : (path ?? "");
+  // A page named by anything but a number (a file, a tag) is named by words: off their own
+  // repositories, the line points at their notifications instead.
+  const url =
+    theirs || t.subject.type === "Message" || t.subject.number !== undefined
+      ? t.subject.url
+      : "/notifications";
+  return {
+    ...t,
+    subject: { ...t.subject, title, path, url },
+    watch: t.watch === null || theirs ? t.watch : { ...t.watch, paths: [] },
+    change:
+      t.change === null
+        ? null
+        : {
+            ...t.change,
+            items: plain,
+            text: plain.length === items.length ? t.change.text : "",
+          },
+  };
 }
 
 /**
  * The Inbox's take in the agents' shape, its names found: mcp's `take_delivery` answers it too,
- * from its own take. Calls: the directory batch (1), or none when nothing's ready.
+ * from its own take. A person's holds only their own agents' lines (ownAgentsOnly). Calls: the
+ * directory batch (1), and for a person the directory (1) first; none when nothing's ready.
  */
 export async function namedDelivery(
   deps: Pick<Deps, "directory" | "origin">,
@@ -453,13 +565,17 @@ export async function namedDelivery(
   /** Whose delivery it is, to quote the passage that mentions them. */
   reader: number,
 ): Promise<DeliveryAnswer> {
-  const threads = taken.delivery?.threads ?? [];
+  const person = !isAgentId(reader);
+  const { taken: shown, others } = person
+    ? await ownAgentsOnly(deps, taken, reader)
+    : { taken, others: 0 };
+  const threads = shown.delivery?.threads ?? [];
   const names = await namesOf(deps, threads.flatMap(reposOf), [
     ...readerOf(reader, threads),
     ...threads.flatMap(peopleOf),
   ]);
   return {
-    delivery: deliveryShape(taken.delivery, {
+    delivery: deliveryShape(shown.delivery, {
       origin: deps.origin,
       repository: (id) => {
         const d = names.repos.get(id);
@@ -469,6 +585,9 @@ export async function namedDelivery(
       reader: names.accounts.get(reader)?.login,
     }),
     ...(taken.withheld === undefined ? {} : { withheld: taken.withheld }),
+    ...(others === 0 || taken.delivery === null
+      ? {}
+      : { elsewhere: { count: others, id: taken.delivery.deliveryId } }),
   };
 }
 

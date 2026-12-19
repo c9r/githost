@@ -44,6 +44,7 @@ import {
 } from "./engine.ts";
 import type {
   CheckResult,
+  NameCounts,
   ReachesResult,
   IndexResult,
   Job,
@@ -767,6 +768,10 @@ function checkResult(value: unknown): CheckResult | undefined {
   // Absent from an engine from before the split's check: nothing set apart said.
   const apartTotal = get("set_apart_total") ?? 0;
   const apart = named(get("set_apart") ?? []);
+  // Absent from an engine from before the count; a malformed one is no answer.
+  const names = get("names");
+  const counted = names === undefined ? undefined : nameCounts(names);
+  if (names !== undefined && counted === undefined) return undefined;
   if (
     typeof objects !== "number" ||
     typeof roots !== "number" ||
@@ -785,6 +790,38 @@ function checkResult(value: unknown): CheckResult | undefined {
     missing,
     set_apart_total: apartTotal,
     set_apart: apart,
+    ...(counted === undefined ? {} : { names: counted }),
+  };
+}
+
+/** A check's counts of entries by the rule their names break, or undefined. */
+function nameCounts(value: unknown): NameCounts | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const get = (k: string): unknown => Reflect.get(value, k);
+  const n = (k: string): number | undefined => {
+    const v = get(k);
+    return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+      ? v
+      : undefined;
+  };
+  const [dotGit, linked, long, other] = [
+    n("dot_git"),
+    n("linked_gitmodules"),
+    n("too_long"),
+    n("other"),
+  ];
+  if (
+    dotGit === undefined ||
+    linked === undefined ||
+    long === undefined ||
+    other === undefined
+  )
+    return undefined;
+  return {
+    dot_git: dotGit,
+    linked_gitmodules: linked,
+    too_long: long,
+    other,
   };
 }
 

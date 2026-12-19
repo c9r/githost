@@ -163,6 +163,7 @@ type CollabEventType =
   | "pulls.base_changed"
   | "pulls.merged"
   | "pulls.head_deleted"
+  | "pulls.head_restored"
   | "pulls.review_submitted"
   | "pulls.review_edited"
   | "pulls.review_dismissed"

@@ -87,9 +87,9 @@ function pullView(
     author: loginOf(named, p.issue.author.accountId),
     head: { ref: p.head.ref, sha: p.head.oid, repo_id: p.head.repoId },
     // A fork's head this repository has no copy of, and why: the pull request needs its fork.
-    ...(p.headCopy === null || p.headCopy.missing === null
+    ...(Pulls.headMissing(p) === null
       ? {}
-      : { head_not_copied: Pulls.HEAD_MISSING[p.headCopy.missing] }),
+      : { head_not_copied: Pulls.headMissing(p) }),
     base: { ref: p.base.ref, sha: p.base.oid },
     merged:
       p.merged === null
