@@ -7,6 +7,7 @@
 import AgentsSaid from "../../../components/agents/AgentsSaid.astro";
 import Blankslate from "../../../components/Blankslate.astro";
 import Button from "../../../components/Button.astro";
+import OrgFacts from "../../../components/OrgFacts.astro";
 import { HttpError } from "@githost/lib/http-error";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { readOrg } from "../../../lib/account/orgs";
@@ -42,7 +43,8 @@ const tabs = orgTabs(o.login, role).map((t) => ({ label: t.label, href: t.href, 
 if (role === null) Astro.response.status = 403;
 const signIn = `/signin?${new URLSearchParams({ next: Astro.url.pathname }).toString()}`;
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Agents · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`Agents · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="oa">
     {role === null ? (
       <Blankslate icon="lock" title={`Only ${o.login}'s members see its agents`} level={2}>

@@ -1,6 +1,6 @@
-// A wiki's pages found by what's in them (program#395): the repository search's Wiki kind. A wiki is
-// a repository, so this is its code search, asked for its pages alone and shown as pages.
-import { nameOfTitle, pagesOnly, titleOf } from "@githost/repo/wiki-links";
+// A wiki's pages found by what's in them (program#442): the repository search's Wiki kind, read from
+// the wiki's own index (apps/repo wiki-index-ops.ts), where a word matches in any of its forms.
+import type * as Wiki from "@githost/repo/wiki";
 
 /** A piece of a passage, and whether the search matched it. */
 export type Piece = readonly [text: string, hit: boolean];
@@ -20,21 +20,18 @@ export interface WikiResults {
   readonly items: readonly WikiHit[];
 }
 
-/** Qualifiers that name other repositories: a wiki's search is of this wiki. */
-const ELSEWHERE = /^(repo|fork|org|user):/i;
+/** What a code search asks that a wiki's doesn't: qualifiers (`repo:`, `path:`) and /regexes/. */
+const NOT_WORDS = /^(?:-?[a-z_]+:\S+|\/(?:[^/\\]|\\.)+\/)$/i;
 
-/** The code search for `q` among a wiki's pages, and what of `q` was left out; null with no words left. */
+/** The words of `q` the wiki's index looks for, and what of `q` was left out; null with no words left. */
 export function pagesQuery(
   q: string,
   term: RegExp,
 ): { readonly q: string | null; readonly ignored: readonly string[] } {
   const terms = q.match(term) ?? [];
-  const ignored = terms.filter((t) => ELSEWHERE.test(t));
-  const words = terms.filter((t) => !ELSEWHERE.test(t)).join(" ");
-  return {
-    q: words === "" ? null : pagesOnly(words),
-    ignored,
-  };
+  const ignored = terms.filter((t) => NOT_WORDS.test(t));
+  const words = terms.filter((t) => !NOT_WORDS.test(t)).join(" ");
+  return { q: words === "" ? null : words, ignored };
 }
 
 /** How much of a line is shown: a paragraph is often one line. */
@@ -135,35 +132,33 @@ export function passage(
   return out;
 }
 
-/** Code search's answer as the pages it found. */
-export function pagesFound(found: {
-  readonly total_count: number;
-  readonly incomplete_results: boolean;
-  readonly unindexed?: readonly string[];
-  readonly items: readonly {
-    readonly path: string;
-    readonly text_matches?: readonly {
-      readonly fragment: string;
-      readonly matches: readonly {
-        readonly indices: readonly [number, number];
-      }[];
-    }[];
-  }[];
-}): WikiResults {
+/** The wiki's index's answer as the pages it found: the wiki's, while it's read the first time, among those not ready. */
+export function pagesFound(found: Wiki.Found, wiki: string): WikiResults {
   return {
-    total_count: found.total_count,
-    incomplete_results: found.incomplete_results,
-    ...(found.unindexed === undefined ? {} : { unindexed: found.unindexed }),
-    items: found.items.map((it) => {
-      const at = it.path.lastIndexOf("/");
-      const name = nameOfTitle(it.path.slice(at + 1).replace(/\.md$/i, ""));
+    total_count: found.total,
+    incomplete_results: found.state === "behind" || found.truncated,
+    ...(found.state === "new" ? { unindexed: [wiki] } : {}),
+    items: found.pages.map((p) => {
+      const at = p.path.lastIndexOf("/");
       return {
-        name,
-        title: titleOf(name),
-        folder: at === -1 ? undefined : it.path.slice(0, at),
-        passages: (it.text_matches ?? [])
-          .slice(0, LISTED)
-          .map((m) => passage(m.fragment, m.matches)),
+        name: p.name,
+        title: p.title,
+        folder: at === -1 ? undefined : p.path.slice(0, at),
+        passages: p.lines.slice(0, LISTED).map((l) => {
+          const words = passage(
+            l.text,
+            l.ranges.map((indices) => ({ indices })),
+          );
+          return [
+            ...(l.before && words[0]?.[0].startsWith("… ") !== true
+              ? [["… ", false] as const]
+              : []),
+            ...words,
+            ...(l.after && words.at(-1)?.[0].endsWith(" …") !== true
+              ? [[" …", false] as const]
+              : []),
+          ];
+        }),
       };
     }),
   };

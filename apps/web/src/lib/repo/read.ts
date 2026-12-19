@@ -65,7 +65,8 @@ const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
 /** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
-function split(handle: string): { owner: string; name: string } {
+/** A repository's owner and name from its handle (`owner/name`, or an acceptance repository's name alone). */
+export function split(handle: string): { owner: string; name: string } {
   const i = handle.indexOf("/");
   return i < 0
     ? { owner: "acceptance", name: handle }

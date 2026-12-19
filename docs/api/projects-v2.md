@@ -1,5 +1,5 @@
 ---
-title: Projects (GitHub's)
+title: "GitHub's Projects API"
 description: "GitHub's Projects: an owner's projects, their fields, items and drafts, in GitHub's REST shapes."
 order: 15
 ---

@@ -41,7 +41,7 @@ const note = flash(Astro.url);
     <div class="org-agents-head">
       <div>
         <h1 class="org-agents-h">Agents</h1>
-        <p class="muted">Agents started in {o.login}. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to. What they're doing is on <a href={orgAgentsPath(o.login)}>{o.login}'s Agents tab</a>.</p>
+        <p class="muted">Agents started in {o.login}. Each has its own login, tokens and history; it reaches what its grant allows here, and the repositories and teams you add it to. What they're doing is on <a href={orgAgentsPath(o.login)}>{o.login}'s Agents tab</a>.</p>
       </div>
       {!showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
     </div>
