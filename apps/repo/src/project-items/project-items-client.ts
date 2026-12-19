@@ -37,6 +37,28 @@ async function join(
   return res.json<Projects.JoinAnswer>();
 }
 
+/** `POST /project-items/batch`: up to MAX_BATCH_ADD issues read as the person reads them, joined. */
+async function joinMany(
+  access: ProjectItemsAccess,
+  repoId: number,
+  b: Projects.BatchJoin,
+): Promise<Projects.BatchJoinAnswer> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/batch",
+    {
+      method: "POST",
+      headers: {
+        ...formatAuthorization(access.token),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(b),
+    },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  return res.json<Projects.BatchJoinAnswer>();
+}
+
 /** `PUT /project-items/:n/:projectId`: the item's Status now. */
 async function status(
   access: ProjectItemsAccess,
@@ -173,4 +195,4 @@ type Listed = ProjectItemsSql.Listed;
 type ListedPage = ProjectItemsSql.ListedPage;
 
 export type { ProjectItemsAccess as Access, Listed, ListedPage };
-export { autoAdd, folder, join, leave, list, status, writes };
+export { autoAdd, folder, join, joinMany, leave, list, status, writes };

@@ -20,6 +20,16 @@ const READ = [anonymous, principal, job, service(FRONTS, "collab")];
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   {
     aspect: "project-items",
+    method: "POST",
+    path: "/project-items/batch",
+    accepts: [PROJECT_ITEMS],
+    // can() for issues and for pull requests, 2 each at most; the org's issue types 2.
+    subrequests: 6,
+    summary:
+      "A Project adding up to MAX_BATCH_ADD issues and pull requests here at once (Projects.BatchJoin {projectId, items: [{number, itemId, status}]}): each is read as the person may read it (issues:read or pulls:read), and its membership recorded with its Status, in one transaction; to a folder's Project, the person's paths must cover its folder (the path rule; 403 for the whole batch). Projects.BatchJoinAnswer: those joined, and the numbers that aren't there, are issue files, or the person can't read, together.",
+  },
+  {
+    aspect: "project-items",
     method: "GET",
     path: "/project-items/:number(\\d+)",
     accepts: READ,
