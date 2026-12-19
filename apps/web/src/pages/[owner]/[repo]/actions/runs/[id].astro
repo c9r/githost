@@ -5,6 +5,10 @@
 // its jobs and its artifacts (3), the people they name (1). A writer's re-run, cancel or approval is one more call.
 // Once the attempt shown is complete, its logs as one ZIP (runs/[id]/logs.ts, built on the first
 // download); each job's page links its raw log.
+//
+// While the run moves, the open page asks for itself again every few seconds and writes what
+// changed into its `data-live-part`s (lib/live-page.ts), each ask within this page's own ceiling;
+// without JavaScript, Reload. An earlier attempt is over, so it doesn't ask.
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -84,12 +88,20 @@ const runTook = tookOf(run.run_started_at, run.updated_at, !live, run.conclusion
 const heldNow = !attempt && run.conclusion === "action_required";
 const approved = heldNow && !!run.approved_by && (!run.rerun_waiting || run.rerun_waiting.state === "pending");
 const waiting = heldNow && !approved;
+// Whether an open page has more to see: running or queued, or a start or re-run on its way.
+const moving = !attempt && (live || approved || run.rerun_waiting?.state === "pending");
 // A run canceled while it waited (a newer run of its concurrency group took its place, or someone
 // canceled it) has a start but no job that began: its time is time waiting, not time taken.
-const noneRan = run.conclusion === "cancelled" && jobs.length > 0 && jobs.every((j) => tookOf(j.started_at, j.completed_at, true, j.conclusion) === DIDNT_START);
+const noneRan = run.conclusion === "cancelled" && jobs.length > 0 && data.states.canceled === data.total && jobs.every((j) => tookOf(j.started_at, j.completed_at, true, j.conclusion) === DIDNT_START);
 // Re-run failed jobs reruns the failed and the canceled; offered only where one failed, or one
-// canceled after it ran, so a run where nothing ran isn't said to have failed.
-const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "timed_out") || (!noneRan && jobs.some((j) => j.conclusion === "cancelled"));
+// canceled after it ran, so a run where nothing ran isn't said to have failed. Counted over every
+// job: a failure on a later page is still a failure.
+const failed = data.states.failed > 0 || (!noneRan && data.states.canceled > 0);
+// More jobs than one page shows: how they all stand, and the failed ones by name, come first.
+const paged = jobsCursor !== undefined || data.next !== null;
+const { states } = data;
+const succeeded = data.total - states.failed - states.canceled - states.running - states.waiting;
+const standing = [[states.failed, "failed"], [states.running, "running"], [states.waiting, "waiting"], [states.canceled, "canceled"], [succeeded, "done"]].filter(([n]) => n !== 0).map(([n, w]) => `${n} ${w}`).join(", ");
 
 // Stages: a job's stage is one past the latest stage of the jobs it needs.
 const byKey = new Map<string, CiJob[]>();
@@ -114,24 +126,26 @@ const title = run.display_title !== undefined && run.display_title !== "" && run
 const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 ---
 <Layout title={`${title} · ${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
-  <div class="stack-lg">
+  <div class="stack-lg" data-live-page data-live={moving ? "" : undefined}>
     <div class="stack">
+      <p class="sr-only" role="status" data-live-say></p>
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+      <div class="stack" data-live-part="run" data-state={waiting ? "not yet approved" : approved ? "queued" : ciWord(st)}>
       <div class="run-head"><PageHeader title={title}>
         <StateLabel kind="run" slot="status" state={waiting ? "waiting" : approved ? "queued" : st} label={waiting ? "not yet approved" : approved ? "queued" : ciWord(st)} />
         <Fragment slot="actions">
           {writer && !attempt && !approved && (
             <div class="row run-actions">
               {waiting ? (
-                <form method="post" action={here}><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
+                <form method="post" action={here} data-live-key="approve"><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
               ) : live ? (
-                <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Canceling…" : "Cancel run"}</Button></form>
+                <form method="post" action={here} data-live-key="cancel"><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Canceling…" : "Cancel run"}</Button></form>
               ) : run.rerun_closed !== null ? (
                 <p class="small muted">{run.rerun_closed}</p>
               ) : (
                 <>
-                  {failed && <form method="post" action={here}><input type="hidden" name="action" value="rerun-failed" /><Button type="submit" icon="history">Re-run failed jobs</Button></form>}
-                  <form method="post" action={here}><input type="hidden" name="action" value="rerun" /><Button type="submit" variant={failed ? "default" : "primary"} icon="history">Re-run all jobs</Button></form>
+                  {failed && <form method="post" action={here} data-live-key="rerun-failed"><input type="hidden" name="action" value="rerun-failed" /><Button type="submit" icon="history">Re-run failed jobs</Button></form>}
+                  <form method="post" action={here} data-live-key="rerun"><input type="hidden" name="action" value="rerun" /><Button type="submit" variant={failed ? "default" : "primary"} icon="history">Re-run all jobs</Button></form>
                 </>
               )}
             </div>
@@ -151,7 +165,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         {waiting || approved ? <div><dt>Queued</dt><dd><Time at={Date.parse(run.created_at)} /></dd></div> : runTook === DIDNT_START || noneRan ? <div><dt>Started</dt><dd>No job started: canceled{noneRan && runTook !== DIDNT_START && ` after waiting ${runTook}`}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
           {/* A live run's time is as of this page: Reload beside it, not a loose line under the card. */}
-          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a class="link" href={here}>Reload</a>}</dd></div>
+          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a class="link run-reload" href={here}>Reload</a>}</dd></div>
         </>}
         {run.conclusion === "cancelled" && run.canceled !== null && (
           <div><dt>Canceled</dt><dd>{run.canceled.kind === "asked" ? (run.canceled.by === null ? "by a workflow's token" : <>by <Who name={run.canceled.by.login} kind={run.canceled.by.type === "Bot" ? "Bot" : "User"} forWhom={run.canceled.by.agent_owner?.login} /></>) : run.canceled.kind === "replaced" ? <>for <a href={runPath(name, String(run.canceled.run))}>a newer run</a> of its group</> : "its merge group went"}</dd></div>
@@ -168,9 +182,22 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           ? <Flash variant="attention" title="A re-run is queued.">githost is reading its workflow.</Flash>
           : <Flash variant="danger" title={run.rerun_waiting.state === "refused" ? "The re-run was refused." : "The re-run couldn't be sent."}>{run.rerun_waiting.error ?? "githost gave no reason."}</Flash>
       )}
+      </div>
     </div>
+    <div class="stack-lg" data-live-part="jobs">
     <section aria-labelledby="jobs-h" class="stack">
       <h2 id="jobs-h">Jobs{data.total > 0 && <> <Counter n={data.total} max={999} /></>}</h2>
+      {paged && (
+        <div class="stack-sm">
+          <p>All {data.total} jobs: {standing}.</p>
+          {data.failing.length > 0 && (
+            <ul class="failing" aria-label="Failed jobs">
+              {data.failing.map((j) => <li><Icon name={lookOf("failure", "run").icon} /><a href={jobPath(name, j.checkId)}>{j.name}</a></li>)}
+              {states.failed > data.failing.length && <li class="muted">and {states.failed - data.failing.length} more</li>}
+            </ul>
+          )}
+        </div>
+      )}
       {waiting ? <p class="empty">No jobs until it's approved.</p> : approved ? <p class="empty">No jobs until it starts.</p> : jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
         <ol class="stages">
           {stages.map((group, i) => (
@@ -220,18 +247,76 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         {data.artifacts.total > data.artifacts.listed.length && <p class="small muted">The newest {data.artifacts.listed.length}. The rest: <code class="api-call">GET {ciApiPath(name)}/actions/runs/{run.id}/artifacts?page=2</code></p>}
       </section>
     )}
+    </div>
     <section aria-labelledby="agents-h" class="for-agents">
       {/* The run's id is in the URL, the gh line and the API URL: a field holding one digit said it a fourth time. */}
       <h2 id="agents-h">API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
         <span class="input-group"><label for="run-api" class="sr-only">The run's API URL</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
-        <span class="small muted">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{(attempt !== undefined || !live) && <> <a href={`${runPath(name, id)}/logs${attempt !== undefined ? `?attempt=${attempt}` : ""}`} download>Download all logs (ZIP)</a>.</>}</span>
+        <span class="small muted" data-live-part="scripts">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{(attempt !== undefined || !live) && <> <a href={`${runPath(name, id)}/logs${attempt !== undefined ? `?attempt=${attempt}` : ""}`} download>Download all logs (ZIP)</a>.</>}</span>
         <span class="sr-only" role="status"><span class="copy-status"></span></span>
       </div>
     </section>
   </div>
 </Layout>
+<script>
+  import { LIVE_MS, REFUSED_MS, update } from "../../../../../lib/live-page";
+  import { localizeAll } from "../../../../../lib/local-times";
+  const page = document.querySelector<HTMLElement>("[data-live-page][data-live]");
+  if (page !== null) {
+    const state = (): string => page.querySelector<HTMLElement>("[data-state]")?.dataset["state"] ?? "";
+    const say = page.querySelector<HTMLElement>("[data-live-say]");
+    let timer = 0;
+    let asking = false;
+    const ask = async (): Promise<void> => {
+      // A background tab doesn't ask; it catches up as soon as it's looked at.
+      if (document.hidden || asking) return;
+      asking = true;
+      let wait = LIVE_MS;
+      try {
+        const res = await fetch(location.href, { credentials: "same-origin", headers: { accept: "text/html" } });
+        const was = state();
+        const held = document.activeElement;
+        const moving = res.ok ? update(document, new DOMParser().parseFromString(await res.text(), "text/html")) : null;
+        if (moving === null) wait = REFUSED_MS;
+        else {
+          localizeAll(page);
+          // The control that had focus went (Cancel run, once the run ended): focus goes to the run's title.
+          if (held instanceof HTMLElement && !held.isConnected) {
+            const h1 = page.querySelector<HTMLElement>("h1");
+            h1?.setAttribute("tabindex", "-1");
+            h1?.focus({ preventScroll: true });
+          }
+          if (say !== null && state() !== was) say.textContent = `The run is now: ${state()}.`;
+          if (!moving) {
+            page.removeAttribute("data-live");
+            delete page.dataset["asking"];
+            return;
+          }
+        }
+      } catch {
+        // Offline for a moment: the next ask catches up.
+        wait = REFUSED_MS;
+      } finally {
+        asking = false;
+      }
+      timer = window.setTimeout(() => void ask(), wait);
+    };
+    page.dataset["asking"] = "";
+    timer = window.setTimeout(() => void ask(), LIVE_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden || !page.hasAttribute("data-live")) return;
+      window.clearTimeout(timer);
+      void ask();
+    });
+  }
+</script>
 <style>
+  .failing { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+  .failing li { display: flex; align-items: center; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+  .failing :global(svg) { color: var(--fg-danger); flex: none; }
+  /* The page is asking by itself: no need to reload it by hand. */
+  [data-asking] .run-reload { display: none; }
   .run-actions form { display: inline; }
   .artifacts { list-style: none; margin-bottom: 0; padding: 0 var(--card-pad); }
   .artifacts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-block: var(--space-3); }

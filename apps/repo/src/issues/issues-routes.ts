@@ -51,6 +51,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "GET",
+    path: "/issues/similar",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "Possible duplicates (?title=&except=): {items}, at most 5 of the newest 500 open issues and pull requests, those whose titles share the most telling words with `title`, best match first, leaving out number `except`. The numbered issue files are among them for a caller who may read the contents.",
+  },
+  {
+    aspect: "issues",
     method: "POST",
     path: "/issues",
     accepts: write,
@@ -479,6 +488,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Which of `numbers` (comma-separated, at most 2000) exist here and which are pull requests: Issues.LinkFacts, for rendering a page's bodies with their autolinks.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/texts",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "The text of each of `numbers` (comma-separated, at most 100) that's an issue or pull request here: Issues.Texts, for a Project's items, which keep no copy of it. Judged as reading each is, issues by issues:read (1) and pull requests by pulls:read (1); one the caller may not read is left out.",
   },
   {
     aspect: "issues",

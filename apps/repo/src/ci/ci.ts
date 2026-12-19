@@ -431,6 +431,19 @@ interface CiSuiteChecks extends Repo.Page<CheckVal> {
 /** A page of a run's jobs at one attempt, and how many it has (at most 256). */
 interface CiJobsPage extends Repo.Page<CheckVal> {
   readonly total: number;
+  /** Every job of the attempt by how it stands, whichever page this is. */
+  readonly states: {
+    readonly failed: number;
+    readonly canceled: number;
+    readonly running: number;
+    /** Not started yet: queued, or waiting for something. */
+    readonly waiting: number;
+  };
+  /** The attempt's failed jobs, in order, at most 20 of `states.failed`. */
+  readonly failing: readonly {
+    readonly checkId: number;
+    readonly name: string;
+  }[];
 }
 
 /** What the runner reports of one job. Times are milliseconds since the epoch. */

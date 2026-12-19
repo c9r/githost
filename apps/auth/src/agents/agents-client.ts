@@ -123,39 +123,6 @@ async function listAgents(
   return response.json<Agents.Page>();
 }
 
-/**
- * `GET /agents?sort=`: a page of the owner's listing rows, in tree order (or the subtree below
- * `below`, an account id) or newest change first (or only those ready for their owner).
- */
-async function listListing(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  q: {
-    readonly sort: "tree" | "changed";
-    /** The subtree's root: an account id, or one of the owner's agents by name. */
-    readonly below: number | string | null;
-    readonly ready: boolean;
-    readonly after: string | null;
-    readonly limit: number | null;
-  },
-): Promise<Agents.ListingPage> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "GET",
-    "/agents" +
-      query({
-        sort: q.sort,
-        below: q.below,
-        ready: q.ready ? 1 : null,
-        after: q.after,
-        limit: q.limit,
-      }),
-    null,
-  );
-  return response.json<Agents.ListingPage>();
-}
-
 /** `GET /agents?tree=1`: a page of the agents below `under` (or from the top), nested. */
 async function agentTree(
   access: Client.AccountAccess,
@@ -385,7 +352,6 @@ async function memberLeft(
 export {
   reassignAgent,
   restoreOwnedAgent,
-  listListing,
   memberLeft,
   getTree,
   resolveAgent,

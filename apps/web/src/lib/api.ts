@@ -203,6 +203,8 @@ export interface RepoDetail {
   permissions?: RepoPermissions;
   /** Archived by its owner: read-only for everyone (GitHub's `archived`), so no write is offered. */
   archived: boolean;
+  /** The repository's wiki is on (its Wiki tab shows). */
+  has_wiki?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;
@@ -1156,7 +1158,8 @@ export function api(
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
-  const HTML_JSON = "application/vnd.github.html+json";
+  // full+json: the notes as written and as HTML both (html+json alone drops `body`, as GitHub's does).
+  const HTML_JSON = "application/vnd.github.full+json";
   // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
   const v3 = (r: string) =>
     r.includes("/")

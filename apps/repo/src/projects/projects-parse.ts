@@ -159,6 +159,7 @@ function parsePatch(b: Json): Projects.ProjectPatch {
     title: strOrNull(b["title"], "title"),
     shortDescription: strOrNull(b["shortDescription"], "shortDescription"),
     readme: strOrNull(b["readme"], "readme"),
+    readmeWas: strOrNull(b["readmeWas"], "readmeWas"),
     public: boolOrNull(b["public"], "public"),
     closed: boolOrNull(b["closed"], "closed"),
     template: boolOrNull(b["template"], "template"),
@@ -238,11 +239,7 @@ function parseFieldPatch(b: Json): Projects.FieldPatch {
   };
 }
 
-function parseItemsQuery(url: URL): {
-  archived: Projects.Archived;
-  first: number;
-  after: string | undefined;
-} {
+function parseItemsQuery(url: URL): Projects.ItemsQuery {
   const a = url.searchParams.get("archived") ?? "no";
   if (a !== "no" && a !== "yes" && a !== "all")
     return contract("archived must be no, yes or all");
@@ -254,7 +251,17 @@ function parseItemsQuery(url: URL): {
     archived: a,
     first,
     after: url.searchParams.get("after") ?? undefined,
+    texts: url.searchParams.get("texts") === "1",
   };
+}
+
+/** GET /items/texts: `items`, comma-separated ids, at most a page's. */
+function parseTextItems(url: URL): number[] {
+  const raw = url.searchParams.get("items") ?? "";
+  const ids = raw === "" ? [] : raw.split(",").map(Number);
+  if (ids.length > Projects.MAX_PAGE || !ids.every(Number.isSafeInteger))
+    return contract(`items takes at most ${String(Projects.MAX_PAGE)} ids`);
+  return ids;
 }
 
 function parseItemAdd(b: Json): Projects.ItemAdd {
@@ -401,9 +408,27 @@ function parseItemPatch(b: Json): Projects.ItemPatch {
             title: strOrNull(draft["title"], "draft title"),
             body: strOrNull(draft["body"], "draft body"),
           },
+    named: namedOf(b["named"]),
     position: positionOf(b["position"]),
     expect: expectOf(b["expect"]),
   };
+}
+
+function namedOf(v: unknown): Projects.NamedSet[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 50)
+    return contract("named must be a list of at most 50");
+  return v.map((n: unknown): Projects.NamedSet => {
+    if (!isObject(n)) return contract("a named value is {field, value}");
+    const value = n["value"];
+    if (
+      value !== null &&
+      typeof value !== "string" &&
+      (typeof value !== "number" || !Number.isFinite(value))
+    )
+      return contract("a named value's value is text, a number or null");
+    return { field: str(n["field"], "named.field"), value };
+  });
 }
 
 function positionOf(v: unknown): Projects.ItemPatch["position"] {
@@ -509,6 +534,19 @@ function parseViewCreate(b: Json): Projects.ViewCreate {
     sortBy: b["sortBy"] === undefined ? [] : sorts(b["sortBy"]),
     groupBy: idsOrNull(b["groupBy"], "groupBy") ?? [],
     verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy") ?? [],
+    sliceBy: idOrNull(b["sliceBy"], "sliceBy"),
+    fieldSums:
+      b["fieldSums"] === undefined || b["fieldSums"] === null
+        ? null
+        : fieldSums(b["fieldSums"]),
+    roadmap:
+      b["roadmap"] === undefined || b["roadmap"] === null
+        ? null
+        : roadmap(b["roadmap"]),
+    columns:
+      b["columns"] === undefined || b["columns"] === null
+        ? null
+        : columns(b["columns"]),
   };
 }
 
@@ -558,7 +596,7 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
         : sorts(b["sortBy"]),
     groupBy: idsOrNull(b["groupBy"], "groupBy"),
     verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy"),
-    // Present and null clears it; absent leaves it.
+    // On the wire (projects-client.ts patchView): a field id sets it, null clears it, absent leaves it.
     sliceBy: slice === undefined ? null : { field: idOrNull(slice, "sliceBy") },
     fieldSums:
       b["fieldSums"] === undefined || b["fieldSums"] === null
@@ -572,6 +610,10 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
       b["columns"] === undefined || b["columns"] === null
         ? null
         : columns(b["columns"]),
+    // On the wire: a view number places it after that view, null first, absent leaves it.
+    after: Object.hasOwn(b, "after")
+      ? { viewNumber: afterOf(b["after"]) }
+      : null,
   };
 }
 
@@ -586,7 +628,8 @@ function idsParam(url: URL, name: string): number[] | null {
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
  * `verticalGroupBy` override the saved view (empty: none); `layout` draws it as another layout
- * would; `slice` picks a slice value; `perCell`;
+ * would; `sliceBy` (a field id, empty: none) and `slice`, which picks a slice value; `fieldSums`
+ * (`count`, number field ids, comma-separated; empty: none); `perCell`;
  * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
  */
@@ -607,6 +650,9 @@ function parseGridQuery(url: URL): Projects.GridQuery {
   if ((group === null) !== (column === null))
     return contract("group and column page one cell together");
   const layout = p.get("layout");
+  const sliceBy = p.get("sliceBy");
+  const sums = p.get("fieldSums");
+  const summed = sums === null || sums === "" ? [] : sums.split(",");
   return {
     layout: layout === null ? null : layoutOf(layout),
     filter: p.get("filter"),
@@ -627,6 +673,19 @@ function parseGridQuery(url: URL): Projects.GridQuery {
     verticalGroupBy: idsParam(url, "verticalGroupBy"),
     perCell,
     slice: p.get("slice"),
+    sliceBy:
+      sliceBy === null
+        ? null
+        : { field: sliceBy === "" ? null : id(Number(sliceBy), "sliceBy") },
+    fieldSums:
+      sums === null
+        ? null
+        : {
+            count: summed.includes("count"),
+            fields: summed
+              .filter((x) => x !== "count")
+              .map((x) => id(Number(x), "fieldSums")),
+          },
     page:
       group !== null && column !== null
         ? after === null
@@ -693,7 +752,11 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
   const first = f === null ? 30 : Number(f);
   if (!Number.isSafeInteger(first) || first < 1 || first > Projects.MAX_PAGE)
     return contract(`first must be 1 to ${String(Projects.MAX_PAGE)}`);
-  return { first, after: url.searchParams.get("after") };
+  return {
+    first,
+    after: url.searchParams.get("after"),
+    texts: url.searchParams.get("texts") === "1",
+  };
 }
 
 export {
@@ -716,6 +779,7 @@ export {
   parseItemAdd,
   parseItemPatch,
   parseItemsQuery,
+  parseTextItems,
   parsePatch,
   parsePosition,
 };

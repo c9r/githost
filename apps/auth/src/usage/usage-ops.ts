@@ -207,8 +207,7 @@ function noteTurn(
   now: number,
 ): void {
   context.storage.transactionSync(() => {
-    if (SessionSql.setActivity(context.sql, ref, turn, now))
-      SessionOps.relist(context);
+    SessionSql.setActivity(context.sql, ref, turn, now);
     if (turn.answered) SessionOps.turnRan(context, ref, turn.at, now);
   });
 }

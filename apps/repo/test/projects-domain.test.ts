@@ -12,6 +12,7 @@ import {
 } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
+import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
@@ -475,6 +476,82 @@ describe("a Project", () => {
     ).toBe(400);
   });
 
+  it("judges the person under mcp's claim exactly as it judges them bare, and takes no other service's", async () => {
+    const through = (
+      on: string,
+      iss: "mcp" | "api" = "mcp",
+      purpose = "projects",
+    ) =>
+      testSeal({
+        iss,
+        key: iss === "mcp" ? TEST_KEYS.mcpPrivate : TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose, on },
+      });
+    const own = await makeProject(OWNER, "p4801", OWNER, "Through mcp");
+    const org = await makeProject(ORG, "projorg", OWNER, "Org through mcp");
+    const read = async (pid: number, token: string) =>
+      (await call(projectOf(pid), token, "GET", "/")).status;
+    const draft = async (pid: number, token: string) =>
+      (await call(projectOf(pid), token, "POST", "/drafts", { title: "t" }))
+        .status;
+    const readToken = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...person(OWNER),
+        token: {
+          id: "t-mcp",
+          scopes: { organization_projects: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    for (const [pid, seal, expected] of [
+      [own.id, await sealOf(OWNER), [200, 201]],
+      [own.id, await sealOf(STRANGER), [404, 404]],
+      [own.id, readToken, [404, 404]],
+      [org.id, readToken, [200, 403]],
+    ] as const) {
+      expect([await read(pid, seal), await draft(pid, seal)]).toEqual(expected);
+      const claim = await through(seal);
+      expect([await read(pid, claim), await draft(pid, claim)]).toEqual(
+        expected,
+      );
+    }
+    // The list's question to the Tenant: the same standing either way.
+    const standing = (token: string) =>
+      ok(
+        call<Projects.StandingAnswer>(
+          tenantOf(OWNER),
+          token,
+          "POST",
+          "/projects/standing",
+          { repos: [] },
+        ),
+      );
+    for (const id of [OWNER, STRANGER])
+      expect(await standing(await through(await sealOf(id)))).toEqual(
+        await standing(await sealOf(id)),
+      );
+    expect((await standing(await through(await sealOf(OWNER)))).standing).toBe(
+      "owner",
+    );
+    // Another purpose of mcp's, or another service's, is a stranger's, even on the owner's seal.
+    for (const claim of [
+      await through(await sealOf(OWNER), "mcp", "session"),
+      await through(await sealOf(OWNER), "api"),
+    ]) {
+      expect([await read(own.id, claim), await draft(own.id, claim)]).toEqual([
+        404, 401,
+      ]);
+      expect((await standing(claim)).standing).toBe("outside");
+    }
+  });
+
   it("holds a person's fine-grained token to its Projects permission, and a full credential to none", async () => {
     const tokenSeal = (id: number, scopes: Record<string, "read" | "write">) =>
       testSeal({
@@ -818,7 +895,7 @@ describe("its fields and items", () => {
     expect(item.content.type).toBe("Issue");
     if (item.content.type === "Issue") {
       expect(item.content.facts.title).toBe("Fix the hooks");
-      expect(item.content.facts.body).toBe("They drop deliveries");
+      expect(item.content.facts).not.toHaveProperty("body");
     }
     // Added again, it's the same item.
     const { item: again } = await ok(
@@ -979,6 +1056,91 @@ describe("its fields and items", () => {
       ),
     );
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
+  });
+
+  it("sets values by the names people see, and answers a view's page with the view and its tabs", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "By name");
+    const P = projectOf(p.id);
+    for (const field of [
+      { name: "Points", dataType: "NUMBER" },
+      { name: "Due", dataType: "DATE" },
+      {
+        name: "Sprint",
+        dataType: "ITERATION",
+        iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+      },
+    ])
+      await ok(call(P, owner, "POST", "/fields", field));
+    const { fields } = await ok(
+      call<Projects.Framed>(P, owner, "GET", "/fields"),
+    );
+    const sprint = fields.find((f) => f.name === "Sprint")?.iteration
+      ?.iterations[0];
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "One" }),
+    );
+    const set = (named: unknown) =>
+      call<Projects.FramedItem>(
+        P,
+        owner,
+        "PATCH",
+        "/items/" + String(item.itemId),
+        { named },
+      );
+    const { item: after } = await ok(
+      set([
+        { field: "status", value: "done" },
+        { field: "Points", value: 3 },
+        { field: "Due", value: "2027-01-05" },
+        { field: "Sprint", value: sprint?.title },
+      ]),
+    );
+    expect(after.values.map((v) => v.kind).sort()).toEqual([
+      "date",
+      "iteration",
+      "number",
+      "option",
+    ]);
+    // One wrong name refuses the whole write, and says what there is.
+    const wrong = await set([
+      { field: "Points", value: 8 },
+      { field: "Status", value: "Shipped" },
+    ]);
+    expect(wrong.status).toBe(422);
+    expect(JSON.stringify(wrong.body)).toContain("Todo, In Progress, Done");
+    const nowhere = await set([{ field: "Size", value: 1 }]);
+    expect(nowhere.status).toBe(422);
+    expect(JSON.stringify(nowhere.body)).toContain("Points");
+    const { item: same } = await ok(
+      call<Projects.FramedItem>(
+        P,
+        owner,
+        "GET",
+        "/items/" + String(item.itemId),
+      ),
+    );
+    expect(same.values).toEqual(after.values);
+    const { item: cleared } = await ok(set([{ field: "Points", value: null }]));
+    expect(cleared.values.map((v) => v.kind)).not.toContain("number");
+
+    // View 0 is the first tab, whichever view was moved there.
+    const { view: made } = await ok(
+      call<{ view: Projects.ViewVal }>(P, owner, "POST", "/views", {
+        name: "Board",
+        layout: "board",
+      }),
+    );
+    await ok(
+      call(P, owner, "PATCH", "/views/" + String(made.number), { after: null }),
+    );
+    const first = await ok(
+      call<Projects.FramedViewItems>(P, owner, "GET", "/views/0/items"),
+    );
+    expect(first.view.name).toBe("Board");
+    expect(first.views.map((v) => v.name)).toEqual(["Board", "View 1"]);
+    expect(first.page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+    expect((await call(P, owner, "GET", "/views/99/items")).status).toBe(404);
   });
 
   it("drops a card in one write, says what it was, and refuses a stale one", async () => {
@@ -1241,6 +1403,165 @@ describe("its items follow their issues", () => {
     expect(await members(repo.id)).toEqual([]);
   });
 
+  it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const { number } = await ok(
+      call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+        title: "Reworded",
+        body: "The first wording",
+      }),
+    );
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number,
+      }),
+    );
+    const { item: draft } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+        title: "A draft",
+        body: "The draft's own text",
+      }),
+    );
+    const texts = async (by: string, ...ids: number[]) =>
+      call<Projects.ItemTexts>(
+        P,
+        by,
+        "GET",
+        "/items/texts?items=" + ids.join(","),
+      );
+    const stored = () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ facts: string }>("SELECT facts FROM items ORDER BY item_id")
+          .toArray()
+          .map((r) => r.facts),
+      );
+    expect((await stored())[0]).not.toContain("The first wording");
+    expect((await ok(texts(owner, item.itemId, draft.itemId))).texts).toEqual([
+      { itemId: item.itemId, body: "The first wording" },
+    ]);
+
+    await ok(
+      call(repoOf(repo.id), owner, "PATCH", "/issues/" + String(number), {
+        body: "The second wording",
+      }),
+    );
+    // Before the repository has told the Project anything.
+    expect((await ok(texts(owner, item.itemId))).texts).toEqual([
+      { itemId: item.itemId, body: "The second wording" },
+    ]);
+    await runDurableObjectAlarm(repoOf(repo.id));
+    expect((await stored())[0]).not.toContain("wording");
+
+    // A member reads the Project and not the private repository; a stranger reads neither.
+    expect(
+      await texts(await sealOf(MEMBER), item.itemId, draft.itemId),
+    ).toEqual({ status: 200, body: { texts: [] } });
+    expect((await texts(await sealOf(STRANGER), item.itemId)).status).toBe(404);
+
+    // A token says what it says of the repository itself: without Issues, no issue's text.
+    const token = async (scopes: Record<string, "read">) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...person(OWNER),
+          token: {
+            id: "texts",
+            scopes: { organization_projects: "read", ...scopes },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+    const held = async (scopes: Record<string, "read">) =>
+      (await ok(texts(await token(scopes), item.itemId))).texts.length;
+    expect([
+      await held({}),
+      await held({ pull_requests: "read" }),
+      await held({ issues: "read" }),
+    ]).toEqual([0, 0, 1]);
+    // And a pull request's text takes Pull requests, as reading it does.
+    await runInDurableObject(
+      repoOf(repo.id),
+      (_o, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE issues SET is_pull = 1 WHERE number = ?",
+          number,
+        );
+      },
+    );
+    expect([
+      await held({ issues: "read" }),
+      await held({ pull_requests: "read" }),
+    ]).toEqual([0, 1]);
+  });
+
+  it("clears the issue text older items kept, and leaves a draft's", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Kept a copy");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const { number } = await ok(
+      call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+        title: "An issue",
+        body: "",
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number,
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/drafts", {
+        title: "A draft",
+        body: "The draft's own text",
+      }),
+    );
+    const facts = (state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ facts: string }>("SELECT facts FROM items ORDER BY item_id")
+        .toArray()
+        .map((r) => JSON.parse(r.facts) as Record<string, unknown>);
+    const before = await runInDurableObject(
+      P,
+      (o: ProjectDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const had = facts(state);
+        // As older code left it: a copy of the body, and the migration not yet run.
+        sql.exec(
+          "UPDATE items SET facts = json_set(facts, '$.body', 'An old copy') WHERE content_type <> 'DraftIssue'",
+        );
+        sql.exec("DELETE FROM _schema");
+        o.schema.forget();
+        sql.exec(
+          "DELETE FROM _migrations WHERE aspect = 'projects' AND version = 7",
+        );
+        return had;
+      },
+    );
+    await ok(call(P, owner, "GET", "/items"));
+    const after = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      facts(state),
+    );
+    expect(after).toEqual(before);
+    expect(after[0]).not.toHaveProperty("body");
+    expect(after[1]).toMatchObject({ body: "The draft's own text" });
+  });
+
   it("runs its workflows as set: Item added, closed and reopened set Status, or nothing when off", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Workflows");
@@ -1407,6 +1728,25 @@ describe("its items follow their issues", () => {
     expect(refused.status).toBe(422);
   });
 
+  it("refuses a README written over one that has changed since, and keeps the one there", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Two writers");
+    const write = (body: object) =>
+      call<Projects.ProjectVal>(projectOf(p.id), owner, "PATCH", "/", body);
+    await ok(write({ readme: "one", readmeWas: "" }));
+    expect((await write({ readme: "two", readmeWas: "" })).status).toBe(409);
+    const seen = await ok(
+      call<Projects.ProjectView>(projectOf(p.id), owner, "GET", "/"),
+    );
+    expect(seen.project.readme).toBe("one");
+    // Read as it is now, the same text already there, or not asked: each goes through.
+    expect((await ok(write({ readme: "two", readmeWas: "one" }))).readme).toBe(
+      "two",
+    );
+    await ok(write({ readme: "two", readmeWas: "one" }));
+    expect((await ok(write({ readme: "three" }))).readme).toBe("three");
+  });
+
   it("copies a Project: its fields, views, workflows and drafts, numbered by the new owner, as the caller", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Source");
@@ -1548,10 +1888,21 @@ describe("its items follow their issues", () => {
     );
     expect(item.itemId).toBe(draft.itemId);
     if (item.content.type !== "Issue") throw new Error("not an issue");
-    expect([item.content.facts.title, item.content.facts.body]).toEqual([
-      "Sketch the panel",
-      "First notes.",
-    ]);
+    expect(item.content.facts.title).toBe("Sketch the panel");
+    // Its text went to the issue, and the Project keeps none of it.
+    expect(item.content.facts).not.toHaveProperty("body");
+    expect(
+      (
+        await ok(
+          call<Projects.ItemTexts>(
+            projectOf(p.id),
+            owner,
+            "GET",
+            "/items/texts?items=" + String(item.itemId),
+          ),
+        )
+      ).texts,
+    ).toEqual([{ itemId: item.itemId, body: "First notes." }]);
     expect(item.values.find((v) => v.fieldId === status?.fieldId)).toEqual({
       fieldId: status?.fieldId,
       kind: "option",
@@ -1801,6 +2152,71 @@ describe("a Project's views", () => {
     );
     expect(after.view.roadmap.targetField).toBeNull();
     expect(after.view.roadmap.markers).toEqual([{ kind: "milestone" }]);
+    // A view made whole in one create (Duplicate, "Save as new view"): githost's settings too.
+    const whole = await ok(
+      call<Projects.FramedView>(projectOf(p.id), owner, "POST", "/views", {
+        name: "Copy",
+        layout: "table",
+        groupBy: [id("Status")],
+        sliceBy: id("Status"),
+        fieldSums: { fields: [estimate.field.fieldId], count: true },
+        roadmap: { startField: null, targetField: null, zoom: "year" },
+        columns: { limits: {}, hidden: ["none"] },
+      }),
+    );
+    expect(whole.view).toMatchObject({
+      groupBy: [id("Status")],
+      sliceBy: id("Status"),
+      fieldSums: { fields: [estimate.field.fieldId], count: true },
+      columns: { hidden: ["none"] },
+    });
+    expect(whole.view.roadmap.zoom).toBe("year");
+    // Reordered (updateProjectV2ViewPosition): after a view, or first; a patch without `after`
+    // leaves the order, and a null slice on the wire clears it.
+    const order = async () =>
+      (
+        await ok(
+          call<Projects.FramedViews>(projectOf(p.id), owner, "GET", "/views"),
+        )
+      ).views.map((v) => v.number);
+    const before = await order();
+    const w = String(whole.view.number);
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/" + w, { after: null }),
+    );
+    expect(await order()).toEqual([whole.view.number, ...before.slice(0, -1)]);
+    const first = before[0] ?? 0;
+    const moved = await ok(
+      call<Projects.FramedView>(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/views/" + w,
+        {
+          after: first,
+          sliceBy: null,
+        },
+      ),
+    );
+    expect(moved.view.sliceBy).toBeNull();
+    expect(await order()).toEqual([
+      first,
+      whole.view.number,
+      ...before.slice(1, -1),
+    ]);
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/" + w, { name: "Copied" }),
+    );
+    expect(await order()).toEqual([
+      first,
+      whole.view.number,
+      ...before.slice(1, -1),
+    ]);
+    expect(await refused({ after: Number(w) }, "/views/" + w, "PATCH")).toBe(
+      422,
+    );
+    expect(await refused({ after: 999 }, "/views/" + w, "PATCH")).toBe(422);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/" + w));
     // Deleted, a number isn't reused; the last view stays.
     await ok(call(projectOf(p.id), owner, "DELETE", "/views/2"));
     await ok(call(projectOf(p.id), owner, "DELETE", "/views/3"));
@@ -1810,8 +2226,8 @@ describe("a Project's views", () => {
         layout: "table",
       }),
     );
-    expect(again.view.number).toBe(4);
-    await ok(call(projectOf(p.id), owner, "DELETE", "/views/4"));
+    expect(again.view.number).toBe(5);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/5"));
     expect(
       (await call(projectOf(p.id), owner, "DELETE", "/views/1")).status,
     ).toBe(422);
@@ -2184,6 +2600,18 @@ describe("a view's grid", () => {
       plain.groups[0]?.sums,
       plain.columns[0]?.sums,
     ]).toEqual([null, null, null]);
+    // An unsaved slice and sums answer as saved ones would, and the view keeps neither.
+    const unsaved = await grid(
+      `?sliceBy=${String(sprint.fieldId)}&fieldSums=count,${String(points.fieldId)}`,
+    );
+    expect([unsaved.slice?.field, unsaved.groups[0]?.sums]).toEqual([
+      sprint.fieldId,
+      { count: 3, fields: { [String(points.fieldId)]: 8 } },
+    ]);
+    expect([unsaved.view.sliceBy, unsaved.view.fieldSums.count]).toEqual([
+      null,
+      false,
+    ]);
     await ok(
       call(P, owner, "PATCH", "/views/" + n, {
         sliceBy: sprint.fieldId,
@@ -2211,6 +2639,9 @@ describe("a view's grid", () => {
       count: 3,
       fields: { [pts]: 8 },
     });
+    // An address can turn the view's own off.
+    const off = await grid("?sliceBy=&fieldSums=");
+    expect([off.slice, off.groups[0]?.sums]).toEqual([null, null]);
     // The slice picks a value: counts stay the filter's, totals and sums are the slice's.
     const one = await grid("?slice=" + encodeURIComponent(s1?.id ?? ""));
     expect([
@@ -2378,8 +2809,12 @@ describe("a Project's admins (githost#133)", () => {
     // As it stood before: no row for its creator, and the migration not yet run.
     await runInDurableObject(
       projectOf(p.id),
-      (_o, state: DurableObjectState) => {
+      (o: ProjectDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
+        // Older code recorded no version of today's list (lib/migrate.ts Schema), and the next
+        // request comes to a new isolate that remembers nothing.
+        sql.exec("DELETE FROM _schema");
+        o.schema.forget();
         sql.exec("DROP TRIGGER audit_collaborators_ad");
         sql.exec("DELETE FROM collaborators");
         sql.exec(

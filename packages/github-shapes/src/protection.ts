@@ -1,6 +1,6 @@
 // GitHub's branch protection JSON (docs/api/repositories.md "Branch protection"), from Repo's rule
 // (apps/repo's Protection.Val) and the names a front resolved for it. Our additions are extra
-// fields only: the merger-approval rule, the merge queue (a ruleset's parameters, in GitHub), and
+// fields only: the merge queue (a ruleset's parameters, in GitHub), and
 // the pattern as Repo normalized it.
 import { repoApiUrl, type Shaping } from "./people.ts";
 import { simpleUser } from "./users.ts";
@@ -56,11 +56,20 @@ const branchOf = (pattern: string): string =>
 
 const enabled = (on: boolean) => ({ enabled: on });
 
-export function protectionShape(s: Shaping, p: ProtectionFacts) {
+/**
+ * GitHub's branch protection. `branch`: the branch it was asked for, which its URLs name, as
+ * GitHub's do (a pattern's rule read through `release/1.0` is `…/branches/release%2F1.0/protection`);
+ * left out, the rule's own pattern.
+ */
+export function protectionShape(
+  s: Shaping,
+  p: ProtectionFacts,
+  branch?: string,
+) {
   const url =
     repoApiUrl(s.origin, s.repo) +
     "/branches/" +
-    encodeURIComponent(branchOf(p.pattern)) +
+    encodeURIComponent(branch ?? branchOf(p.pattern)) +
     "/protection";
   const r = p.rule;
   return {

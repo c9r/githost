@@ -27,6 +27,9 @@ const MAX_ASSIGNEES = 10;
 /** Longest title (the gateway's 1024) and body (GitHub's 65536), in characters. */
 const MAX_TITLE = 1024;
 const MAX_BODY = 65_536;
+/** Possible duplicates: how many open issues, newest first, are looked through, and how many answered. */
+const SIMILAR_READ = 500;
+const SIMILAR_MAX = 5;
 /**
  * GitHub's sub-issue caps: sub-issues under one parent, and levels of nesting (a parent with no parent
  * is level 1). The first keeps a reorder, which renumbers the siblings, bounded; the second, the walk
@@ -830,6 +833,14 @@ interface IssuePageParams {
 /** How many numbers one link-facts read takes: a page's bodies' `#n` candidates. */
 const MAX_LINK_NUMBERS = 2000;
 
+/** How many issues one texts read takes: a page of a Project's items. */
+const MAX_TEXTS = 100;
+
+/** GET /issues/texts: the text of each asked for that's here, for a page that shows several. */
+interface IssueTexts {
+  readonly texts: readonly { readonly number: number; readonly body: string }[];
+}
+
 /**
  * GET /issues/link-facts: which of a page's `#n` references exist here, and which are pull
  * requests, so a body's autolinks render in one read (with the directory's and the engine's).
@@ -895,7 +906,18 @@ interface Subscription {
   readonly at: number;
 }
 
+/** GET /issues/similar: possible duplicates, the most alike first. */
+interface Similar {
+  readonly items: readonly {
+    readonly number: number;
+    readonly title: string;
+    readonly isPull: boolean;
+  }[];
+}
+
 export type {
+  IssueTexts as Texts,
+  Similar,
   MentionHeard,
   SubscribedBy,
   Subscription,
@@ -978,11 +1000,14 @@ export {
   MAX_ITEM,
   MAX_LABELS,
   MAX_LINK_NUMBERS,
+  MAX_TEXTS,
   MAX_SUB_DEPTH,
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
   MAX_TITLE,
   REACTIONS,
+  SIMILAR_MAX,
+  SIMILAR_READ,
   TIMELINE_BYTES,
   parseTimelineCursor,
   TIMELINE_HEAD,

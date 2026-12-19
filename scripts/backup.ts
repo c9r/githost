@@ -28,6 +28,7 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -73,6 +74,8 @@ export interface ObjectEntry {
 export interface Contents {
   tables: Record<string, { rows: number; sha256: string }>;
   objects: ObjectEntry[];
+  /** Packs that came as the server has them and fail git's own checksum: damaged before the backup. */
+  damaged?: string[];
   gone?: string[];
   /** grants.json's sha256: the repository's direct grants and team grants, by login and slug. */
   grants?: { sha256: string };
@@ -86,8 +89,18 @@ interface Manifest {
   id: string;
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
-  tables: { name: string; columns: string[]; rows: number }[];
+  /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
+  tables: {
+    name: string;
+    columns: string[];
+    rows: number;
+    unknown?: true;
+    /** Id columns githost expects and the table lacks: ids it holds under other names won't be mapped. */
+    missing_ids?: string[];
+  }[];
   prefixes: unknown[];
+  /** Tables the export left out because githost doesn't know them, each with its rows. */
+  unlisted?: Record<string, number>;
 }
 /** An account as the accounts file holds it (GET /api/admin/accounts/:name, plus what exportAccounts adds). */
 interface Member {
@@ -228,6 +241,52 @@ function quiet(r: Response, stop: AbortController, ms: number): Response {
   });
 }
 
+/**
+ * An error and the causes under it, each with its code: undici's bare "fetch failed" says what failed
+ * only in its cause (ECONNRESET, UND_ERR_SOCKET, a refused connection), which a printed message drops.
+ */
+export function told(e: unknown): string {
+  const parts: string[] = [];
+  for (
+    let at: unknown = e, n = 0;
+    at !== undefined && at !== null && n < 5;
+    n++
+  ) {
+    if (at instanceof Error) {
+      const code: unknown = Reflect.get(at, "code");
+      const said =
+        (typeof code === "string" ? `${code} ` : "") +
+        `${at.name}: ${at.message}`;
+      // fetchSaying's message holds its causes already: each is said once.
+      if (!parts.some((p) => p.includes(said))) parts.push(said);
+      at = at.cause;
+    } else {
+      parts.push(typeof at === "string" ? at : JSON.stringify(at));
+      break;
+    }
+  }
+  return parts.join(" <- ");
+}
+
+/**
+ * fetch, whose failure to get an answer names the request, how long it waited, and why
+ * (gate run 982: "TypeError: fetch failed", and nothing more, from two suites at once).
+ */
+export async function fetchSaying(
+  url: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const t0 = Date.now();
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    throw new Error(
+      `${init.method ?? "GET"} ${url}: no answer after ${String(Date.now() - t0)} ms: ${told(e)}`,
+      { cause: e },
+    );
+  }
+}
+
 export function client(
   base: string,
   token: string,
@@ -245,7 +304,7 @@ export function client(
       const timer = setTimeout(() => stop.abort(), limit);
       let r: Response;
       try {
-        r = await fetch(base + path, {
+        r = await fetchSaying(base + path, {
           method,
           headers: {
             authorization: `Bearer ${token}`,
@@ -262,7 +321,7 @@ export function client(
         // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
         if (SAFE_AGAIN.has(method) && attempt < 5) {
           log(
-            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : String(error)}; trying again`,
+            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : told(error)}; trying again`,
           );
           await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
           continue;
@@ -526,6 +585,17 @@ function ownerAndName(full: string): { owner: string; name: string } {
   return { owner, name };
 }
 
+/** Whether the export in `dir` is a repository's wiki: by its own row (`wiki_of`), never by its name. */
+function isWikiExport(dir: string): boolean {
+  const file = join(dir, "tables", "repo.jsonl");
+  if (!existsSync(file)) return false;
+  const [head, row] = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  if (head === undefined || row === undefined) return false;
+  const { columns } = JSON.parse(head) as { columns: string[] };
+  const at = columns.indexOf("wiki_of");
+  return at !== -1 && ((JSON.parse(row) as unknown[])[at] ?? null) !== null;
+}
+
 /** GitHub's REST path of a repository. */
 const v3Path = ({ owner, name }: { owner: string; name: string }) =>
   `/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
@@ -702,14 +772,20 @@ async function sha256File(file: string) {
   return h.digest("hex");
 }
 
-/** Export one repository into `dir`. Returns its contents (also written to contents.json). */
+/**
+ * Export one repository into `dir`. Returns its contents (also written to contents.json).
+ * `previous`, an earlier whole export of the same repository, lends the packs it holds: a pack's key
+ * is its own (a time and a UUID) and a pack never changes, so a repeat backup fetches only new ones.
+ */
 export async function exportRepo(
   c: Client,
   full: string,
   dir: string,
+  previous?: string,
 ): Promise<Contents> {
   const t0 = Date.now();
   rmSync(dir, { recursive: true, force: true });
+  const held = previous === undefined ? undefined : heldPacks(previous);
   mkdirSync(join(dir, "tables"), { recursive: true });
   // As restoreRepo: a bare name is the acceptance organization's.
   const { owner, name } = ownerAndName(full);
@@ -738,22 +814,56 @@ export async function exportRepo(
   }, PROGRESS_EVERY_MS);
   told.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
+  const count = (t: string, n: number) => `${t} (${String(n)} rows)`;
+  const unknown = m.tables.filter((t) => t.unknown === true);
+  if (unknown.length > 0)
+    log(
+      `${full}: copied, though githost doesn't know them and a restore won't put them back: ${unknown.map((t) => count(t.name, t.rows)).join(", ")}`,
+    );
+  const short = m.tables.filter((t) => (t.missing_ids ?? []).length > 0);
+  if (short.length > 0)
+    log(
+      `${full}: tables without id columns githost expects, so a restore won't map those ids: ${short.map((t) => `${t.name} (${(t.missing_ids ?? []).join(", ")})`).join(", ")}`,
+    );
+  const unlisted = Object.entries(m.unlisted ?? {});
+  if (unlisted.length > 0)
+    log(
+      `${full}: not complete: left out tables githost doesn't know: ${unlisted.map(([t, n]) => count(t, n)).join(", ")}`,
+    );
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
-    for (const p of m.packs)
+    for (const p of m.packs) {
+      const path = `packs/${p.key}`;
+      const lent = await reuse(held?.get(path), p.bytes, dir);
+      if (lent !== null) {
+        progress.bytes += lent.size;
+        progress.objects++;
+        contents.objects.push(lent);
+        continue;
+      }
+      const sum = new PackSum();
       contents.objects.push(
         (await download(
           c,
           api,
           m.id,
-          `packs/${p.key}`,
+          path,
           dir,
           false,
           p.bytes,
           progress,
+          sum,
         ))!,
       );
+      // Kept all the same: it's what the server has, and the rest of the repository is sound.
+      if (!sum.whole()) {
+        (contents.damaged ??= []).push(path);
+        log(
+          `${full}: ${path} fails git's own checksum as the server sends it: the server's copy is damaged`,
+        );
+      }
+    }
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
       const out = createWriteStream(file);
@@ -814,7 +924,14 @@ export async function exportRepo(
     const grantsFile = join(dir, "grants.json");
     writeFileSync(
       grantsFile,
-      JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
+      JSON.stringify(
+        // Who may use a wiki is its repository's to say: it has no grants of its own to ask for.
+        isWikiExport(dir)
+          ? ({ collaborators: [], teams: [], shutOut: [] } satisfies Grants)
+          : await exportGrants(c, api, m.id),
+        null,
+        2,
+      ) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
     const keys = await exportKeys(c, api, m.id);
@@ -841,6 +958,77 @@ export async function exportRepo(
   return contents;
 }
 
+/**
+ * Whether a git pack's bytes are the ones git wrote: a pack ends with the SHA-1 of all before it. The
+ * sha256 a backup records is of the bytes that came, so it vouches for a pack that came damaged.
+ */
+class PackSum {
+  readonly #sum = createHash("sha1");
+  #tail: Buffer = Buffer.alloc(0);
+  update(chunk: Buffer): void {
+    const all = Buffer.concat([this.#tail, chunk]);
+    const end = Math.max(0, all.length - 20);
+    this.#sum.update(all.subarray(0, end));
+    this.#tail = all.subarray(end);
+  }
+  whole(): boolean {
+    return this.#sum.digest().equals(this.#tail);
+  }
+}
+
+/** The packs a finished earlier export lists, by path, each with the file it lies in. */
+function heldPacks(
+  previous: string,
+): Map<string, { entry: ObjectEntry; file: string }> {
+  const held = new Map<string, { entry: ObjectEntry; file: string }>();
+  let contents: Contents;
+  try {
+    contents = JSON.parse(
+      readFileSync(join(previous, "contents.json"), "utf8"),
+    ) as Contents;
+  } catch {
+    return held; // None yet, or one that can't be read: every pack is fetched.
+  }
+  if (contents.complete !== true) return held;
+  for (const entry of contents.objects)
+    if (entry.path.startsWith("packs/"))
+      held.set(entry.path, {
+        entry,
+        file: join(previous, localPath(entry.path)),
+      });
+  return held;
+}
+
+/**
+ * An earlier export's pack linked into `dir`, with no fetch, or null for one to fetch: none held, not
+ * the length the server lists, or bytes that aren't the ones recorded or fail git's own checksum, so
+ * damage never passes into the next backup. A disk that takes no hard links has its packs fetched.
+ */
+async function reuse(
+  held: { entry: ObjectEntry; file: string } | undefined,
+  bytes: number,
+  dir: string,
+): Promise<ObjectEntry | null> {
+  if (held === undefined || held.entry.size !== bytes) return null;
+  const file = join(dir, localPath(held.entry.path));
+  try {
+    const h = createHash("sha256");
+    const sum = new PackSum();
+    for await (const chunk of createReadStream(
+      held.file,
+    ) as AsyncIterable<Buffer>) {
+      h.update(chunk);
+      sum.update(chunk);
+    }
+    if (h.digest("hex") !== held.entry.sha256 || !sum.whole()) return null;
+    mkdirSync(dirname(file), { recursive: true });
+    linkSync(held.file, file);
+  } catch {
+    return null;
+  }
+  return held.entry;
+}
+
 async function download(
   c: Client,
   api: string,
@@ -852,6 +1040,7 @@ async function download(
   bytes?: number,
   /** Where the bytes that come are counted as they come, for the run's progress lines. */
   progress?: { bytes: number; objects: number },
+  sum?: PackSum,
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -871,6 +1060,7 @@ async function download(
     async function* (src: AsyncIterable<Buffer>) {
       for await (const chunk of src) {
         h.update(chunk);
+        sum?.update(chunk);
         size += chunk.length;
         if (progress !== undefined) progress.bytes += chunk.length;
         yield chunk;
@@ -991,6 +1181,12 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   for (const o of contents.objects)
     await upload(c, api, id, o, join(dir, localPath(o.path)));
   for (const t of m.tables) {
+    if (t.unknown === true) {
+      log(
+        `${full}: ${t.name}'s ${String(t.rows)} rows stay in the copy: githost didn't know the table when it was exported`,
+      );
+      continue;
+    }
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean);
@@ -1633,13 +1829,14 @@ export async function exportFresh(
   c: Client,
   full: string,
   dir: string,
+  previous?: string,
 ): Promise<Contents> {
   try {
-    return await exportRepo(c, full, dir);
+    return await exportRepo(c, full, dir, previous);
   } catch (e) {
     if (!(e as Error).message.includes("no such export")) throw e;
     log(`${full}: its export was dropped mid-run; once more on a fresh one`);
-    return await exportRepo(c, full, dir);
+    return await exportRepo(c, full, dir, previous);
   }
 }
 
@@ -1707,7 +1904,7 @@ export async function backupAll(
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
-        const t = await exportFresh(c, name, tmp);
+        const t = await exportFresh(c, name, tmp, target);
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);

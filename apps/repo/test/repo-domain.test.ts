@@ -204,9 +204,12 @@ function fakes(
         }),
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
+        wikiOf: async () => null,
         markDeleted: async (repoId, deletedBy) => {
           calls.push(
             `markDeleted ${String(repoId)}` +
@@ -691,6 +694,43 @@ describe("Repo shell", () => {
       await drain(r.stub);
     }
     expect(f.beacon.purged).toEqual([repoId, shown.repoId]);
+  });
+
+  it("purges the beacon of its wiki too, when it's made private, deleted, or has its wiki turned off", async () => {
+    const changes: (readonly [string, string | undefined, boolean])[] = [
+      ["PATCH", JSON.stringify({ visibility: "private" }), true],
+      ["DELETE", undefined, true],
+      ["PATCH", JSON.stringify({ settings: { hasWiki: false } }), false],
+    ];
+    for (const [method, body, own] of changes) {
+      const f = fakes();
+      const { stub, repoId } = await repo("public", f);
+      await runInDurableObject(
+        stub,
+        (instance: RepoDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE repo SET wiki_id = 4242");
+          // The context carries the ports it was built with: rebuilt on the next call.
+          instance.context = undefined;
+          instance.ports = {
+            ...f.ports,
+            wikis: {
+              construct: () => Promise.reject(new Error("unused")),
+              state: () => Promise.reject(new Error("unused")),
+              sync: () => Promise.resolve(),
+              purge: () => Promise.reject(new Error("unused")),
+            },
+          };
+        },
+      );
+      const res = await stub.fetch("https://repo/", {
+        method,
+        headers: { ...(await as(OWNER)), "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(res.ok).toBe(true);
+      await drain(stub);
+      expect(f.beacon.purged).toEqual(own ? [repoId, 4242] : [4242]);
+    }
   });
 
   it("retries a refused purge, and stops once the beacon's max-age has done its work", async () => {

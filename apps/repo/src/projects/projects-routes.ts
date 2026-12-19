@@ -2,6 +2,8 @@
 // caller's seal, or none for a stranger; the Project decides who may (projects-ops.ts). Its owner's
 // Tenant alone constructs one. Bounds: the owner's Tenant for the caller's standing (1), and per
 // route what more it reaches: an item's Repo, the directory.
+import * as Projects from "./projects.ts";
+import type { OpenedClaims } from "@githost/lib/claims";
 import {
   anonymous,
   principal,
@@ -15,8 +17,23 @@ const CONSTRUCT = service(["repo"], "projects");
 /** An item's Repo telling it its issue changed (project-items-ops.ts). */
 const FACTS = service(["repo"], "project-facts");
 
-const READ = [anonymous, principal];
-const WRITE = [principal];
+/** mcp's Projects tools, on the caller's seal: the Project judges the principal under it. */
+const MCP = service(["mcp"], "projects");
+
+/**
+ * The principal mcp's Projects tools act on and its seal, when the claims are mcp's for `projects`.
+ * A route open to a signed-out caller lets any claims through, so this names the issuer and purpose
+ * itself: another service's claim on a person's seal stays a stranger's.
+ */
+function underMcp(opened: OpenedClaims | undefined) {
+  if (opened?.iss !== "mcp" || opened.claims.kind !== "service")
+    return undefined;
+  const { purpose, acting } = opened.claims;
+  return purpose === "projects" && acting.kind === "on" ? acting : undefined;
+}
+
+const READ = [anonymous, principal, MCP];
+const WRITE = [principal, MCP];
 
 const PROJECTS_ROUTES: readonly Route[] = [
   {
@@ -142,7 +159,16 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. The Tenant (1).",
+      "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. With ?texts=1 the page ends before its items come from more than MAX_TEXT_REPOS repositories. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items/texts",
+    accepts: READ,
+    subrequests: 1 + Projects.MAX_TEXT_REPOS,
+    summary:
+      "Projects.ItemTexts: what the issue or pull request of each of `items` (comma-separated ids, at most 100) says now, read from its repository as the caller may; one the caller can't read is left out. The Tenant (1), then each repository's GET /issues/texts (1 each, at most MAX_TEXT_REPOS: a page asked with `texts=1` holds no more; more is a 422).",
   },
   {
     aspect: "projects",
@@ -267,7 +293,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
+      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's; githost's own settings too, so a duplicate is one create) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -284,7 +310,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.ViewPatch (updateProjectV2View, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. The Tenant (1).",
+      "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -338,8 +364,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "Projects.FramedItems: GitHub's view items, the view's filter applied, in its order, a page (first, after). The Tenant (1).",
+      "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
   },
 ];
 
-export { CONSTRUCT, PROJECTS_ROUTES };
+export { CONSTRUCT, PROJECTS_ROUTES, underMcp };

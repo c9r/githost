@@ -4793,9 +4793,10 @@ async function realRunnerChecks(
     await check(
       "ci: end to end: a job finds nothing that opens githost or another job (runner environment, file descriptors, the runner's door, another job's report route, the administrator's routes, another repository's git)",
       async () => {
-        // What a job could read of its runner: nothing of githost's own. Here (no sandbox
-        // in an agent's session) the job is unisolated by the test's explicit choice, so it can read
-        // the runner's environment: what it finds still opens nothing past its own dispatch.
+        // What a job could read of its runner: nothing of githost's own. Where no sandbox works (an
+        // agent's session) the job is unisolated by the test's explicit choice, so it can read the
+        // runner's environment: what it finds still opens nothing past its own dispatch. Where one
+        // works (bubblewrap on GitHub's Linux machines), the job is isolated besides.
         const w = join(tmp, "esc");
         await git(tmp, "init", "-q", "-b", "main", w);
         mkdirSync(join(w, ".github/workflows"), { recursive: true });
@@ -4938,9 +4939,14 @@ async function realRunnerChecks(
           ...probes("admin"),
           ...probes("othergit"),
         ];
-        expect(
-          log.includes("is not isolated"),
-          "the job's log says it ran unisolated",
+        // The log says how the job was isolated, and warns exactly when it wasn't: an agent's session
+        // has no working sandbox (the test allows unisolated jobs), GitHub's Linux machines have
+        // bubblewrap (crates/runner/src/exec.rs describe()).
+        const sandbox = /Sandbox: (.*)/.exec(log)?.[1] ?? "";
+        eq(
+          [sandbox !== "", log.includes("is not isolated")],
+          [true, sandbox.startsWith("NONE")],
+          `the job's log says whether it ran isolated (${sandbox})`,
         );
         // Last: the administrator's routes answer a job's seal 422, not 401 (auth refuses any
         // credential past 256 characters as a malformed body: apps/auth/src/credential/credential-ops.ts:228-239,

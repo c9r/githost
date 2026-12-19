@@ -21,6 +21,7 @@ import {
   sweepVersions,
 } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -513,8 +514,16 @@ function setState(
     updatedAt: now,
   });
   // A pull request closed or merged is no longer active work: its rows leave the overlap index.
-  if (closing && row.isPull !== 0)
+  // Its overlaps row goes, and the pull requests its check named are checked again.
+  if (closing && row.isPull !== 0) {
     OverlapOps.pullClosed(access, row.number, now);
+    OverlapsOps.pullClosed(
+      access,
+      row.number,
+      change.mergedAs !== undefined,
+      now,
+    );
+  }
   happened(
     access,
     acting,
@@ -1192,7 +1201,11 @@ function commentOn(
       body,
       now,
     );
-    IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: post.number,
+      commentsDelta: 1,
+      updatedAt: now,
+    });
     const told = IssuesReach.payloadReach(reach);
     emit(
       access,
@@ -1328,7 +1341,11 @@ function deleteComment(
       now,
       acting.actor.accountId,
     );
-    IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: row.number,
+      commentsDelta: -1,
+      updatedAt: now,
+    });
     emit(
       access,
       acting,
@@ -1902,7 +1919,11 @@ function restoreVersion(
       if (row.deletedAt !== null)
         IssuesSql.markCommentDeleted(sql, id, null, null);
       IssuesSql.updateCommentBody(sql, id, body, now);
-      IssuesSql.update(sql, { number: row.number, updatedAt: now });
+      IssuesSql.update(sql, {
+        number: row.number,
+        ...(row.deletedAt !== null ? { commentsDelta: 1 } : {}),
+        updatedAt: now,
+      });
       emit(
         access,
         acting,

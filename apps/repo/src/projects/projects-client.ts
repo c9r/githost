@@ -175,20 +175,41 @@ async function deleteField(
 async function listItems(
   access: Projects.ProjectAccess,
   projectId: number,
-  q: {
-    readonly archived: Projects.Archived;
-    readonly first: number;
-    readonly after: string | undefined;
-  },
+  q: Projects.ItemsQuery,
 ): Promise<Projects.FramedItems> {
   const params = new URLSearchParams({
     archived: q.archived,
     first: String(q.first),
   });
   if (q.after !== undefined) params.set("after", q.after);
+  if (q.texts) params.set("texts", "1");
   return (
     await callProject(access, projectId, "GET", "/items?" + params.toString())
   ).json<Projects.FramedItems>();
+}
+
+/**
+ * What these items' issues and pull requests say now, by item (GET /items/texts, 1; none for drafts
+ * alone): a page asked with `texts`, or one item. One the caller can't read isn't there.
+ */
+async function itemTexts(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  items: readonly Projects.ItemVal[],
+): Promise<ReadonlyMap<number, string>> {
+  const ids = items
+    .filter((i) => Projects.contentFacts(i.content) !== undefined)
+    .map((i) => i.itemId);
+  if (ids.length === 0) return new Map();
+  const got = await (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/items/texts?items=" + ids.join(","),
+    )
+  ).json<Projects.ItemTexts>();
+  return new Map(got.texts.map((t) => [t.itemId, t.body]));
 }
 
 async function getItem(
@@ -374,8 +395,29 @@ async function patchView(
   p: Projects.ViewPatch,
 ): Promise<Projects.FramedView> {
   return (
-    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/views/" + seg(number),
+      viewPatchBody(p),
+    )
   ).json<Projects.FramedView>();
+}
+
+/**
+ * A ViewPatch on the wire (projects-parse.ts parseViewPatch): what it leaves (null) is absent, and
+ * the slice and the place are bare, so a null there is "clear it" and "first", never "leave it".
+ */
+function viewPatchBody(p: Projects.ViewPatch): Record<string, unknown> {
+  const { sliceBy, after, ...rest } = p;
+  return {
+    ...Object.fromEntries<unknown>(
+      Object.entries(rest).filter(([, v]) => v !== null),
+    ),
+    ...(sliceBy === null ? {} : { sliceBy: sliceBy.field }),
+    ...(after === null ? {} : { after: after.viewNumber }),
+  };
 }
 
 async function deleteView(
@@ -403,6 +445,14 @@ function gridParams(q: Projects.GridQuery): URLSearchParams {
   p.set("perCell", String(q.perCell));
   if (q.layout !== null) p.set("layout", q.layout);
   if (q.slice !== null) p.set("slice", q.slice);
+  if (q.sliceBy !== null) p.set("sliceBy", String(q.sliceBy.field ?? ""));
+  if (q.fieldSums !== null)
+    p.set(
+      "fieldSums",
+      [...(q.fieldSums.count ? ["count"] : []), ...q.fieldSums.fields].join(
+        ",",
+      ),
+    );
   if ("cell" in q.page) {
     p.set("group", q.page.cell.group);
     p.set("column", q.page.cell.column);
@@ -503,9 +553,10 @@ async function viewItems(
   projectId: number,
   number: number,
   q: Projects.ViewItemsQuery,
-): Promise<Projects.FramedItems> {
+): Promise<Projects.FramedViewItems> {
   const p = new URLSearchParams({ first: String(q.first) });
   if (q.after !== null) p.set("after", q.after);
+  if (q.texts) p.set("texts", "1");
   return (
     await callProject(
       access,
@@ -513,7 +564,7 @@ async function viewItems(
       "GET",
       "/views/" + seg(number) + "/items?" + p.toString(),
     )
-  ).json<Projects.FramedItems>();
+  ).json<Projects.FramedViewItems>();
 }
 
 export type { ItemWrite };
@@ -546,6 +597,7 @@ export {
   linkRepo,
   listFields as fields,
   listItems as items,
+  itemTexts as texts,
   moveItem,
   patchField,
   patchItem,

@@ -22,7 +22,7 @@ import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type * as Pulls from "@githost/repo/pulls";
+import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
@@ -244,7 +244,11 @@ export function userOf(named: Names, id: number): User {
       ...(g.placeholder ? { imported: true as const } : {}),
     };
   // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
-  return { login: id === NOBODY ? "ghost" : String(id), type: "User" };
+  return {
+    login: id === NOBODY ? "ghost" : String(id),
+    type: "User",
+    nobody: true,
+  };
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -428,6 +432,10 @@ export function pullOf(
       fork: p.head.repoId !== p.repoId,
     },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
+    head_not_copied:
+      p.headCopy?.missing == null
+        ? null
+        : Pulls.HEAD_MISSING[p.headCopy.missing],
     draft: p.draft,
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
@@ -1013,6 +1021,7 @@ export function queueEntryOf(
         ? null
         : {
             state: e.checks.state,
+            waiting: e.checks.waiting,
             contexts: e.checks.contexts.map(groupCheckOf),
           },
   };

@@ -124,6 +124,38 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("gives whom a retired agent's work is handed to no look: it would read what they're being told", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        acting(PERSON, "write"),
+        { create: { title: "Handed on", assignees: [AGENT] }, mentions: [] },
+        T0,
+      ).number;
+      const row = IssuesSql.selectRow(sql, n);
+      if (row === undefined) throw new Error("no issue");
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.setAssignees(access, owner, row, [OWNER], T0 + 1, {
+        accountId: AGENT,
+        ownerId: OWNER,
+      });
+      return recordAll(access, after);
+    });
+    // The agent's own line may have been passed to its heir already, and waits there unsettled: a
+    // look from the removal would read it, and the assignment after it would then change nothing.
+    expect(out.map((e) => [e.type, told(e.puts)])).toEqual([
+      ["issues.unassigned", { ["inbox:" + String(AGENT)]: "assign" }],
+      [
+        "issues.assigned",
+        {
+          ["inbox:" + String(PERSON)]: "author",
+          ["inbox:" + String(OWNER)]: "assign",
+        },
+      ],
+    ]);
+  });
+
   it("tells who commented before of a later comment, as on GitHub", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(
@@ -480,6 +512,27 @@ describe("notify at ingest: the rule", () => {
     ).toBe(false);
   });
 
+  it("tells whom a retired agent's work was handed to, though the hand-back acted as them", () => {
+    const handed = {
+      ...base,
+      type: "issues.assigned" as const,
+      actorId: OTHER,
+      named: OTHER,
+    };
+    expect(NotifyRecipients.recipients(handed).has(OTHER)).toBe(false);
+    expect(
+      NotifyRecipients.recipients({ ...handed, handedBack: true }).get(OTHER),
+    ).toBe("assign");
+    // Only the one it names: an actor it doesn't name still isn't told of its own act.
+    expect(
+      NotifyRecipients.recipients({
+        ...handed,
+        handedBack: true,
+        named: AGENT,
+      }).has(OTHER),
+    ).toBe(false);
+  });
+
   it("tells a mentioned team's members only where nothing else tells them, and never the actor", () => {
     expect([
       ...NotifyRecipients.recipients({
@@ -495,6 +548,28 @@ describe("notify at ingest: the rule", () => {
       [AGENT, "mention"],
       [77, "team_mention"],
     ]);
+  });
+
+  it("tells a mentioned team's member who's only in the thread as a team mention, so an agent wakes", () => {
+    const told = NotifyRecipients.recipients({
+      ...base,
+      type: "issues.comment_created",
+      named: null,
+      actorId: 99,
+      participants: [
+        { accountId: AGENT, reason: "comment" as const },
+        { accountId: 77, reason: "manual" as const },
+        { accountId: 78, reason: "comment" as const },
+      ],
+      teamMentions: [PERSON, OTHER, AGENT, 77],
+    });
+    expect(Object.fromEntries(told)).toEqual({
+      [PERSON]: "comment", // the author keeps theirs
+      [OTHER]: "assign",
+      [AGENT]: "team_mention",
+      77: "team_mention",
+      78: "comment",
+    });
   });
 
   it("names a requested reviewer last, over any other reason", () => {

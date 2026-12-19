@@ -70,6 +70,7 @@ import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
+import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -265,7 +266,10 @@ async function repository(
         }),
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async () => {},
+        wikiOf: async () => null,
         markDeleted: async () => {},
         release: async () => {},
         move: async () => "moved" as const,
@@ -3984,9 +3988,12 @@ describe("a push's hooks", () => {
         },
         inbox: {
           deliver: async (a, b) => {
-            for (const e of b.events)
-              if ("delivery" in e)
-                delivered.push({ dest: String(a), delivery: e.delivery });
+            for (const { applied } of StreamOps.parse(b).events)
+              if (applied?.kind === "delivery")
+                delivered.push({
+                  dest: String(a),
+                  delivery: applied.delivery,
+                });
             return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
           },
         },

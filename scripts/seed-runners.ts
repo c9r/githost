@@ -185,7 +185,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     });
     await call(
       "POST",
-      `/api/v3/users/${B}/sessions/${first}/stop`,
+      `/api/v3/users/${B}/sessions/${first}/cancel`,
       undefined,
       ines,
     );
@@ -213,8 +213,8 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     const s = await start(
       S,
       {
-        repo: `${a.org}/atlas`,
-        path: "projects/geocoding/issues/duplicates.md",
+        repo: `${a.org}/orbit`,
+        path: "projects/geocoding/issues/diacritics.md",
       },
       "Survey the open issues and say which are duplicates.",
     );

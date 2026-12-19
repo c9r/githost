@@ -13,7 +13,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
-import { BLOCK_SIZE, blockOf } from "@githost/directory/read";
+import { AGENT_IDS, BLOCK_SIZE, blockOf } from "@githost/directory/read";
 import * as Audit from "@githost/lib/audit";
 import * as AuditActs from "../src/tenant/audit-acts.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -51,6 +51,7 @@ import {
   ORG_AGENT_GRANT,
   TENANT_FIXTURES,
 } from "./fixtures/tenant.ts";
+import roleGivers0001 from "../migrations/role-givers/0001-role-givers.sql";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -72,6 +73,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   repo: TEST_KEYS.repoPrivate,
   api: TEST_KEYS.apiPrivate,
   mcp: TEST_KEYS.mcpPrivate,
+  web: TEST_KEYS.webPrivate,
 };
 
 /** The grant versions auth seals in the world: person's agent was narrowed to 3. */
@@ -3789,12 +3791,22 @@ describe("roles for an Inbox's settle", () => {
         role: "admin",
       })),
     });
+    const listed = (): Promise<unknown> =>
+      ok(
+        o,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as("member"),
+      );
     expect(await asked("assignable")).toEqual(roles([A.person, A.orgAgent]));
+    expect(Reflect.get(Object(await listed()), "ids")).toContain(A.orgAgent);
     await deliver(o, { kind: "account", id: A.orgAgent }, [
       { type: "account/retired", seq: 3, at: 0, accountId: A.orgAgent },
     ]);
     expect(await asked("assignable")).toEqual(roles([A.person]));
     expect(await asked("people")).toEqual(roles([A.person]));
+    // Nor is it among those offered, where it would take a place from one at work.
+    expect(await listed()).toEqual({ ids: [A.person, A.member], more: false });
     // Its role is still what it held, for history: only being named for work is refused.
     expect(
       await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -3870,6 +3882,15 @@ describe("roles for an Inbox's settle", () => {
         at(A.orgAgent, "admin"),
       ],
     });
+    // Asked to review, the role read gives is enough; with no role there's none to find.
+    const reviewers = (): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.stranger, A.org],
+        people: true,
+        granted: true,
+      });
+    expect(await reviewers()).toEqual({ roles: [at(A.stranger, "read")] });
     await grant("write");
     expect(await assignable()).toEqual({
       roles: [
@@ -4104,6 +4125,117 @@ describe("roles for api's reach read", () => {
         roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
       },
     );
+  });
+});
+
+describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
+  beforeEach(buildWorld);
+
+  const mentioned = (
+    owner: Account,
+    repoId: number,
+    agentId: number,
+    viewer: Account,
+    chain: readonly number[] = [A.person],
+  ): Promise<unknown> =>
+    ok(
+      tenantName(owner),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(repoId) +
+        "&agentId=" +
+        String(agentId) +
+        "&chain=" +
+        chain.join(","),
+      { kind: "service", iss, purpose: "reach", for: null, on: viewer },
+    );
+
+  it("says an agent works on a public repository only by a role it was given, not by its openness", async () => {
+    // personRepo is public: the stranger reads it, and no agent works there until it's let in.
+    const other = A.orgAgent;
+    const made = A.agent + 900;
+    for (const id of [other, made])
+      expect(
+        await mentioned("person", REPOS.personRepo, id, "stranger"),
+        String(id),
+      ).toEqual({ reads: true, works: false, writes: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // Two words, and never its role, even to someone who only reads.
+    expect(
+      await mentioned("person", REPOS.personRepo, A.agent, "stranger"),
+    ).toEqual({ reads: true, works: true, writes: false });
+  });
+
+  it("tells a reader of a private repository of an agent there, and an outsider nothing", async () => {
+    const at = (viewer: Account): Promise<unknown> =>
+      mentioned("org", REPOS.orgRepo, A.orgAgent, viewer);
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    expect(await at("member")).toEqual({
+      reads: true,
+      works: true,
+      writes: false,
+    });
+    expect(await at("person")).toEqual({
+      reads: true,
+      works: true,
+      writes: true,
+    });
+    expect(await at("stranger")).toEqual({
+      reads: false,
+      works: false,
+      writes: false,
+    });
+  });
+
+  it("knows an agent another agent made by the chain its Account gives", async () => {
+    const by = (chain: readonly number[]): Promise<unknown> =>
+      mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
+    const made = [A.agent, A.person];
+    expect(await by(made)).toEqual({
+      reads: true,
+      works: false,
+      writes: false,
+    });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // It works where its maker does; by its person alone, nowhere until it's let in.
+    expect(await by(made)).toEqual({ reads: true, works: true, writes: false });
+    expect(await by([A.person])).toEqual({
+      reads: true,
+      works: false,
+      writes: false,
+    });
+  });
+
+  it("is a front's on a viewer's seal, never a principal's own", async () => {
+    const res = await call(
+      tenantName("org"),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(REPOS.orgRepo) +
+        "&agentId=" +
+        String(A.orgAgent) +
+        "&chain=",
+      as("person"),
+    );
+    expect(res.status).toBe(401);
   });
 });
 
@@ -7914,6 +8046,49 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
+  it("leaves an archived repository's entries out of a list spanning repositories, unless asked, and keeps its own list whole", async () => {
+    const t = await fill();
+    const numbers = async (q: string): Promise<number[]> =>
+      reviewsOf(
+        await ok(t, "GET", "/reviews?state=all" + q, as("member")),
+      ).reviews.map((r) => r.number);
+    const facts = (seq: number, archived?: boolean): Ingest.StreamEvent => ({
+      type: "repo/facts",
+      seq,
+      at: T0 + seq,
+      repoId: REPOS.orgRepo,
+      description: null,
+      defaultBranch: "main",
+      parentId: null,
+      updatedAt: T0 + seq,
+      pushedAt: null,
+      lastPush: null,
+      refs: 1,
+      openPulls: 2,
+      ...(archived === undefined ? {} : { archived }),
+    });
+    const own = "&repoId=" + String(REPOS.orgRepo);
+    expect(await numbers("")).toEqual([3, 2, 1]);
+    // Archived: out of the lists that span repositories; its own list, and archived=, still read it.
+    await deliver(t, orgStream, [facts(8, true)]);
+    expect(await numbers("")).toEqual([]);
+    expect(await numbers("&archived=false")).toEqual([]);
+    expect(await numbers("&archived=true")).toEqual([3, 2, 1]);
+    expect(await numbers("&archived=any")).toEqual([3, 2, 1]);
+    expect(await numbers(own)).toEqual([3, 2, 1]);
+    expect(await numbers(own + "&archived=false")).toEqual([]);
+    expect(
+      (await call(t, "GET", "/reviews?archived=maybe", as("member"))).status,
+    ).toBe(400);
+    // Facts recorded before they carried archived leave it as it was.
+    await deliver(t, orgStream, [facts(9)]);
+    expect(await numbers("")).toEqual([]);
+    // Unarchived: back.
+    await deliver(t, orgStream, [facts(10, false)]);
+    expect(await numbers("")).toEqual([3, 2, 1]);
+    expect(await numbers("&archived=true")).toEqual([]);
+  });
+
   it("reads one public repository's reviews and events as a visitor where the token leaves it out, and neither while it's private", async () => {
     const t = await fill();
     const narrow = await testSeal({
@@ -9532,8 +9707,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           shared: [],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
@@ -9581,8 +9754,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           ],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
@@ -11311,6 +11482,314 @@ describe("an agent an agent made", () => {
     );
   });
 
+  /** Whom `id` counts as in a required review there; null, itself. */
+  const countedOn = async (
+    object: string,
+    repoId: number,
+    id: number,
+    chain: readonly number[],
+    homeId: number,
+  ): Promise<number | null> =>
+    Reach.countsAsOf(
+      Reflect.get(
+        Object(
+          await ok(
+            object,
+            "GET",
+            "/reach/role?repoId=" +
+              String(repoId) +
+              "&accountId=" +
+              String(id) +
+              "&chain=" +
+              chain.join(",") +
+              "&homeId=" +
+              String(homeId),
+            repoSvc("authorize"),
+          ),
+        ),
+        "countsAs",
+      ),
+    )?.accountId ?? null;
+
+  const unlimited = (scopes: Reach.AgentGrant["scopes"]): Reach.AgentGrant => ({
+    scopes,
+    repos: "all",
+    refs: null,
+    paths: null,
+    expiresAt: null,
+    makesRepos: false,
+  });
+
+  it("counts an organization's agent as its maker too, until a person gives it a role", async () => {
+    const id = WORKER + 40;
+    const chain = [A.orgAgent, A.person];
+    await deliver(org, { kind: "account", id }, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: id,
+        login: "org/worker",
+        kind: "Bot",
+        ownerId: A.org,
+        name: "worker",
+      },
+      grantEvent(2, id, 0, unlimited({ contents: "write" })),
+      { type: "account/chain", seq: 3, at: 0, accountId: id, chain },
+    ]);
+    const counted = (): Promise<number | null> =>
+      countedOn(org, REPOS.orgRepo, id, chain, A.org);
+    expect(await counted()).toBe(A.orgAgent);
+    // Its maker, which a person made, counts as itself.
+    expect(
+      await countedOn(org, REPOS.orgRepo, A.orgAgent, [A.person], A.org),
+    ).toBe(null);
+    await give(org, REPOS.orgRepo, id, "write");
+    expect(await counted()).toBe(null);
+  });
+
+  it("counts as its maker still when an agent of its own tree gave it the role, and as itself when another's did", async () => {
+    await desk();
+    const SIBLING = WORKER + 41;
+    const OTHER_LEAD = WORKER + 42;
+    const chain = [A.agent, A.person];
+    await made(WORKER, chain);
+    await made(SIBLING, chain);
+    await made(OTHER_LEAD, [A.person]);
+    await give(home, DESK, A.agent, "admin");
+    await give(home, DESK, OTHER_LEAD, "admin");
+    const admin = unlimited({ administration: "write", metadata: "read" });
+    for (const [id, seq] of [
+      [A.agent, 3],
+      [SIBLING, 4],
+      [WORKER, 4],
+      [OTHER_LEAD, 4],
+    ] as const)
+      await deliver(home, { kind: "account", id }, [
+        grantEvent(seq, id, 9, admin),
+      ]);
+    const givenBy = async (
+      id: number,
+      above: readonly number[],
+    ): Promise<void> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...principal("agent", 9),
+          id,
+          login: "mona/giver-" + String(id),
+          chain: [...above],
+        },
+      });
+      const res = await env.TenantDomain.getByName(home).fetch(
+        "https://tenant.local/reach/access/" +
+          String(DESK) +
+          "/" +
+          String(WORKER),
+        {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ role: "write", refs: null, paths: null }),
+        },
+      );
+      expect([id, res.status, await res.json()]).toEqual([
+        id,
+        200,
+        expect.anything(),
+      ]);
+    };
+    const counted = (): Promise<number | null> =>
+      countedOn(home, DESK, WORKER, chain, A.person);
+    for (const [id, above] of [
+      // Itself first, while it's an administrator as its maker is.
+      [WORKER, chain],
+      [A.agent, [A.person]],
+      [SIBLING, chain],
+    ] as const) {
+      await givenBy(id, above);
+      expect([id, await counted()]).toEqual([id, A.agent]);
+    }
+    await givenBy(OTHER_LEAD, [A.person]);
+    expect(await counted()).toBe(null);
+  });
+
+  it("finds who gave the roles that stand, whatever earlier code left, and changes no role", async () => {
+    await desk();
+    const chain = [A.agent, A.person];
+    const SIBLING = WORKER + 50;
+    const UNKNOWN = WORKER + 51;
+    const CHAINLESS = WORKER + 52;
+    const OTHER_LEAD = WORKER + 53;
+    await made(WORKER, chain);
+    await made(SIBLING, chain);
+    await made(CHAINLESS, chain);
+    await made(OTHER_LEAD, [A.person]);
+    const agent = (
+      id: number,
+      above: readonly number[],
+      owner: number = A.person,
+    ): Audit.By => ({ kind: "agent", id, owner, chain: above });
+    const person: Audit.By = {
+      kind: "user",
+      id: A.person,
+      owner: null,
+      chain: [],
+    };
+    // Each row as some writer left it: what its last entry says of the giver, and the root it's given.
+    const shapes: readonly {
+      readonly what: string;
+      readonly by: readonly (Audit.By | null | "unlogged")[];
+      readonly root: number | null;
+    }[] = [
+      { what: "a person gave it", by: [person], root: null },
+      {
+        what: "nobody named: there when the log began",
+        by: [null],
+        root: null,
+      },
+      { what: "no entry at all", by: ["unlogged"], root: null },
+      {
+        what: "its maker gave it",
+        by: [agent(A.agent, [A.person])],
+        root: A.agent,
+      },
+      { what: "a sibling gave it", by: [agent(SIBLING, chain)], root: A.agent },
+      {
+        what: "another lead did",
+        by: [agent(OTHER_LEAD, [A.person])],
+        root: OTHER_LEAD,
+      },
+      {
+        what: "a giver with no account here",
+        by: [agent(UNKNOWN, chain)],
+        root: A.agent,
+      },
+      {
+        what: "acting for an agent, which names no chain",
+        by: [{ kind: "account", id: SIBLING, owner: null, chain: [] }],
+        root: A.agent,
+      },
+      {
+        what: "no chain in the entry or here",
+        by: [{ kind: "account", id: UNKNOWN, owner: null, chain: [] }],
+        root: UNKNOWN,
+      },
+      {
+        what: "acting for an agent whose chain here isn't a list",
+        by: [{ kind: "account", id: CHAINLESS, owner: null, chain: [] }],
+        root: CHAINLESS,
+      },
+      {
+        what: "an agent, then a person",
+        by: [agent(A.agent, [A.person]), person],
+        root: null,
+      },
+      {
+        what: "a person, then an agent",
+        by: [person, agent(A.agent, [A.person])],
+        root: A.agent,
+      },
+    ];
+    const first = WORKER + 60;
+    for (const i of shapes.keys()) await made(first + i, chain);
+    const { before, after, people } = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const rows = (): unknown[] =>
+          sql
+            .exec(
+              "SELECT repo_id, account_id, role, refs, paths FROM access ORDER BY repo_id, account_id",
+            )
+            .toArray();
+        const trigger = sql
+          .exec<{ sql: string }>(
+            "SELECT sql FROM sqlite_master WHERE name = 'audit_access_ai'",
+          )
+          .one().sql;
+        sql.exec(
+          "UPDATE accounts SET chain = '{}' WHERE account_id = ?",
+          CHAINLESS,
+        );
+        shapes.forEach(({ by }, i) => {
+          by.forEach((giver, turn) => {
+            const write = (): void => {
+              sql.exec(
+                "INSERT INTO access (repo_id, account_id, role) VALUES (?, ?, ?) " +
+                  "ON CONFLICT (repo_id, account_id) DO UPDATE SET role = excluded.role",
+                DESK,
+                first + i,
+                turn === 0 ? "write" : "admin",
+              );
+            };
+            if (giver === "unlogged") {
+              sql.exec("DROP TRIGGER audit_access_ai");
+              write();
+              sql.exec(trigger);
+              return;
+            }
+            AuditSql.act(
+              state.storage,
+              {
+                actor: { by: giver, through: null, login: null },
+                now: Date.now(),
+              },
+              write,
+            );
+          });
+        });
+        // An entry copied from another object names other rows, and is never read for these.
+        sql.exec(
+          "INSERT INTO audit_log (origin, origin_seq, entry) SELECT 'elsewhere', seq, " +
+            "json_set(entry, '$.by', json(?)) FROM audit_log WHERE origin IS NULL AND " +
+            "json_extract(entry, '$.who.id') = ?",
+          JSON.stringify(agent(A.agent, [A.person])),
+          first,
+        );
+        const standing = rows();
+        sql.exec("ALTER TABLE access DROP COLUMN giver_root");
+        sql.exec(roleGivers0001);
+        return {
+          before: standing,
+          after: rows(),
+          people: sql
+            .exec(
+              "SELECT 1 FROM access WHERE account_id < ? AND giver_root IS NOT NULL",
+              AGENT_IDS,
+            )
+            .toArray(),
+        };
+      },
+    );
+    expect(after).toEqual(before);
+    expect(people).toEqual([]);
+    const roots = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ root: number | null }>(
+            "SELECT giver_root AS root FROM access WHERE repo_id = ? AND account_id >= ? ORDER BY account_id",
+            DESK,
+            first,
+          )
+          .toArray()
+          .map((r) => r.root),
+    );
+    expect(shapes.map((s, i) => [s.what, roots[i]])).toEqual(
+      shapes.map((s) => [s.what, s.root]),
+    );
+    // In a required review: its maker's where its own tree gave the role, else its own as before.
+    for (const [i, s] of shapes.entries())
+      expect([
+        s.what,
+        await countedOn(home, DESK, first + i, chain, A.person),
+      ]).toEqual([s.what, s.root === A.agent ? A.agent : null]);
+  });
+
   it("leaves the lists when it's retired", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
@@ -11729,6 +12208,141 @@ describe("a role change holds on the next read of every repository that held the
       ).length;
     });
     expect(left).toBe(0);
+  });
+});
+
+// Archived repositories leave the review lists that span repositories (directory 0011). Real Repos
+// here: an archive's facts reach the Tenant, and the backfill asks each repository archived before.
+describe("archived repositories, as the Tenant learns of them", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("org");
+
+  async function repository(repoId: number): Promise<void> {
+    const made = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+      "https://repo/",
+      {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " + String(await sealFor(repoSvc("construct"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          repoId,
+          ownerId: A.org,
+          tenantId: A.org,
+          name: "kept-" + String(repoId),
+          visibility: "private",
+        }),
+      },
+    );
+    expect(made.status, await made.text()).toBe(201);
+  }
+
+  async function archive(repoId: number, archived: boolean): Promise<void> {
+    const res = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+      "https://repo/",
+      {
+        method: "PATCH",
+        headers: {
+          authorization: "Bearer " + String(await sealFor(as("person"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ settings: { archived } }),
+      },
+    );
+    expect(res.status, await res.text()).toBe(200);
+  }
+
+  /** Every alarm due, on the Tenant and the repositories, until none is left. */
+  async function drain(repoIds: readonly number[]): Promise<void> {
+    const stubs = [
+      env.TenantDomain.getByName(t()),
+      ...repoIds.map((id) => env.RepoDomain.getByName("r" + String(id))),
+    ];
+    for (let i = 0; i < 10; i++) {
+      let ran = false;
+      for (const stub of stubs) {
+        await runInDurableObject(
+          stub,
+          (_i: unknown, state: DurableObjectState) =>
+            state.storage.sql
+              .exec("UPDATE actor_queue SET scheduled = 0 RETURNING messageId")
+              .toArray(),
+        );
+        if (await runDurableObjectAlarm(stub)) ran = true;
+      }
+      if (!ran) return;
+    }
+  }
+
+  const tenantSql = <T>(fn: (sql: SqlStorage) => T): Promise<T> =>
+    runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) => fn(state.storage.sql),
+    );
+  const archivedIds = (): Promise<number[]> =>
+    tenantSql((sql) =>
+      sql
+        .exec<{ readonly id: number }>(
+          "SELECT repo_id AS id FROM repos WHERE archived = 1 ORDER BY repo_id",
+        )
+        .toArray()
+        .map((r) => r.id),
+    );
+
+  it("hears an archive and an unarchive through the repository's facts", async () => {
+    await repository(721);
+    await archive(721, true);
+    await drain([721]);
+    expect(await archivedIds()).toEqual([721]);
+    await archive(721, false);
+    await drain([721]);
+    expect(await archivedIds()).toEqual([]);
+  });
+
+  it("asks every repository once, a page a message, and learns of those archived before facts carried it", async () => {
+    // More than one page (4), the archived one on the last.
+    const ids = [722, 723, 724, 725, 726, 727];
+    for (const id of ids) await repository(id);
+    await archive(727, true);
+    await drain(ids);
+    // As live data stood before directory 0011: the row doesn't know, and the backfill is pending.
+    await tenantSql((sql) => {
+      sql.exec("UPDATE repos SET archived = 0");
+      sql.exec(
+        "INSERT OR REPLACE INTO archived_backfill (id, after) VALUES (1, 0)",
+      );
+    });
+    expect(await archivedIds()).toEqual([]);
+    // A wake queues it (initContext), as a deploy's first request would; a second wake, no second.
+    for (let wake = 0; wake < 2; wake++) {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          await state.storage.deleteAlarm();
+          Reflect.set(instance, "context", undefined);
+          instance.initContext();
+        },
+      );
+    }
+    expect(
+      await tenantSql((sql) =>
+        sql
+          .exec(
+            "SELECT messageId FROM actor_queue WHERE type = 'directory/archived'",
+          )
+          .toArray(),
+      ),
+    ).toHaveLength(1);
+    await ok(t(), "GET", "/reviews", as("person"));
+    await drain(ids);
+    expect(await archivedIds()).toEqual([727]);
+    expect(
+      await tenantSql((sql) =>
+        sql.exec("SELECT * FROM archived_backfill").toArray(),
+      ),
+    ).toEqual([]);
   });
 });
 

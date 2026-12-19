@@ -22,9 +22,11 @@ import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { PEOPLE, seed } from "./seed.ts";
+import { told } from "../../scripts/backup.ts";
 import { humanKinds, snapshot } from "./snapshot.ts";
 import { exportRestoreCheck } from "./round-trip.ts";
 import { unsettledCi } from "./settled.ts";
+import { addStray } from "./stray.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -188,6 +190,9 @@ async function main(): Promise<void> {
         }),
       ).map((p) => `${p}: still "human"`),
     );
+    log(
+      `a table githost doesn't know put in ${String(addStray(state))} repositories`,
+    );
     const empty = join(work, "empty-state");
     mkdirSync(empty, { recursive: true });
     check(
@@ -230,7 +235,7 @@ try {
   await main();
 } catch (e) {
   failures.push(
-    `error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+    `error: ${told(e)}${e instanceof Error && e.stack !== undefined ? `\n${e.stack}` : ""}`,
   );
 }
 await cleanup();
