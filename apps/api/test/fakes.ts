@@ -4657,7 +4657,23 @@ function fakeIssues(s: Sent): Answer | undefined {
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return {
       status: 200,
-      body: { items: [event], next: null } satisfies Repo.Page<Issues.EventVal>,
+      body: {
+        items: [
+          event,
+          // Linked to an issue in a repository the caller can't open (777), then to #2 here.
+          {
+            ...event,
+            eventId: 20,
+            data: { event: "blocked_by_added", issue: 5, repoId: 777 },
+          },
+          {
+            ...event,
+            eventId: 21,
+            data: { event: "blocked_by_added", issue: 2 },
+          },
+        ],
+        next: null,
+      } satisfies Repo.Page<Issues.EventVal>,
     };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
     return {

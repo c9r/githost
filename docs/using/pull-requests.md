@@ -42,8 +42,10 @@ pull request needs now, in one sentence. Below it:
 - **Conversation:** the description, comments, reviews and line threads, in order.
 - **Commits** and **Files changed**, with comments on lines. **Hide whitespace** stops marking lines
   that changed only in their spacing, so when a block is re-indented the one line that really
-  changed stands out. Line comments stay on their lines either way. githost remembers the choice
-  for you, on a commit and a comparison too, and the address carries it as `?w=1`, as GitHub's
+  changed stands out. **Split** sets the old file beside the new, each removed line next to the line
+  that replaced it; **Unified** puts them one under the other. On a phone, split reads as unified.
+  Line comments stay on their lines either way. githost remembers both choices for you, on a commit
+  and a comparison too, and the address carries them as `?w=1` and `?diff=split`, as GitHub's
   does, so a link you share shows the same thing.
 - **Other branches changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.

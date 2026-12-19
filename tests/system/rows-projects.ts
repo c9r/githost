@@ -164,6 +164,9 @@ export async function projectActions({
   const ADD_FIELD = { read: 40, written: 6 };
   const ADD_DRAFT = { read: 30, written: 15 };
   const SAVE_VIEW = { read: 20, written: 8 };
+  // §4 prices a batch add as a fixed part (standing, rate charge, the ids taken once, which are
+  // already items) and each item's own.
+  const BATCH = { read: 40, written: 8, perItem: { read: 20, written: 8 } };
   // §4 prices a draft added, and a view saved, through MCP whole: the act and the 7 rows every Project
   // act pays besides (the person's standing at the Tenant, the rate charge), at most 40 read.
   const MCP_WHOLE = 40;
@@ -250,6 +253,10 @@ export async function projectActions({
     {
       name: "projects: MCP project_add_item, three of a repository's issues at once",
       rows: { read: 119, written: 32 },
+      design: {
+        read: BATCH.read + 3 * BATCH.perItem.read,
+        written: BATCH.written + 3 * BATCH.perItem.written,
+      },
       act: () =>
         tool(me, "project_add_item", {
           ...at,
