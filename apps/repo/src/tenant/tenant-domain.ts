@@ -82,6 +82,7 @@ import {
   type TeamsAnswer,
   type Role,
   type PeopleAnswer,
+  type PeopleByRoleAnswer,
 } from "./reach/reach.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
@@ -1580,6 +1581,27 @@ class TenantDomain extends DurableObject<Env> {
           after: url.searchParams.get("after"),
           limit: limitParam(url, PAGE),
           skip: skipParam(url),
+        });
+        return json(answer);
+      }
+      case "GET /reach/people/by-role": {
+        const role = url.searchParams.get("role");
+        const answer: PeopleByRoleAnswer = await ReachOps.peopleByRole(access, {
+          repoId: requiredIntParam(url, "repoId"),
+          role:
+            role === null
+              ? undefined
+              : role === "none"
+                ? null
+                : oneOf(url, "role", [
+                    "admin",
+                    "maintain",
+                    "write",
+                    "triage",
+                    "read",
+                  ]),
+          after: url.searchParams.get("after"),
+          limit: limitParam(url, PAGE),
         });
         return json(answer);
       }

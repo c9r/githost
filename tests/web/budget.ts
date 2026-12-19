@@ -95,7 +95,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/releases/new.astro": 12, // the repository (2), a preview (3) or a save (1), then the branches and tags (2); plus the shell's fixed calls
   "[owner]/[repo]/releases/edit/[...tag].astro": 12, // the repository (2), then the release, the latest, and the branches and tags (4), or a preview (3), or a save (1, 2 when someone changed it) and the branches and tags (2); plus the shell's fixed calls
   "[owner]/[repo]/releases/tag/[...tag].astro": 10, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
-  "[owner]/[repo]/people.astro": 6, // GET …/collaborators?affiliation=all (a page of 100 with sources, one call), plus the shell's and page's fixed calls
+  "[owner]/[repo]/people.astro": 6, // the Tenant's people by role (every group's first rows, or one group's page, one call) and their names (one), plus the shell's and page's fixed calls
   "[owner]/[repo]/tags.astro": 7, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
   "[owner]/[repo]/blame.astro": 11, // the repository and its refs (the branch picker), the blob, its blame, its highlighting, the header's open pull request count, plus the shell's fixed calls (was 7, with no picker)
   "[owner]/[repo]/blob.astro": 10, // the repository's refs (the branch picker, +1), the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), the viewer's watches here (Watch), plus the shell's fixed calls

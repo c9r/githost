@@ -3,7 +3,7 @@
  * A repository's people on one sheet, a group a role in GitHub's order (lib/people.ts), one row a
  * principal, people and agents mixed (the critter and an "agent" label tell them apart). A row: who and for whom; under
  * it a MetaLine with where its role comes from ("via team geo"), and the next source when there is
- * one. An organization's agent holds its grant's role: where the role it was added with would give
+ * one. Each group pages on its own: its Show more lists that group alone. An organization's agent holds its grant's role: where the role it was added with would give
  * it more, the row names both ("added directly, limited to Read by its grant"); a team of its with
  * a higher role is named as not reaching it ("team geo's Write doesn't reach agents"). Empty groups aren't drawn; a group's count
  * shows when `counted` (the whole list is on this page).
@@ -24,8 +24,10 @@ interface Props {
   counted: boolean;
   /** Prefix for the group heads' ids (two sheets on one page). */
   id?: string;
+  /** Where a group's Show more goes, given its key and cursor; none: no link. */
+  more?: ((key: string, after: string) => string) | undefined;
 }
-const { owner, groups, counted, id = "people" } = Astro.props;
+const { owner, groups, counted, id = "people", more } = Astro.props;
 /** Where a source's role comes from, in the row's words: "via team geo", "as a member of acme". */
 const how = (s: PersonSource) =>
   s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "maker" ? `through ${s.maker ?? "the agent"}, which made it` : s.kind === "grant" ? "by its grant" : "added directly";
@@ -57,6 +59,7 @@ const how = (s: PersonSource) =>
           );
         })}
       </ul>
+      {more !== undefined && g.next !== undefined && <p class="pp-more"><a href={more(g.key, g.next)}>Show more {g.title}</a></p>}
     </section>
   ))}
   <slot name="foot" />
@@ -65,5 +68,6 @@ const how = (s: PersonSource) =>
   .people .sheet-group-h .count-quiet { font-size: var(--text-meta); }
   .pp-who { font-size: var(--text-body); font-weight: var(--fw-medium); }
   .pp-who :global(.who > a) { color: var(--fg-default); }
+  .pp-more { margin: 0; padding: var(--space-2) var(--card-pad) var(--space-3); font-size: var(--text-meta); }
   .people > :global(.pp-foot) { margin: 0; padding: var(--space-3) var(--card-pad); border-top: 1px solid var(--border-default); font-size: var(--text-meta); color: var(--fg-muted); }
 </style>

@@ -10,31 +10,48 @@
 import { isAgentId, namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
-import { groupPeople, type PeoplePage, type Person } from "../people";
+import {
+  GROUP_TITLE,
+  groupPeople,
+  type GroupKey,
+  type PeopleGroup,
+  type PeoplePage,
+  type Person,
+} from "../people";
 import type { Services } from "../services/request";
 import type { FoundRepo } from "./page";
 
 /** People a page lists. */
 export const PEOPLE_PAGE = 100;
 
-/** A Tenant people cursor, as a paging key: `<accountId>.<login lowered>`, never a comma. */
+/** A Members cursor, as a paging key: `<0|1>.<accountId>.<login lowered>`, never a comma. */
 export const peopleKey = (k: string): boolean =>
-  /^\d{1,16}\.[^,\s]{1,200}$/.test(k);
+  /^[01]\.\d{1,16}\.[^,\s]{0,200}$/.test(k);
 
-/** A page of the repository's people after the Tenant's cursor `after` (null: the first). */
+/**
+ * The repository's people in Members' groups, highest role first and people before agents
+ * (Tenant.peopleByRole): every group's first rows, or with `role`, that group alone a page after
+ * `after`.
+ */
 export async function repoPeople(
   s: Services,
   r: FoundRepo,
+  role: GroupKey | undefined,
   after: string | null,
 ): Promise<PeoplePage> {
-  let a: Tenant.Reach.PeopleAnswer;
+  let a: Tenant.Reach.PeopleByRoleAnswer;
   try {
     a = await s.withSeal(async (on) => {
       s.budget.spend("tenant people");
-      return Tenant.people(
+      return Tenant.peopleByRole(
         { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
         { tenantId: r.view.repo.tenantId },
-        { repoId: r.repoId, affiliation: "all", after, limit: PEOPLE_PAGE },
+        {
+          repoId: r.repoId,
+          role: role === undefined ? undefined : role === "none" ? null : role,
+          after,
+          limit: PEOPLE_PAGE,
+        },
       );
     });
   } catch (e) {
@@ -60,13 +77,15 @@ export async function repoPeople(
   s.budget.spend("directory names by id");
   const named = await namedByIds(
     await s.directory(),
-    a.people.flatMap((p) => [
-      p.accountId,
-      ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
-      ...p.sources.flatMap((x) => (x.maker === undefined ? [] : [x.maker])),
-    ]),
+    a.groups
+      .flatMap((g) => g.people)
+      .flatMap((p) => [
+        p.accountId,
+        ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
+        ...p.sources.flatMap((x) => (x.maker === undefined ? [] : [x.maker])),
+      ]),
   );
-  const people = a.people.flatMap((p): Person[] => {
+  const personOf = (p: Tenant.Reach.Person): Person[] => {
     const agent = isAgentId(p.accountId)
       ? named.agents.get(p.accountId)
       : undefined;
@@ -102,11 +121,18 @@ export async function repoPeople(
         ...(p.teamAbove === undefined ? {} : { teamAbove: { ...p.teamAbove } }),
       },
     ];
+  };
+  const groups = a.groups.flatMap((g): PeopleGroup[] => {
+    const key: GroupKey = g.role ?? "none";
+    const people = g.people.flatMap(personOf);
+    return people.length === 0 && g.next === null
+      ? []
+      : [{ key, title: GROUP_TITLE[key], people, next: g.next ?? undefined }];
   });
   return {
-    groups: groupPeople(people),
-    shown: people.length,
-    next: a.next ?? undefined,
+    groups,
+    shown: groups.reduce((n, g) => n + g.people.length, 0),
+    next: role === undefined ? undefined : (groups[0]?.next ?? undefined),
     trimmed: a.trimmed,
     hidden: false,
   };

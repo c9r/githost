@@ -1,10 +1,11 @@
 ---
 /**
  * The repository's People (`/<owner>/<repo>/people`): everyone who holds a role on it, from every
- * source (its owner, the organization, teams, direct grants), people and agents mixed, grouped
- * Admin / Write / Read, each with where its role comes from. No tab of its own: the code page's
- * "Access" box links here ("Everyone with access"). On the repository's Tenant with the viewer's
- * seal (lib/repo/people.ts), a page of 100 by login at a time.
+ * source (its owner, the organization, teams, direct grants), a group a role, highest first, and
+ * within each people before agents, each with where its role comes from. Each group shows its first
+ * rows, and its Show more (`?role=<group>&after=`) lists that group alone, 100 at a time. No tab of
+ * its own: the code page's "Access" box links here ("Everyone with access"). On the repository's
+ * Tenant with the viewer's seal (lib/repo/people.ts).
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Icon from "../../../components/Icon.astro";
@@ -14,37 +15,41 @@ import Layout from "../../../layouts/Layout.astro";
 import { peoplePath, plural, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { repoPage } from "../../../lib/repo/page";
+import { GROUP_TITLE, type GroupKey } from "../../../lib/people";
 import { peopleKey, repoPeople } from "../../../lib/repo/people";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const name = found.detail.name;
 const owner = found.detail.owner ?? name.slice(0, name.indexOf("/"));
-// A page after the Tenant's login cursor; "?after=" with nothing (or no cursor) is the first page.
+// One group (`?role=`), a page after its cursor; without, every group's first rows.
+const roleAsked = Astro.url.searchParams.get("role");
+const role = roleAsked !== null && Object.hasOwn(GROUP_TITLE, roleAsked) ? (roleAsked as GroupKey) : undefined;
 const asked = Astro.url.searchParams.get("after");
 const after = asked !== null && peopleKey(asked) ? asked : undefined;
-const page = await load(Astro, () => repoPeople(Astro.locals.services, found, after ?? null));
+const page = await load(Astro, () => repoPeople(Astro.locals.services, found, role, after ?? null));
 if (page instanceof Response) return page;
 // Totals only when everyone is on this page (a count past it would cost a read that grows with the
 // org), and never for a trimmed list: the people it leaves out aren't counted.
-const whole = after === undefined && page.next === undefined && !page.trimmed && !page.hidden;
+const whole = role === undefined && page.groups.every((g) => g.next === undefined) && !page.trimmed && !page.hidden;
+const more = (key: string, cursor: string) => peoplePath(name, cursor, key);
 ---
 <Layout title={`Members · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
   <PageHeader title="Members">
     <Fragment slot="description">{whole ? `${plural(page.shown, "user or agent", "users and agents")} with a role here` : "Users and agents with a role here"}, and where it comes from.</Fragment>
   </PageHeader>
   {page.shown === 0 ? (
-    <Blankslate icon="people" title={after !== undefined ? "No one further" : "No one yet"}>{after !== undefined ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
+    <Blankslate icon="people" title={role !== undefined ? "No one further" : "No one yet"}>{role !== undefined ? <a href={peoplePath(name)}>Back to everyone</a> : "Only administrators of the owner have access."}</Blankslate>
   ) : (
-    <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
+    <PeopleSheet owner={owner} groups={page.groups} counted={whole} more={role === undefined ? more : undefined}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
       {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to users and agents with access.</p>}
     </PeopleSheet>
   )}
-  {(after !== undefined || page.next !== undefined) && (
-    <nav class="pagination pager" aria-label="Members pages">
-      {after !== undefined && <a class="btn" href={peoplePath(name)}>First page</a>}
-      {page.next !== undefined && <a class="btn" href={peoplePath(name, page.next)} rel="next">Next<Icon name="chevron-right" /></a>}
+  {role !== undefined && (
+    <nav class="pagination pager" aria-label={`More ${GROUP_TITLE[role]}`}>
+      <a class="btn" href={peoplePath(name)}>Everyone</a>
+      {page.next !== undefined && <a class="btn" href={peoplePath(name, page.next, role)} rel="next">Next<Icon name="chevron-right" /></a>}
     </nav>
   )}
 </Layout>

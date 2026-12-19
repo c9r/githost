@@ -645,6 +645,39 @@ interface PeopleQuery {
   readonly skip?: number | undefined;
 }
 
+/**
+ * `GET /reach/people/by-role`: Members' groups, highest role first, people before agents. Without
+ * `role`, each group's first rows; with it, that group alone, a page after `after`.
+ */
+interface PeopleByRoleQuery {
+  readonly repoId: number;
+  /** One group (null: those an agent's owner or chain caps to nothing); absent: every group. */
+  readonly role?: Role | null | undefined;
+  /** A group's `next`; null from the start. */
+  readonly after: string | null;
+  /** 1–100: a group's page, when `role` is given. */
+  readonly limit: number;
+}
+
+/** One of Members' groups: a role, its people as they act here, and the cursor for more of them. */
+interface PeopleGroup {
+  readonly role: Role | null;
+  readonly people: readonly Person[];
+  /** For more of this group, as `after` with its `role`; null when there are no more. */
+  readonly next: string | null;
+}
+
+interface PeopleByRoleAnswer {
+  /** Highest role first; a group with nobody in it, and nothing to follow, is left out. */
+  readonly groups: readonly PeopleGroup[];
+  /** As PeopleAnswer's, for the people this read looked at. */
+  readonly shutOut: readonly {
+    readonly accountId: number;
+    readonly maker: number;
+  }[];
+  readonly trimmed: boolean;
+}
+
 /** `GET /reach/users`: the Users list, a page at a time by login. */
 interface UsersQuery {
   /** The last page's `next`; null from the start. */
@@ -857,6 +890,8 @@ export type {
   MembersAnswer,
   TeamsAnswer,
   PeopleQuery,
+  PeopleByRoleQuery,
+  PeopleGroup,
   UsersQuery,
   Standing,
   User,
@@ -905,6 +940,7 @@ export type {
   LimitedBy,
   Person,
   PeopleAnswer,
+  PeopleByRoleAnswer,
   AssignableAnswer,
   Refusal,
 };

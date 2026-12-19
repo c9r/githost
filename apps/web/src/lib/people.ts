@@ -1,6 +1,7 @@
 // A repository's People (pages/[owner]/[repo]/people.astro): everyone who holds a role on it, from
 // every source, as GET /api/v3/repos/:o/:r/collaborators?affiliation=all answers (docs/API.md), in
-// a group a role, in GitHub's order: Admin, Maintain, Write, Triage, Read.
+// a group a role, in GitHub's order: Admin, Maintain, Write, Triage, Read, and within each people before
+// agents, each by login, every group paged on its own (the Tenant's GET /reach/people/by-role).
 // One row a principal, people and agents mixed; the row says where its highest role comes from.
 // The types and grouping lib/repo/people.ts reads the Tenant into.
 
@@ -44,12 +45,14 @@ export interface PeopleGroup {
   key: GroupKey;
   title: string;
   people: Person[];
+  /** The cursor for more of this group, as `after` with `role` (its key); undefined: no more. */
+  next?: string | undefined;
 }
 export interface PeoplePage {
   groups: PeopleGroup[];
   /** The rows on this page. */
   shown: number;
-  /** `after` for the next page, from the response's Link; undefined on the last. */
+  /** `after` for the next page of the one group asked for; undefined on the last, or for every group. */
   next: string | undefined;
   /** The viewer isn't a member of the owning org (nor a writer): its members and teams aren't listed. */
   trimmed: boolean;
@@ -71,6 +74,11 @@ const GROUPS: readonly {
   // An agent granted here whom someone above caps to nothing: listed, so the cap is said.
   { key: "none", title: "No access", roles: [null] },
 ];
+
+/** A group's heading, by its key. */
+export const GROUP_TITLE: Record<GroupKey, string> = Object.fromEntries(
+  GROUPS.map((g) => [g.key, g.title]),
+) as Record<GroupKey, string>;
 
 /** People in their groups, each by login; empty groups left out. */
 /** A role as the groups' headings spell it. */

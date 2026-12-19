@@ -617,6 +617,16 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/people/by-role",
+    accepts: [principal],
+    subrequests: 1,
+    rows: { read: 15_000, written: 0 },
+    summary:
+      "Members' groups (?repoId=&role=admin|maintain|write|triage|read|none&after=&limit=): highest role first, people before agents, each by login; without role, each group's first 20 and a cursor for the rest. Reads one window of 500 people in that order (about 30 rows each: their sources, grant and chain), so a group may be short with `next`. Who may ask, as /reach/people.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/users",
     accepts: [principal],
     subrequests: 0,

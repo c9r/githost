@@ -64,6 +64,8 @@ import {
   type Member,
   type MemberRole,
   type PeopleAnswer,
+  type PeopleByRoleAnswer,
+  type PeopleByRoleQuery,
   type AssignableAnswer,
   type LimitedBy,
   type Person,
@@ -74,6 +76,7 @@ import {
   type RoleQuery,
   type Source,
   type PeopleQuery,
+  type Affiliation,
   type UsersQuery,
   type UsersAnswer,
   type User,
@@ -1758,35 +1761,46 @@ const cursorOf = (k: ReachSql.LoginKey): string =>
 const keyAfter = (a: ReachSql.LoginKey, b: ReachSql.LoginKey): boolean =>
   a.login > b.login || (a.login === b.login && a.accountId > b.accountId);
 
+/** Who may read a repository's people, and what of them they see: people() and peopleByRole()'s start. */
+interface PeopleReader {
+  readonly sql: SqlStorage;
+  readonly repoId: number;
+  readonly orgOwned: boolean;
+  readonly trimmed: boolean;
+  readonly base: Role | null;
+  /** Whose roles the page lists: trimmed, only direct grants and the owner. */
+  readonly scope: Affiliation;
+  readonly members: "all" | "owners" | "none";
+  /** The owner and an owning agent's person, who administer it (an org isn't listed). */
+  readonly owners: readonly ReachSql.LoginKey[];
+  /** The reader administers it: they're told which agents are shut out. */
+  readonly administers: boolean;
+}
+
 /**
- * `GET /reach/people`: who holds a role on a repository, by login, as main's people page and
- * GitHub's collaborators list have it. Anyone who reads it may ask, but not someone who reads it
- * only because it's public (403: they see its owner); a reader outside the owning org who can't
- * write sees only direct grants and the owner (`trimmed`), and may not list outside collaborators.
- * Each person carries every source of its role, a team by slug, and an agent what its owner takes
- * away (`limitedBy`). An agent another agent made is listed wherever its maker's grant is, with its
- * maker as its source, and an administrator is also told which are shut out. The page reads one
- * window of PEOPLE_WINDOW logins, so it may be short, even empty, with `next` to follow. Calls: at most one, the directory's owners of the page's agents
- * this Tenant holds no row for.
+ * Anyone who reads the repository may list its people, but not someone who reads it only because it's
+ * public (403: they see its owner); a reader outside the owning org who can't write sees only direct
+ * grants and the owner (`trimmed`), and may not list outside collaborators.
  */
-async function people(
+function peopleReader(
   access: Tenant.ContextAccess,
-  q: PeopleQuery,
-): Promise<PeopleAnswer> {
+  repoId: number,
+  affiliation: Affiliation,
+): PeopleReader {
   const context = access.context;
   const { sql } = context;
-  requireRepo(context, q.repoId);
+  requireRepo(context, repoId);
   const reader = TenantAuth.principalOf(access);
   // Ranked as can() ranks a repository's routes: the least over the reader and its chain, within
   // its token and grant.
   if (
-    TenantAuth.rankWithin(access, reader, q.repoId, {
+    TenantAuth.rankWithin(access, reader, repoId, {
       public: true,
       direct: true,
     }) === 0
   )
     refuse(404, "not-found", "No such repository here");
-  const own = TenantAuth.rankWithin(access, reader, q.repoId, {
+  const own = TenantAuth.rankWithin(access, reader, repoId, {
     public: false,
     direct: true,
   });
@@ -1796,26 +1810,24 @@ async function people(
       "forbidden",
       "Must have push access to view repository collaborators.",
     );
-  const owner = ReachSql.repoOwner(sql, q.repoId);
+  const owner = ReachSql.repoOwner(sql, repoId);
   const orgOwned = owner?.kind === "Organization";
   // Untrimmed for the org's members, and for a writer whose token and grant can write contents
   // too (main's can(contents:write)).
   const writes =
     own >= ReachSql.rankOf("write") &&
-    TenantAuth.refusalWithin(access, reader, q.repoId, "contents", "write") ===
+    TenantAuth.refusalWithin(access, reader, repoId, "contents", "write") ===
       null;
   const trimmed =
     orgOwned && ReachSql.selectMember(sql, reader.id) === undefined && !writes;
-  if (trimmed && q.affiliation === "outside")
+  if (trimmed && affiliation === "outside")
     refuse(
       403,
       "forbidden",
       "Only the organization's members and the repository's writers can list its outside collaborators.",
     );
   const base = orgOwned ? ReachSql.selectBase(sql) : null;
-  // Trimmed, only direct grants and the owner show: the org's members and teams aren't listed.
-  const scope = trimmed ? "direct" : q.affiliation;
-  // The owner and an owning agent's person administer it; an org isn't a person, and isn't listed.
+  const scope = trimmed ? "direct" : affiliation;
   const owners: ReachSql.LoginKey[] =
     owner === undefined || orgOwned || scope === "outside"
       ? []
@@ -1833,20 +1845,199 @@ async function people(
                 },
               ]),
         ];
+  return {
+    sql,
+    repoId,
+    orgOwned,
+    trimmed,
+    base,
+    scope,
+    members: !orgOwned ? "none" : base !== null ? "all" : "owners",
+    owners,
+    administers: !trimmed && own >= ReachSql.rankOf("admin"),
+  };
+}
+
+/**
+ * One account's row on the people page, before what its owner or chain takes away: every source of
+ * its role, highest first; `shutOut` for an agent shut out of it (null when nobody's told); null when
+ * it holds nothing here.
+ */
+function personHere(
+  context: Tenant.Context,
+  r: PeopleReader,
+  accountId: number,
+  isOwner: boolean,
+):
+  | Person
+  | { readonly shutOut: { accountId: number; maker: number } | null }
+  | null {
+  const { sql, repoId, orgOwned, trimmed, base } = r;
+  const sources: Source[] = [];
+  if (isOwner) sources.push({ kind: "owner", role: "admin" });
+  if (orgOwned && !trimmed) {
+    const m = ReachSql.selectMember(sql, accountId);
+    if (m?.role === "owner") sources.push({ kind: "org", role: "admin" });
+    else if (m !== undefined && base !== null)
+      sources.push({ kind: "org", role: base });
+    for (const t of ReachSql.teamSources(sql, repoId, accountId, PEOPLE_TEAMS))
+      sources.push({ kind: "team", team: t.slug, role: t.role });
+  }
+  const grant = ReachSql.selectAccess(sql, repoId, accountId);
+  if (grant !== undefined) sources.push({ kind: "direct", role: grant.role });
+  // An organization's agent here holds its grant's role, and nothing else gives it one: no team,
+  // no base role. A role added to it directly follows, so its row can say what the grant limited,
+  // and a team of its above that role is named apart, so the row can say it doesn't reach it.
+  const granted = ReachSql.grantRankOn(sql, repoId, accountId);
+  if (granted !== undefined) {
+    if (ReachSql.isShutOut(sql, repoId, accountId)) {
+      const maker = MadeOps.of(context, accountId)?.chain[0];
+      return {
+        shutOut:
+          r.administers && maker !== undefined ? { accountId, maker } : null,
+      };
+    }
+    const role = ReachSql.roleAt(granted);
+    if (role === null) return null;
+    const teams = sources.filter((x) => x.kind === "team");
+    teams.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
+    const above = teams[0];
+    return {
+      ...(above?.team !== undefined && ReachSql.rankOf(above.role) > granted
+        ? { teamAbove: { team: above.team, role: above.role } }
+        : {}),
+      accountId,
+      role,
+      sources: [
+        { kind: "grant", role },
+        ...sources.filter((x) => x.kind === "direct"),
+      ],
+      refs: null,
+      paths: null,
+      limitedBy: null,
+    };
+  }
+  const made = MadeOps.of(context, accountId);
+  const maker = made?.chain[0];
+  if (made !== undefined && maker !== undefined) {
+    if (ReachSql.isShutOut(sql, repoId, accountId))
+      return {
+        shutOut: r.administers ? { accountId, maker } : null,
+      };
+    // Outside its own grant it reaches nothing here, whatever it or its maker holds.
+    if (made.repos !== null && !made.repos.includes(repoId)) return null;
+    const above = ReachSql.chainRankOn(sql, repoId, made.links.slice(1), {
+      public: false,
+      direct: true,
+    });
+    // Trimmed, a role the agent above holds through a team isn't shown, so nor is it here.
+    const shown = ReachSql.rankOf(
+      ReachSql.selectAccess(sql, repoId, made.anchorId)?.role ?? null,
+    );
+    const theirs = ReachSql.roleAt(trimmed ? Math.min(above, shown) : above);
+    // With a role of its own the lower counts, so its maker's shows only as what limits it.
+    if (sources.length === 0 && theirs !== null)
+      sources.push({ kind: "maker", maker, role: theirs });
+  }
+  // Highest first; the person's role is the first's.
+  sources.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
+  const top = sources[0];
+  if (top === undefined) return null;
+  return {
+    accountId,
+    role: top.role,
+    sources,
+    refs: grant === undefined ? null : ReachSql.patterns(grant.refs),
+    paths: grant === undefined ? null : ReachSql.patterns(grant.paths),
+    limitedBy: null,
+  };
+}
+
+/** The rows of `keys`, each as personHere has it, and the agents an administrator is told are shut out. */
+function peopleHere(
+  context: Tenant.Context,
+  r: PeopleReader,
+  keys: readonly ReachSql.LoginKey[],
+): { people: Person[]; shutOut: { accountId: number; maker: number }[] } {
+  const isOwner = new Set(r.owners.map((o) => o.accountId));
+  const people: Person[] = [];
+  const shutOut: { accountId: number; maker: number }[] = [];
+  for (const k of keys) {
+    const p = personHere(context, r, k.accountId, isOwner.has(k.accountId));
+    if (p === null) continue;
+    if ("shutOut" in p) {
+      if (p.shutOut !== null) shutOut.push(p.shutOut);
+      continue;
+    }
+    people.push(p);
+  }
+  return { people, shutOut };
+}
+
+/**
+ * Each agent as it acts here: at most what its owner or chain leaves it (capped), as GET /reach/role
+ * and a write have it. Trimmed, the org's roles are hidden, and with them an owner's: no limits show.
+ * Calls: at most one, the directory's owners of the agents this Tenant holds no row for.
+ */
+async function withLimits(
+  context: Tenant.Context,
+  r: PeopleReader,
+  people: readonly Person[],
+): Promise<Person[]> {
+  if (r.trimmed) return [...people];
+  const { sql, repoId } = r;
+  const agentOwners = await ownersOf(
+    context,
+    people
+      .map((p) => p.accountId)
+      .filter((id) => isAgentId(id) && MadeOps.of(context, id) === undefined),
+  );
+  return people.map((p): Person => {
+    const made = MadeOps.of(context, p.accountId);
+    if (made !== undefined)
+      return capped(p, limitOf(sql, repoId, made.chain, p.role));
+    const ownerId = agentOwners.get(p.accountId);
+    if (ownerId === undefined) return p;
+    // As GET /reach/role ranks a chain's link: every source, public reach included.
+    const rank = ReachSql.rankOn(sql, repoId, ownerId, {
+      public: true,
+      direct: true,
+    });
+    return rank < ReachSql.rankOf(p.role)
+      ? capped(p, { accountId: ownerId, role: ReachSql.roleAt(rank) })
+      : p;
+  });
+}
+
+/**
+ * `GET /reach/people`: who holds a role on a repository, by login, as main's people page and
+ * GitHub's collaborators list have it (peopleReader says who may ask, and what they see). Each person
+ * carries every source of its role, a team by slug, and an agent what its owner takes away
+ * (`limitedBy`). An agent another agent made is listed wherever its maker's grant is, with its maker
+ * as its source, and an administrator is also told which are shut out. The page reads one window of
+ * PEOPLE_WINDOW logins, so it may be short, even empty, with `next` to follow. Calls: at most one,
+ * the directory's owners of the page's agents this Tenant holds no row for.
+ */
+async function people(
+  access: Tenant.ContextAccess,
+  q: PeopleQuery,
+): Promise<PeopleAnswer> {
+  const context = access.context;
+  const r = peopleReader(access, q.repoId, q.affiliation);
   const after = loginKeyOf(q.after);
-  const through = ReachSql.loginsWindowEnd(sql, after, PEOPLE_WINDOW);
+  const through = ReachSql.loginsWindowEnd(r.sql, after, PEOPLE_WINDOW);
   const skip = q.skip ?? 0;
   const found = ReachSql.peopleByLogin(
-    sql,
+    r.sql,
     q.repoId,
-    scope,
-    !orgOwned ? "none" : base !== null ? "all" : "owners",
+    r.scope,
+    r.members,
     after,
     through,
     skip + q.limit + 1,
   );
   const keys = new Map(found.map((k) => [k.accountId, k]));
-  for (const o of owners)
+  for (const o of r.owners)
     if (
       !keys.has(o.accountId) &&
       (after === null || keyAfter(o, after)) &&
@@ -1867,120 +2058,107 @@ async function people(
       : through === null
         ? null
         : cursorOf(through);
-  const isOwner = new Set(owners.map((o) => o.accountId));
-  const administers = !trimmed && own >= ReachSql.rankOf("admin");
-  const shutOut: { accountId: number; maker: number }[] = [];
-  const out: Person[] = [];
-  for (const k of page) {
-    const sources: Source[] = [];
-    if (isOwner.has(k.accountId))
-      sources.push({ kind: "owner", role: "admin" });
-    if (orgOwned && !trimmed) {
-      const m = ReachSql.selectMember(sql, k.accountId);
-      if (m?.role === "owner") sources.push({ kind: "org", role: "admin" });
-      else if (m !== undefined && base !== null)
-        sources.push({ kind: "org", role: base });
-      for (const t of ReachSql.teamSources(
-        sql,
-        q.repoId,
-        k.accountId,
-        PEOPLE_TEAMS,
-      ))
-        sources.push({ kind: "team", team: t.slug, role: t.role });
-    }
-    const grant = ReachSql.selectAccess(sql, q.repoId, k.accountId);
-    if (grant !== undefined) sources.push({ kind: "direct", role: grant.role });
-    // An organization's agent here holds its grant's role, and nothing else gives it one: no team,
-    // no base role. A role added to it directly follows, so its row can say what the grant limited,
-    // and a team of its above that role is named apart, so the row can say it doesn't reach it.
-    const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
-    if (granted !== undefined) {
-      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
-        const maker = MadeOps.of(context, k.accountId)?.chain[0];
-        if (administers && maker !== undefined)
-          shutOut.push({ accountId: k.accountId, maker });
-        continue;
-      }
-      const role = ReachSql.roleAt(granted);
-      if (role === null) continue;
-      const teams = sources.filter((x) => x.kind === "team");
-      teams.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
-      const above = teams[0];
-      out.push({
-        ...(above?.team !== undefined && ReachSql.rankOf(above.role) > granted
-          ? { teamAbove: { team: above.team, role: above.role } }
-          : {}),
-        accountId: k.accountId,
-        role,
-        sources: [
-          { kind: "grant", role },
-          ...sources.filter((x) => x.kind === "direct"),
-        ],
-        refs: null,
-        paths: null,
-        limitedBy: null,
-      });
-      continue;
-    }
-    const made = MadeOps.of(context, k.accountId);
-    const maker = made?.chain[0];
-    if (made !== undefined && maker !== undefined) {
-      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
-        if (administers) shutOut.push({ accountId: k.accountId, maker });
-        continue;
-      }
-      // Outside its own grant it reaches nothing here, whatever it or its maker holds.
-      if (made.repos !== null && !made.repos.includes(q.repoId)) continue;
-      const above = ReachSql.chainRankOn(sql, q.repoId, made.links.slice(1), {
-        public: false,
-        direct: true,
-      });
-      // Trimmed, a role the agent above holds through a team isn't shown, so nor is it here.
-      const shown = ReachSql.rankOf(
-        ReachSql.selectAccess(sql, q.repoId, made.anchorId)?.role ?? null,
-      );
-      const theirs = ReachSql.roleAt(trimmed ? Math.min(above, shown) : above);
-      // With a role of its own the lower counts, so its maker's shows only as what limits it.
-      if (sources.length === 0 && theirs !== null)
-        sources.push({ kind: "maker", maker, role: theirs });
-    }
-    // Highest first; the person's role is the first's.
-    sources.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
-    const top = sources[0];
-    if (top === undefined) continue;
-    out.push({
-      accountId: k.accountId,
-      role: top.role,
-      sources,
-      refs: grant === undefined ? null : ReachSql.patterns(grant.refs),
-      paths: grant === undefined ? null : ReachSql.patterns(grant.paths),
-      limitedBy: null,
-    });
-  }
-  // Trimmed, the org's roles are hidden, and with them an owner's: no limits show.
-  if (trimmed) return { people: out, shutOut, next, trimmed };
-  const agentOwners = await ownersOf(
-    context,
-    out
-      .map((p) => p.accountId)
-      .filter((id) => isAgentId(id) && MadeOps.of(context, id) === undefined),
+  const { people: out, shutOut } = peopleHere(context, r, page);
+  const people = await withLimits(context, r, out);
+  return { people, shutOut, next, trimmed: r.trimmed };
+}
+
+/** People one Members read looks at, at most, in its order: people, then agents, each by login. */
+const ROLE_WINDOW = 500;
+/** Rows each group shows before its Show more. */
+const GROUP_FIRST = 20;
+/** Members' groups, highest first, and those an agent capped to nothing falls in. */
+const GROUP_ROLES: readonly (Role | null)[] = [
+  "admin",
+  "maintain",
+  "write",
+  "triage",
+  "read",
+  null,
+];
+
+/** A Members cursor: `<0|1>.<accountId>.<login lowered>`, people (0) before agents (1). */
+function groupKeyOf(cursor: string | null): ReachSql.GroupKey | null {
+  if (cursor === null || cursor === "") return null;
+  const m = /^([01])\.(\d{1,16})\.(.*)$/s.exec(cursor);
+  const id = m === null ? NaN : Number(m[2]);
+  if (m === null || !Number.isSafeInteger(id))
+    return refuse(400, "contract", "Bad cursor");
+  return { agent: m[1] === "1" ? 1 : 0, accountId: id, login: m[3] ?? "" };
+}
+
+const groupCursorOf = (k: ReachSql.GroupKey): string =>
+  String(k.agent) + "." + String(k.accountId) + "." + k.login;
+
+const groupAfter = (a: ReachSql.GroupKey, b: ReachSql.GroupKey): boolean =>
+  a.agent !== b.agent ? a.agent > b.agent : keyAfter(a, b);
+
+/**
+ * `GET /reach/people/by-role`: a repository's people by role, highest first, and within a role
+ * people before agents, each by login (Members). Without `role`, each group's first GROUP_FIRST and a
+ * cursor for the rest; with it, that group alone, `limit` a page after `after`. Either way one window
+ * of ROLE_WINDOW people in that order is read, so a group may come back short with `next` to follow,
+ * and a role is each one's as it acts here (withLimits). People come first, so a repository's owners
+ * are on the first page however many agents it has. Who may ask, and what they see: peopleReader.
+ * Calls: at most one, as people().
+ */
+async function peopleByRole(
+  access: Tenant.ContextAccess,
+  q: PeopleByRoleQuery,
+): Promise<PeopleByRoleAnswer> {
+  const context = access.context;
+  const r = peopleReader(access, q.repoId, "all");
+  const after = groupKeyOf(q.after);
+  const found = ReachSql.peopleInOrder(
+    r.sql,
+    q.repoId,
+    r.scope,
+    r.members,
+    after,
+    ROLE_WINDOW + 1,
   );
-  const limited = out.map((p): Person => {
-    const made = MadeOps.of(context, p.accountId);
-    if (made !== undefined)
-      return capped(p, limitOf(sql, q.repoId, made.chain, p.role));
-    const ownerId = agentOwners.get(p.accountId);
-    if (ownerId === undefined) return p;
-    // As GET /reach/role ranks a chain's link: every source, public reach included.
-    const rank = ReachSql.rankOn(sql, q.repoId, ownerId, {
-      public: true,
-      direct: true,
-    });
-    return rank < ReachSql.rankOf(p.role)
-      ? capped(p, { accountId: ownerId, role: ReachSql.roleAt(rank) })
-      : p;
+  const cut = found.length > ROLE_WINDOW;
+  const window = found.slice(0, ROLE_WINDOW);
+  const keys = new Map<number, ReachSql.GroupKey>(
+    window.map((k) => [k.accountId, k]),
+  );
+  // The owner and an owning agent's person, where they fall in the window (or past its end, uncut).
+  const end = window.at(-1);
+  for (const o of r.owners) {
+    const k: ReachSql.GroupKey = {
+      ...o,
+      agent: isAgentId(o.accountId) ? 1 : 0,
+    };
+    if (
+      !keys.has(o.accountId) &&
+      (after === null || groupAfter(k, after)) &&
+      (!cut || end === undefined || !groupAfter(k, end))
+    )
+      keys.set(o.accountId, k);
+  }
+  const ordered = [...keys.values()].sort((a, b) =>
+    groupAfter(a, b) ? 1 : groupAfter(b, a) ? -1 : 0,
+  );
+  const { people: rows, shutOut } = peopleHere(context, r, ordered);
+  const acting = await withLimits(context, r, rows);
+  const keyOf = new Map(ordered.map((k) => [k.accountId, k]));
+  const windowEnd = cut && end !== undefined ? groupCursorOf(end) : null;
+  const roles = q.role === undefined ? GROUP_ROLES : [q.role];
+  const shown = q.role === undefined ? GROUP_FIRST : q.limit;
+  const groups = roles.flatMap((role) => {
+    const all = acting.filter((p) => p.role === role);
+    const page = all.slice(0, shown);
+    const last = page.at(-1);
+    const lastKey = last === undefined ? undefined : keyOf.get(last.accountId);
+    const next =
+      all.length > shown && lastKey !== undefined
+        ? groupCursorOf(lastKey)
+        : windowEnd;
+    return page.length === 0 && next === null
+      ? []
+      : [{ role, people: page, next }];
   });
-  return { people: limited, shutOut, next, trimmed };
+  return { groups, shutOut, trimmed: r.trimmed };
 }
 
 /**
@@ -2786,6 +2964,7 @@ export {
   invite,
   nameOwner,
   people,
+  peopleByRole,
   users,
   putAccess,
   putBase,

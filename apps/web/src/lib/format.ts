@@ -678,8 +678,17 @@ export const repoSettingsPath = (
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
 /** A repository's People: everyone with a role on it, and from where (`/<owner>/<repo>/people`). */
-export function peoplePath(repo: string, after?: string | null): string {
-  return `${repoPath(repo)}/people${after !== undefined && after !== null && after !== "" ? `?${new URLSearchParams({ after })}` : ""}`;
+export function peoplePath(
+  repo: string,
+  after?: string | null,
+  role?: string,
+): string {
+  const q = new URLSearchParams();
+  if (role !== undefined) q.set("role", role);
+  if (after !== undefined && after !== null && after !== "")
+    q.set("after", after);
+  const qs = q.toString();
+  return `${repoPath(repo)}/people${qs === "" ? "" : `?${qs}`}`;
 }
 /** A repository's rules as anyone who reads it sees them, or one by its ruleset id: GitHub's addresses. */
 export const rulesPath = (repo: string, id?: number): string =>

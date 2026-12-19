@@ -3226,6 +3226,52 @@ describe("lists", () => {
     );
     expect(bad.status).toBe(400);
     await bad.text();
+    // Members' groups: highest role first, and within one people before agents, whatever their logins.
+    const byRole = (who: Account, q = ""): Promise<unknown> =>
+      ok(o, "GET", "/reach/people/by-role?repoId=" + repo + q, as(who));
+    const groups = (a: unknown): unknown[] => {
+      const g: unknown = Reflect.get(Object(a), "groups");
+      return Array.isArray(g)
+        ? g.map((x: unknown) => ({
+            role: Reflect.get(Object(x), "role"),
+            ids: (Reflect.get(Object(x), "people") as unknown[]).map((p) =>
+              Reflect.get(Object(p), "accountId"),
+            ),
+            next: Reflect.get(Object(x), "next"),
+          }))
+        : [];
+    };
+    expect(groups(await byRole("member"))).toEqual([
+      { role: "admin", ids: [A.person, A.orgAgent], next: null },
+      { role: "write", ids: [A.member], next: null },
+      { role: "read", ids: [A.stranger], next: null },
+    ]);
+    // One group alone, a page at a time.
+    expect(groups(await byRole("member", "&role=admin&limit=1"))).toMatchObject(
+      [{ role: "admin", ids: [A.person] }],
+    );
+    const firstAdmin = groups(await byRole("member", "&role=admin&limit=1"))[0];
+    const after = String(Reflect.get(Object(firstAdmin), "next"));
+    expect(
+      groups(
+        await byRole(
+          "member",
+          "&role=admin&limit=1&after=" + encodeURIComponent(after),
+        ),
+      ),
+    ).toEqual([{ role: "admin", ids: [A.orgAgent], next: null }]);
+    // Trimmed as /reach/people is: direct grants alone.
+    expect(groups(await byRole("stranger"))).toEqual([
+      { role: "read", ids: [A.stranger], next: null },
+    ]);
+    const badRole = await call(
+      o,
+      "GET",
+      "/reach/people/by-role?repoId=" + repo + "&role=owner",
+      as("member"),
+    );
+    expect(badRole.status).toBe(400);
+    await badRole.text();
   });
 
   it("lists the Users by login: where each stands, and the repositories a grant gives more on, filtered for a non-owner", async () => {
