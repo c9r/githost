@@ -11,20 +11,54 @@ const repos = [
 ];
 
 describe("a wiki over REST", () => {
-  it("is 404 on every route under its name, and nothing is asked of its object", async () => {
-    for (const [method, path] of [
-      ["GET", "/api/v3/repos/acceptance/pin.wiki"],
-      ["GET", "/api/v3/repos/acceptance/Pin.Wiki/commits"],
-      ["PATCH", "/api/v3/repos/acceptance/pin.wiki"],
-      ["DELETE", "/api/v3/repos/acceptance/pin.wiki"],
-    ] as const) {
-      const w = fakeWorld({ repos });
-      const r = await call(w, method, path, {
-        auth: "Bearer " + w.accounts.person.token,
-      });
-      expect([method, path, r.status]).toEqual([method, path, 404]);
-      expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
-    }
+  it("answers on every route exactly as for a repository that never was, signed in or out", async () => {
+    const routes = [
+      ["GET", ""],
+      ["GET", "/commits"],
+      ["GET", "/contents/Home.md"],
+      ["GET", "/readme"],
+      ["GET", "/issues"],
+      ["GET", "/collaborators"],
+      ["PATCH", ""],
+      ["DELETE", ""],
+    ] as const;
+    for (const [method, sub] of routes)
+      for (const who of ["signed out", "person"] as const) {
+        const answer = async (name: string) => {
+          const w = fakeWorld({ repos });
+          const r = await call(
+            w,
+            method,
+            "/api/v3/repos/acceptance/" + name + sub,
+            {
+              ...(who === "signed out"
+                ? {}
+                : { auth: "Bearer " + w.accounts.person.token }),
+            },
+          );
+          const repo = w.sent.filter((s) => s.to === "repo");
+          return {
+            status: r.status,
+            headers: [...r.headers].filter(([k]) => k !== "date"),
+            body: JSON.stringify(r.body).replaceAll(name, "<name>"),
+            repo: repo.length,
+          };
+        };
+        const wiki = await answer("Pin.Wiki");
+        expect({ method, sub, who, ...wiki }).toEqual({
+          method,
+          sub,
+          who,
+          ...(await answer("never")),
+        });
+        expect({ method, sub, who, ...wiki }).toEqual({
+          method,
+          sub,
+          who,
+          ...(await answer("nothing.wiki")),
+        });
+        expect(wiki.repo).toBe(0);
+      }
   });
 
   it("leaves an ordinary repository named like one, and every other name, as they were", async () => {
