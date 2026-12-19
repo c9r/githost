@@ -63,6 +63,7 @@ const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
   [/every container is in use|no containers run here/i, "no-machine"],
   [/has used [\d,]+ minutes|minutes are used/i, "machine-minutes"],
   [/never started: no runner took it/i, "never-taken"],
+  [/machine stopped in the middle of its turn/i, "machine-stopped"],
   [
     /^lost: |stopped reporting|container (was ended|stopped)|stopped \d+ times in a row|ended on the runner|runner didn't answer|didn't finish stopping/i,
     "machine-lost",
@@ -112,6 +113,10 @@ function sentence(
       return waking
         ? "lost contact with its machine; starting it again"
         : "lost contact with its machine";
+    case "machine-stopped":
+      return waking
+        ? "its machine stopped in the middle of its turn; starting it again"
+        : "its machine kept stopping in the middle of its turn";
     case "fetch-failed":
       return "couldn't fetch its repository";
     case "role-unread":

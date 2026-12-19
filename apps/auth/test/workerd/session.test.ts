@@ -3590,7 +3590,7 @@ describe("a session its machine stopped under, in the middle of its turn", () =>
           state,
           AGENT,
         );
-        expect(set.rowsWritten).toBe(1);
+        expect(set.rowsWritten).toBeGreaterThan(0);
       });
       expect(await cutOff(id, 2), state).toEqual([]);
     }

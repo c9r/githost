@@ -1377,9 +1377,12 @@ fn a_turn_its_computer_stopped_under_is_told_apart_from_an_agent_at_rest() {
         PathBuf::from("/nonexistent-kept-for-the-restart"),
     );
     let r2 = start_runner_in(home, &fake, json!({}), json!({}));
+    // Its asleep: a running one may have been said before the stop.
     let told = |session: &str| {
         fake.wait_call(60, |c| {
-            c.0 == "POST" && c.1 == format!("/api/runner/sessions/{session}/state")
+            c.0 == "POST"
+                && c.1 == format!("/api/runner/sessions/{session}/state")
+                && c.2["state"] == "asleep"
         })
         .2
     };

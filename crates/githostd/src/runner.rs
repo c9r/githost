@@ -4790,9 +4790,11 @@ impl Runner {
                     }
                 }
                 // One launched since the list was made isn't in it, and a new one takes a moment to
-                // be: called asleep, its container would end under it.
-                let launching = s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at)
-                    || unheard_at.is_some_and(|at| at + BEGIN_LISTED_SECS > listed_at);
+                // be: called asleep, its container would end under it. Not one found cut off as
+                // githostd started (`note_cut_off`): its process is known to be gone.
+                let launching = !s.cut
+                    && (s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at)
+                        || unheard_at.is_some_and(|at| at + BEGIN_LISTED_SECS > listed_at));
                 if s.state == "running" && !alive && !launching {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
                     // Put to sleep, or died: what its plugin couldn't report goes now.
