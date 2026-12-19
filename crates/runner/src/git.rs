@@ -5,6 +5,7 @@
 //! speaks HTTP with ureq (as the engine does), and a stateless v0 fetch of known commits is a
 //! handful of pkt-lines. Objects are then plain gix: pack indexing, the object database, trees.
 
+use crate::pulse::{Beating, Pulse};
 use gix::ObjectId;
 use gix::objs::FindExt;
 use std::io::{BufReader, Read, Write};
@@ -28,19 +29,19 @@ impl Objects {
     }
 
     /// The commit with `depth` of its history (0: all of it), into `dir`, by `deadline`.
-    pub fn at_depth(&self, sha: &ObjectId, depth: u32, dir: &Path, deadline: Instant) -> Res<Store> {
-        fetch(&self.base, &self.token, sha, depth, dir, deadline)
+    pub fn at_depth(&self, sha: &ObjectId, depth: u32, dir: &Path, deadline: Instant, pulse: &Pulse) -> Res<Store> {
+        fetch(&self.base, &self.token, sha, depth, dir, deadline, pulse)
     }
 
     /// The commit's whole tree, one deep: fetched by the first step that asks, kept for the next.
-    pub fn full(&self, sha: &ObjectId, deadline: Instant) -> Res<std::sync::Arc<Store>> {
+    pub fn full(&self, sha: &ObjectId, deadline: Instant, pulse: &Pulse) -> Res<std::sync::Arc<Store>> {
         let mut g = self.full.lock().unwrap();
         if let Some(s) = g.as_ref() {
             return Ok(s.clone());
         }
         let dir = self.dir.join("full");
         std::fs::remove_dir_all(&dir).ok();
-        let s = std::sync::Arc::new(fetch(&self.base, &self.token, sha, 1, &dir, deadline)?);
+        let s = std::sync::Arc::new(fetch(&self.base, &self.token, sha, 1, &dir, deadline, pulse)?);
         *g = Some(s.clone());
         Ok(s)
     }
@@ -79,8 +80,10 @@ const CONNECT: Duration = Duration::from_secs(30);
 /// A fetch that's over by `deadline` (its step's, or its job's `timeout-minutes`), answered or not:
 /// one whose answer stops coming would otherwise hold its step past any timeout, since it runs in
 /// the runner, not in a process the step's deadline can stop (githost/mq-proof, 17 Dec: two
-/// checkouts waited on a pack that never came, past their job's 10 minutes).
-pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, deadline: Instant) -> Res<Store> {
+/// checkouts waited on a pack that never came, past their job's 10 minutes). Each read that brings
+/// bytes beats `pulse`, so a pack that's still coming is the runner's work moving, and one that stopped
+/// is silence the job's reports see (job.rs, STUCK) long before a 6-hour timeout.
+pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, deadline: Instant, pulse: &Pulse) -> Res<Store> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(format!("fetching {want} from githost: no time left before the step's timeout").into());
@@ -105,7 +108,7 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, d
         .header("content-type", "application/x-git-upload-pack-request")
         .send(&body[..])
         .map_err(|e| format!("fetching {want} from githost: {e}"))?;
-    let mut r = BufReader::with_capacity(1 << 16, resp.into_body().into_reader());
+    let mut r = BufReader::with_capacity(1 << 16, Beating { inner: resp.into_body().into_reader(), pulse: pulse.clone() });
     let mut shallow = Vec::new();
     // Protocol lines: shallow list (then a flush), then NAK.
     loop {
@@ -278,10 +281,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("githost-runner-fetch-{}", std::process::id()));
         let want = ObjectId::from_hex(b"29e042b336126709a09e3bef42f19126aa5e10d4").unwrap();
         let t = Instant::now();
-        let r = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, t + Duration::from_secs(2));
+        let r = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, t + Duration::from_secs(2), &Pulse::default());
         assert!(r.is_err(), "a stalled fetch fails");
         assert!(t.elapsed() < Duration::from_secs(10), "at its deadline: {:?}", t.elapsed());
-        let past = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, Instant::now());
+        let past = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, Instant::now(), &Pulse::default());
         assert!(past.err().is_some_and(|e| e.to_string().contains("no time left")));
         let _ = std::fs::remove_dir_all(&dir);
     }
