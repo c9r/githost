@@ -339,6 +339,93 @@ describe("forks", () => {
         addPack(state.storage.sql, third);
       },
     );
+    // How far behind it is, before it's synced: the engine's counts, over the parent's packs too.
+    const standing = async (
+      who: string | null,
+      branch = "main",
+      unreadable = false,
+    ): Promise<{
+      status: number;
+      body: unknown;
+      compared: unknown[];
+    }> => {
+      const compared: unknown[] = [];
+      await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+        const ports = instance.portsOf();
+        instance.ports = {
+          ...ports,
+          ...(unreadable
+            ? {
+                forks: { ...ports.forks, upstream: async () => "unreadable" },
+              }
+            : {}),
+          engine: {
+            ...ports.engine,
+            code: async <T>(_: unknown, action: string, params: object) => {
+              compared.push({ action, params });
+              return {
+                ok: true as const,
+                value: { aheadBy: 0, behindBy: 3 } as T,
+              };
+            },
+          },
+        };
+        instance.context = undefined;
+      });
+      const res = await domain(forkId).fetch(
+        "https://repo/forks/upstream?branch=" + branch,
+        who === null
+          ? {}
+          : {
+              headers: {
+                authorization: "Bearer " + (await seal(user(OWNER, who))),
+              },
+            },
+      );
+      const body = await res.json();
+      await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+        instance.ports = undefined;
+        instance.context = undefined;
+      });
+      return { status: res.status, body, compared };
+    };
+    const stands = await standing("upstreamer");
+    expect(stands.status).toBe(200);
+    expect(stands.body).toEqual({
+      parentId,
+      branch: "main",
+      counts: { ahead: 0, behind: 3 },
+    });
+    expect(stands.compared).toEqual([
+      {
+        action: "compare",
+        params: {
+          base: ahead,
+          head: oid(9999),
+          page: 1,
+          perPage: 1,
+          files: false,
+          hl: false,
+        },
+      },
+    ]);
+    // Nor does one who can't read the parent, or is signed out, learn how far the parent has moved.
+    for (const hidden of [
+      await standing("upstreamer", "main", true),
+      await standing(null),
+    ]) {
+      expect(hidden.body).toEqual({ parentId, branch: "main", counts: null });
+      expect(hidden.compared).toEqual([]);
+    }
+    // A branch it doesn't have has nothing to compare, and asks nobody.
+    const none = await standing("upstreamer", "nothing-here");
+    expect(none.body).toEqual({
+      parentId,
+      branch: "nothing-here",
+      counts: null,
+    });
+    expect(none.compared).toEqual([]);
+
     const asked: unknown[] = [];
     const reserved: number[] = [];
     let changedPaths: readonly string[] = ["README.md"];

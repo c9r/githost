@@ -30,7 +30,14 @@ const { repoId, name, ref } = Astro.props;
 // Money differs by viewer: never shared from a cache.
 Astro.response.headers.set("cache-control", "private, no-store");
 
-const lines = (await rulesHere(Astro.locals.services, repoId)).filter((l) => l.registered !== null);
+// An island that throws draws the whole error page in its place (a second <main> in the sidebar):
+// a panel beside About isn't worth that, so a failed read draws nothing, and says so in the log.
+const lines = (
+  await rulesHere(Astro.locals.services, repoId).catch((error: unknown) => {
+    console.error(`RulesHere: ${name}:`, error);
+    return [];
+  })
+).filter((l) => l.registered !== null);
 const EVERY: Readonly<Record<string, string>> = { hour: "every hour", day: "every day", week: "every Monday" };
 const file = blobPath(name, ref, ".githost/register.ts");
 

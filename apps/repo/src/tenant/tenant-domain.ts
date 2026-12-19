@@ -15,6 +15,7 @@
 //   local read; the answer is assembled from rows read before the await and the version after.
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
+import { isAgentId } from "@githost/directory/read";
 import type {
   AlarmInvocationInfo,
   DurableObjectState,
@@ -309,6 +310,17 @@ function refsOf(v: unknown): readonly string[] | null {
 /** A limit a change may leave out, to stay as it is: undefined when it does. */
 function ifGiven<T>(v: unknown, read: (v: unknown) => T): T | undefined {
   return v === undefined ? undefined : read(v);
+}
+
+/**
+ * A restored grant's giver (Reach.RestorePut.giverRoot): an agent's id, or null for a person. api has
+ * checked it's the grantee or above it (admin-grants.ts).
+ */
+function giverRootOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v) && isAgentId(v)
+    ? v
+    : contract("giverRoot must be an agent's id, or null");
 }
 
 /** A restored grant's limits, each said: one left out could only be lost. */
@@ -1526,6 +1538,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             ...bothLimits(body),
           },
+          giverRootOf(body.giverRoot),
         );
         return noContent();
       }
