@@ -4,6 +4,7 @@
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
 //   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
+//   GET  /api/v3/users/:agent/statuses/newest    the newest thing it said that the caller may read, or null
 //   DELETE /api/v3/users/:agent/statuses/:id     the agent, or its owner, removes one
 //   GET  /api/v3/repos/:owner/:repo/agent-statuses   what agents said about the issues here
 //   DELETE …/agent-statuses/:agent/:id           someone who may delete comments here removes one
@@ -17,6 +18,7 @@ import {
   namedByIds,
   repoByName,
   reads,
+  reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
@@ -24,6 +26,7 @@ import type * as Said from "@githost/repo/said";
 import * as SaidAbout from "@githost/repo/said-about";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
+import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -286,6 +289,78 @@ async function getStatuses(call: RestCall, login: string): Promise<Response> {
   });
 }
 
+/**
+ * @route GET /api/v3/users/:agent/statuses/newest
+ *
+ * Anyone, a stranger too: the agent's home judges the caller from its seal, under api's claim on it,
+ * and the repositories it names for anyone else are each asked as the caller (SaidClient.newest).
+ * The answer is the caller's own, so nothing caches it.
+ */
+async function getNewestStatus(
+  call: RestCall,
+  login: string,
+): Promise<Response> {
+  const caller = await callerOf(call, READ_METER);
+  const who = await find(call, login);
+  if (!who.agent) throw fail(404, "Not Found");
+  const { seal } = caller;
+  // A job's seal is for Repo objects alone (rest-ops.ts depsFor): its home hears a stranger.
+  const home = {
+    TenantDomain: call.env.TenantDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: "newest-status",
+        acting:
+          seal === undefined || caller.job !== undefined
+            ? { kind: "anonymous" }
+            : { kind: "on", seal },
+        rid: caller.rid,
+      },
+      caller.now,
+    ),
+  };
+  const found = await SaidClient.newest(
+    home,
+    { tenantId: who.tenantId },
+    collab(call, caller),
+    who.id,
+  );
+  const out =
+    found === null
+      ? null
+      : found.from === "home"
+        ? {
+            id: found.status.id,
+            at: iso(found.status.at),
+            agent: who.login,
+            text: found.status.text,
+            issue:
+              found.status.issue === null ? null : issueOut(found.status.issue),
+          }
+        : {
+            id: found.said.statusId,
+            at: iso(found.said.at),
+            agent: who.login,
+            text: found.said.text,
+            issue: await saidNewestIssue(call, found.repoId, found.said),
+          };
+  return json(out, 200, { "Cache-Control": "private, no-store" });
+}
+
+/** The issue a repository's copy names, with that repository's name when it's its own (1 read then). */
+async function saidNewestIssue(call: RestCall, repoId: number, said: Said.Val) {
+  if (said.first !== null || said.issue === null)
+    return said.first === null ? null : issueOut(said.first);
+  const repo = (await reposByIds(reads(call.env.directory), [repoId])).get(
+    repoId,
+  );
+  return repo === undefined
+    ? null
+    : saidIssueOut(said, { repoId, repo: repo.owner + "/" + repo.name });
+}
+
 /** @route GET /api/v3/users/:login/statuses/agents */
 async function getAgentsStatuses(
   call: RestCall,
@@ -449,6 +524,7 @@ export {
   deleteStatus,
   getAgentsStatuses,
   getLatestStatuses,
+  getNewestStatus,
   getRepoStatuses,
   getStatuses,
   postStatus,
