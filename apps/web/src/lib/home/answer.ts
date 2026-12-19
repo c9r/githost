@@ -180,6 +180,20 @@ function kindsOf(troubles: readonly Trouble[]): Trouble[] {
   });
 }
 
+/**
+ * The failing default branches as one clause: "main is failing in harbor/host and harbor/program",
+ * "main is failing in 4 repositories"; branches of other names each say theirs.
+ */
+function branchesWords(failing: readonly Failing[]): string {
+  const [first] = failing;
+  if (first === undefined) return "";
+  if (failing.length > 2)
+    return `${String(failing.length)} default branches are failing`;
+  if (failing.every((f) => f.branch === first.branch))
+    return `${first.branch} is failing in ${failing.map((f) => f.repo).join(" and ")}`;
+  return failing.map(failingTitle).join(" and ");
+}
+
 /** A day's spend this many times the usual is worth saying first. */
 const HIGH = 2;
 /** Under this many dollars a day, no multiple of it is worth a word. */
@@ -269,16 +283,17 @@ export function answerOf(i: {
       : `${listWords(unread)} agents couldn’t be read just now.`;
   if (troubles.length > 0 || failing.length > 0) {
     // A failing branch first: it holds up everyone's work in that repository, as GitHub's red ✗ does.
-    const branches = failing.slice(0, NAMED).map(failingTitle);
+    // One clause for them all, so what stopped agents still has its place in the line.
+    const branches = failing.length === 0 ? [] : [branchesWords(failing)];
     const stopped = kindsOf(troubles)
-      .slice(0, NAMED - branches.length)
+      .slice(0, NAMED)
       .map((t) => t.title);
     const named = [...branches, ...stopped];
     // What it doesn't name has its card under it, or is counted there with a link to Agents: a
     // sentence here that names nothing would send the reader looking for it (design-chief).
     const lead = named.some((t) => t.includes(":"))
       ? `${named.join(". ")}.`
-      : `${named.map((t, k) => (k === 0 ? t : low(t))).join(", and ")}.`;
+      : `${clauses(named.map((t, k) => (k === 0 ? t : low(t))))}.`;
     return {
       lead: costly === null ? lead : `${lead} Spend is ${costly}.`,
       rest: [gap].filter((x) => x !== "").join(" "),
@@ -305,6 +320,11 @@ export function answerOf(i: {
   };
 }
 
+/** Clauses as one sentence: "a, and b"; "a, b, and c". */
+const clauses = (xs: readonly string[]): string =>
+  xs.length < 3
+    ? xs.join(", and ")
+    : `${xs.slice(0, -1).join(", ")}, and ${xs.at(-1) ?? ""}`;
 /** "harbor's", "harbor's and acme's", "harbor's, acme's and geo's". */
 const listWords = (xs: readonly string[]): string =>
   xs.length < 2

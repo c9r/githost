@@ -190,7 +190,7 @@ void test("a failing default branch leads, before what stopped agents, and the r
   });
   assert.equal(
     `${a.lead}|${a.rest}`,
-    "main is failing in harbor/host, and main is failing in harbor/program.|",
+    "3 default branches are failing, and 21 agents are out of budget.|",
   );
   assert.equal(a.bad, true);
   const alone = answerOf({
