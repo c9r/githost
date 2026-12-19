@@ -359,4 +359,5 @@ export {
   selectPending,
   team,
   total,
+  windowOf,
 };

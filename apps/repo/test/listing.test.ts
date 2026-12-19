@@ -1044,12 +1044,12 @@ describe("the owner's listing row", () => {
           )
           .one();
         const team = SpendSql.total(sql);
-        const quarters: unknown = JSON.parse(row.quarters);
+        const { quarters } = SpendSql.windowOf(row.through, row.quarters, 0);
         return {
           total: row.total,
           through: row.through,
-          first: Array.isArray(quarters) ? quarters[0] : null,
-          today: Array.isArray(quarters) ? quarters[8 * 96 + 4] : null,
+          first: quarters[0],
+          today: quarters[8 * 96 + 4],
           team: SpendSql.team(team, today).quarters.reduce((a, b) => a + b, 0),
           gone:
             sql
