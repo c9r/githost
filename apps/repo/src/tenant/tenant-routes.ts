@@ -542,7 +542,8 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
-    subrequests: 1 + TOLD_AT_ONCE,
+    // The directory twice: an agent's home, and its path where this Tenant doesn't hold its tree.
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). `refs` or `paths` left out stays as it is; null lifts it. It replaces an invitation they have waiting here, and starts from its limits. 200 {role, refs, paths}, the grant in force. The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1). Or a token with agents: write for this organization, its person an owner: up to maintain, on a repository it names, for the organization's own agent whose grant fits inside it and who isn't an admin there.",
   },
@@ -560,7 +561,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/restore/:repoId/:accountId",
     accepts: [service(["api"], "admin")],
-    subrequests: 1 + TOLD_AT_ONCE,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1). With `role: null`, an agent shut out again, unless it has a grant here now; 400 for a person.",
   },
@@ -569,9 +570,46 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
-    subrequests: 2 + TOLD_AT_ONCE,
+    // The directory once for an agent's path where neither its row nor this Tenant holds it.
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
-      "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once.",
+      "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once. From an agent, it's withdrawn from every agent it made too, in the same act: one mark at its path refuses the repository below it from the next request, and the queue deletes their rows a page at a time (MECHANISMS.md §2).",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/agents/:accountId/like",
+    accepts: [service(["repo"], "made-copy")],
+    subrequests: 0,
+    summary:
+      "From an agent's home, as it's made by another agent: a page of its maker's collaborator rows here (≤25, from {after}, within {repos} or every one) given to it at its {path}, each at what its maker holds now, never over a row it has. {next}: the repository to go on after, or null (MECHANISMS.md §2).",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agents/:accountId/all",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "An agent's \"all of <owner>'s repositories\" row here: {role, givenAt}, or null. Anyone inside the Tenant.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/agents/:accountId/all",
+    accepts: [principal],
+    subrequests: 1 + TOLD_AT_ONCE,
+    summary:
+      "Give one of this owner's agents \"all of <owner>'s repositories\" at {role}, covering repositories made later: one row (the owner, on a full credential; never the agent itself). Lowered, the agents below it are capped in the same act (a mark), then their rows in pages. The directory once for its path where this Tenant doesn't hold its tree. 200 the row.",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/agents/:accountId/all",
+    accepts: [principal],
+    subrequests: TOLD_AT_ONCE,
+    summary:
+      'Take "all of <owner>\'s repositories" from an agent and from every agent below it, in the same act (one mark on every repository here), its own collaborator rows staying. 204.',
   },
   {
     aspect: "reach",

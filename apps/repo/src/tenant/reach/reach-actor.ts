@@ -6,6 +6,7 @@ import type { MemberLeftMessage } from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
 import { TOLD_AT_ONCE } from "./reach-askers.ts";
+import * as AccessSetOps from "./access-set-ops.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
@@ -30,6 +31,8 @@ type ReachMessage =
   | ReachLoginsMessage
   | ReachMemberLeftMessage
   | ReachForgetMessage
+  | AccessSetOps.WithdrawnMessage
+  | AccessSetOps.MadeCopyMessage
   | ReachInvitedOps.InvitedMessage;
 
 const reachPolicies: Queue.Policies<ReachMessage> = {
@@ -48,6 +51,16 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     why: "Queued in the change's transaction, one page of repositories a message: until a repository is told, a removed member's reads of it go on for up to a minute. A failed call throws, and the drain tries it again.",
     cost: TOLD_AT_ONCE,
   },
+  "reach/withdrawn": {
+    kind: "must-not-be-lost",
+    why: "Queued with the withdrawal mark, one page of its subtree a message: until the cascade clears the mark, the rows below it stay, refused by the mark but listed at their agents' homes. A step that throws leaves its cursor where it was, and the drain tries it again. Before the first page, it asks the directory for the paths of rows that lack one, at most 20 reads a message.",
+    cost: 20,
+  },
+  "reach/made-copy": {
+    kind: "must-not-be-lost",
+    why: "Queued as an agent another agent made first appears at its home, one page or one other owner's Tenant a message: lost, the agent lacks what its maker would have given it until someone gives it by hand. A failed call throws, and the drain tries it again.",
+    cost: 1,
+  },
   "reach/invited": {
     kind: "must-not-be-lost",
     why: "Queued in the invitation's transaction: the only way the invitee, or an invited agent's person, hears of it in their Inbox (it still lists, unannounced, if lost). A failed call throws, and the drain tries it again; the Inbox keeps one per event.",
@@ -65,6 +78,12 @@ async function receiveReachMessage(
       return;
     case "reach/forget":
       await ReachAskersOps.tellQueued(access.context);
+      return;
+    case "reach/withdrawn":
+      await AccessSetOps.withdrawn(access.context, message, Date.now());
+      return;
+    case "reach/made-copy":
+      await AccessSetOps.copyStep(access.context, message, Date.now());
       return;
     case "reach/invited":
       await ReachInvitedOps.tell(access.context, message);

@@ -430,6 +430,33 @@ async function tenantMembersWhich(
   ).json<Reach.WhichAnswer>();
 }
 
+/**
+ * `POST /reach/agents/:agentId/like` (repo `made-copy`, from the agent's home): a page of its maker's
+ * rows at this Tenant given to it. The repository to go on after, or null.
+ */
+async function copyTenantLike(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  agentId: number,
+  body: {
+    readonly makerId: number;
+    readonly path: string;
+    readonly repos: readonly number[] | null;
+    readonly cap: number;
+    readonly after: number;
+  },
+): Promise<{ readonly next: number | null }> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "POST",
+      "/reach/agents/" + seg(agentId) + "/like",
+      body,
+    )
+  ).json<{ readonly next: number | null }>();
+}
+
 /** `POST /reach/access/:repoId` (api `acceptance`): direct grants in bulk, at once. Idempotent. */
 async function bulkTenantAccess(
   access: Tenant.DomainAccess,
@@ -1747,6 +1774,7 @@ async function listTenantShutOut(
   ).json<Reach.ShutOutAnswer>();
 }
 
+export { copyTenantLike as copyLike };
 export {
   getStanding as standing,
   postStanding as standingWith,
