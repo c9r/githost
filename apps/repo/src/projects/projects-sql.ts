@@ -655,6 +655,23 @@ function selectContentRefs(
     .toArray();
 }
 
+/** Which of one repository's `numbers` are items here, archived or not, ascending (items_content). */
+function selectContained(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM items WHERE repo_id = ? " +
+        "AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      repoId,
+      JSON.stringify(numbers),
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /**
  * The repositories of the archived items (drafts have none), the latest archived from first, at most
  * as many as one standing call takes: which of them a caller reads is asked before a search.
@@ -1622,6 +1639,7 @@ export {
   selectField,
   selectFields,
   selectContentRefs,
+  selectContained,
   selectItem,
   selectItemRow,
   storedValue,

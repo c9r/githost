@@ -1239,6 +1239,14 @@ interface ItemTexts {
   readonly texts: readonly { readonly itemId: number; readonly body: string }[];
 }
 
+/**
+ * GET /items/contains: which of one repository's issue and pull request numbers are items here, the
+ * archived ones included, in ascending order. None for a repository the caller doesn't read.
+ */
+interface Contains {
+  readonly numbers: readonly number[];
+}
+
 /** As many of `items`, in order, as come from at most MAX_TEXT_REPOS repositories. */
 function withinTextRepos(items: readonly ItemVal[]): readonly ItemVal[] {
   const repos = new Set<number>();
@@ -1381,6 +1389,7 @@ export type {
   CustomFieldType,
   ItemsQuery,
   ItemTexts,
+  Contains,
   DraftAdd,
   ChartLayout,
   ChartSave,

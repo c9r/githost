@@ -1818,6 +1818,69 @@ describe("its items follow their issues", () => {
     ]).toEqual([0, 1]);
   });
 
+  it("says which of a repository's numbers are its items, archived ones too, to who reads the repository", async () => {
+    await join(ORG, MEMBER).catch(() => undefined);
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(ORG, "projorg", OWNER, "Which are mine");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (const title of ["One", "Two", "Three"])
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+              title,
+            }),
+          )
+        ).number,
+      );
+    const [one, two, three] = numbers as [number, number, number];
+    const added: number[] = [];
+    for (const number of [one, three])
+      added.push(
+        (
+          await ok(
+            call<Projects.FramedItem>(P, owner, "POST", "/items", {
+              repoId: repo.id,
+              owner: "p4801",
+              repo: repo.name,
+              number,
+            }),
+          )
+        ).item.itemId,
+      );
+    await ok(
+      call(P, owner, "POST", "/archive", { items: [added[1]], archived: true }),
+    );
+    const contains = (by: string, query: string) =>
+      call<Projects.Contains>(P, by, "GET", "/items/contains?" + query);
+    const asked = `repoId=${String(repo.id)}&numbers=${String(three)},${String(two)},${String(one)},999`;
+    expect(await contains(owner, asked)).toEqual({
+      status: 200,
+      body: { numbers: [one, three] },
+    });
+    expect(
+      (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers="))).numbers,
+    ).toEqual([]);
+
+    // A member reads the Project and not the private repository: nothing about its issues.
+    expect(await contains(await sealOf(MEMBER), asked)).toEqual({
+      status: 200,
+      body: { numbers: [] },
+    });
+    expect((await contains(await sealOf(STRANGER), asked)).status).toBe(404);
+
+    // At most a batch's numbers, and only numbers.
+    const many = Array.from({ length: 51 }, (_, i) => i + 1); // MAX_BATCH_ADD and one more
+    for (const query of [
+      `repoId=${String(repo.id)}&numbers=${many.join(",")}`,
+      `repoId=${String(repo.id)}&numbers=1,x`,
+      "numbers=1",
+    ])
+      expect((await contains(owner, query)).status).toBe(400);
+  });
+
   it("clears the issue text older items kept, and leaves a draft's", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Kept a copy");
