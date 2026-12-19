@@ -349,6 +349,11 @@ function Row({
               </>
             )}
             {inRepo}
+            {e.bypassed !== undefined && (
+              <>
+                , <strong>bypassing its rule</strong>: {e.bypassed.join(", ")}
+              </>
+            )}
           </>
         );
         if (e.merge_commit_sha !== undefined && e.merge_commit_sha !== "")

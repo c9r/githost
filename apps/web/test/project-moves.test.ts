@@ -71,6 +71,7 @@ void test("op=move reads its place and values; one that says nowhere is refused"
       values: [],
       field: 2,
       undo: false,
+      again: false,
     },
   );
   assert.deepEqual(
@@ -95,6 +96,7 @@ void test("op=move reads its place and values; one that says nowhere is refused"
       ],
       field: 2,
       undo: false,
+      again: false,
     },
   );
   const bottom = writeFormOf(
@@ -159,6 +161,7 @@ void test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a titl
         { fieldId: 2, raw: null },
         { fieldId: 3, raw: "2027-01-04" },
       ],
+      again: false,
     },
   );
   // clear=1 clears every field the form names.
@@ -180,6 +183,7 @@ void test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a titl
         { fieldId: 2, raw: null },
         { fieldId: 3, raw: null },
       ],
+      again: false,
     },
   );
   assert.ok(
@@ -243,6 +247,29 @@ void test("an outcome survives its redirect's address, Undo and all", () => {
   assert.deepEqual(outcomeOf(new URLSearchParams(q.toString())), o);
   assert.equal(outcomeOf(new URLSearchParams("done=Saved")), undefined);
   assert.equal(outcomeOf(new URLSearchParams("")), undefined);
+});
+
+void test("a write sent again after a lost answer is read as one, and its outcome survives the address", () => {
+  const read = writeFormOf(
+    form([
+      ["op", "move"],
+      ["item", "4"],
+      ["expect", "1700"],
+      ["after", ""],
+      ["again", "1"],
+    ]),
+  );
+  assert.ok("op" in read && read.op === "move" && read.again);
+  const o: Outcome = {
+    kind: "stood",
+    item: 4,
+    said: "“A” was changed by your first try, or by someone else.",
+    undo: undefined,
+  };
+  assert.deepEqual(
+    outcomeOf(new URLSearchParams({ done: outcomeParam(o) })),
+    o,
+  );
 });
 
 void test("a view's write is read from its form, and a bad one says why", () => {

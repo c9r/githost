@@ -384,6 +384,13 @@ describe("pulls: reviews", () => {
           0,
           10,
         ).items.map((r) => r.revision),
+        timeline: access.context.sql
+          .exec<{ event: string }>(
+            "SELECT event, json_extract(data, '$.before') AS before, json_extract(data, '$.after') AS after " +
+              "FROM issue_events WHERE number = ? AND event LIKE 'head_ref%' ORDER BY event_id",
+            n,
+          )
+          .toArray(),
         feed: access.context.sql
           .exec<{ payload: string }>(
             "SELECT payload FROM repo_events WHERE type = 'pulls.synchronized' ORDER BY rowid",
@@ -398,6 +405,11 @@ describe("pulls: reviews", () => {
     expect(out.second).toBe(2);
     expect(out.unknown).toBeNull();
     expect(out.listed).toEqual([3, 1, 2, null]);
+    // The timeline says each push, and which was forced.
+    expect(out.timeline).toEqual([
+      { event: "head_ref_pushed", before: B, after: C },
+      { event: "head_ref_force_pushed", before: C, after: D },
+    ]);
     // The feed's synchronize names the revision each push made, forced or not.
     expect(out.feed).toEqual([
       { before: B, after: C, revision: 2 },

@@ -20,7 +20,6 @@ import type {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
-import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as Queue from "@githost/lib/queue";
@@ -1238,7 +1237,7 @@ describe("RepoService POST /git/receive", () => {
             text: expect.stringMatching(
               /^githost keeps the replaced commits until \w+ \d+, \d{4}, and anyone who can read this repository can still get them$/,
             ) as unknown,
-            path: "/log",
+            path: "/activity",
           },
           {
             text: "If they held a secret, change it first, then have an administrator remove them for good",
@@ -2187,7 +2186,7 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) => {
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
+        "INSERT INTO overlap_branches (ref, base_ref, head_oid, paths, agent_id, pushed_at) VALUES ('refs/heads/maps', 'main', '', 'src/map.ts', ?, ?)",
         OTHER_ID,
         Date.now() - 300_000, // pushed within the week: open work
       );
@@ -2223,10 +2222,10 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
         messages: [
-          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+          "also changing these files: maps, by octo/mapper, pushed 5 min ago: src/map.ts",
         ],
         link: {
-          text: "overlap: see maps compared with main",
+          text: "also changing these files: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
       },
@@ -2284,7 +2283,7 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) => {
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
+        "INSERT INTO overlap_branches (ref, base_ref, head_oid, paths, agent_id, pushed_at) VALUES ('refs/heads/maps', 'main', '', 'src/map.ts', ?, ?)",
         OTHER_ID,
         Date.now() - 300_000,
       );
@@ -2326,10 +2325,10 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/for/main", ok: true }],
         messages: [
-          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+          "also changing these files: maps, by octo/mapper, pushed 5 min ago: src/map.ts",
         ],
         link: {
-          text: "overlap: see maps compared with main",
+          text: "also changing these files: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
         links: [
@@ -2339,18 +2338,7 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
-  it("never cuts a name to fit a line: when goes first, then who", () => {
-    const tail = { who: ", by octo/mapper", when: ", pushed 5 min ago" };
-    const at = (n: number): string => "x".repeat(n);
-    expect(OverlapOps.fitted(at(100), tail)).toBe(
-      at(100) + ", by octo/mapper, pushed 5 min ago",
-    );
-    expect(OverlapOps.fitted(at(180), tail)).toBe(at(180) + ", by octo/mapper");
-    expect(OverlapOps.fitted(at(190), tail)).toBe(at(190));
-    expect(OverlapOps.fitted(at(250), tail)).toBe(at(199) + "…");
-  });
-
-  it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
+  it("names the newest of many other branches on its paths, and counts the rest", async () => {
     const names = Array.from(
       { length: 25 },
       (_, i) => `o${String(i).padStart(2, "0")}`,
@@ -2362,7 +2350,7 @@ describe("RepoService POST /git/receive", () => {
     await sql(r.repoId, (s) => {
       names.forEach((n, i) =>
         s.exec(
-          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
+          "INSERT INTO overlap_branches (ref, base_ref, head_oid, paths, agent_id, pushed_at) VALUES (?, 'main', '', 'src/map.ts', ?, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
           Date.now() - 330_000 + i, // within the week, o24 the newest
@@ -2386,12 +2374,16 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["o24", "o23", "o22", "o21"].map(
+        messages: [
           // No push of theirs kept a login here: only when.
-          (n) => `overlap: src/map.ts also changing on ${n}, pushed 5 min ago`,
-        ),
+          ...["o24", "o23", "o22"].map(
+            (n) =>
+              `also changing these files: ${n}, pushed 5 min ago: src/map.ts`,
+          ),
+          "also changing these files: 22 more branches",
+        ],
         link: {
-          text: "overlap: 20 other branches change them; the newest is o24 compared with main",
+          text: "also changing these files: see o24 compared with main",
           path: "/compare?base=main&head=o24",
         },
       },

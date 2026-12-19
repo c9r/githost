@@ -23,6 +23,7 @@ import * as CiSql from "../ci/ci-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
@@ -444,6 +445,8 @@ function rebuildDerived(access: Repo.ContextAccess, now: number): void {
   );
   for (const base of MergeSql.rebuildOpen(sql))
     MergeOps.baseMoved(access, base, now);
+  // The other branches' overlap rows, a page per step.
+  OverlapsOps.requestSweep(access.context, now);
 }
 
 /**

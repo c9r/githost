@@ -28,6 +28,30 @@ type RouteAccepts =
 
 type RouteMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+/**
+ * Rows a use may read and write in its object's storage, at most (MECHANISMS.md rule 1): what Durable
+ * Objects bill, counted as the runtime counts it (lib/row-meter.ts; an index entry is a row, and so
+ * is each setAlarm). A constant: a use that touches a list is budgeted per page of fixed size, never
+ * per item in history. tests/system/rows.test.ts holds each use to it.
+ */
+interface RowCeiling {
+  readonly read: number;
+  readonly written: number;
+}
+
+/**
+ * A Domain class's own rows, apart from any route's or message's: what every request pays before
+ * its route's work (the schema's version row once a wake, and the queue's look at what's due; MECHANISMS.md
+ * rule 2 takes it to at most 2 read and none written), what an alarm reads and writes outside the messages
+ * it runs, and, where the class has them, its WebSocket handlers and RPC methods. A route's `rows`
+ * is its own work on top of `request`.
+ */
+interface ObjectRows {
+  readonly request: RowCeiling;
+  readonly alarm: RowCeiling;
+  readonly other?: RowCeiling | undefined;
+}
+
 /** One route of a Worker's table. */
 interface Route {
   /** The aspect that serves it. */
@@ -38,6 +62,11 @@ interface Route {
   readonly accepts: readonly RouteAccepts[];
   /** Subrequests the route makes at most: outgoing fetches, DO calls, D1, R2, KV, Cache API and Queue sends. */
   readonly subrequests: number;
+  /**
+   * A Domain route's own rows at most, past its class's `request` rows (ObjectRows). Required of
+   * every use tests/system/rows.test.ts reaches; the rest are declared as their mechanisms are rebuilt.
+   */
+  readonly rows?: RowCeiling | undefined;
   readonly summary: string;
   /**
    * A stopped agent may still call it, though it isn't a GET: it only reads, saves the agent's work
@@ -131,7 +160,9 @@ function hiddenRoutes(
 }
 
 export type {
+  ObjectRows,
   Route,
+  RowCeiling,
   RouteAccepts as Accepts,
   RouteConsumer as Consumer,
   RouteMethod as Method,

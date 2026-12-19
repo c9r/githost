@@ -713,6 +713,7 @@ function deletedRelease(
     assets: [],
     createdAt,
     publishedAt: num(was, "publishedAt") ?? null,
+    neverLatest: false,
     version: "0",
   };
 }

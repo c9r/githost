@@ -90,7 +90,7 @@ function parseQueue(q: Body | null): Protection.QueueConfig | null {
   // Each entry lands only on its own group's checks, so HEADGREEN has nothing it could mean yet.
   if (grouping === "HEADGREEN")
     invalid(
-      "mergeQueue.grouping HEADGREEN isn't supported: each entry lands only on its own group's checks. Use ALLGREEN",
+      "mergeQueue.grouping HEADGREEN isn't supported: each entry merges only on its own group's checks. Use ALLGREEN",
     );
   return {
     timeout: intIn(q["timeout"], f("timeout"), 1, 360),

@@ -18,6 +18,7 @@ const replicationPolicies: Queue.Policies<ReplicationMessage> = {
     kind: "must-not-be-lost",
     why: "A destination behind holds its items in stream_held until this sends them, and nothing else does; the delete saga waits on it. The receiver never throws: a failed call queues itself again with backoff.",
     cost: 1,
+    rows: { read: 70, written: 19 },
   },
 };
 

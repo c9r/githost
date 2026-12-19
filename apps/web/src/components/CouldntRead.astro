@@ -1,0 +1,40 @@
+---
+/**
+ * A read the page depends on failed or was refused where the viewer should have it: one quiet line
+ * in the section's own place, never the section's empty state (githost#135). An empty state says
+ * there's nothing here; when the page couldn't read, that claim is false, and the person believes
+ * it. The section's heading stays, so they see which part failed. The alert
+ * icon in the attention color, the sentence in ink, and a Reload link; no frame, no button.
+ *
+ * @example <CouldntRead what="your agents" />
+ * @example <CouldntRead what="what lead is on" href="/agents/githost/lead" />
+ */
+import Icon from "./Icon.astro";
+interface Props {
+  /** What couldn't be read, as it ends "Couldn't read …": "your agents", "what lead is on". */
+  what: string;
+  /** Where Reload goes; default this page as it was asked for. */
+  href?: string | undefined;
+}
+const { what, href } = Astro.props;
+const reload = href ?? Astro.url.pathname + Astro.url.search;
+---
+<p class="couldnt-read ink-links" role="status">
+  <Icon name="alert" class="couldnt-read-icon" />
+  <span>Couldn’t read {what} just now. <a href={reload}>Reload</a></span>
+</p>
+
+<style>
+  .couldnt-read {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: var(--space-2) 0;
+    color: var(--fg-default);
+  }
+  .couldnt-read :global(.couldnt-read-icon) {
+    flex: none;
+    color: var(--fg-attention);
+    align-self: center;
+  }
+</style>

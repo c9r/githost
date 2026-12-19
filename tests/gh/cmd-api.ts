@@ -109,6 +109,55 @@ export default async function api(t: GhCtx) {
     },
   );
   await check(
+    "gh api: watching a repository is kept and listed, until it's unwatched",
+    async () => {
+      const subscription = `repos/${full}/subscription`;
+      const watching = async (): Promise<readonly string[]> => [
+        (
+          await gina.gh([
+            "api",
+            `repos/${full}/subscribers`,
+            "--jq",
+            ".[].login",
+          ])
+        ).stdout.trim(),
+        (
+          await gina.gh(["api", "user/subscriptions", "--jq", ".[].full_name"])
+        ).stdout.trim(),
+      ];
+      // The watcher's own list hears on a stream, a moment after the repository keeps it.
+      const becomes = async (want: readonly string[]): Promise<void> => {
+        const deadline = Date.now() + 20_000;
+        let got = await watching();
+        while (
+          JSON.stringify(got) !== JSON.stringify(want) &&
+          Date.now() < deadline
+        ) {
+          await new Promise((done) => setTimeout(done, 250));
+          got = await watching();
+        }
+        eq(got, want, "the repository's watchers, and what they watch");
+      };
+      eq(await watching(), ["", ""], "before");
+      const put = await gina.gh([
+        "api",
+        "-X",
+        "PUT",
+        subscription,
+        "-F",
+        "subscribed=true",
+        "--jq",
+        "[.subscribed, .ignored] | @tsv",
+      ]);
+      eq(put.stdout.trim().split("\t"), ["true", "false"], "answered");
+      const kept = await gina.gh(["api", subscription, "--jq", ".subscribed"]);
+      eq(kept.stdout.trim(), "true", "kept");
+      await becomes([gina.agent.login, full]);
+      await gina.gh(["api", "-X", "DELETE", subscription]);
+      await becomes(["", ""]);
+    },
+  );
+  await check(
     "gh api: an outsider gets 404 for a private repository, and gh exits non-zero",
     async () => {
       const r = await olga.gh(["api", `repos/${full}`], { ok: false });

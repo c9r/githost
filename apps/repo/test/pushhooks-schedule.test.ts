@@ -358,7 +358,7 @@ describe("schedule hooks", () => {
       const [skipped] = PushHooksSql.selectRuns(sql, 1, null, true);
       expect(skipped?.outcome).toBe("skipped");
       expect(skipped?.message).toContain(
-        "ann, who landed register.ts, can no longer push here",
+        "ann, who put register.ts in place, can no longer push here",
       );
       writers.add(PERSON);
 
@@ -516,7 +516,7 @@ describe("a schedule acts only for those who can push here now", () => {
       expect(run?.outcome).toBe("skipped");
       // Why, and what undoes it: unsuspending the lander, not landing the file again.
       expect(run?.message).toContain(
-        "ann/bot, who landed register.ts, is stopped (ann stopped them at ",
+        "ann/bot, who put register.ts in place, is stopped (ann stopped them at ",
       );
       expect(run?.message).toContain("it runs again once they're unsuspended");
       expect(wrote(changed)).toEqual([]);
@@ -558,7 +558,9 @@ describe("a schedule acts only for those who can push here now", () => {
       expect(asked).toEqual([]);
       const [run] = PushHooksSql.selectRuns(access.context.sql, 1, null, true);
       expect(run?.outcome).toBe("skipped");
-      expect(run?.message).toContain("has no record of who landed register.ts");
+      expect(run?.message).toContain(
+        "has no record of who put register.ts in place",
+      );
       expect(wrote(access)).toEqual([]);
     });
   });

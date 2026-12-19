@@ -270,15 +270,17 @@ as "Started by staleStatus, a rule in githost/program". GitHub has no session to
 but a rule's start is a run an event triggered, so it takes a run's names.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
-422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
-Claude key. `runner` left out, a helper started by an agent running on one of the owner's computers
+422 `no-container` saying why it can't: this githost runs no containers, its owner
+keeps no Claude credential (a Codespaces secret named `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`,
+or a Claude key), or that secret isn't for this agent. If githost can't check, it answers 503 and
+starts nothing. `runner` left out, a helper started by an agent running on one of the owner's computers
 starts beside it while that computer has room; otherwise the agent runs in its own container when its
-owner has given a Claude key. Without one, githost picks one of the owner's machines: an online one (it called in the last
+owner keeps a Claude credential for it. Without one, githost picks one of the owner's machines: an online one (it called in the last
 3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
 not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",
 "name", "online", "seen_at", "sessions", "capacity"}`, so the starter knows whether the session
 starts now or waits (`sessions` counts the owner's live sessions on it, this one not yet). Only an
-owner with neither a key nor a machine is refused, with both ways to fix it.
+owner with neither a credential nor a machine is refused, with both ways to fix it.
 
 `repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
 folder, on a start or a renew; left out, it's the goal's repository. Each goes in a folder of the
@@ -713,7 +715,7 @@ The goal's repository decides only when it belongs to the agent's owner: whoever
 decides whether it's recorded, so a goal in anyone else's repository keeps the default, as does a
 session started without a goal. `transcripts: false` is `off`, and any other value is a warning in the
 record's `config_warnings`. The setting is read once, as the
-session starts (a push that changes it counts a moment after it lands), and a renew without a new
+session starts (a push that changes it counts a moment after it arrives), and a renew without a new
 goal keeps its session's. Turning it off stops nothing already running and deletes nothing already
 kept: renew a live session to stop recording it. A session that resumes one that kept none keeps none
 either, since its log holds that conversation. A runner can also turn uploads off for its own machine,
@@ -888,7 +890,7 @@ or narrow its grant.
   (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
   stands. It's never set below what it has spent and handed on: asked for less, it's set to that
   (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
-  still lands and is counted, so it can end up one request over. The agent hears who set it and
+  still goes through and is counted, so it can end up one request over. The agent hears who set it and
   what it has left
   (reason `budget`) if its session is up, or if the change ends a spent budget; one asleep with budget
   left isn't woken for it, and reads its budget when it next wakes; its plugin's own warning, when only a few steps

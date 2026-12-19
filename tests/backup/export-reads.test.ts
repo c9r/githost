@@ -99,6 +99,7 @@ function answer(
       return json({ keys: [] });
     case `${at}/keys/users`:
     case `${at}/keys/used`:
+    case `${at}/keys/secrets`:
       return json({ rows: [], next: null });
     default:
       return undefined;
@@ -164,6 +165,7 @@ void test("every request a whole backup makes is one the scheduled backup's seal
       "GET /api/instance",
       "GET /api/orgs/acme/teams/core/members",
       `GET ${REPO}/export/${EXPORT_ID}/keys/used`,
+      `GET ${REPO}/export/${EXPORT_ID}/keys/secrets`,
       `DELETE ${REPO}/export/${EXPORT_ID}`,
     ])
       assert.ok(sent.includes(want), want);
