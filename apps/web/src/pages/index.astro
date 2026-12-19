@@ -89,6 +89,9 @@ const anyAgents = agentRows.length > 0;
 /** The agents a card names as on it; past them, how many others. */
 const ON_SHOWN = 3;
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
+// Who's on a card is read from the agents' newest words; where Home read only some of them
+// (readBackTo), an agent on it may have spoken before those, so a card nobody read as on it says
+// nothing rather than "Nobody's on this yet".
 const onIt = (c: OrderCard) => agentRows.filter((r) => onCard(r.said, c));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious).
 const saidFor = (r: AgentRow) => (r.owner === undefined || ownerObvious(r.owner, r.said?.issue?.repo, me) ? undefined : r.owner);
@@ -198,9 +201,9 @@ const filling = totals?.stops.filling ?? [];
                 <span class="hm-rank" aria-hidden="true">{i + 1}</span>
                 <div class="item-main">
                   <p class="hm-card-head"><a class="item-title" href={c.href}>{c.title}</a>{c.state !== undefined && <span class="hm-card-state">{c.state}</span>}</p>
-                  <p class="meta-line">{on.length > 0
+                  {(on.length > 0 || c.assignees.length > 0 || home.readBackTo === null) && <p class="meta-line">{on.length > 0
                     ? <span>{on.slice(0, ON_SHOWN).map((r, j) => <>{j > 0 && (j === on.length - 1 ? " and " : ", ")}<a class="hm-on" href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a></>)}{on.length > ON_SHOWN && ` and ${plural(on.length - ON_SHOWN, "other")}`} {on.length === 1 ? "is" : "are"} on it</span>
-                    : c.assignees.length > 0 ? <>Assigned to {c.assignees.map((a) => a.split("/").at(-1) ?? a).join(", ")}</> : <>Nobody's on this yet</>}</p>
+                    : c.assignees.length > 0 ? <>Assigned to {c.assignees.map((a) => a.split("/").at(-1) ?? a).join(", ")}</> : <>Nobody's on this yet</>}</p>}
                 </div>
               </li>
             ); })}
