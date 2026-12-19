@@ -88,7 +88,7 @@ JOIN tenant t
 LEFT JOIN accounts a ON a.account_id = i.id
 LEFT JOIN agent_grants g ON g.account_id = i.id
 LEFT JOIN made_agents m ON m.account_id = i.id
-WHERE i.id >= 1099511627776;
+WHERE i.id >= 1073741824;
 
 -- Each agent (n 0), then the agents above it, its maker first; `last` is the one a person made.
 CREATE TABLE access_set_links (id INTEGER NOT NULL, n INTEGER NOT NULL, link INTEGER NOT NULL,
@@ -96,8 +96,8 @@ CREATE TABLE access_set_links (id INTEGER NOT NULL, n INTEGER NOT NULL, link INT
 INSERT INTO access_set_links (id, n, link) SELECT id, 0, id FROM access_set_agents;
 INSERT INTO access_set_links (id, n, link)
 SELECT s.id, c.key + 1, c.value FROM access_set_agents s JOIN json_each(s.chain) c
-WHERE c.value >= 1099511627776 AND NOT EXISTS (
-  SELECT 1 FROM json_each(s.chain) p WHERE p.key < c.key AND p.value < 1099511627776);
+WHERE c.value >= 1073741824 AND NOT EXISTS (
+  SELECT 1 FROM json_each(s.chain) p WHERE p.key < c.key AND p.value < 1073741824);
 UPDATE access_set_links SET last = 1
 WHERE n = (SELECT MAX(x.n) FROM access_set_links x WHERE x.id = access_set_links.id);
 
@@ -212,7 +212,7 @@ SELECT id, giver, CASE rank WHEN 1 THEN 'read' WHEN 2 THEN 'triage' WHEN 3 THEN 
 FROM access_set_moved WHERE repo_id = 0 AND rank > 0;
 -- Its branch and path limits held only where it had no write from elsewhere: they go where it did.
 UPDATE access SET refs = NULL, paths = NULL
-WHERE (refs IS NOT NULL OR paths IS NOT NULL) AND account_id >= 1099511627776 AND (
+WHERE (refs IS NOT NULL OR paths IS NOT NULL) AND account_id >= 1073741824 AND (
   account_id IN (SELECT id FROM access_set_agents WHERE own = 1)
   OR EXISTS (SELECT 1 FROM tenant t JOIN members m ON m.account_id = access.account_id
     JOIN base b ON b.id = 1 WHERE t.kind = 'Organization' AND b.role IN ('write', 'maintain', 'admin'))
@@ -236,17 +236,17 @@ DELETE FROM shut_out WHERE EXISTS (SELECT 1 FROM access_set_moved v
 UPDATE access SET creator_path = (
   SELECT printf('%016x', a.owner_id) ||
     COALESCE((SELECT group_concat(printf('%016x', c.value), '') FROM (
-      SELECT value FROM json_each(a.chain) WHERE type = 'integer' AND value >= 1099511627776
+      SELECT value FROM json_each(a.chain) WHERE type = 'integer' AND value >= 1073741824
       ORDER BY key DESC) c), '') ||
     printf('%016x', a.account_id)
   FROM accounts a
   WHERE a.account_id = access.account_id AND a.kind = 'Bot' AND a.owner_id IS NOT NULL
     AND json_valid(a.chain) AND json_type(a.chain) = 'array')
-WHERE account_id >= 1099511627776;
+WHERE account_id >= 1073741824;
 UPDATE agent_all SET creator_path = (
   SELECT printf('%016x', a.owner_id) ||
     COALESCE((SELECT group_concat(printf('%016x', c.value), '') FROM (
-      SELECT value FROM json_each(a.chain) WHERE type = 'integer' AND value >= 1099511627776
+      SELECT value FROM json_each(a.chain) WHERE type = 'integer' AND value >= 1073741824
       ORDER BY key DESC) c), '') ||
     printf('%016x', a.account_id)
   FROM accounts a
