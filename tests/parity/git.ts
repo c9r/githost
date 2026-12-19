@@ -2726,7 +2726,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:454",
+    system: "apps/api/src/runner/runner-protocol.ts:455",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",
@@ -2914,7 +2914,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:269",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:328",
     anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
     status: "same",
     how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
@@ -2925,8 +2925,8 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:491",
     check: "a job whose lease lapsed MAX_TRIES (10) times fails.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:256",
-    anchor: "for (const dead of JobsSql.selectDead(sql, now))",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:365",
+    anchor: ": JobsSql.selectDead(context.sql, now);",
     status: "same",
     how: "[G-ci-77] ",
     owner: "plat-md",
@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:584",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:624",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:541",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:580",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:525",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:564",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2997,7 +2997,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:423",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:570",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",
@@ -3033,7 +3033,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:306",
     check:
       "transcript append: offset is required digits; ≤ MAX_PIECE (4 MiB) by both Content-Length and bytes read.",
-    system: "apps/auth/src/transcript/transcript-domain.ts:134",
+    system: "apps/auth/src/transcript/transcript-domain.ts:116",
     anchor: "const bytes = await readCapped(request, Transcript.MAX_PIECE);",
     status: "same",
     how: "[G-ci-86] ",
@@ -3057,10 +3057,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:313",
-    anchor: "if (await AccountOps.isSiteAdmin(access)) return;",
-    status: "same",
-    how: "The transcript read admits the agent itself, its person owner, its chain (still a member), or a site administrator, as main's did: mayRun, or the agent's own login. Anyone else gets 404. The administrator check is asked only when nothing nearer settles it, and the route's bound is 3 (chain, administrator, R2). Tested in transcript.test.ts.",
+    system: "apps/auth/src/transcript/transcript-ops.ts:316",
+    anchor: "if (await AccountOps.isChainMember(access, chain)) return;",
+    status: "different",
+    how: "Narrower than main's, since a transcript holds everything an agent saw and was told: the transcript read admits the agent itself, its person owner and its chain (still a member), with a full credential, and no one else: not a site administrator, nor a fine-grained token. Anyone else gets the 404 a missing session gets. The route's bound is 2 (chain, R2). Tested in transcript.test.ts, and on every surface in tests/system/transcript-private.test.ts.",
     owner: "plat-md",
   },
   {

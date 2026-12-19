@@ -1202,31 +1202,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/transcripts/:session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 2,
     summary:
-      "A page of a session's transcript (R2): the agent itself, its person owner, its chain (still a member, 1), or a site administrator (its own Account says so, 1).",
+      "A page of a session's transcript (R2): the agent itself, its person owner, or its chain (still a member, 1), and no one else, a site administrator included; anyone else is answered 404 as for no such session.",
   },
   {
     aspect: "transcript",
     method: "GET",
     path: "/transcripts/:session/whole",
-    accepts: [
-      principal,
-      service(FRONTS, "session"),
-      service(["api"], "transcript-link"),
-    ],
-    subrequests: 3,
-    summary:
-      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1 or 2), or to the holder of a download link's `key` (none); 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
-  },
-  {
-    aspect: "transcript",
-    method: "POST",
-    path: "/transcripts/:session/whole/link",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
-      "A download link's key for a session's whole transcript, open WHOLE_LINK_MS, to whoever may read its pages (1 or 2); its assembly asked for too. 201.",
+      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1), checked as they ask: there's no link or key that opens it to anyone else; 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
   },
   {
     aspect: "transcript",

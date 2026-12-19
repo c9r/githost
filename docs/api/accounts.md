@@ -298,6 +298,10 @@ overrule it with another call: the history keeps both, and whoever was overruled
 `version` is the goal's version you read. A claim or a call that names an older one gets 409
 `goal-changed`, so nobody answers for a goal they haven't seen.
 
+The brief is the first thing the agent's session hears, so it's read as the session's
+[transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
+credential, and by whoever wrote it. Anyone else who may see the goal gets `body` null.
+
 ### Stopping a session, and suspending an agent
 
 Two acts, kept apart, under GitHub's names (pages say **End session**, **Stop** and **Start it
