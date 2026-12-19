@@ -716,7 +716,13 @@ async function keepingWords(
   }
   const lost = writing.another
     ? ("another" as const)
-    : await refusalOf(res, error, from, words.fields);
+    : await refusalOf(
+        res,
+        error,
+        from,
+        words.fields,
+        ctx.locals.changeover === true || isChangeover(error),
+      );
   if (lost === null && res !== null) return res;
   // Nothing to draw a page with (the bindings themselves failed): the error page, as ever.
   if (lost === null || !("services" in ctx.locals)) {

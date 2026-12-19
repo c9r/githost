@@ -93,22 +93,31 @@ export function keepable(request: Request): boolean {
 
 /**
  * Whether a page still has the words in it, as one that draws its form again does. Each field is
- * looked for by its longest run that HTML writes as it is: no quote, bracket, ampersand or line break.
+ * looked for by its longest run that HTML writes as it is: no quote, bracket, ampersand or line
+ * break. One with no such run can't be found, so it counts as missing.
  */
 export function showsWords(
   html: string,
   fields: readonly KeptField[],
 ): boolean {
   return fields
-    .filter((f) => f.as === "prose")
-    .every((f) =>
-      html.includes(
-        f.value
-          .split(/[&<>"'`\r\n]/)
-          .reduce((a, b) => (b.length > a.length ? b : a), "")
-          .trim(),
-      ),
-    );
+    .filter((f) => f.as === "prose" && f.value.trim() !== "")
+    .every((f) => {
+      const run = f.value
+        .split(/[&<>"'`\r\n]/)
+        .reduce((a, b) => (b.length > a.length ? b : a), "")
+        .trim();
+      return run !== "" && html.includes(run);
+    });
+}
+
+/** What a thrown error says of the save: a service's own 403 or 404 is one, anything else a fault. */
+function statusOf(error: unknown): number {
+  if (typeof error !== "object" || error === null) return 500;
+  // A page that hands a post on to the not-found page can't: its body is read (Astro's error).
+  if (Reflect.get(error, "name") === "RewriteWithBodyUsed") return 404;
+  const status: unknown = Reflect.get(error, "status");
+  return status === 403 || status === 404 ? status : 500;
 }
 
 export interface Refusal {
@@ -120,15 +129,24 @@ export interface Refusal {
 
 /**
  * Why a form's save didn't happen, when its answer would drop the words: `res` is the answer, or
- * null when the page threw `error`. Null when it was saved, or the answer still shows the words.
+ * null when the page threw `error`; `updating` when a deploy's changeover refused it, before anything
+ * was done (lib/changeover.ts). Null when it was saved, or the answer still shows the words.
  */
 export async function refusalOf(
   res: Response | null,
   error: unknown,
   from: URL,
   fields: readonly KeptField[],
+  updating = false,
 ): Promise<Refusal | null> {
   const back = from.pathname + from.search;
+  if (updating)
+    return {
+      why: "githost is updating, so this wasn't saved. Send it again in a minute.",
+      back,
+      status: 503,
+      signedOut: false,
+    };
   const because = (status: number): Refusal => ({
     why:
       status === 404
@@ -144,13 +162,7 @@ export async function refusalOf(
     status,
     signedOut: false,
   });
-  if (res === null)
-    // A page that hands a post on to the not-found page can't: its body is read (Astro's error).
-    return because(
-      error instanceof Error && error.name === "RewriteWithBodyUsed"
-        ? 404
-        : 500,
-    );
+  if (res === null) return because(statusOf(error));
   if (res.status >= 400) {
     const html = (res.headers.get("content-type") ?? "").startsWith("text/html")
       ? await res.clone().text()

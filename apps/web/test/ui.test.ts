@@ -2256,6 +2256,32 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /nothing you need to do/);
   });
 
+  void test("a browser's form with words in it keeps them, mid-deploy and over a limit", async () => {
+    for (const [session, status, why] of [
+      [CHANGEOVER_SESSION, 503, /githost is updating, so this/],
+      [LIMITED_SESSION, 429, /sent a lot in a short time/],
+    ] as const) {
+      const res = await fetch(`${base}/acceptance/atlas/issues/new`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${session}`,
+          origin: base,
+          "sec-fetch-dest": "document",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "title=Hello&body=Seen+in+Lyon",
+      });
+      assert.equal(res.status, status);
+      assert.equal(res.headers.get("refresh"), null);
+      const page = await res.text();
+      assert.match(page, why);
+      assert.match(page, /<textarea[^>]*>Seen in Lyon<\/textarea>/);
+      assert.match(page, /value="Hello"/);
+      assert.doesNotMatch(page, /Something went wrong/);
+    }
+  });
+
   void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {
     const res = await fetch(`${base}/acceptance/atlas`, {
       headers: { cookie: `githost_session=${LIMITED_SESSION}` },

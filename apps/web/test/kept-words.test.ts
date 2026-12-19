@@ -140,3 +140,25 @@ void test("an error page drops the words; a form drawn again with them keeps the
     500,
   );
 });
+
+void test("words that are all quotes and brackets aren't taken as shown", () => {
+  const marks = wordsOf([["body", '<>\n""']])?.fields ?? [];
+  assert.equal(showsWords("<h1>No</h1>", marks), false);
+});
+
+void test("a deploy's changeover says it's updating; a service's refusal says which", async () => {
+  const updating = await refusalOf(
+    page("", 503),
+    undefined,
+    from,
+    fields,
+    true,
+  );
+  assert.equal(updating?.status, 503);
+  assert.match(updating.why, /updating, so this wasn't saved/);
+  for (const status of [403, 404])
+    assert.equal(
+      (await refusalOf(null, { status }, from, fields))?.status,
+      status,
+    );
+});
