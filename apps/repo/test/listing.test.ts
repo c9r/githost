@@ -421,6 +421,7 @@ describe("the owner's listing row", () => {
           below: null,
           ready: false,
           creator: null,
+          repo: null,
           after: null,
           limit: 100,
           incident: null,
@@ -529,6 +530,7 @@ describe("the owner's listing row", () => {
         incident: null,
         below: null,
         creator: null,
+        repo: null,
         ready: false,
         after: null,
         limit: 10,
@@ -2029,6 +2031,141 @@ describe("the owner's listing row", () => {
       held: { ...held, lastCall },
       changedAt: 13,
     });
+  });
+
+  it("keeps each agent's machine without moving the order, and lists them by id, a repository's alone", async () => {
+    const created = (id: number, name: string, seq: number) => ({
+      type: "account/created" as const,
+      seq,
+      at: 10,
+      accountId: id,
+      login: "mona/" + name,
+      kind: "Bot" as const,
+      ownerId: A.person,
+      name: "",
+    });
+    const machine = (
+      id: number,
+      seq: number,
+      m: Listing.Machine | null,
+    ): Ingest.StreamEvent => ({
+      type: "account/machine",
+      seq,
+      at: 20,
+      accountId: id,
+      machine: m,
+    });
+    const up: Listing.Machine = {
+      size: "standard-2",
+      state: "Available",
+      since: 15,
+      idleMinutes: 30,
+      repoId: 77,
+      loginOf: null,
+    };
+    // As a reader sees it: whose login it runs on only as whether they may open it.
+    const seen = {
+      size: "standard-2",
+      state: "Available",
+      since: 15,
+      idleMinutes: 30,
+    };
+    const THIRD = CHILD + 1;
+    await deliver(AGENT, [
+      created(AGENT, "mona-bot", 1),
+      machine(AGENT, 2, up),
+    ]);
+    // On someone else's Claude login: only they may open it.
+    await deliver(CHILD, [
+      created(CHILD, "child", 1),
+      machine(CHILD, 2, { ...up, repoId: 78, loginOf: A.stranger }),
+    ]);
+    await deliver(THIRD, [created(THIRD, "third", 1)]);
+    expect(await within((sql) => ListingSql.select(sql, AGENT))).toMatchObject({
+      machine: up,
+      changedAt: 10,
+    });
+    const page = async (query: string) =>
+      (await ok(
+        "GET",
+        "/agents/listing?sort=machine" +
+          (query.includes("limit=") ? "" : "&limit=10") +
+          query,
+        await personSeal(),
+      )) as Listing.Page;
+    const all = await page("");
+    expect(all.agents.map((a) => [a.accountId, a.machine])).toEqual([
+      [AGENT, { ...seen, repoId: 77, mayOpen: true }],
+      [CHILD, { ...seen, repoId: 78, mayOpen: false }],
+    ]);
+    expect(all.next).toBeNull();
+    expect((await page("&repo=77")).agents.map((a) => a.accountId)).toEqual([
+      AGENT,
+    ]);
+    // A page that isn't the last names the next by id.
+    const first = await page("&limit=1");
+    expect(first.next).toBe(String(AGENT));
+    expect(
+      (await page("&limit=1&after=" + String(first.next))).agents.map(
+        (a) => a.accountId,
+      ),
+    ).toEqual([CHILD]);
+    // Its machine gone: off the list, the row kept.
+    await deliver(AGENT, [machine(AGENT, 3, null)]);
+    expect((await page("")).agents.map((a) => a.accountId)).toEqual([CHILD]);
+    expect(
+      (
+        await call(
+          "GET",
+          "/agents/listing?sort=tree&repo=77",
+          await personSeal(),
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("reads a page of machines in rows that follow the page, however large the team", async () => {
+    const rowsAt = (team: number, machines: number) =>
+      within((raw) => {
+        raw.exec("DELETE FROM agent_listing");
+        for (let i = 0; i < team; i++)
+          raw.exec(
+            "INSERT INTO agent_listing (account_id, login, name, created_at, path, changed_at, said_at, " +
+              "machine_size, machine_state, machine_repo_id) VALUES (?, ?, '', 0, ?, 0, 0, ?, ?, ?)",
+            2 ** 40 + 20_000 + i,
+            "m" + String(i),
+            CreatorPath.segment(A.person) +
+              CreatorPath.segment(2 ** 40 + 20_000 + i),
+            i % (team / machines) === 0 ? "standard-1" : null,
+            i % (team / machines) === 0 ? "Available" : null,
+            i % 2 === 0 ? 77 : 78,
+          );
+        const read = (repo: number | null) => {
+          const m = metered(raw);
+          expect(
+            ListingSql.page(m.sql, {
+              sort: "machine",
+              incident: null,
+              below: null,
+              ready: false,
+              creator: null,
+              repo,
+              after: null,
+              limit: 10,
+            }).length,
+          ).toBe(11);
+          return m.rows();
+        };
+        return { all: read(null), repo: read(77) };
+      });
+    const small = await rowsAt(100, 50);
+    const large = await rowsAt(2_000, 1_000);
+    console.info("machines page rows", { small, large });
+    // MECHANISMS.md §8: a codespace page is at most 30 read and none written.
+    expect(large).toEqual(small);
+    expect(large.all.read).toBeLessThanOrEqual(30);
+    expect(large.repo.read).toBeLessThanOrEqual(30);
+    expect([large.all.written, large.repo.written]).toEqual([0, 0]);
   });
 
   it("says which of an organization's agents start from someone who left it", async () => {
