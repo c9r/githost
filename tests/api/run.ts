@@ -4865,7 +4865,8 @@ async function codeReads({
       eq((await raw.arrayBuffer()).byteLength, big.length, "raw bytes");
     },
   );
-  await check("v3: outsiders get 404, anonymous 401", async () => {
+  // A stranger signed out is told no more than an outsider: a private repository is 404 to both.
+  await check("v3: outsiders and anonymous get 404", async () => {
     eq(
       (await call("GET", `${V}/contents/a.txt`, { auth: bearer(olga) })).status,
       404,
@@ -4873,7 +4874,7 @@ async function codeReads({
     );
     eq(
       (await call("GET", `${V}/contents/a.txt`, { auth: null })).status,
-      401,
+      404,
       "anonymous",
     );
     eq(
