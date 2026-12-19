@@ -847,6 +847,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/agents/home",
     accepts: [principal],
     subrequests: 1,
+    // GET /agents/incidents (2 a cause, 20 causes, and 2) and GET /agents/spend (≤ 200), with the people read.
+    rows: { read: 260, written: 0 },
     summary:
       "Home's reads 1 and 2 in one call: {incidents, spend}, as GET /agents/incidents and GET /agents/spend?at= answer them, at the two's rows together. Whoever reads the Tenant's people.",
   },
