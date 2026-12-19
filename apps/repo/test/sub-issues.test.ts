@@ -464,6 +464,7 @@ describe("the counts kept on the issue row (migrations/issues/0021-counts.sql)",
         removed,
         missing,
         kept,
+        family,
         dropped: IssuesOps.mustIssue(access, d).parentElsewhere,
         drops: drops(access),
       };
