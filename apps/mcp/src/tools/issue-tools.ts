@@ -120,6 +120,8 @@ function issueView(
     labels: issue.labels.map((l) => l.name),
     milestone: issue.milestone?.title ?? null,
     locked: issue.locked,
+    // GitHub's: why it's locked (off-topic, too heated, resolved, spam), null when it isn't or none was given.
+    active_lock_reason: issue.locked ? issue.lockReason : null,
     comments: issue.comments,
     created_at: iso(issue.createdAt),
     updated_at: iso(issue.updatedAt),
