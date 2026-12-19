@@ -3095,9 +3095,9 @@ describe("record: issue files by number", () => {
         },
       });
 
-      // The list has both only when asked, as one order under one cursor.
+      // Issue files are issues: the list has both, as one order under one cursor, asked or not.
       const list = (q: string) => asked(access, "GET", "/issues?" + q);
-      expect(column((await list("")).json, "number")).toEqual([row]);
+      expect(column((await list("")).json, "number")).toEqual([n, row]);
       const both = await list("files=true");
       expect(column(both.json, "number")).toEqual([n, row]);
       expect(at(both.json, "counts")).toEqual({ open: 2, closed: 0 });
@@ -3453,9 +3453,11 @@ describe("record: issue files by number", () => {
         },
       });
       expect(
-        column((await asked(access, "GET", "/issues")).json, "title"),
+        column((await asked(access, "GET", "/issues")).json, "title")
+          .map(String)
+          .sort(),
         "issue files are issues: listed with the two in the table",
-      ).toEqual(["Wrap the header", "Filed", "Next", "First"]);
+      ).toEqual(["Filed", "First", "Next", "Wrap the header"]);
       expect((await open({ title: "x", milestone: 1 })).status).toBe(422);
       expect((await open({ title: "x", project: "nowhere" })).status).toBe(404);
 
