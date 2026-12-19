@@ -136,6 +136,11 @@ interface ListingGoal {
   readonly setAt: number;
   readonly claim: ListingGoalClaim | null;
   readonly lastCall: ListingGoalCall | null;
+  /**
+   * The goal's version at its Account, which a call names so it never answers a goal set since; null
+   * where the row was told before facts carried it, until the goal next changes.
+   */
+  readonly version: number | null;
 }
 
 /**
