@@ -178,6 +178,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/archive",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "The archived items, the latest archived first (?first ≤ 100, ?after the last page's cursor, ?query words of a title, matched only in what the caller reads): Projects.FramedArchive. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/archive",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "Projects.ArchiveSet {items ≤ 100, archived} (a writer's): items archived, or brought back, in one write → Projects.FramedArchived, the ones it changed. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/items",
     accepts: WRITE,

@@ -473,6 +473,13 @@
       const key = form.dataset.pjSet ?? "";
       focus = () => document.querySelector<HTMLElement>(`[data-pj-set="${CSS.escape(key)}"] :is(select, input:not([type=hidden]))`)?.focus();
       say("Saving…");
+    } else if (op === "archive") {
+      // The row or rows are gone from the view: the next thing to reach is Undo.
+      focus = () => document.querySelector<HTMLElement>("[data-pj-flash] button")?.focus();
+      say("Archiving…");
+    } else if (op === "restore") {
+      focus = focusCard(itemId);
+      say("Restoring…");
     } else {
       focus = itemId === "" ? null : focusCard(itemId);
       say("Moving…");

@@ -198,13 +198,27 @@ export type ViewForm =
   | { readonly op: "view-rename"; readonly name: string }
   | { readonly op: "view-delete" };
 
-export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
+/** Items archived (`op=archive`, one `item` each), or brought back (`op=restore`), in one write. */
+export interface ArchiveForm {
+  readonly op: "archive" | "restore";
+  readonly items: readonly number[];
+}
+
+export type WriteForm =
+  | MoveForm
+  | SetForm
+  | AddForm
+  | FieldForm
+  | ArchiveForm
+  | ViewForm;
 
 export const isViewForm = (f: WriteForm): f is ViewForm =>
   f.op.startsWith("view-");
 
 /** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
 const MAX_VALUES = 8;
+/** The most items one write archives or brings back (projects.ts MAX_PAGE; this file imports types only). */
+const MAX_ARCHIVED = 100;
 /** The longest view name, the Project's own (projects.ts MAX_VIEW_NAME; this file imports types only). */
 const MAX_VIEW_NAME = 256;
 /** The longest field name a form gives. */
@@ -259,6 +273,18 @@ function viewFormOf(
   return { bad: "the form names no write" };
 }
 
+/** The items a form names, each once; a reason when it names none, or more than one write takes. */
+export function archiveFormOf(
+  op: ArchiveForm["op"],
+  named: readonly string[],
+): ArchiveForm | { readonly bad: string } {
+  const items = [...new Set(named.map(id))].filter((n) => n !== undefined);
+  if (items.length === 0) return { bad: "choose an item first" };
+  if (items.length > MAX_ARCHIVED)
+    return { bad: `choose at most ${MAX_ARCHIVED} items at a time` };
+  return { op, items };
+}
+
 /** A posted write, or a reason it can't be read (a form this page never draws). */
 export function writeFormOf(
   form: FormData,
@@ -295,6 +321,8 @@ export function writeFormOf(
       field,
     };
   }
+  if (op === "archive" || op === "restore")
+    return archiveFormOf(op, all("item"));
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
   const expectRaw = get("expect");
@@ -357,6 +385,8 @@ export type OutcomeKind =
   | "moved"
   | "set"
   | "added"
+  | "archived"
+  | "restored"
   | "view"
   | "conflict"
   | "refused";
@@ -368,6 +398,8 @@ export interface Outcome {
   /** What happened, in a sentence. */
   readonly said: string;
   readonly undo: UndoState | undefined;
+  /** The items it archived, which its own Undo brings back. */
+  readonly archived?: readonly number[];
 }
 
 /**
@@ -380,6 +412,8 @@ const KINDS: readonly OutcomeKind[] = [
   "moved",
   "set",
   "added",
+  "archived",
+  "restored",
   "view",
   "conflict",
   "refused",
@@ -390,6 +424,7 @@ const MAX_SAID = 400;
 export function outcomeParam(o: Outcome): string {
   const p = new URLSearchParams({ k: o.kind, said: o.said.slice(0, MAX_SAID) });
   if (o.item !== undefined) p.set("item", String(o.item));
+  if (o.archived !== undefined) p.set("ar", o.archived.join("."));
   if (o.undo !== undefined) {
     p.set("ua", o.undo.after === null ? "" : String(o.undo.after));
     p.set("ue", String(o.undo.expect));
@@ -421,5 +456,8 @@ export function outcomeOf(url: URLSearchParams): Outcome | undefined {
     values.every((v) => v !== undefined)
       ? { after, expect, values }
       : undefined;
-  return { kind, item, said, undo };
+  const named = archiveFormOf("restore", (q.get("ar") ?? "").split("."));
+  return kind === "archived" && !("bad" in named)
+    ? { kind, item, said, undo, archived: named.items }
+    : { kind, item, said, undo };
 }

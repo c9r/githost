@@ -7,6 +7,8 @@
  * anyone's, isn't undone with it. Without JavaScript it takes focus as the page loads; with it,
  * ProjectDrag swaps it in and says it aloud.
  *
+ * An archive's Undo brings its items back (`op=restore`).
+ *
  * The region is always drawn, empty when there's nothing to say, so ProjectDrag has a place to
  * swap the next outcome into.
  *
@@ -40,6 +42,13 @@ const title = o?.kind === "conflict" ? "Someone changed this meanwhile." : o?.ki
           <input type="hidden" name="after" value={o.undo.after === null ? "" : o.undo.after} />
           {field !== undefined && <input type="hidden" name="field" value={field} />}
           {o.undo.values.map((v) => <input type="hidden" name="v" value={keySetText(v)} />)}
+          <button type="submit" class="btn btn-sm"><Icon name="undo" />Undo</button>
+        </form>
+      )}
+      {o.archived !== undefined && (
+        <form slot="actions" method="post" action={action} class="pj-undo" data-pj-op="restore">
+          <input type="hidden" name="op" value="restore" />
+          {o.archived.map((i) => <input type="hidden" name="item" value={i} />)}
           <button type="submit" class="btn btn-sm"><Icon name="undo" />Undo</button>
         </form>
       )}

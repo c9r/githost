@@ -1094,6 +1094,94 @@ async function texts(
   return { texts: read.flat() };
 }
 
+/** The cursor of an archived item: when it was archived, then its id. */
+const archivedCursorOf = (i: Projects.ItemVal): string =>
+  cursorOf({ ...i, position: i.archivedAt ?? 0 });
+
+/**
+ * GET /archive: the archived items, the latest archived first, for anyone who reads the Project. A
+ * search asks which repositories the caller reads first, so it matches only what they can; without
+ * one, only the page's own are asked about (≤ MAX_PAGE), however many the archive holds.
+ */
+async function archive(
+  ctx: ProjectContext,
+  q: Projects.ArchiveQuery,
+): Promise<Projects.FramedArchive> {
+  const read = (readable: readonly number[]) =>
+    ProjectsSql.selectArchived(ctx.sql, {
+      words: q.words,
+      readable,
+      first: Math.min(Math.max(q.first, 0), Projects.MAX_PAGE),
+      after: q.after === undefined ? undefined : parseCursor(q.after),
+    });
+  const whole = q.words.length === 0 ? read([]) : undefined;
+  const { role, readable } = await allowed(
+    ctx,
+    "read",
+    whole === undefined
+      ? ProjectsSql.selectArchivedRepos(ctx.sql)
+      : reposOf(whole.items),
+  );
+  const page = whole ?? read([...readable]);
+  const last = page.items.at(-1);
+  return {
+    ...framed(ctx),
+    role,
+    page: {
+      rows: page.items.map((i) => seen(readable, i)),
+      total: page.total,
+      after: page.more && last !== undefined ? archivedCursorOf(last) : null,
+    },
+  };
+}
+
+/** A person archives an item or brings it back; one archived already keeps when it was. */
+function archiveByHand(
+  ctx: ProjectContext,
+  had: Pick<Projects.ItemVal, "itemId" | "archivedAt">,
+  archived: boolean,
+): void {
+  ProjectsSql.setArchived(
+    ctx.sql,
+    had.itemId,
+    archived ? (had.archivedAt ?? ctx.now) : null,
+    ctx.now,
+  );
+}
+
+/**
+ * POST /archive: items archived, or brought back, in one write. One that's gone, or is already as
+ * asked, is left as it is and out of the answer, so what it says changed did.
+ */
+async function setArchived(
+  ctx: ProjectContext,
+  p: Projects.ArchiveSet,
+): Promise<Projects.FramedArchived> {
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOf(ProjectsSql.selectItemsById(ctx.sql, p.items)),
+  );
+  await mayWriteItems(ctx, project);
+  // Read again after the waits: another write may have come between.
+  const ids: number[] = [];
+  for (const had of ProjectsSql.selectItemsById(ctx.sql, p.items)) {
+    if ((had.archivedAt !== null) === p.archived) continue;
+    archiveByHand(ctx, had, p.archived);
+    ids.push(had.itemId);
+  }
+  if (ids.length > 0) {
+    ProjectsSql.touchProject(ctx.sql, ctx.now);
+    await recount(ctx);
+  }
+  return {
+    ...framed(ctx),
+    items: ProjectsSql.selectItemsById(ctx.sql, ids).map((i) =>
+      seen(readable, i),
+    ),
+  };
+}
+
 async function item(ctx: ProjectContext, itemId: number): Promise<WithItem> {
   const { readable } = await allowed(ctx, "read", reposOfItem(ctx, itemId));
   return withItem(ctx, itemId, readable);
@@ -1639,13 +1727,7 @@ async function patchItem(
   });
   for (const s of sets)
     ProjectsSql.setValue(ctx.sql, itemId, s.fieldId, s.stored, ctx.now);
-  if (p.archived !== null)
-    ProjectsSql.setArchived(
-      ctx.sql,
-      itemId,
-      p.archived ? (had.archivedAt ?? ctx.now) : null,
-      ctx.now,
-    );
+  if (p.archived !== null) archiveByHand(ctx, had, p.archived);
   if (p.draft !== null) {
     if (had.content.type !== "DraftIssue")
       invalid("only a draft's title and body are the Project's to change");
@@ -2264,6 +2346,7 @@ export {
   workflows,
   patchWorkflow,
   addItem,
+  archive,
   contentChanged,
   create,
   createField,
@@ -2279,6 +2362,7 @@ export {
   patchField,
   patchItem,
   remove,
+  setArchived,
   setFolder,
   roleOf,
   view,

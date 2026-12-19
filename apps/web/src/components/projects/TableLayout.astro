@@ -11,7 +11,8 @@
  * A board view shown as a table (`layout=table`) keeps its columns in the Grid: their rows follow
  * one another, column by column, each with its own Load more.
  *
- * For someone who may write (lib/projects/steer.ts): a first column with each row's Move menu;
+ * For someone who may write (lib/projects/steer.ts): a first column with each row's checkbox and
+ * Move menu; with any checked, a bar that archives them together (PickBar);
  * a single select's cell as a native `<select>` in a form posting `op=set` (on change, with
  * JavaScript; by its Set button without), its option's dot beside it (ProjectDrag keeps it with the
  * selection); an Add item row ending each group. In a table view (one
@@ -39,6 +40,7 @@ import ItemState from "./ItemState.astro";
 import AddItem from "./AddItem.astro";
 import MoveMenu from "./MoveMenu.astro";
 import OptionDot from "./OptionDot.astro";
+import PickBar from "./PickBar.astro";
 
 type Props = LayoutProps<Grid>;
 const { view, read: grid, href, gap, can, marked } = Astro.props;
@@ -96,7 +98,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
     <caption class="sr-only">{view.name}</caption>
     <thead>
       <tr>
-        {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Move</span></th>}
+        {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Select and move</span><input type="checkbox" class="pick-all" data-pick-all form="pj-picks" aria-label="Select every item shown" /></th>}
         {columns.map((f) => <th scope="col" class:list={{ "pj-t-title": f.dataType === "TITLE", "pj-t-num": f.dataType === "NUMBER" || f.dataType === "SUB_ISSUES_PROGRESS" }}>{f.name}</th>)}
         {columns.length === 0 && <th scope="col">Title</th>}
         <th scope="col" class="pj-t-plus">
@@ -132,7 +134,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                   <>
                     {ri === gapAt && <tr class="pj-gap"><td colspan={span} class="small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></td></tr>}
                     <tr class:list={["pj-row", { "pj-landed": r.itemId === marked }]} data-item={r.itemId} {...(drags ? { "data-pj-item": "", "data-title": r.title, "data-expect": String(r.itemUpdatedAt) } : {})}>
-                      {moves !== undefined && <td class="pj-t-move"><MoveMenu steer={steerOf(moves, g, c, r)} /></td>}
+                      {moves !== undefined && <td class="pj-t-move"><span class="pj-t-acts"><input type="checkbox" name="item" value={r.itemId} form="pj-picks" data-pick aria-label={`Select “${r.title}”`} /><MoveMenu steer={steerOf(moves, g, c, r)} /></span></td>}
                       {columns.map((f) => {
                         if (f.dataType === "TITLE")
                           return (
@@ -236,6 +238,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
       </tbody>
     ))}
   </table>
+  {moves !== undefined && <PickBar id="pj-picks" action={moves.action} op="archive" />}
 </div>
 {grid.groupsMore > 0 && <p class="small muted">{grid.groupsMore === 1 ? "1 more group" : `${grid.groupsMore} more groups`} not shown.</p>}
 <style>
@@ -264,7 +267,8 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-t-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .pj-gap td { border-top-style: dashed; }
   /* Writing: the Move menu's narrow first column, a single select's cell as a select, Add item. */
-  .pj-table .pj-t-move { width: 1%; padding-inline: var(--space-1) 0; }
+  .pj-table .pj-t-move { width: 1%; padding-inline: var(--space-2) 0; }
+  .pj-t-acts { display: flex; align-items: center; gap: var(--space-1); }
   .pj-t-set { padding-block: var(--space-1) !important; }
   .pj-set { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
   .pj-set-dot { display: inline-flex; padding-inline-start: var(--space-1); }

@@ -60,6 +60,7 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
         <ul class="menu-list">
           {p.can.write && <li><a href={`${base}/workflows`}><Icon name="sync" />Workflows</a></li>}
           {p.can.write && <li><a href={`${base}/settings`}><Icon name="gear" />Settings</a></li>}
+          <li><a href={`${base}/archive`}><Icon name="archive" />Archived items</a></li>
           <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>
         </ul>
       </Menu>

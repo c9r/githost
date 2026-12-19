@@ -264,6 +264,38 @@ function parseTextItems(url: URL): number[] {
   return ids;
 }
 
+/** The most words an archive's search holds, as many as a title of them could need. */
+const MAX_WORDS = 20;
+
+/** GET /archive: `?query` words of a title, `?first`, `?after`. */
+function parseArchiveQuery(url: URL): Projects.ArchiveQuery {
+  const { first, after } = parseItemsQuery(url);
+  const words = (url.searchParams.get("query") ?? "")
+    .slice(0, Projects.MAX_TITLE)
+    .split(/\s+/)
+    .filter((w) => w !== "");
+  return { words: words.slice(0, MAX_WORDS), first, after };
+}
+
+/** POST /archive. */
+function parseArchiveSet(b: Json): Projects.ArchiveSet {
+  const items = b["items"];
+  if (
+    !Array.isArray(items) ||
+    items.length === 0 ||
+    items.length > Projects.MAX_PAGE
+  )
+    return contract(
+      "items must be a list of 1 to " + String(Projects.MAX_PAGE),
+    );
+  const archived = boolOrNull(b["archived"], "archived");
+  if (archived === null) return contract("archived must be true or false");
+  return {
+    items: items.map((v: unknown) => id(v, "each item")),
+    archived,
+  };
+}
+
 function parseItemAdd(b: Json): Projects.ItemAdd {
   return {
     repoId: id(b["repoId"], "repoId"),
@@ -776,6 +808,8 @@ export {
   parseCopy,
   parseFieldCreate,
   parseFieldPatch,
+  parseArchiveQuery,
+  parseArchiveSet,
   parseFactsTold,
   parseFolder,
   parseItemAdd,
