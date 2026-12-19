@@ -422,9 +422,9 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   carries runner ids, session ids or the runner's own text.
 - `detail` is the runner's own text, for whoever asks.
 - `cause` is a fixed key, the same for every agent that one thing stopped: `stopped`,
-  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `claude-limit`, `machine-lost`,
-  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `claude-login`,
-  `disk-full`, `memory-failed`, `turn-failed`, `wake-refused`, `start-failed` or `ended`. When one
+  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `limit`, `machine-lost`,
+  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `credential`,
+  `disk-full`, `memory-failed`, `turn-refused`, `wake-refused`, `start-failed` or `ended`. When one
   cause stops three or more agents of a program within 15 minutes, a list says it once, for all of
   them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
   never grouped.
@@ -432,7 +432,7 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
 
 The person who made the agents hears it the same way: one cause, one line. Agents a runner's report
 ends without anyone asking (`machine-lost`), and agents waiting on the same Claude limit until the
-same minute (`claude-limit`), are told as one notification that counts them ("3 of your agents
+same minute (`limit`), are told as one notification that counts them ("3 of your agents
 stopped at once…") and links the agents page, rather than one line each. An agent that made agents
 still hears about each one on its own line.
 
