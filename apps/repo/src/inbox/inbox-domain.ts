@@ -64,6 +64,7 @@ import { decisionEntryOf, deliveryOf } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
+import { readableAmong } from "./readable-ops.ts";
 import { keyInScope, reaches, scopeOf, withheldBy } from "./inbox-scope.ts";
 import * as Inbox from "./inbox.ts";
 import * as InvolvedSql from "./involved/involved-sql.ts";
@@ -1033,12 +1034,12 @@ class InboxDomain extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  watches(
+  async watches(
     context: Ctx.Context,
     key: string,
     url: URL,
     scope: Inbox.Scope | null,
-  ): Response {
+  ): Promise<Response> {
     const sql = context.sql;
     switch (key) {
       case "GET /watches": {
@@ -1050,12 +1051,19 @@ class InboxDomain extends DurableObject<Env> {
             : (WatchesSql.cursorOf(raw) ??
               contract("cursor is not one this list gave"));
         const watches = WatchesSql.list(sql, after, limit, skipParam(url));
-        const last = watches.at(-1);
+        // A narrowed token lists only its repositories' watches, and everyone only those of
+        // repositories they read: a page may come out short.
+        const readable = await readableAmong(
+          context,
+          watches.map((w) => (reaches(scope, w.repoId) ? w.repoId : null)),
+        );
+        const taken = watches.slice(0, readable.taken);
+        const last = taken.at(-1);
         const answer: Inbox.WatchesAnswer = {
-          // A narrowed token lists only its repositories' watches; a page may come out short.
-          watches: watches.filter((w) => reaches(scope, w.repoId)),
+          watches: taken.filter((w) => readable.repos.has(w.repoId)),
           next:
-            watches.length === limit && last !== undefined
+            (watches.length === limit || taken.length < watches.length) &&
+            last !== undefined
               ? WatchesSql.cursorAfter(last)
               : null,
         };
@@ -1127,10 +1135,25 @@ class InboxDomain extends DurableObject<Env> {
         const mutes = context.storage.transactionSync(() =>
           MutesSql.list(context.sql, offset, limit, now),
         );
+        const readable = await readableAmong(
+          context,
+          mutes.map((m) => (muteShown(scope, m) ? m.repoId : null)),
+        );
+        const taken = mutes.slice(0, readable.taken);
         const answer: Inbox.MutesAnswer = {
-          // A narrowed token lists only its repositories' mutes; a page may come out short.
-          mutes: mutes.filter((m) => muteShown(scope, m)),
-          next: nextOffset(offset, mutes.length, limit),
+          // A narrowed token lists only its repositories' mutes; a page may come out short. A mute
+          // of a repository the owner no longer reads stays, to be lifted, and doesn't say which.
+          mutes: taken
+            .filter((m) => muteShown(scope, m))
+            .map((m) =>
+              m.repoId === null || readable.repos.has(m.repoId)
+                ? m
+                : { ...m, repoId: null },
+            ),
+          next:
+            taken.length < mutes.length
+              ? String(offset + taken.length)
+              : nextOffset(offset, mutes.length, limit),
         };
         return json(answer);
       }

@@ -2378,7 +2378,7 @@ async function fakeTenant(
             login: "mona/scout",
           },
           {
-            cause: "claude-limit",
+            cause: "limit",
             about: "runner:r1",
             since: Date.UTC(2026, 11, 17, 10),
             until: Date.UTC(2026, 11, 17, 14),

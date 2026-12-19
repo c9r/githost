@@ -371,6 +371,8 @@ export interface Pull {
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
   head: { ref: string; sha: string; fork?: boolean | undefined };
   base: { ref: string; sha: string | null };
+  /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
+  head_not_copied?: string | null;
   draft: boolean;
   merged: boolean;
   mergeable: boolean | null;

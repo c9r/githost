@@ -148,7 +148,7 @@ describe("GET /api/v3/user/home/stops", () => {
           agents_count: 40,
         },
         {
-          cause: "claude-limit",
+          cause: "limit",
           about: { type: "machine", login: null, id: "r1" },
           until: "2026-12-17T14:00:00Z",
           next: { act: "wait", by_itself: true },

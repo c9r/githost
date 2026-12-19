@@ -18,7 +18,10 @@ const here = orgSettingsPath(o.login);
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const text = String(form.get("description") ?? "").trim();
+  // Only a form that carries a description may change it: one sent here for another page would clear it.
+  const sent = form.get("description");
+  if (typeof sent !== "string") return Astro.redirect(orgSettingsPath(o.login, { failed: "That form had no description, so nothing changed." }), 303);
+  const text = sent.trim();
   try {
     await saveOrgDescription(services, o, text);
     return Astro.redirect(orgSettingsPath(o.login, { done: text === "" ? "The description is cleared." : "The description is saved." }), 303);
