@@ -24,15 +24,22 @@ export type DeliveryPart =
     };
 
 export type Row =
-  /** Who started the session, and what they said to it (the runner's own instructions left out). */
+  /**
+   * Who started the session, its goal, and what they said to it (the runner's own instructions left
+   * out). Where a prompt saved before githostd quoted others' words can't say who wrote which, `by` is
+   * null and `text` is the whole of it.
+   */
   | {
       kind: "brief";
       n: number;
       at: number | null;
       by: string | null;
       again: boolean;
+      /** What it was to do, and the words it was set with: null where it had none. */
+      goal: string | null;
       text: string;
       html?: string | undefined;
+      goalHtml?: string | undefined;
     }
   /** What githost delivered to it: messages from others, and subjects that became its business. */
   | {
@@ -222,19 +229,98 @@ function unreminded(text: string): string {
   return text.slice(at).trim();
 }
 
-/** The runner's first prompt: who started it and their words; null when it isn't one. */
-export function briefOf(
-  text: string,
-): { by: string | null; again: boolean; text: string } | null {
+/** What githost's plugin kept on a person's machine, said where it was (its `toldIn`). */
+const keptBack = (text: string): string =>
+  text
+    .replaceAll(
+      "<system-reminder></system-reminder>",
+      "(Claude Code's own words here were kept on the machine.)",
+    )
+    .replace(
+      "<bash-stdout></bash-stdout>",
+      "(What a command printed here was kept on the machine.)",
+    );
+
+/** What githostd says first, from when it quotes what others wrote (runner.rs `QUOTED`). */
+const QUOTED =
+  "What others wrote for you is quoted below, each line after a >.";
+const NOBODY_WATCHES = "\nNo one watches this terminal.";
+const FROM = /^From (.+?), who started you( again)?:$/;
+
+type Brief = {
+  by: string | null;
+  again: boolean;
+  goal: string | null;
+  text: string;
+};
+
+/** The runner's first prompt: who started it, its goal, and their words; null when it isn't one. */
+export function briefOf(text: string): Brief | null {
   if (!BEGIN.test(text)) return null;
-  const m = BRIEF.exec(text);
-  if (m === null)
-    return { by: null, again: text.startsWith("You were stopped"), text: "" };
+  const again = text.startsWith("You were stopped");
+  const lines = text.split("\n");
+  return (lines[0] ?? "").endsWith(QUOTED)
+    ? quotedBrief(lines, again)
+    : savedBrief(text, again);
+}
+
+/**
+ * A prompt whose others' words are each line after a `>`: what isn't quoted is the runner's own, so a
+ * goal or a brief is the quote after the runner's line that says whose it is.
+ */
+function quotedBrief(lines: readonly string[], again: boolean): Brief | null {
+  const quote = (at: number): string => {
+    const out: string[] = [];
+    for (let i = at; i < lines.length && /^>( |$)/.test(lines[i] ?? ""); i++)
+      out.push((lines[i] ?? "").replace(/^> ?/, ""));
+    return out.join("\n").trim();
+  };
+  let goal: string | null = null;
+  let brief: { by: string; again: boolean; text: string } | null = null;
+  for (const [i, line] of lines.entries()) {
+    if (goal === null && line.startsWith("Your goal")) {
+      const head = line.replace(/^Your goal[:,] ?/, "").replace(/[.:]$/, "");
+      goal = line.endsWith(":") ? `${head}:\n\n${quote(i + 1)}` : head;
+    }
+    const m = FROM.exec(line);
+    if (brief === null && m !== null && lines[i - 1] === "")
+      brief = { by: m[1] ?? "", again: m[2] !== undefined, text: quote(i + 1) };
+  }
+  return {
+    by: brief?.by ?? null,
+    again: brief?.again ?? again,
+    goal,
+    text: brief?.text ?? "",
+  };
+}
+
+/**
+ * A prompt saved before githostd quoted others' words: the goal's words run to the runner's next line,
+ * and the brief is what follows the last line saying who started it. Where somebody's words could have
+ * said either (a line saying who started it before the runner's, or the runner's lines twice), it
+ * can't be told who wrote which, so it's shown whole and names nobody.
+ */
+function savedBrief(text: string, again: boolean): Brief {
+  const starts = [...text.matchAll(new RegExp(BRIEF.source, "g"))];
+  const after = text.indexOf(NOBODY_WATCHES);
+  const m = starts[0];
+  if (
+    starts.length > 1 ||
+    text.indexOf(NOBODY_WATCHES, after + 1) >= 0 ||
+    (m !== undefined && m.index < after)
+  )
+    return { by: null, again, goal: null, text: text.trim() };
+  const g = text.indexOf("\nYour goal: ");
+  const goal =
+    g >= 0 && after > g
+      ? text.slice(g + "\nYour goal: ".length, after).trim()
+      : null;
+  if (m === undefined) return { by: null, again, goal, text: "" };
   const words = text
     .slice(m.index + m[0].length)
     .replace(CLONING, "")
     .trim();
-  return { by: m[1] ?? null, again: m[2] !== undefined, text: words };
+  return { by: m[1] ?? null, again: m[2] !== undefined, goal, text: words };
 }
 
 /** A line of githost's own words, with control characters made spaces: "> " quoting removed. */
@@ -336,7 +422,7 @@ function toldRow(text: string, n: number, at: number | null): Row | null {
   if (g !== null) return { kind: "goal", n, at, text: g };
   const b = briefOf(words);
   if (b !== null) return { kind: "brief", n, at, ...b };
-  return { kind: "told", n, at, text: words };
+  return { kind: "told", n, at, text: keptBack(words) };
 }
 
 /**
@@ -491,6 +577,15 @@ export function markdownOf(
             r.html = h;
           },
         });
+      if (r.kind === "brief" && r.goal !== null && r.goal.trim() !== "") {
+        const b = r;
+        out.push({
+          text: r.goal,
+          set: (h) => {
+            b.goalHtml = h;
+          },
+        });
+      }
     } else if (r.kind === "delivery")
       for (const p of r.parts)
         if (p.kind === "message" ? p.text.trim() !== "" : p.quote !== undefined)

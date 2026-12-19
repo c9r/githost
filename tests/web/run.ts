@@ -3334,6 +3334,11 @@ jobs:
           ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"],
         ],
         ["/search?type=issues", ["Involving you", "involve you"]],
+        // A repository as it's written everywhere, and an owner's name: theirs are a link away.
+        ["/search?q=acceptance%2Fatlas", ['href="/acceptance/atlas"']],
+        ["/search?q=ada", ["See ada's repositories"]],
+        // A later page is the one asked for, never the first again.
+        ["/search?q=atlas&cursor=r980", ["No results"]],
         [
           "/search?q=Initial&type=commits",
           ["Commits are searched per repository"],
@@ -11133,12 +11138,14 @@ jobs:
         row((await b.get(page)).html).includes("Helper"),
         "ada-helper isn't listed",
       );
-      // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at), as settings-ink's rows name them: Reaches, Last active.
+      // Added to no repository: no count, which would read as reaching none (what its grant or its maker gives isn't counted). When it was last active is said.
       expect(
-        /0 repositories[\s\S]*Last active<\/dt>\s*<dd[^>]*>Never</.test(
+        ((html: string) =>
+          !html.includes("0 repositories") &&
+          /Last active<\/dt>\s*<dd[^>]*>Never</.test(html))(
           row((await b.get(page)).html),
         ),
-        "ada-helper's row doesn't say it reaches 0 repositories and was never active",
+        "ada-helper's row counts 0 repositories, or doesn't say it was never active",
       );
       // Granted a repository and pushed to it: "1 repository · active … ago" (the push is its latest activity), linked to its repositories.
       const { url: hurl } = await api<{ url: string }>(
@@ -11187,7 +11194,7 @@ jobs:
         "ada-helper's activity",
       );
       expect(
-        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
+        /Added to<\/dt>[\s\S]*>1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
           row(reach.html),
         ),
         `ada-helper's row doesn't say 1 repository, active: ${row(reach.html)
@@ -11199,7 +11206,7 @@ jobs:
         row(reach.html).includes(
           `href="/agents/ada/ada-helper?tab=repositories"`,
         ),
-        "the reach isn't linked to ada-helper's repositories",
+        "the count isn't linked to ada-helper's repositories",
       );
       // An owned agent's page is /agents/<owner>/<name>, and its tabs stay there.
       const own = await b.get("/agents/ada/ada-helper?tab=repositories");
@@ -14557,6 +14564,85 @@ jobs:
         "a profile's Projects tab",
       );
       expect(alpha > 0, "alpha tasks made");
+    },
+  );
+
+  await check(
+    "push protection: a refused push's link opens the secret's page for whoever pushed, and nobody else; no reason is asked for again; allowing it says until when; Code security turns it off and on; axe-clean",
+    async () => {
+      // Made up: a githost token's shape (crates/engine leaked.rs), nobody's. The push is refused, so atlas keeps
+      // nothing of it.
+      const sealed = join(tmp, "sealed");
+      await git(tmp, "init", "-q", "-b", "main", sealed);
+      writeFileSync(
+        join(sealed, "config.env"),
+        `HOST=example\nTOKEN=ghp_${"Q".repeat(43)}.1.424242\n`,
+      );
+      await git(sealed, "add", ".");
+      await git(sealed, "commit", "-qm", "Add config");
+      const token = adminBearer?.replace(/^Bearer /, "") ?? "";
+      const pushed = await sh(
+        "git",
+        [
+          "push",
+          `${BASE.replace("://", `://ada:${encodeURIComponent(token)}@`)}/acceptance/atlas.git`,
+          "main:refs/heads/web-sealed",
+        ],
+        sealed,
+      );
+      const page =
+        /http\S+(\/acceptance\/atlas\/security\/secret-scanning\/unblock-secret\/[0-9A-Za-z]{27})/.exec(
+          pushed.stderr,
+        )?.[1];
+      expect(
+        pushed.code !== 0 && page !== undefined,
+        "the push wasn't refused with a link",
+      );
+      const at = page;
+      const me = browser(adaClaimed.session);
+      const asked = await me.get(at);
+      expect(
+        asked.status === 200 && asked.html.includes("config.env:2"),
+        `${at}: ${asked.status}`,
+      );
+      const v = await audit(at, asked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const stranger = await fetch(BASE + at, { redirect: "manual" });
+      await stranger.body?.cancel();
+      expect(stranger.status === 404, `signed out: ${stranger.status}`);
+      // The page at its most: a write the Repo refuses, then the placeholder read again.
+      const unsaid = await me.post(at, {});
+      expect(
+        unsaid.html.includes("Choose why you&#39;re allowing it.") ||
+          unsaid.html.includes("Choose why you're allowing it."),
+        `no reason given: ${unsaid.status}`,
+      );
+      const allowed = await me.post(at, { reason: "used_in_tests" });
+      expect(allowed.status === 303, `allow: ${allowed.status}`);
+      const after = await me.get(at);
+      expect(
+        after.html.includes("Allowed.") &&
+          !after.html.includes("Allow me to push this secret"),
+        "the page doesn't say it's allowed",
+      );
+
+      const settings = "/acceptance/atlas/settings/security_analysis";
+      const form = await me.get(settings);
+      expect(form.status === 200, `${settings}: ${form.status}`);
+      const w2 = await audit(settings, form.html);
+      expect(w2.length === 0, w2.join("\n    "));
+      const status = async () =>
+        (
+          await api<{
+            security_and_analysis: {
+              secret_scanning_push_protection: { status: string };
+            };
+          }>("GET", "/api/v3/repos/acceptance/atlas")
+        ).security_and_analysis.secret_scanning_push_protection.status;
+      await me.post(settings, {});
+      expect((await status()) === "disabled", "it wasn't turned off");
+      await me.post(settings, { push_protection: "on" });
+      expect((await status()) === "enabled", "it wasn't turned on again");
     },
   );
 

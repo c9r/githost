@@ -207,6 +207,11 @@ type AuditWhat =
    */
   | "machine"
   /**
+   * A push protection bypass taken (GitHub's push-protection-bypasses), `on` the repository, by the pusher whose
+   * push was refused: its placeholder, reason, the commit the token was found in, and until when. Never the token.
+   */
+  | "push-protection-bypass"
+  /**
    * An issue made from an issue file, or walked one more commit of it (issues-import.ts), `on` the
    * repository: the issue's number, the commit taken, the identity mapping relied on (its commit, and
    * the account that committed it), and how many parts were credited each way. A write of history, not
