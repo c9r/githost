@@ -53,7 +53,7 @@ acme-web/
   objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
 ```
 
-Every table of the repository is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
+Every table this githost knows is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
 
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
@@ -68,6 +68,8 @@ Every table of the repository is exported, including issues, pull requests, revi
 - **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.
 
 An export carries everything githost keeps forever (PRODUCT.md, "How long githost keeps things"): the ref log with provenance, issues, pull requests, comments, reviews, releases, run records and check runs. A test fails if a Repo table is neither exported nor listed in `not_exported` with a reason, so a new table can't silently drop out. **When archiving lands**, older history moves to R2 archive segments. The export must carry those segments too, and whoever builds archiving adds them here.
+
+If a repository holds a table this githost doesn't know, such as one left by another version, its backup doesn't stop. A site administrator's export, which the scheduled backup is, copies the rows and marks the table `unknown` in the manifest; a restore leaves those rows in the copy and says so. A repository admin's own export leaves the table out and names it in the manifest's `unlisted`, with its row count. A search index githost doesn't know is always left out and named there. A known table without an id column githost expects is copied with that column named in its `missing_ids`, since a restore can't map ids it isn't told about.
 
 CI logs and artifacts keep their original age through a restore. Their retention windows count from times in the exported rows, such as an artifact's `expires_at`, never from when R2 received the object. A restore re-uploads every object, so an age based on upload time would start the window again.
 
@@ -154,6 +156,8 @@ Account by account:
 - **Agents come back no wider than they were.** The backup (accounts format 2) says who made each agent and its grant, with repositories by name. A restore makes agents after their creators, so each one's chain is rebuilt, and gives back grants last, once their repositories are restored. Where it can't be sure, it fails closed: an agent whose creator isn't on the new instance (or couldn't have made it), or whose grant names a repository that didn't come back, gets an empty grant (no access), and the restore lists it under its failures. An administrator can set its grant once (`PUT /api/admin/accounts/:agent/grant`, only while it is still empty), or its creator makes it again. A ceiling a person chose for an agent comes back with its grant, still that person's, so only a person who manages the agent widens it past that. It counts as that person's only if a person by that login is the agent's owner or in its chain on the new instance, since a login there may be someone else's. Otherwise it's attributed to the agent's owner when that's a person, else to the administrator restoring it. It's never dropped, since an agent without its ceiling would be wider than it was.
 - **Agents shut out of a repository stay out.** A restore shuts them out again before it gives anyone access. Any it couldn't is listed under its failures, and can get back in through the agent that made it: read the failures, and shut it out yourself, before you open the instance.
 - **A format 1 backup** (before agents had creators) can't say who made an organization's agent: those come back with no access and are listed. A user's agent is capped by its user either way. One gap remains: an agent made by another agent, in a format 1 backup taken between v0.3.1 and this release, comes back capped by its user but without its grant. No released version wrote such a backup.
+
+- **Retired agents keep their names on what they did.** The accounts file holds live agents only, so `restore-all` reads who the repositories' rows name and makes each missing agent of an organization a placeholder: already retired, with no token, grant or budget. Nothing can bring one back to work. A person's retired agents have no placeholder, so their rows show the ghost, and the restore says how many.
 
 Account ids are the new instance's own. Names are what carries over (see "Authorship is kept as text", above).
 

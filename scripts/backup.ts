@@ -86,8 +86,18 @@ interface Manifest {
   id: string;
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
-  tables: { name: string; columns: string[]; rows: number }[];
+  /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
+  tables: {
+    name: string;
+    columns: string[];
+    rows: number;
+    unknown?: true;
+    /** Id columns githost expects and the table lacks: ids it holds under other names won't be mapped. */
+    missing_ids?: string[];
+  }[];
   prefixes: unknown[];
+  /** Tables the export left out because githost doesn't know them, each with its rows. */
+  unlisted?: Record<string, number>;
 }
 /** An account as the accounts file holds it (GET /api/admin/accounts/:name, plus what exportAccounts adds). */
 interface Member {
@@ -228,6 +238,52 @@ function quiet(r: Response, stop: AbortController, ms: number): Response {
   });
 }
 
+/**
+ * An error and the causes under it, each with its code: undici's bare "fetch failed" says what failed
+ * only in its cause (ECONNRESET, UND_ERR_SOCKET, a refused connection), which a printed message drops.
+ */
+export function told(e: unknown): string {
+  const parts: string[] = [];
+  for (
+    let at: unknown = e, n = 0;
+    at !== undefined && at !== null && n < 5;
+    n++
+  ) {
+    if (at instanceof Error) {
+      const code: unknown = Reflect.get(at, "code");
+      const said =
+        (typeof code === "string" ? `${code} ` : "") +
+        `${at.name}: ${at.message}`;
+      // fetchSaying's message holds its causes already: each is said once.
+      if (!parts.some((p) => p.includes(said))) parts.push(said);
+      at = at.cause;
+    } else {
+      parts.push(typeof at === "string" ? at : JSON.stringify(at));
+      break;
+    }
+  }
+  return parts.join(" <- ");
+}
+
+/**
+ * fetch, whose failure to get an answer names the request, how long it waited, and why
+ * (gate run 982: "TypeError: fetch failed", and nothing more, from two suites at once).
+ */
+export async function fetchSaying(
+  url: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const t0 = Date.now();
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    throw new Error(
+      `${init.method ?? "GET"} ${url}: no answer after ${String(Date.now() - t0)} ms: ${told(e)}`,
+      { cause: e },
+    );
+  }
+}
+
 export function client(
   base: string,
   token: string,
@@ -245,7 +301,7 @@ export function client(
       const timer = setTimeout(() => stop.abort(), limit);
       let r: Response;
       try {
-        r = await fetch(base + path, {
+        r = await fetchSaying(base + path, {
           method,
           headers: {
             authorization: `Bearer ${token}`,
@@ -262,7 +318,7 @@ export function client(
         // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
         if (SAFE_AGAIN.has(method) && attempt < 5) {
           log(
-            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : String(error)}; trying again`,
+            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : told(error)}; trying again`,
           );
           await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
           continue;
@@ -738,6 +794,22 @@ export async function exportRepo(
   }, PROGRESS_EVERY_MS);
   told.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
+  const count = (t: string, n: number) => `${t} (${String(n)} rows)`;
+  const unknown = m.tables.filter((t) => t.unknown === true);
+  if (unknown.length > 0)
+    log(
+      `${full}: copied, though githost doesn't know them and a restore won't put them back: ${unknown.map((t) => count(t.name, t.rows)).join(", ")}`,
+    );
+  const short = m.tables.filter((t) => (t.missing_ids ?? []).length > 0);
+  if (short.length > 0)
+    log(
+      `${full}: tables without id columns githost expects, so a restore won't map those ids: ${short.map((t) => `${t.name} (${(t.missing_ids ?? []).join(", ")})`).join(", ")}`,
+    );
+  const unlisted = Object.entries(m.unlisted ?? {});
+  if (unlisted.length > 0)
+    log(
+      `${full}: not complete: left out tables githost doesn't know: ${unlisted.map(([t, n]) => count(t, n)).join(", ")}`,
+    );
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
@@ -991,6 +1063,12 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   for (const o of contents.objects)
     await upload(c, api, id, o, join(dir, localPath(o.path)));
   for (const t of m.tables) {
+    if (t.unknown === true) {
+      log(
+        `${full}: ${t.name}'s ${String(t.rows)} rows stay in the copy: githost didn't know the table when it was exported`,
+      );
+      continue;
+    }
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean);
@@ -1765,6 +1843,63 @@ export async function backupAll(
  * Repositories that already exist and aren't empty are reported, not touched.
  */
 /**
+ * Give the retired agents a backup's rows name their names back. The accounts file carries only live
+ * ones, and a login the target doesn't have restores as the ghost, so each of an organization's is
+ * made a placeholder: an agent already retired, with no token, grant or budget, that history can
+ * name. Returns how many were named, and how many couldn't be (an agent of a person, or of an owner
+ * that isn't here), whose rows show the ghost.
+ */
+async function nameRetired(
+  c: Client,
+  dir: string,
+  repos: readonly string[],
+): Promise<{ named: number; unnamed: number }> {
+  const accounts = readFileSync(join(dir, "accounts.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .slice(1)
+    .map((l) => JSON.parse(l) as Account);
+  const live = new Set(accounts.map((a) => a.login.toLowerCase()));
+  const orgs = new Set(
+    accounts
+      .filter((a) => a.type === "Organization")
+      .map((a) => a.login.toLowerCase()),
+  );
+  const missing = new Map<string, string>();
+  for (const full of repos) {
+    const f = join(dir, ...full.split("/"), "tables", "people.jsonl");
+    if (!existsSync(f)) continue;
+    const [h, ...rows] = readFileSync(f, "utf8").split("\n").filter(Boolean);
+    const at = (JSON.parse(h!) as { columns: string[] }).columns.indexOf(
+      "login",
+    );
+    for (const r of rows) {
+      const login = (JSON.parse(r) as unknown[])[at];
+      if (typeof login === "string" && !live.has(login.toLowerCase()))
+        missing.set(login.toLowerCase(), login);
+    }
+  }
+  let named = 0;
+  let unnamed = 0;
+  for (const login of missing.values()) {
+    const owner = login.slice(0, Math.max(0, login.indexOf("/")));
+    if (!orgs.has(owner.toLowerCase())) {
+      unnamed++;
+      continue;
+    }
+    // 409: an agent here has or had the name, and the rows take it.
+    const r = await c.req("POST", "/api/principals", {
+      body: { name: login, kind: "agent", owner, placeholder: true },
+      ok: [200, 201, 409, 422],
+    });
+    await r.arrayBuffer();
+    if (r.status === 422) unnamed++;
+    else named++;
+  }
+  return { named, unnamed };
+}
+
+/**
  * What `restore-all --only` names: accounts by login and repositories as owner/name, lower case. A
  * builder's copy of one account or one repository to test against, without the rest of a backup.
  */
@@ -1831,8 +1966,16 @@ export async function restoreAll(
     for (const f of out.accounts.failed)
       out.failed.push({ account: f.login, step: f.step, error: f.error });
   }
-  for (const name of b.done) {
-    if (only !== undefined && !takesRepo(only, name)) continue;
+  const names = b.done.filter((n) => only === undefined || takesRepo(only, n));
+  // Before the rows that name them.
+  if (out.accounts !== null) {
+    const retired = await nameRetired(c, dir, names);
+    if (retired.named + retired.unnamed > 0)
+      log(
+        `${retired.named} retired agents named again for history; ${retired.unnamed} can't be, and show as the ghost`,
+      );
+  }
+  for (const name of names) {
     try {
       await restoreRepo(c, join(dir, ...name.split("/")), name);
       // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.

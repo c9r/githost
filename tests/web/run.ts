@@ -4376,7 +4376,7 @@ jobs:
       expect(
         !folded.includes('value="APPROVE"') &&
           folded.includes('value="REQUEST_CHANGES"') &&
-          folded.includes('value="DELEGATE"'),
+          folded.includes('value="ASK"'),
         "under Review again: the rest of the sheet, without Approve",
       );
       const v = await audit(path, page.html);
@@ -4404,12 +4404,12 @@ jobs:
   await check(
     "Reviewers: the sidebar requests and withdraws review requests (requested_reviewers), axe-clean",
     async () => {
-      // rex reads atlas, so a review can be asked of him; hale (an admin) does the asking.
+      // rex writes atlas, so may be asked for a review; hale (an admin) does the asking.
       const rex = await principal(adaClaimed.session, {
         kind: "user",
         name: "rex",
       });
-      await grant("atlas", rex, "pull");
+      await grant("atlas", rex, "push");
       await git(w, "fetch", "-q", remote, "main");
       await git(w, "checkout", "-q", "-B", "handon", "FETCH_HEAD");
       writeFileSync(join(w, "HANDON.md"), "One.\n");
@@ -4491,6 +4491,52 @@ jobs:
       expect(
         JSON.stringify(await asked()) === '["rex"]',
         `asked after a refused swap: ${JSON.stringify(await asked())}`,
+      );
+      // The review form's Ask: hale, asked, hands her review on to rex, and what she typed is her
+      // comment. Refused (the author), she stays asked and nothing is posted.
+      await hb.post(path, {
+        action: "request_review",
+        reviewer: "rex",
+        mode: "withdraw",
+      });
+      await hb.post(path, { action: "request_review", reviewer: "hale" });
+      page = await hb.get(path);
+      expect(
+        page.html.includes('name="handing_on" value="hale"') &&
+          page.html.includes("A review request, in your place"),
+        "the form says the review asked for goes in place of hale's",
+      );
+      const comments = async () =>
+        (
+          await api<{ body: string }[]>(
+            "GET",
+            `/api/v3/repos/acceptance/atlas/issues/${n}/comments`,
+          )
+        ).map((c) => c.body);
+      const handOn = (to: string) =>
+        hb.post(path, {
+          action: "review",
+          event: "ASK",
+          handing_on: "hale",
+          reviewer: to,
+          body: "Rex knows these notes.",
+        });
+      r = await handOn(user.login);
+      expect(said(r, "failed") !== "", `handing to the author: ${r.location}`);
+      expect(
+        JSON.stringify(await asked()) === '["hale"]' &&
+          (await comments()).length === 0,
+        `after a refused hand-on: ${JSON.stringify([await asked(), await comments()])}`,
+      );
+      r = await handOn("rex");
+      expect(
+        said(r, "done").includes("from rex. Your own request is withdrawn."),
+        `hand on: ${r.location}`,
+      );
+      expect(
+        JSON.stringify(await asked()) === '["rex"]' &&
+          JSON.stringify(await comments()) === '["Rex knows these notes."]',
+        `after handing on: ${JSON.stringify([await asked(), await comments()])}`,
       );
       // Withdraw from the sidebar: nobody's asked.
       r = await hb.post(path, {
@@ -6056,7 +6102,7 @@ jobs:
 
       // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
       // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
-      // once it's been read (Standing's wait did this before).
+      // once it's been read.
       const agents = await until(
         () => b.get("/agents"),
         (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
@@ -10407,7 +10453,7 @@ jobs:
   );
 
   // What agents spent on a repository's issues (program #389), at its worst case: the Project's island
-  // (components/standing/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
+  // (components/spend/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
   // auth once per owner of the agents that spent, and name the agents, so two owners' agents spend on
   // one issue: ada's own, and one of an organization she owns, so she reads both budgets. Each starts
   // a session on its owner's runner with the issue as its goal and reports usage on that session's
@@ -11544,7 +11590,13 @@ jobs:
         verify: "Tools 2027",
         expect: "Tools 2027",
       });
-      expect(to.startsWith("/orgs/pt-tools"), `after delete: ${to}`);
+      expect(to.startsWith("/orgs/pt-tools/projects?"), `after delete: ${to}`);
+      const listed = await b.get(to);
+      expect(
+        listed.status === 200 && shows(listed.html, "Tools 2027 is deleted."),
+        `${to}: ${listed.status}, or it doesn't say what was deleted`,
+      );
+      inBudget("/orgs/pt-tools/projects", listed);
       expect(
         (await b.get(here)).status === 404,
         "the deleted Project's settings still answer",
@@ -11572,7 +11624,9 @@ jobs:
         `${home}/settings: ${hs.status}`,
       );
       inBudget(`${home}/settings`, hs);
-      const mineRest = `/api/v3/users/ada/projectsV2/${mine.createProjectV2.projectV2.number}`;
+      // GitHub's address for a person's drafts names them by id.
+      const ada = await api<{ id: number }>("GET", "/api/v3/user");
+      const mineRest = `/api/v3/user/${ada.id}/projectsV2/${mine.createProjectV2.projectV2.number}`;
       const note = (
         await api<{ id: number }>("POST", `${mineRest}/drafts`, {
           body: { title: "Read the spec" },

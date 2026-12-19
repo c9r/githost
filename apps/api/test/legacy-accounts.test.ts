@@ -296,6 +296,82 @@ describe("POST /api/principals", () => {
     });
   });
 
+  it("names a retired agent of an organization for a backup's history: a placeholder, with S(api, admin) and no token", async () => {
+    const answer = {
+      status: 201,
+      body: {
+        agent: {
+          accountId: 2 ** 40 + 7,
+          ownerId: 3,
+          name: "left",
+          login: "octo-org/left",
+          revoked: false,
+        },
+        created: true,
+      },
+    };
+    const w = fakeWorld({
+      account: (s) => (s.path === "/agents/placeholders" ? answer : undefined),
+    });
+    const r = await call(w, "POST", "/api/principals", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: {
+        name: "octo-org/left",
+        kind: "agent",
+        owner: "octo-org",
+        placeholder: true,
+      },
+    });
+    expect([r.status, r.body]).toEqual([
+      201,
+      {
+        name: "octo-org/left",
+        kind: "agent",
+        admin: false,
+        id: 2 ** 40 + 7,
+        type: "Bot",
+        owner: "octo-org",
+        token: null,
+        placeholder: true,
+      },
+    ]);
+    const made = w.sent.find((s) => s.path === "/agents/placeholders");
+    if (made === undefined) throw new Error("no call");
+    expect(made.body).toEqual({ name: "left", createdAt: null });
+    expect(await claimAt(made, "auth")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+    expect(w.sent.some((s) => s.path === "/agents/restore")).toBe(false);
+    // Nobody but a site administrator: refused before the organization is asked.
+    const other = fakeWorld();
+    const refused = await call(other, "POST", "/api/principals", {
+      auth: "Bearer " + other.accounts.person.token,
+      body: {
+        name: "octo-org/left",
+        kind: "agent",
+        owner: "octo-org",
+        placeholder: true,
+      },
+    });
+    expect(refused.status).toBe(403);
+    expect(other.sent.some((s) => s.path === "/agents/placeholders")).toBe(
+      false,
+    );
+    // A person's agents have no placeholders.
+    const persons = await call(fakeWorld(), "POST", "/api/principals", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: {
+        name: "mona/left",
+        kind: "agent",
+        owner: "mona",
+        placeholder: true,
+      },
+    });
+    expect(persons.status).toBe(422);
+  });
+
   it('reads a backup\'s grant as main did: only null or absent is none, "empty" is empty, anything else is to come', async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;

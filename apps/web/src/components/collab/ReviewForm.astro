@@ -3,16 +3,17 @@
  * Review: githost's three equal ways to answer a pull request, driven by the
  * decision's `viewer` fields wherever the viewer holds an open review or merge decision on this
  * pull (docs/api/record.md "Delegation"), and by role otherwise:
- * - a writer who isn't the author: Approve, Request changes, Ask ‹who›;
- * - the author: one plain line ("Authors can't approve their own pull request") and Ask ‹who›;
- *   no disabled buttons. A decision delegated back to the author under
+ * - a writer who isn't the author: Approve, Request changes, Request a review;
+ * - the author: one plain line ("Authors can't approve their own pull request") and Request a review;
+ *   no disabled buttons. A decision handed back to the author under
  *   allow_delegated_self_approval gives the full row, because `viewer` says so;
  * - a reader: the reason only.
  * Once the viewer's own approval of this head stands, the sheet folds to one quiet row ("You approved
  * ‹sha› · 2 min ago") with "Review again", a <details> holding the rest of the sheet (no Approve:
  * it's done). A push moves the head and the full sheet comes back.
- * Delegating posts to the decisions API (lib/collab-forms.ts): the held decision is delegated, or
- * with none held a merge decision is asked of the named person. Behavior ported from b236411a.
+ * Request a review asks someone for theirs (GitHub's requested_reviewers), for the author and whoever may
+ * triage. A viewer whose own review was requested hands it on: theirs is withdrawn once the other is
+ * asked. What they typed is posted as their comment (lib/collab-forms.ts).
  *
  * With the viewer's pending review (`pending`), the sheet finishes it: "Finish your review" and how
  * many line comments it holds, Comment as a fourth answer (a draft may say all it has to in its
@@ -38,6 +39,8 @@ interface Props {
   id?: string | undefined;
   me?: string | null | undefined;
   decision?: Decision | null | undefined;
+  /** Names to offer while typing whom to ask: whoever could review it. */
+  reviewers?: readonly string[] | undefined;
   /** The viewer's own approval of this head, when it stands: when, and the head's commit page. */
   approved?: { at: number; href: string } | undefined;
   /** The viewer's pending review: its id and how many line comments it holds. */
@@ -45,7 +48,7 @@ interface Props {
   /** The pull request, for the reach line under the note; absent, no line. */
   here?: ReachHere | undefined;
 }
-const { pull, can, id = "review", me = null, decision = null, approved, pending = null, here } = Astro.props;
+const { pull, can, id = "review", me = null, decision = null, reviewers = [], approved, pending = null, here } = Astro.props;
 // A draft unfolds the sheet: there is something to send.
 const folded = approved !== undefined && pending === null;
 const open = pull.state === "open" && !pull.merged;
@@ -53,17 +56,18 @@ const v = decision?.viewer;
 const author = !!me && me === pull.user.login;
 const approve = (v ? v.approve.allowed : can.can_review.ok) && !folded;
 const feedback = v ? v.feedback.allowed : can.can_review.ok;
-const delegate = v ? v.delegate.allowed : can.can_review.ok || author;
+const ask = me !== null && (can.can_label.ok || author);
+/** The viewer's own review is requested: asking someone else hands that on. */
+const asked = me !== null && pull.requested_reviewers.some((u) => u.login === me);
 const full = approve || feedback;
 // A draft is finished with any answer, Comment included; anyone who may comment can hold one.
 const finishing = pending !== null;
 // The sheet's own head and form go straight in the section, or under "Review again" once folded.
 const Rest = folded ? "details" : Fragment;
-// Who to ask by default: the asker (for a held decision), else the first suggested or requested
-// reviewer. Never the author (they can't review their own pull request) nor the viewer.
-const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(pull.requested_reviewers ?? [])].map((u) => u.login).find((l) => l !== pull.user.login && l !== me) ?? "";
+// Never the author (they can't review their own pull request) nor the viewer.
+const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
 ---
-{open && (full || delegate || (me !== null && can.can_comment.ok) || finishing) && (
+{open && (full || ask || (me !== null && can.can_comment.ok) || finishing) && (
   <section class:list={["review-form", { "rf-full": full, "rf-folded": folded }]} aria-labelledby={`${id}-h`} id={id}>
     {approved !== undefined && (
       <div class="rf-fold">
@@ -74,17 +78,17 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
     <Rest class={folded ? "rf-again" : undefined}>
     {folded && <summary class="rf-again-s">Review again</summary>}
     <header class="rf-head">
-      <h2 id={folded ? `${id}-full-h` : `${id}-h`} class="rf-title">{finishing ? "Finish your review" : delegate && !full ? "Request a review" : "Review"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
+      <h2 id={folded ? `${id}-full-h` : `${id}-h`} class="rf-title">{finishing ? "Finish your review" : ask && !full ? "Request a review" : "Review"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
       {finishing && <p class="rf-pending">{pending.comments === 1 ? "1 pending comment" : `${pending.comments} pending comments`}, seen only by you until you send them, together, as one review.</p>}
-      <p class="rf-lede">{folded && full ? "Request changes, or ask someone else to review. Each is recorded in the conversation." : full ? "Approve, request changes, or ask someone else to review. Each is recorded in the conversation." : !delegate ? `${can.can_review.ok || can.can_review.why === "" ? "Only writers approve or ask someone here." : can.can_review.why} You can still comment below.` : "Authors can't approve their own pull request. Ask someone else to review it."}</p>
+      <p class="rf-lede">{folded && full ? "Request changes, or request a review from someone else. Each is recorded in the conversation." : full ? "Approve, request changes, or request a review from someone else. Each is recorded in the conversation." : !ask ? `${can.can_review.ok || can.can_review.why === "" ? "Only writers approve or request reviews here." : can.can_review.why} You can still comment below.` : author ? "Authors can't approve their own pull request. Request a review from someone else." : "You can request a review."}</p>
     </header>
-    {(full || delegate || finishing) && (
+    {(full || ask || finishing) && (
       <form method="post" class="rf-form">
         <input type="hidden" name="action" value="review" />
         {finishing && <input type="hidden" name="pending" value={String(pending.id)} />}
         <input type="hidden" name="head" value={pull.head.sha} />
         {decision && <input type="hidden" name="decision" value={decision.id} />}
-        {who && <input type="hidden" name="delegate_default" value={who} />}
+        {asked && <input type="hidden" name="handing_on" value={me} />}
         <fieldset class="rf-choices">
           <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
           {finishing && (
@@ -111,13 +115,14 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
               <span class="rf-what">Changes for {sentenceName(pull.user)} to make. Merging waits for the next push.</span>
             </label>
           )}
-          {delegate && !finishing && (
-            <label class="rf-choice rf-delegate">
-              <input type="radio" name="event" value="DELEGATE" aria-keyshortcuts="D" checked={!full} required />
+          {ask && !finishing && (
+            <label class="rf-choice rf-ask">
+              <input type="radio" name="event" value="ASK" aria-keyshortcuts="K" checked={!full} required />
               <span class="rf-icon" aria-hidden="true"><Icon name="people" /></span>
-              <span class="rf-name">Ask {who || "someone"}<kbd class="rf-key" aria-hidden="true">D</kbd></span>
-              <span class="rf-what">{full ? "They decide in your place: " : "They can approve, request changes or ask someone else: "}{who ? <>{who}, or someone else:</> : <>name a user or an agent:</>}</span>
-              <input class="rf-who" type="text" name="delegate" aria-label={who ? "Or someone else: a user or an agent" : "Who should decide: a user or an agent"} placeholder="a user or an agent" />
+              <span class="rf-name">Request a review<kbd class="rf-key" aria-hidden="true">K</kbd></span>
+              <span class="rf-what">{asked ? "A review request, in your place, to:" : "A review request to:"}</span>
+              <input class="rf-who" type="text" name="reviewer" aria-label="Whose review to request: a user or an agent" placeholder="a user or an agent" autocomplete="off" required={!full} list={offered.length > 0 ? `${id}-who` : undefined} />
+              {offered.length > 0 && <datalist id={`${id}-who`}>{offered.map((l) => <option value={l} />)}</datalist>}
             </label>
           )}
         </fieldset>
@@ -128,7 +133,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
         </div>
         <div class="rf-actions">
           <p class="hint rf-after">{full ? `${sentenceName(pull.user)} is notified in the conversation and its event feed.` : "They're notified."}</p>
-          <button type="submit" class="btn btn-primary rf-send">{(full || finishing) && <span class="rf-l0">Send</span>}{finishing && <span class="rf-l rf-l-COMMENT">Send review</span>}{approve && <span class="rf-l rf-l-APPROVE">Approve</span>}{feedback && <span class="rf-l rf-l-REQUEST_CHANGES">Request changes</span>}<span class="rf-l rf-l-DELEGATE">Ask {who || "them"}</span></button>
+          <button type="submit" class="btn btn-primary rf-send">{(full || finishing) && <span class="rf-l0">Send</span>}{finishing && <span class="rf-l rf-l-COMMENT">Send review</span>}{approve && <span class="rf-l rf-l-APPROVE">Approve</span>}{feedback && <span class="rf-l rf-l-REQUEST_CHANGES">Request changes</span>}{ask && !finishing && <span class="rf-l rf-l-ASK">Request review</span>}</button>
         </div>
       </form>
     )}
@@ -144,12 +149,12 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
   </section>
 )}
 <script>
-  // Keys for the decision, shown on each choice: A, R, D. Active only while focus is in the decision
+  // Keys for the review, shown on each choice: A, R, K, C. Active only while focus is in the review
   // (WCAG 2.1.4: single-key shortcuts only on focus), and never while typing the note.
   for (const form of document.querySelectorAll<HTMLElement>(".review-form")) {
     form.addEventListener("keydown", (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("textarea, input[type=text]")) return;
-      const v = ({ a: "APPROVE", r: "REQUEST_CHANGES", d: "DELEGATE", c: "COMMENT" } as Record<string, string>)[e.key.toLowerCase()];
+      const v = ({ a: "APPROVE", r: "REQUEST_CHANGES", k: "ASK", c: "COMMENT" } as Record<string, string>)[e.key.toLowerCase()];
       const input = v && form.querySelector<HTMLInputElement>(`input[name="event"][value="${v}"]`);
       if (input) { e.preventDefault(); input.checked = true; input.focus(); }
     });
@@ -170,7 +175,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
   .rf-choice { --tone: var(--fg-default); --tint: var(--bg-neutral); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "icon name" "icon what"; column-gap: var(--space-3); row-gap: 2px; align-items: start; align-content: start; padding: var(--space-3) var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); cursor: pointer; font-weight: var(--fw-normal); transition: border-color 120ms, background-color 120ms; }
   .rf-approve { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
   .rf-feedback { --tone: var(--fg-accent); --tint: var(--bg-accent-subtle); }
-  .rf-delegate { --tone: var(--fg-default); --tint: var(--bg-neutral); }
+  .rf-ask { --tone: var(--fg-default); --tint: var(--bg-neutral); }
   .rf-comment { --tone: var(--fg-default); --tint: var(--bg-neutral); }
   .rf-comment:has(input:checked) .rf-icon { color: var(--bg-canvas); }
   .rf-pending { margin: 0; font-size: var(--text-sm); }
@@ -189,7 +194,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
   .rf-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--fg-default); }
   .rf-choice:has(input:checked) .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
   /* The neutral choice fills with the text color, which is pale in dark: its glyph takes the canvas. */
-  .rf-delegate:has(input:checked) .rf-icon { color: var(--bg-canvas); }
+  .rf-ask:has(input:checked) .rf-icon { color: var(--bg-canvas); }
   /* The name field gets a row of its own across the tile, at a control's height, so a name has room. */
   .rf-who { grid-column: 2; position: relative; z-index: 1; width: 100%; min-height: var(--control-sm, 2rem); margin-top: var(--space-2); padding: var(--space-1) var(--space-2); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); background: var(--bg-canvas); }
   /* Names are typed in mono; the prompt is words, in the body face. */
@@ -205,7 +210,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
   .rf-l { display: none; }
   .review-form:has(input[value="APPROVE"]:checked) .rf-l-APPROVE,
   .review-form:has(input[value="REQUEST_CHANGES"]:checked) .rf-l-REQUEST_CHANGES,
-  .review-form:has(input[value="DELEGATE"]:checked) .rf-l-DELEGATE,
+  .review-form:has(input[value="ASK"]:checked) .rf-l-ASK,
   .review-form:has(input[value="COMMENT"]:checked) .rf-l-COMMENT { display: inline; }
   .review-form:has(input[name="event"]:checked) .rf-l0 { display: none; }
   /* The note belongs to an answer: it opens once one is chosen, so at rest the page has one comment

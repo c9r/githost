@@ -560,6 +560,34 @@ export const closedOf = (board: { closed: string | null }): string | null =>
 export const titleOf = (v: string | null): string =>
   v === null ? "No state" : v.charAt(0).toUpperCase() + v.slice(1);
 
+/** What putFirst reads of a card's history: each commit that changed it, newest first. */
+export interface RankChange {
+  readonly at: number;
+  readonly author: { readonly accountId: number | null };
+  readonly changed: Readonly<
+    Record<string, { readonly new: string | readonly string[] | null }>
+  >;
+  readonly created: boolean;
+}
+
+/**
+ * Who gave a card the rank it has, and when: the newest commit that set it, else the one that filed
+ * the card. Null when the history kept doesn't reach either, so the page never credits a guess.
+ */
+export function putFirst(
+  rank: string | null,
+  history: readonly RankChange[],
+): { readonly at: number; readonly accountId: number | null } | null {
+  const set = history.find((h) => h.changed["rank"] !== undefined);
+  const by = set ?? history.find((h) => h.created);
+  if (by === undefined) return null;
+  const now = by.changed["rank"]?.new;
+  // A newest change to some other rank means the history is behind the board.
+  if (typeof now === "string" && rankNumber(now) !== rankNumber(rank))
+    return null;
+  return { at: by.at, accountId: by.author.accountId };
+}
+
 /** An assignee as written ("@ada" is "ada"). */
 const login = (a: string): string => a.replace(/^@/, "");
 const same = (a: string, b: string): boolean =>

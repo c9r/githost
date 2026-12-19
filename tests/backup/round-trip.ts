@@ -3,6 +3,7 @@
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)
 // and compare, and compare the accounts. Returns problems as readable lines.
+import { STRAY, STRAY_ROWS } from "./stray.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
@@ -185,6 +186,11 @@ export async function exportRestoreCheck({
   process.stderr.write(
     `[export] upa: ${rows} rows in ${Object.keys(contents.tables).length} tables, ${contents.objects.length} objects, ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
+  // A table githost doesn't know (stray.ts) came whole, and the restores below leave it in the copy.
+  if (contents.tables[STRAY]?.rows !== STRAY_ROWS)
+    problems.push(
+      `${STRAY}: ${String(contents.tables[STRAY]?.rows)} rows came, not ${String(STRAY_ROWS)}`,
+    );
   const bad = await verifyExport(dir);
   if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 

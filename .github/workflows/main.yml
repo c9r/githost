@@ -1,0 +1,63 @@
+# main's tests, on GitHub's machines (suites.yml): free there, for a public repository. GitHub gets main
+# from its mirror within minutes of a landing.
+#
+#   push:    typecheck, lint and format, and the unit tests of the packages reached by what changed
+#            since main's last green push (scripts/gate.ts --short).
+#   nightly: every suite, and the whole system's tests.
+#
+# Nobody waits for it: whoever is closest fixes a red on main, and everyone else keeps landing.
+name: main
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 2 or 3 in the morning Pacific, when main is quietest.
+    - cron: "17 10 * * *"
+
+permissions:
+  actions: read
+  contents: read
+
+# The newest push waits for the one running, and replaces any older one waiting; what that one changed
+# is still tested, since a push is read against the last green one.
+concurrency:
+  group: main-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commands: ${{ steps.plan.outputs.commands }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_BASE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            plan=$(node scripts/gate.ts --plan --all | tail -1 | jq -c '. + ["pnpm test:system"]')
+          else
+            green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+            if [ -n "$green" ] && git merge-base --is-ancestor "$green" HEAD; then GATE_BASE=$green; fi
+            plan=$(node scripts/gate.ts --plan --short | tail -1)
+          fi
+          echo "since $GATE_BASE: $plan"
+          echo "commands=$plan" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    uses: ./.github/workflows/suites.yml
+    with:
+      title: main
+      sha: ${{ github.sha }}
+      commands: ${{ needs.plan.outputs.commands }}
