@@ -40,7 +40,7 @@ try {
 }
 const where = p.path === null ? null : p.line === null ? p.path : `${p.path}:${String(p.line)}`;
 ---
-<Layout title={`Allow secret · ${name}`} repo={{ name, detail: found.detail, openPulls: found.openPulls }}>
+<Layout title={`Allow secret · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PageHeader title="Allow this secret?" description={`Push protection blocked your push to ${name} because it holds a ${p.token_type_display_name}.`} />
     {p.expire_at !== null ? (
