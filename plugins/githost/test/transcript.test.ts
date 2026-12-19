@@ -586,4 +586,24 @@ void describe("sending a session's transcript", () => {
     assert.equal((w.kept.get(key) as { rules: string }).rules, "held");
     assert.deepEqual(w.sent, []);
   });
+
+  void test("a conversation open as two agents at once: neither vouches for what the other writes", async () => {
+    const w = world({ answer: "githost" });
+    const logged: string[] = [];
+    w.dock.log = (text) => void logged.push(text);
+    const a = new Shipper(w.dock);
+    await begin(w, a, "n1", RUN);
+    w.write('{"type":"user","message":"as A, alone"}\n');
+    await a.ship(N1);
+    const who = "https://githost.test 8";
+    const b = new Shipper(w.dock);
+    await begin(w, b, "n1", { session: "e".repeat(20), who });
+    w.write('{"type":"user","message":"as B"}\n');
+    await a.ship(N1);
+    await b.ship(shipId("n1", who));
+    await a.ended(N1);
+    await a.ship(N1);
+    assert.equal(w.githost(), '{"type":"user","message":"as A, alone"}\n');
+    assert.ok(logged.some((l) => l.includes("as another agent too")));
+  });
 });

@@ -2703,6 +2703,9 @@ export interface Dock {
 const NOTE_TOO_LONG =
   '{"type":"githost","note":"a line too long to send was kept on the machine"}\n';
 
+const SHARED =
+  "githost: transcript: nothing more of this conversation is sent: it was opened here as another agent too, and the file doesn't say which lines are whose";
+
 /** The newline-ended lines at the start of `bytes`: their length, or 0 for none whole yet. */
 function wholeLines(bytes: Uint8Array): number {
   for (let i = bytes.length - 1; i >= 0; i--)
@@ -2868,7 +2871,10 @@ export class Shipper {
     if (was.rules !== "held" && rules !== undefined) {
       next.rules = rules;
       if (rules === "held") next.why = "rule";
-      if (rules === "clear") next.clear = size;
+      if (rules === "clear") {
+        if (await this.shared(id)) this.once("shared", SHARED);
+        else next.clear = size;
+      }
     }
     if (
       next.rules === was.rules &&
@@ -2881,6 +2887,17 @@ export class Shipper {
       return;
     next.at = new Date(this.dock.now()).toISOString();
     await this.keepOwn(id, next);
+  }
+
+  /**
+   * Whether another agent has a record of this conversation too. Open as both at once, the file holds
+   * what each wrote, and neither can say which lines are its own.
+   */
+  private async shared(id: string): Promise<boolean> {
+    const conversation = SHIP + shipId(this.native ?? "", "");
+    return (await this.dock.store.keys()).some(
+      (k) => k.startsWith(conversation) && k !== SHIP + id,
+    );
   }
 
   /** Send what's new of one session's transcript, after whatever is already being sent. */
