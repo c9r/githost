@@ -558,7 +558,9 @@ describe("a schedule runs as the repository's mods", () => {
       expect(asked).toEqual([]);
       const [run] = PushHooksSql.selectRuns(access.context.sql, 1, null, true);
       expect(run?.outcome).toBe("skipped");
-      expect(run?.message).toContain("has no record of who put register.ts in place");
+      expect(run?.message).toContain(
+        "has no record of who put register.ts in place",
+      );
       expect(wrote(access)).toEqual([]);
     });
   });
