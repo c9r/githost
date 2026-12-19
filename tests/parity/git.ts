@@ -1243,7 +1243,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1942",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1955",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -1369,7 +1369,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:259",
     check:
       "merge-upstream needs write on the fork's branch: `can(contents:write, ref)`.",
-    system: "apps/repo/src/forks/forks-upstream.ts:85",
+    system: "apps/repo/src/forks/forks-upstream.ts:145",
     anchor: 'const allowed = await can(access, "contents:write", {',
     status: "same",
     how: "[G-fork-16] ",
@@ -1380,7 +1380,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:266",
     check: "Not a fork gets 422.",
-    system: "apps/repo/src/forks/forks-upstream.ts:100",
+    system: "apps/repo/src/forks/forks-upstream.ts:84",
     anchor: "const networkId = ForksSql.selectNetwork(context.sql);",
     status: "same",
     how: "[G-fork-17] ",
@@ -1405,7 +1405,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:275",
     check:
       "The parent's id must still match, in case the parent was deleted and its name reused.",
-    system: "apps/repo/src/forks/forks-upstream.ts:99",
+    system: "apps/repo/src/forks/forks-upstream.ts:83",
     anchor: "const parentId = context.entity.parentId;",
     status: "different",
     how: "[G-fork-19] Moot and as strong: the system names the parent by its id, and ids are never reused, so a deleted parent's name being taken again can't redirect the merge.",
@@ -1416,7 +1416,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:282",
     check: "The parent must have the branch, else 422.",
-    system: "apps/repo/src/forks/forks-upstream.ts:122",
+    system: "apps/repo/src/forks/forks-upstream.ts:106",
     anchor: "const theirs = upstream.tip ?? null;",
     status: "same",
     how: "[G-fork-20] ",
@@ -1454,7 +1454,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/adopt.ts:21",
     check:
       "Only objects the upstream head reaches beyond the fork's tips are brought in.",
-    system: "apps/repo/src/forks/forks-upstream.ts:137",
+    system: "apps/repo/src/forks/forks-upstream.ts:197",
     anchor: 'const carry = context.entity.visibility !== "public";',
     status: "same",
     how: "[G-fork-23] Fixed in 98d8ca36d (fork-upstream-carry-1): a non-public fork borrows the parent's packs for the call's grants only and the engine's merge carries just what the parent's branch reaches and the fork lacks (carry: true, as a pull's merge from a fork); only a public fork, whose parent is public, lists the parent's packs.",
@@ -1465,7 +1465,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/forks/routes.ts:316",
     check: "Main checks no path grants or linear history on merge-upstream.",
-    system: "apps/repo/src/forks/forks-upstream.ts:157",
+    system: "apps/repo/src/forks/forks-upstream.ts:217",
     anchor:
       "// A path-limited writer: the change's paths, checked as a push's would be",
     status: "different",
@@ -1479,7 +1479,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:316",
     check:
       "Push hooks judge a merge-upstream's sync as they judge a push of it.",
-    system: "apps/repo/src/forks/forks-upstream.ts:304",
+    system: "apps/repo/src/forks/forks-upstream.ts:364",
     anchor: "const judged = await PushHooksWrite.judgeWrite",
     status: "same",
     how: "[G-fork-25] Same since rev-git's hooks-wire: merge-upstream judges the sync that moves the branch as a push of it by the caller (PushHooksWrite.judgeWrite over the engine's push-hooks of the merge's own pack), a refusal a 422 with the hooks' lines and the branch unmoved; the runs land with the ref (commitWrite). Who may change .githost/ is the next row.",
@@ -4062,7 +4062,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2084",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2094",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4074,7 +4074,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2081",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2091",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4245,7 +4245,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:391",
     check: 'GET collaborators: public-only reader 403 "Must have push access".',
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1513",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1523",
     anchor: "ViewsOps.standingChanged(context, accountId, now);",
     status: "same",
     how: "[G-rest-78] Ranked within token and grant.",
@@ -4257,7 +4257,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:397",
     check:
       "GET collaborators: outsider of owning org without write sees direct grants only; `affiliation=outside` 403; site admins exempt.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1656",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1666",
     anchor: "const PEOPLE_WINDOW = 1_000;",
     status: "different",
     how: "[G-rest-79] Stricter: site admins aren't exempt, so a site admin's GET ?affiliation=outside on an org repository they aren't in gets 403 where main answered 200.",
@@ -4483,7 +4483,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:522",
     check:
       "Legacy GET /api/repos/:name: grants listed only to callers inside the repo; teams only to org members/writers/site admins; first LISTED_GRANTS=500.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1708",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1718",
     anchor: "if (own === 0)",
     status: "different",
     how: "[G-rest-98] Stricter: GET /repos/:owner/:repo carries no grants or teams. Grants are listed only by GET /repos/:owner/:repo/collaborators, which refuses a reader with no role of their own (403 \"Must have push access\"), outsiders seeing direct grants only, paged at most 100 at a time rather than cut at 500; teams by GET …/teams, which only the repository's maintainers read (narrower than main's org members and writers). The legacy route itself is 404.",
@@ -4605,7 +4605,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2147",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2157",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -5151,7 +5151,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET contents/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET contents/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5162,7 +5162,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/trees/:sha: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/trees/:sha: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5173,7 +5173,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/blobs/:sha (a blob by id, the stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/blobs/:sha (a blob by id, the stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5184,7 +5184,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET commits (the list, log or a path's history): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET commits (the list, log or a path's history): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5207,7 +5207,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET compare/*basehead: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET compare/*basehead: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5218,7 +5218,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET tarball/*ref and zipball/*ref (the archive's stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET tarball/*ref and zipball/*ref (the archive's stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5229,7 +5229,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET blame/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET blame/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5240,7 +5240,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET readme and readme/*dir: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET readme and readme/*dir: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {

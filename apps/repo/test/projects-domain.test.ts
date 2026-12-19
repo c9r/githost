@@ -1177,6 +1177,179 @@ describe("its fields and items", () => {
     expect(await storedIterations(P, week.fieldId)).toHaveLength(71);
   });
 
+  it("keeps a long active iteration however many have started since, and @current finds it", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Long sprint");
+    const P = projectOf(p.id);
+    // An iteration runs 98 days at most, as the field's own duration does.
+    const tooLong = await call(P, owner, "POST", "/fields", {
+      name: "Quarter",
+      dataType: "ITERATION",
+      iteration: {
+        startDate: dayFrom(-60),
+        duration: 7,
+        iterations: [{ title: "Q", startDate: dayFrom(-60), duration: 99 }],
+      },
+    });
+    expect(tooLong.status).toBe(422);
+    expect(JSON.stringify(tooLong.body)).toContain("at most 98 days");
+    // A 90-day iteration started 60 days ago, and 10 shorter ones started since (the last active).
+    const iterations = [
+      { title: "Long", startDate: dayFrom(-60), duration: 90 },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        title: "Short " + String(i + 1),
+        startDate: dayFrom(-59 + 6 * i),
+        duration: 6,
+      })),
+    ];
+    const { field } = await ok(
+      call<Projects.FramedField>(P, owner, "POST", "/fields", {
+        name: "Sprint",
+        dataType: "ITERATION",
+        iteration: { startDate: dayFrom(-60), duration: 7, iterations },
+      }),
+    );
+    const titles = field.iteration?.iterations.map((i) => i.title) ?? [];
+    expect(titles).toContain("Long");
+    expect(titles).toContain("Short 10");
+    // As read after a wake.
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      ProjectsSql.forget(state.storage.sql);
+    });
+    const { field: read } = await ok(
+      call<Projects.FramedField>(
+        P,
+        owner,
+        "GET",
+        "/fields/" + String(field.fieldId),
+      ),
+    );
+    const long = read.iteration?.iterations.find((i) => i.title === "Long");
+    expect(long).toBeDefined();
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "Big" }),
+    );
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+        values: [
+          { fieldId: field.fieldId, value: { iterationId: long?.id ?? "" } },
+        ],
+      }),
+    );
+    await ok(call(P, owner, "POST", "/drafts", { title: "Other" }));
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      ProjectsSql.forget(state.storage.sql);
+    });
+    const found = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?filter=" + encodeURIComponent("sprint:@current"),
+      ),
+    );
+    expect(found.total).toBe(1);
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Now",
+        layout: "table",
+        filter: "sprint:@current",
+      }),
+    );
+    const { page } = await ok(
+      call<Projects.FramedViewItems>(
+        P,
+        owner,
+        "GET",
+        "/views/" + String(view.number) + "/items",
+      ),
+    );
+    expect(page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+  });
+
+  it("finds an older iteration a saved filter names by title", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Old sprint");
+    const P = projectOf(p.id);
+    const week = await weekly(P, owner, 10, 4);
+    expect(
+      week.iteration?.iterations.some(
+        (i) => i.title === "Week 2" || i.title === "Week 3",
+      ),
+    ).toBe(false);
+    const [stored] = await runInDurableObject(
+      P,
+      (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ iteration_id: string }>(
+            "SELECT iteration_id FROM field_iterations WHERE field_id = ? AND title = 'Week 2'",
+            week.fieldId,
+          )
+          .toArray(),
+    );
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "Old" }),
+    );
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+        values: [
+          {
+            fieldId: week.fieldId,
+            value: { iterationId: stored?.iteration_id ?? "" },
+          },
+        ],
+      }),
+    );
+    await ok(call(P, owner, "POST", "/drafts", { title: "New" }));
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Week 2",
+        layout: "table",
+        filter: 'week:"week 2"',
+      }),
+    );
+    const { page } = await ok(
+      call<Projects.FramedViewItems>(
+        P,
+        owner,
+        "GET",
+        "/views/" + String(view.number) + "/items",
+      ),
+    );
+    expect(page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+    const grid = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?filter=" + encodeURIComponent('week:"Week 2"'),
+      ),
+    );
+    expect(grid.total).toBe(1);
+    // A title no item names: read for the filter, and the answer's fields resolve it.
+    const { view: none } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Week 3",
+        layout: "table",
+        filter: 'week:"Week 3"',
+      }),
+    );
+    const empty = await ok(
+      call<Projects.FramedViewItems>(
+        P,
+        owner,
+        "GET",
+        "/views/" + String(none.number) + "/items",
+      ),
+    );
+    expect(empty.page.rows).toEqual([]);
+    expect(
+      empty.fields
+        .find((f) => f.fieldId === week.fieldId)
+        ?.iteration?.iterations.some((i) => i.title === "Week 3"),
+    ).toBe(true);
+  });
+
   it("keeps the iterations a patch couldn't see, and items still name theirs", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Kept sprints");
@@ -1995,6 +2168,70 @@ describe("its items follow their issues", () => {
     );
     expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
     expect(cold.written).toBe(warm.written);
+  });
+
+  it("finds its archive's repositories one index entry each, however many items are archived", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Shelved a lot");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (let i = 1; i <= 12; i++)
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title: "Shelf " + String(i),
+              },
+            ),
+          )
+        ).number,
+      );
+    const added = await ok(
+      call<Projects.FramedItemsAdded>(P, owner, "POST", "/items/batch", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        numbers,
+        values: [],
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: added.added.map((i) => i.itemId),
+        archived: true,
+      }),
+    );
+    let repos: number[] = [];
+    const used = await rowsOf(P, () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) => {
+        repos = ProjectsSql.selectArchivedRepos(state.storage.sql);
+      }),
+    );
+    expect(repos).toEqual([repo.id]);
+    // A few rows for the repository and the step past it (5 measured), not the twelve items.
+    expect(used.read).toBeLessThanOrEqual(6);
+    const plan = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ detail: string }>(
+          "EXPLAIN QUERY PLAN SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL AND repo_id > 0",
+        )
+        .toArray()
+        .map((r) => r.detail)
+        .join("; "),
+    );
+    expect(plan).toContain("items_archived_repo");
+    expect(plan).not.toContain("TEMP B-TREE");
+    // And a search of the archive still finds them.
+    const found = await ok(
+      call<Projects.FramedArchive>(P, owner, "GET", "/archive?query=Shelf"),
+    );
+    expect(found.page.total).toBe(12);
   });
 
   it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {

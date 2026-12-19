@@ -9,6 +9,7 @@
 // isn't rendered), then its goal's repository 1, and together the conversation's first chunk
 // rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 20, or 18 without the
 // transcript. Words to it are 3 calls, then a redirect.
+import { wokenWhen } from "../../../../lib/account/woken-from";
 import { modelLabel } from "@githost/lib/agent-model";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -58,6 +59,9 @@ const isCurrent = isLive && read.renewedBy === null;
 // The agent's budget is the agent's: it shows on its live session only.
 const budget = read.budget;
 const state = shownState(s, budget);
+// Who woke it agrees with the state beside it: "Waking" while the wake is being taken, "Last woken"
+// once it has run and gone quiet again (lib/account/woken-from.ts).
+const woken = wokenWhen({ state, since: s.since, wokenAt: s.wokenAt });
 // A retired agent's sessions are all over; nothing here acts on it.
 const canAct = me?.name !== name && isLive && isCurrent && read.agent.retiredAt === undefined;
 // The box shows to a signed-in person or agent other than this one, on the session that hears it.
@@ -86,7 +90,8 @@ const writeTo: WriteTo | null =
 // wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
 // them on the issue (agent-programs' staffing trial; design-head).
 const latest = acts.at(-1);
-const asleep = state === "asleep";
+// Being woken, it isn't "done for now" any more, whatever the stored state still says.
+const asleep = state === "asleep" && woken !== "waking";
 // Its title is what it was for: its goal, else that it had none (the brief is the conversation's first entry).
 const title = issueTitle ?? (s.goal !== null ? goalWords(s.goal) : "A session with no goal");
 const goalRef = issueTitle !== null && s.goal !== null ? goalWords(s.goal) : null;
@@ -114,7 +119,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         {canAct && (
           <div class="ss-actions">
             {state === "exhausted" && <Button variant="primary" size="sm" href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
-            {s.state === "asleep" && state !== "exhausted" && !closedThere(s) && (
+            {s.state === "asleep" && woken !== "waking" && state !== "exhausted" && !closedThere(s) && (
               <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" size="sm" name="action" value="wake">Wake</Button></form>
             )}
             {s.state !== "stopping" && <Button size="sm" href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
@@ -124,23 +129,23 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       </div>
       {goalText !== null && goalText !== "" && <p class="ss-goal">{goalText}</p>}
       <p class="ss-facts ink-links">
-        <StateLabel id="ss-state" kind="session" state={state} size="sm" />
-        <span>
+        <StateLabel id="ss-state" kind="session" state={woken === "waking" ? "starting" : state} label={woken === "waking" ? "Waking" : undefined} size="sm" />
+        <span class="ss-fact">
           {isLive
             ? state === "exhausted"
               ? <>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></>
-              : <>since <Time at={s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <>, {s.usage.activity === "working" ? "working" : "idle"}</>}</>
+              : <>since <Time at={woken === "waking" && s.wokenAt !== null ? s.wokenAt : s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <>, {s.usage.activity === "working" ? "working" : "idle"}</>}</>
             : <>{ended}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}
         </span>
-        <span class="ss-sep" aria-hidden="true">·</span>
-        <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
+        
+        <span class="ss-fact">Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
         {s.wokenBy !== null && s.wokenAt !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} />{s.wokenFrom !== null && <>, from a {s.wokenFrom.what} on <a href={s.wokenFrom.href}><TitleText text={s.wokenFrom.title} /></a></>}</span></>
+          <><span class="ss-fact">{woken === "waking" ? "Being woken by" : woken === "last" ? "Last woken by" : "Woken by"} <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a>{woken !== "waking" && <> <Time at={s.wokenAt} /></>}{s.wokenFrom !== null && <>, from a {s.wokenFrom.what} on <a href={s.wokenFrom.href}><TitleText text={s.wokenFrom.title} /></a></>}</span></>
         )}
         {limited && budget.budget !== null ? (
-          <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a>{budget.allotted > 0 && ` · ${usd(budget.allotted)} given to the agents it started`}<span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
+          <><span class="ss-fact"><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a>{budget.allotted > 0 && `\u00a0· ${usd(budget.allotted)} given to the agents it started`}<span class:list={{ "ss-out": budgetWords(budget).over }}>&nbsp;· {budgetWords(budget).rest}</span></span></>
         ) : s.usage !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>{usageWords(s.usage.models)}</span></>
+          <><span class="ss-fact">{usageWords(s.usage.models)}</span></>
         )}
       </p>
       {(asleep || latest !== undefined) && (
@@ -209,7 +214,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             ? <>This conversation began before {short} answered to you, so you can't read it. {canAct && s.state !== "stopping" ? <>To read what it does from now on, <a href={sessionsPath(name, { confirm: "renew" })}>renew it</a>. That stops what it's doing, and it starts again in the same folder, without its memory of this conversation.</> : <>Its next session may go on with this one. Renewing that one lets you read what it does from then on, and it starts again without its memory of this conversation.</>}</>
             : <>Only {short} and those above it can read this conversation.</>}
         </p>
-      ) : <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={state} first={first} acts={acts} reported={s.usage !== null} />}
+      ) : <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={woken === "waking" ? "starting" : state} waking={woken === "waking"} first={first} acts={acts} reported={s.usage !== null} />}
     </section>
 
     {canWrite && (
@@ -235,7 +240,9 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .ss-goal { margin: 0; max-inline-size: var(--measure); font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ss-facts { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   .ss-facts a { color: var(--fg-default); }
-  .ss-sep { color: var(--fg-subtle); }
+  /* A dot after each fact that another follows, so a wrapped line ends with one and never starts
+     with one. Drawn, not said: screen readers hear the facts. */
+  .ss-fact:has(~ .ss-fact)::after { content: "·" / ""; margin-inline-start: var(--space-2); color: var(--fg-subtle); }
   .ss-out { color: var(--fg-attention); }
   .ss-latest { margin: var(--space-2) 0 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ss-latest q { color: var(--fg-default); }
