@@ -50,7 +50,8 @@ Its issues and pull requests that match are added as they open or change. Ones a
 the next time they change.
 
 To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
-`is:closed updated:<@today-2w` to start with, at once and then every few hours. They're kept in
+`is:closed updated:<@today-2w` to start with: at once, within a minute of an item changing (such as its issue
+closing), and every few hours for what time alone makes match. They're kept in
 **Archived items**, where one you restore stays until the filter no longer matches it.
 
 ## Set its fields
@@ -109,7 +110,8 @@ A roadmap draws each item as a bar from its start date to its target date. A Pro
 **Insights**, in the Project's **⋯** menu, charts its items. Choose what goes along the bottom (any
 field, such as Status or a person), how they're grouped, and a column, bar or line chart, with a filter
 like a view's. **Save changes** keeps the chart under its name for everyone, and **New chart** adds
-another. **Show the data as a table** gives the numbers behind it.
+another. **Show the data as a table** gives the numbers behind it. Anyone can read a public Project's
+Insights, without signing in.
 
 ### Filter and save
 

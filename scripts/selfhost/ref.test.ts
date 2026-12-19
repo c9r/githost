@@ -11,8 +11,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
+  branchProblem,
   childArgs,
   cantGoBack,
+  codeMigrationsIn,
   oneWayMigrations,
   onlyAdds,
   floorProblem,
@@ -162,6 +164,26 @@ put(
   "CREATE TABLE q2 (id INTEGER);\nINSERT INTO q2 SELECT id FROM q;\nDROP TABLE q;\nALTER TABLE q2 RENAME TO q;\n",
 );
 const shared = commit(origin, "shared");
+// Code migrations: an entry with a run, on one line and wrapped over several, beside one with SQL.
+put(
+  origin,
+  "apps/repo/src/q/q-sql.ts",
+  [
+    "export const MIGRATIONS = [",
+    '  { aspect: "q", version: 1, name: "made", sql: m1 },',
+    '  { aspect: "q", version: 2, name: "moved", run: move },',
+    "  {",
+    '    aspect: "q",',
+    "    version: 3,",
+    '    name: "carried",',
+    "    run: QSql.carry,",
+    "  },",
+    "];",
+    "export interface Row { run: number }",
+    "",
+  ].join("\n"),
+);
+const coded = commit(origin, "coded");
 sh(origin, "checkout", "-q", "main");
 sh(dir, "clone", "-q", origin, clone);
 const git = gitIn(clone);
@@ -225,6 +247,61 @@ void describe("onlyAdds", () => {
     void it(`stops at ${JSON.stringify(sql.slice(0, 60))}`, () => {
       assert.equal(onlyAdds(sql), false);
     });
+});
+
+void describe("off the branch", () => {
+  void it("passes a commit on origin's main", () => {
+    assert.equal(branchProblem(git, fix, "main"), undefined);
+    assert.equal(branchProblem(git, base, "main"), undefined);
+  });
+  void it("passes a fix off main whose migrations main has as they are", () => {
+    sh(origin, "checkout", "-q", "-b", "code-fix", fix);
+    put(origin, "apps/repo/src/fix.ts", "export const fixed = 1;\n");
+    const codeFix = commit(origin, "code only");
+    sh(origin, "checkout", "-q", "main");
+    sh(clone, "fetch", "-q", "origin", "code-fix");
+    assert.equal(branchProblem(git, codeFix, "main"), undefined);
+  });
+  void it("refuses one off main that carries a migration main lacks, naming it", () => {
+    sh(clone, "fetch", "-q", "origin", "shared");
+    const why = branchProblem(git, shared, "main") ?? "";
+    assert.match(why, /isn't on origin's main/);
+    assert.match(why, /packages\/lib\/migrations\/actor\/0002-rebuilt\.sql/);
+    assert.equal(branchProblem(git, shared, "shared"), undefined);
+  });
+  void it("refuses one whose migration main has with other SQL", () => {
+    sh(origin, "checkout", "-q", "-b", "renumbered", base);
+    put(
+      origin,
+      "apps/repo/migrations/feed/0002-gone.sql",
+      "CREATE TABLE other (id INTEGER);\n",
+    );
+    const other = commit(origin, "same number, other SQL");
+    sh(origin, "checkout", "-q", "main");
+    sh(clone, "fetch", "-q", "origin", "renumbered");
+    assert.match(
+      branchProblem(git, other, "main") ?? "",
+      /apps\/repo\/migrations\/feed\/0002-gone\.sql/,
+    );
+  });
+  void it("refuses one off main that adds a code migration main lacks, naming it", () => {
+    sh(origin, "checkout", "-q", "-b", "code-migration", fix);
+    put(
+      origin,
+      "apps/repo/src/feed/feed-sql.ts",
+      'const m = [\n  { aspect: "feed", version: 3, name: "carry", run: carry },\n];\n',
+    );
+    const coded = commit(origin, "a code migration");
+    sh(origin, "checkout", "-q", "main");
+    sh(clone, "fetch", "-q", "origin", "code-migration");
+    assert.match(
+      branchProblem(git, coded, "main") ?? "",
+      /apps\/repo\/src\/feed\/feed-sql\.ts#feed\/3-carry/,
+    );
+  });
+  void it("says it can't tell when the branch isn't there", () => {
+    assert.match(branchProblem(git, fix, "no-such") ?? "", /can't tell/);
+  });
 });
 
 void describe("the floor", () => {
@@ -292,6 +369,23 @@ void describe("the floor", () => {
       ]),
     );
     assert.deepEqual([...stays.keys()], ["gh-repo", "gh-web"]);
+  });
+  void it("counts a code migration as one-way, wrapped or not, until someone has judged it", () => {
+    assert.deepEqual(codeMigrationsIn(git, coded), [
+      "apps/repo/src/q/q-sql.ts#q/2-moved",
+      "apps/repo/src/q/q-sql.ts#q/3-carried",
+    ]);
+    assert.deepEqual(oneWayMigrations(git, coded, shared), [
+      "apps/repo/src/q/q-sql.ts#q/2-moved",
+      "apps/repo/src/q/q-sql.ts#q/3-carried",
+    ]);
+    assert.deepEqual(
+      oneWayMigrations(git, coded, shared, [
+        { path: "apps/repo/src/q/q-sql.ts#q/2-moved", why: "tried" },
+      ]),
+      ["apps/repo/src/q/q-sql.ts#q/3-carried"],
+    );
+    assert.deepEqual(codeMigrationsIn(git, shared), []);
   });
   void it("refuses going below what a live Worker's commit applied, and passes a descendant", () => {
     const notes: string[] = [];
