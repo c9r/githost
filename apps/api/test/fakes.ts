@@ -2015,6 +2015,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       prefixes: [],
       unlisted: {},
       not_exported: {},
+      unlisted: {},
     };
     if (s.method === "POST") return { status: 201, body: manifest };
     if (s.method === "DELETE") return { status: 200, body: {} };
