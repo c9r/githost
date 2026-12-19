@@ -579,6 +579,8 @@ const CALLS = {
     const ref = refOf(f);
     return RunnerClient.verifyRunner(access, ref);
   },
+  "POST /runner/leave": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.leaveRunner(account(f, sent), refOf(f)),
   "POST /runner/container": (f: AnyFixture, sent: Sent[]) =>
     RunnerClient.verifyContainer(account(f, sent), refOf(f)),
   "POST /codespaces/claim": (

@@ -860,6 +860,18 @@ async function field(
   };
 }
 
+/** GET /fields/:id/use, a writer's: the field, and how many items would lose a value with it. */
+async function fieldUse(
+  ctx: ProjectContext,
+  fieldId: number,
+): Promise<Projects.FramedFieldUse> {
+  await allowed(ctx, "write");
+  return {
+    ...withField(ctx, fieldId),
+    ...ProjectsSql.fieldUse(ctx.sql, fieldId),
+  };
+}
+
 /** A new id for an option or an iteration: 8 hex digits, as GitHub's. */
 const newId = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) =>
@@ -1007,6 +1019,22 @@ async function createField(
   return withField(ctx, fieldId);
 }
 
+/**
+ * Before Status's options change: a workflow nobody has changed finds its option by GitHub's name
+ * for it ("Done"), so one whose option is being renamed keeps it by id from here.
+ */
+function keepWorkflows(
+  ctx: ProjectContext,
+  next: readonly Projects.FieldOption[],
+): void {
+  for (const w of workflowsOf(ctx)) {
+    const named = Projects.WORKFLOWS.find((x) => x.kind === w.kind)?.status;
+    const option = next.find((o) => o.id === w.optionId);
+    if (w.updatedAt === null && option !== undefined && option.name !== named)
+      ProjectsSql.setWorkflow(ctx.sql, w.kind, w.enabled, option.id, ctx.now);
+  }
+}
+
 const CUSTOM = new Set<Projects.FieldType>(Projects.CUSTOM_TYPES);
 
 async function patchField(
@@ -1018,8 +1046,17 @@ async function patchField(
   const had = ProjectsSql.selectField(ctx.sql, fieldId) ?? notFound();
   if (!CUSTOM.has(had.dataType))
     invalid(`${had.name} is built in: it can't be changed`);
+  if (p.expectUpdatedAt !== null && p.expectUpdatedAt !== had.updatedAt)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the field changed since it was read",
+    });
   if (p.name !== null) {
     const name = checkName(p.name);
+    // Workflows, closing an issue and an issue's page all find Status by its name.
+    if (had.name === "Status" && name !== "Status")
+      invalid("Status is built in: it can't be renamed");
     const taken = ProjectsSql.fieldNamed(ctx.sql, name);
     if (taken !== undefined && taken !== fieldId)
       invalid(`a field named ${name} is here already`);
@@ -1028,7 +1065,9 @@ async function patchField(
   if (p.options !== null) {
     if (had.dataType !== "SINGLE_SELECT")
       invalid(`${had.name} isn't a single select`);
-    ProjectsSql.setOptions(ctx.sql, fieldId, optionsOf(p.options, had.options));
+    const options = optionsOf(p.options, had.options);
+    if (had.name === "Status") keepWorkflows(ctx, options);
+    ProjectsSql.setOptions(ctx.sql, fieldId, options);
   }
   if (p.iteration !== null) {
     if (had.dataType !== "ITERATION")
@@ -1045,6 +1084,32 @@ async function patchField(
       ),
     );
   }
+  ProjectsSql.touchField(ctx.sql, fieldId, ctx.now);
+  return withField(ctx, fieldId);
+}
+
+/**
+ * One option's name, color and description. Never the whole list: an option someone added meanwhile,
+ * and the values items have of it, would go with a list that doesn't name it.
+ */
+async function patchOption(
+  ctx: ProjectContext,
+  fieldId: number,
+  o: Projects.OptionPatch,
+): Promise<WithField> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectField(ctx.sql, fieldId) ?? notFound();
+  if (had.dataType !== "SINGLE_SELECT")
+    invalid(`${had.name} isn't a single select`);
+  if (!had.options.some((h) => h.id === o.id)) notFound();
+  ProjectsSql.setOptions(
+    ctx.sql,
+    fieldId,
+    optionsOf(
+      had.options.map((h) => (h.id === o.id ? o : h)),
+      had.options,
+    ),
+  );
   ProjectsSql.touchField(ctx.sql, fieldId, ctx.now);
   return withField(ctx, fieldId);
 }
@@ -1255,6 +1320,7 @@ async function factsOf(
   const ids = [
     ...issue.assignees,
     ...(issue.author.accountId > 0 ? [issue.author.accountId] : []),
+    ...extras.reviewers.map((r) => r.accountId),
   ];
   const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
   return factsNamed(add, issue, extras, new Map(people.map((p) => [p.id, p])));
@@ -1301,6 +1367,11 @@ function factsNamed(
     parent: issue.parent,
     parentTitle: extras.parentTitle,
     draft: extras.draft,
+    linkedPulls: extras.linkedPulls,
+    reviewers: extras.reviewers.flatMap((r) => {
+      const person = named.get(r.accountId);
+      return person === undefined ? [] : [{ person, word: r.word }];
+    }),
     subIssues: issue.subIssues,
     ...(issue.dependencies.blockedBy > 0 ? { blocked: true } : {}),
     createdAt: issue.createdAt,
@@ -1612,6 +1683,14 @@ function framedWorkflows(
             filter: archive.filter,
             updatedAt: archive.updatedAt,
           },
+    autoArchivePaused: ((open) =>
+      archive?.enabled === true && open > Projects.MAX_COPIED_ITEMS
+        ? "Paused: this Project has " +
+          open.toLocaleString("en-US") +
+          " open items, and auto-archive works on at most " +
+          Projects.MAX_COPIED_ITEMS.toLocaleString("en-US") +
+          " for now."
+        : null)(ProjectsSql.countOpenItems(ctx.sql)),
     // A repository's name is its readers' to see.
     autoAdds: ProjectsSql.selectAutoAdds(ctx.sql).filter((a) =>
       readable.has(a.repoId),
@@ -1703,6 +1782,12 @@ async function archiveDue(
       callerLogin: undefined,
       now,
     });
+  // Paused past the copy's size (Projects.MAX_COPIED_ITEMS): the workflow's page says so. It
+  // looks again at its next time, so it resumes once the Project is back under.
+  if (ProjectsSql.countOpenItems(sql) > Projects.MAX_COPIED_ITEMS) {
+    ProjectsSql.setArchiveNext(sql, now + Projects.ARCHIVE_EVERY);
+    return;
+  }
   const { errors } = compile(ProjectsSql.selectFields(sql));
   const live = errors.length > 0 ? [] : ProjectsSql.selectLiveItems(sql);
   // Matched with the iterations the items name besides the kept ones (an older sprint by title).
@@ -2401,10 +2486,19 @@ async function moveItem(
  * deleteProjectV2Item. An issue's or pull request's Repo forgets the membership first: it refuses
  * (403) a person whose paths don't cover a folder-Project's folder (the path rule), and that stops
  * the delete. Another failure doesn't: the item goes all the same, and the Repo forgets it at the
- * issue's next change, when this Project answers 404 (contentChanged).
+ * issue's next change, when this Project answers 404 (contentChanged). It answers the item as it
+ * was, as the caller may see it, so whoever deleted it can say what went without reading it first.
  */
-async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
-  const { project } = await allowed(ctx, "write");
+async function deleteItem(
+  ctx: ProjectContext,
+  itemId: number,
+): Promise<WithItem> {
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOfItem(ctx, itemId),
+  );
+  const was = withItem(ctx, itemId, readable).item;
   const content =
     ProjectsSql.selectItem(ctx.sql, itemId)?.content ?? notFound();
   const facts = Projects.contentFacts(content);
@@ -2424,6 +2518,7 @@ async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
+  return { ...framed(ctx), item: was };
 }
 
 /** A folder link, `<repoId>:<path>`, read back. */
@@ -2743,6 +2838,30 @@ function sweepRetired(
   }
 }
 
+/** One column's limit, and whether it's hidden, on a view: a writer's. */
+async function patchColumn(
+  ctx: ProjectContext,
+  number: number,
+  c: Projects.ColumnPatch,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  const limits = new Map(Object.entries(had.columns.limits));
+  if (c.limit === null) limits.delete(c.key);
+  else if (c.limit !== undefined) limits.set(c.key, c.limit);
+  const hidden = new Set(had.columns.hidden);
+  if (c.hidden === true) hidden.add(c.key);
+  else if (c.hidden === false) hidden.delete(c.key);
+  const v = checkView(ProjectsSql.selectFields(ctx.sql), {
+    ...had,
+    columns: { limits: Object.fromEntries(limits), hidden: [...hidden] },
+    updatedAt: ctx.now,
+  });
+  ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view: v };
+}
+
 /**
  * updateProjectV2Collaborators: an admin's. Each set gives a person or an agent a role on this
  * Project, or takes it away ("none"); the answer is every collaborator after it.
@@ -2858,6 +2977,83 @@ async function deleteView(
 }
 
 /**
+ * The open items with their values, from the copy the object keeps (selectLiveItems), for a read
+ * that filters, groups, sorts by a field or sums; 422 past Projects.MAX_COPIED_ITEMS, saying so.
+ */
+function copied(ctx: ProjectContext): Projects.ItemVal[] {
+  const open = ProjectsSql.countOpenItems(ctx.sql);
+  if (open > Projects.MAX_COPIED_ITEMS) invalid(Projects.tooLarge(open));
+  return ProjectsSql.selectLiveItems(ctx.sql);
+}
+
+/**
+ * Whether a table read is in the Project's own order and nothing more: no filter, sort, grouping,
+ * slice or sums, saved or asked. Its page is then read down items_open, not cut from the copy.
+ */
+function inOrderOnly(view: Projects.ViewVal, q: Projects.GridQuery): boolean {
+  const sums = q.fieldSums ?? view.fieldSums;
+  return (
+    (q.layout ?? view.layout) === "table" &&
+    (q.filter ?? view.filter ?? "").trim() === "" &&
+    (q.sortBy ?? view.sortBy).length === 0 &&
+    (q.groupBy ?? view.groupBy).length === 0 &&
+    (q.sliceBy === null ? view.sliceBy : q.sliceBy.field) === null &&
+    !sums.count &&
+    sums.fields.length === 0
+  );
+}
+
+/**
+ * A table in the Project's order: one page of open items down items_open (its cell's `after` a
+ * keyset cursor), drawn by the grid as it draws any table, with the count kept on the Project's
+ * row. Rows: the page and its values, whatever the Project's size.
+ */
+async function gridInOrder(
+  ctx: ProjectContext,
+  view: Projects.ViewVal,
+  views: readonly Projects.ViewVal[],
+  query: Projects.GridQuery,
+): Promise<Projects.Grid> {
+  const after = "cell" in query.page ? query.page.cell.after : null;
+  const got = ProjectsSql.selectItems(ctx.sql, {
+    archived: "no",
+    first: Math.max(1, Math.min(Projects.MAX_PER_CELL, query.perCell)),
+    after: after === null ? undefined : parseCursor(after),
+  });
+  const { project, role, readable } = await allowed(
+    ctx,
+    "read",
+    reposOf(got.items),
+  );
+  const items = got.items.map((i) => seen(readable, i));
+  const fields = fieldsWith(ctx.sql, items, [view.filter]);
+  const drawn = ProjectsGrid.grid({
+    project,
+    fields,
+    view,
+    // The grid pages its one cell itself: this is that page, so it's asked from the start.
+    query: { ...query, page: { groups: { after: null } } },
+    items,
+    callerLogin: ctx.caller?.login,
+    now: ctx.now,
+    role,
+    views,
+  });
+  const last = got.items.at(-1);
+  const cellAfter = got.more && last !== undefined ? cursorOf(last) : null;
+  return {
+    ...drawn,
+    total: got.total,
+    columns: drawn.columns.map((c) => ({ ...c, count: got.total })),
+    groups: drawn.groups.map((g) => ({
+      ...g,
+      count: got.total,
+      cells: g.cells.map((c) => ({ ...c, count: got.total, after: cellAfter })),
+    })),
+  };
+}
+
+/**
  * A board's or a table's one read (projects-grid.ts): the view, the caller's unsaved overrides, its
  * items filtered, grouped, sorted and paged in this object. The Tenant (1), whatever the items.
  */
@@ -2866,7 +3062,13 @@ async function grid(
   number: number,
   query: Projects.GridQuery,
 ): Promise<Projects.Grid> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  {
+    const views = ProjectsSql.selectViews(ctx.sql);
+    const view = views.find((v) => v.number === number);
+    if (view !== undefined && inOrderOnly(view, query))
+      return gridInOrder(ctx, view, views, query);
+  }
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
@@ -2902,7 +3104,7 @@ async function roadmap(
   number: number,
   query: Projects.RoadmapQuery,
 ): Promise<Projects.Roadmap> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
@@ -2957,18 +3159,46 @@ async function page(
     : { kind: "grid", grid: await grid(ctx, number, query) };
 }
 
-/** GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. */
+/**
+ * GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. A view with
+ * no filter and no sort is in the Project's own order: its page is read down items_position, a page's
+ * rows and their values, with a cursor on (position, id). Any other is cut from the open items the
+ * object keeps (selectLiveItems), read whole on the first such read of a wake.
+ */
 async function viewItems(
   ctx: ProjectContext,
   number: number,
   q: Projects.ViewItemsQuery,
 ): Promise<Projects.FramedViewItems> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
-  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view =
     (number === 0 ? views[0] : views.find((v) => v.number === number)) ??
     notFound();
+  if ((view.filter ?? "").trim() === "" && view.sortBy.length === 0) {
+    const got = ProjectsSql.selectItems(ctx.sql, {
+      archived: "no",
+      first: q.first,
+      after: q.after === null ? undefined : parseCursor(q.after),
+    });
+    const kept = q.texts ? Projects.withinTextRepos(got.items) : got.items;
+    const more = got.more || kept.length < got.items.length;
+    const { project, readable } = await allowed(ctx, "read", reposOf(kept));
+    const rows = kept.map((i) => seen(readable, i));
+    const last = kept.at(-1);
+    return {
+      project,
+      fields: fieldsWith(ctx.sql, rows, [view.filter]),
+      page: {
+        rows,
+        total: got.total,
+        after: more && last !== undefined ? cursorOf(last) : null,
+      },
+      view,
+      views,
+    };
+  }
+  const live = copied(ctx);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
   const fields = fieldsWith(ctx.sql, items, [view.filter]);
@@ -3065,7 +3295,7 @@ async function insights(
   ctx: ProjectContext,
   q: Projects.InsightsQuery,
 ): Promise<Projects.Insights> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   // One the caller can't read has no values to them: counted, it would stand under "No Status".
   const items = live
@@ -3173,6 +3403,7 @@ export {
   createView,
   deleteView,
   patchView,
+  patchColumn,
   viewOne,
   views,
   ItemConflict,
@@ -3213,6 +3444,8 @@ export {
   moveItem,
   patch,
   patchField,
+  fieldUse,
+  patchOption,
   patchItem,
   remove,
   setArchived,
