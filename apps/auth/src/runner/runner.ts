@@ -39,6 +39,20 @@ const ONLINE_MS = 3 * 60_000;
  * how a runner is seen online, so it moves well within ONLINE_MS.
  */
 const SEEN_MS = 60_000;
+/**
+ * A removed runner's RunnerQueue revoke (runner/removed) that failed is tried again after this, doubling
+ * up to REMOVED_RETRY_CAP_MS, for as long as it takes: the queue hears of every removal.
+ */
+const REMOVED_RETRY_BASE_MS = 2_000;
+const REMOVED_RETRY_CAP_MS = 10 * 60_000;
+
+/** The wait before runner/removed's next try, after `attempt` failures before this one. */
+function removedRetryMs(attempt: number): number {
+  return Math.min(
+    REMOVED_RETRY_BASE_MS * 2 ** Math.min(attempt, 20),
+    REMOVED_RETRY_CAP_MS,
+  );
+}
 
 /**
  * Who removed a runner: its owner (DELETE /runners/:id, the person or an org owner), or the computer
@@ -386,7 +400,9 @@ export {
   MAX_RUNNER_NAME,
   MAX_RUNNERS,
   ONLINE_MS,
+  REMOVED_RETRY_CAP_MS,
   SEEN_MS,
+  removedRetryMs,
   RUNNER_KINDS,
   chooseRunner as choose,
   fromRunnerRow as fromRow,

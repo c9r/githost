@@ -172,6 +172,15 @@ void describe("issues", () => {
     });
   });
 
+  void it("says why a locked issue was locked, and nothing once it isn't", () => {
+    const locked = { ...issue, locked: true, lockReason: "too heated" };
+    assert.equal(issueShape(s, locked).active_lock_reason, "too heated");
+    assert.equal(
+      issueShape(s, { ...locked, locked: false }).active_lock_reason,
+      null,
+    );
+  });
+
   void it("resolves the author and assignees through people", () => {
     const j = issueShape(s, issue);
     assert.equal(j.user.login, "pat");

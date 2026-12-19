@@ -2472,6 +2472,218 @@ describe("its items follow their issues", () => {
     expect(warmAt120.read).toBeLessThanOrEqual(warmAt60.read);
   });
 
+  it("draws a table in its own order a page at a time, reading the same rows at 60 items as at 120", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "A long table");
+    const P = projectOf(p.id);
+    const ids: number[] = [];
+    const add = async (n: number) => {
+      for (let i = 1; i <= n; i++)
+        ids.push(
+          (
+            await ok(
+              call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+                title: "Row " + String(ids.length + 1),
+              }),
+            )
+          ).item.itemId,
+        );
+    };
+    await add(60);
+    const page = (after: string | null) =>
+      ok(
+        call<Projects.Grid>(
+          P,
+          owner,
+          "GET",
+          "/views/1/grid?layout=table&perCell=25" +
+            (after === null
+              ? ""
+              : "&group=all&column=all&after=" + encodeURIComponent(after)),
+        ),
+      );
+    const whole = async () => {
+      const got: number[] = [];
+      let after: string | null = null;
+      let total = 0;
+      do {
+        const g: Projects.Grid = await page(after);
+        const cell = g.groups[0]?.cells[0];
+        got.push(...(cell?.rows ?? []).map((r) => r.itemId));
+        after = cell?.after ?? null;
+        total = g.total;
+        expect(cell?.count).toBe(total);
+      } while (after !== null);
+      return { got, total };
+    };
+    expect(await whole()).toEqual({ got: ids, total: 60 });
+    const cold = () =>
+      rowsOf(P, async () => {
+        await runInDurableObject(P, (_o, state: DurableObjectState) => {
+          ProjectsSql.forget(state.storage.sql);
+        });
+        return page(null);
+      });
+    const at60 = await cold();
+    await add(60);
+    expect(await whole()).toEqual({ got: ids, total: 120 });
+    const at120 = await cold();
+    expect(at120.read).toBeLessThanOrEqual(at60.read);
+  });
+
+  it("says past 10,000 open items that it can't filter yet, still pages in order, and pauses auto-archive", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Too many");
+    const P = projectOf(p.id);
+    await ok(
+      call(P, owner, "PUT", "/workflows/auto-archive", {
+        enabled: true,
+        filter: "is:closed",
+      }),
+    );
+    const paused = async () =>
+      (await ok(call<Projects.FramedWorkflows>(P, owner, "GET", "/workflows")))
+        .autoArchivePaused;
+    expect(await paused()).toBeNull();
+    // One past Projects.MAX_COPIED_ITEMS.
+    const open = 10_001;
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      const creator = { id: 1, login: "p4801", type: "User" } as const;
+      ProjectsSql.takeItemIds(sql, open).forEach((id, i) =>
+        ProjectsSql.insertItem(
+          sql,
+          id,
+          {
+            type: "DraftIssue",
+            draft: { title: "Item " + String(i), body: "", assignees: [] },
+          },
+          creator,
+          i,
+        ),
+      );
+    });
+    const refused = await call(
+      P,
+      owner,
+      "GET",
+      "/views/1/grid?filter=" + encodeURIComponent("Item"),
+    );
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(refused.body)).toContain("10,001 open items");
+    // In its own order, a page, at any size.
+    const items = await ok(
+      call<Projects.FramedViewItems>(P, owner, "GET", "/views/1/items?first=5"),
+    );
+    expect([items.page.rows.length, items.page.total]).toEqual([5, open]);
+    const table = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?layout=table&perCell=5",
+      ),
+    );
+    expect(table.total).toBe(open);
+    expect(await paused()).toContain("10,001 open items");
+  });
+
+  it("sets an item, and pages its archived items, for the same rows at 100 items as at 200", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Growing");
+    const P = projectOf(p.id);
+    const { field: points } = await ok(
+      call<{ field: Projects.FieldVal }>(P, owner, "POST", "/fields", {
+        name: "Points",
+        dataType: "NUMBER",
+      }),
+    );
+    const ids: number[] = [];
+    const add = async (n: number) => {
+      for (let i = 0; i < n; i++)
+        ids.push(
+          (
+            await ok(
+              call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+                title: "Item " + String(ids.length + 1),
+              }),
+            )
+          ).item.itemId,
+        );
+    };
+    await add(100);
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: ids.slice(10, 16),
+        archived: true,
+      }),
+    );
+    // The last item: everything else is ahead of it.
+    const set = (n: number) =>
+      rowsOf(P, () =>
+        ok(
+          call(P, owner, "PATCH", "/items/" + String(ids[99]), {
+            values: [{ fieldId: points.fieldId, value: { number: n } }],
+          }),
+        ),
+      );
+    const archivedPages = async () => {
+      const first = await ok(
+        call<Projects.FramedItems>(
+          P,
+          owner,
+          "GET",
+          "/items?archived=yes&first=3",
+        ),
+      );
+      const second = await rowsOf(P, () =>
+        ok(
+          call<Projects.FramedItems>(
+            P,
+            owner,
+            "GET",
+            "/items?archived=yes&first=3&after=" +
+              encodeURIComponent(first.page.after ?? ""),
+          ),
+        ),
+      );
+      const firstRows = await rowsOf(P, () =>
+        ok(call(P, owner, "GET", "/items?archived=yes&first=3")),
+      );
+      return {
+        first: firstRows.read,
+        second: second.read,
+        ids: first.page.rows.map((r) => r.itemId),
+      };
+    };
+    await set(1);
+    const setAt100 = await set(2);
+    const pagesAt100 = await archivedPages();
+    expect(pagesAt100.ids).toEqual(ids.slice(10, 13));
+    await add(100);
+    await set(3);
+    const setAt200 = await set(4);
+    const pagesAt200 = await archivedPages();
+    expect(setAt200.read).toBeLessThanOrEqual(setAt100.read);
+    expect(pagesAt200.first).toBeLessThanOrEqual(pagesAt100.first);
+    expect(pagesAt200.second).toBeLessThanOrEqual(pagesAt100.second);
+    const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      [
+        "SELECT item_id FROM items WHERE (position, item_id) < (1, 1) ORDER BY position DESC, item_id DESC LIMIT 1",
+        "SELECT item_id FROM items WHERE archived_at IS NOT NULL AND (position, item_id) > (1, 1) ORDER BY position, item_id LIMIT 4",
+      ].map((q) =>
+        state.storage.sql
+          .exec<{ detail: string }>("EXPLAIN QUERY PLAN " + q)
+          .toArray()
+          .map((r) => r.detail)
+          .join("; "),
+      ),
+    );
+    expect(plans[0]).toContain("items_position");
+    expect(plans[1]).toContain("items_archived_order");
+    for (const plan of plans) expect(plan).not.toContain("TEMP B-TREE");
+  });
+
   it("reads its open items once a wake, at open items × (1 + values set) rows", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Many");

@@ -67,6 +67,7 @@ import { goalOfKey } from "../sessions";
 import type { WriteTo } from "./write-to";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 import { readAgentKeys, type AgentKeys } from "./agent-keys";
+import type { StartsOn } from "../runs-on";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -470,6 +471,11 @@ export interface AgentProfile {
     readonly setAt: number;
   } | null;
   readonly stopped: { readonly org: string } | null;
+  /**
+   * What its grant lets it start agents on (#236), where the viewer may read its grant; null where
+   * they may not, or its grant has none.
+   */
+  readonly startsOn: StartsOn | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
@@ -1008,6 +1014,7 @@ export async function agentProfile(
   const budget = partOrNull(page.budget);
   const tokens = partOrNull(page.tokens);
   const goal = partOrNull(page.goal)?.goal ?? null;
+  const held = partOrNull(page.grant)?.grant ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
@@ -1236,6 +1243,11 @@ export async function agentProfile(
             setAt: goal.setAt,
           },
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    startsOn:
+      held === null ||
+      ((held.models ?? null) === null && (held.effort ?? null) === null)
+        ? null
+        : { models: held.models ?? null, effortMax: held.effort ?? null },
     imported: account.placeholder,
     retired:
       tree.retired === null

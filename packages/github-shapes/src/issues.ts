@@ -87,6 +87,8 @@ export interface IssueFacts {
     | "duplicate"
     | null;
   readonly locked: boolean;
+  /** Why it was locked, as GitHub words it (off-topic, too heated, resolved, spam); null or absent when it isn't. */
+  readonly lockReason?: string | null | undefined;
   readonly labels: readonly LabelFacts[];
   readonly assignees: readonly number[];
   readonly milestone: MilestoneFacts | null;
@@ -336,7 +338,7 @@ export function issueShape(
     assignees,
     milestone: i.milestone === null ? null : milestoneShape(s, i.milestone),
     locked: i.locked,
-    active_lock_reason: null,
+    active_lock_reason: i.locked ? (i.lockReason ?? null) : null,
     comments: i.comments,
     ...(i.isPull
       ? {
