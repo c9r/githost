@@ -46,7 +46,7 @@ type AuditWhy =
   | "maker-shut-out"
   /** A token whose maker left the organization that owns the agent it was made for. */
   | "maker-left"
-  /** A retired agent, leaving an organization's members. */
+  /** A retired agent, leaving an organization's members, or a Project's collaborators. */
   | "agent-retired"
   /** A revoked or retired agent's role on the repositories it made, taken back. */
   | "agent-ended"

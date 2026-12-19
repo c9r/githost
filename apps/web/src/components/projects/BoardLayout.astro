@@ -28,6 +28,7 @@ import { fieldsById, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
 import { plural } from "../../lib/format";
 import Icon from "../Icon.astro";
+import GroupPages from "./GroupPages.astro";
 import HeadingName from "./HeadingName.astro";
 import SumWords from "./SumWords.astro";
 import ItemCard from "./ItemCard.astro";
@@ -75,7 +76,7 @@ const boardData =
   {!laned && shown.length > 1 && (
     <nav class="pj-jump" aria-label="Columns">
       <ul>
-        {shown.map((c, i) => <li><a href={`#pj-colbox-${i}`}>{c.name} <span class="pj-count">{c.count}</span></a></li>)}
+        {shown.map((c, i) => <li><a href={`#pj-colbox-${i}`}>{c.name}{c.count > 0 && <> <span class="pj-count">{c.count}</span></>}</a></li>)}
       </ul>
     </nav>
   )}
@@ -106,7 +107,7 @@ const boardData =
               const gapAt = gap !== undefined && gap.group === g.key && gap.column === c.key ? Math.min(PER_CELL, rows.length) : -1;
               return (
                 <div class:list={["pj-cell", { "pj-cell-empty": rows.length === 0 }]} data-pj-drop={moves === undefined ? undefined : ""}>
-                  <p class="pj-cell-h small" aria-hidden="true">{c.color !== null && <OptionDot color={c.color} />}{c.name} <span class="pj-count">{cell?.count ?? 0}</span></p>
+                  <p class="pj-cell-h small" aria-hidden="true">{c.color !== null && <OptionDot color={c.color} />}{c.name}{cell !== undefined && cell.count > 0 && <> <span class="pj-count">{cell.count}</span></>}</p>
                   <ol class="pj-list" aria-labelledby={`pj-colh-${ci} ${lane}`} {...listOf(c, g)}>
                     {rows.map((r, ri) => (
                       <>
@@ -174,16 +175,16 @@ const boardData =
         <div class="pj-slot pj-hidden">
           <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}</p>
           <ul class="small muted">
-            {hidden.map((c) => <li>{c.name} <span class="pj-count">{c.count}</span></li>)}
+            {hidden.map((c) => <li>{c.name}{c.count > 0 && <> <span class="pj-count">{c.count}</span></>}</li>)}
           </ul>
         </div>
       )}
     </div>
   )}
   {laned && hidden.length > 0 && (
-    <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}: {hidden.map((c) => `${c.name} ${c.count}`).join(", ")}</p>
+    <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}: {hidden.map((c) => (c.count > 0 ? `${c.name} ${c.count}` : c.name)).join(", ")}</p>
   )}
-  {grid.groupsMore > 0 && <p class="small muted">{plural(grid.groupsMore, "more group")} not shown.</p>}
+  <GroupPages read={grid} href={href} />
 </div>
 <style>
   .pj-board { display: grid; gap: var(--space-3); }

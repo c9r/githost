@@ -28,7 +28,7 @@ import {
   runInDurableObject,
   SELF,
 } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
@@ -3808,6 +3808,51 @@ describe("the wake check", () => {
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
   });
+
+  it("logs how long a session went unheard, and what ended it, once each", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const markedAt = (): Promise<number> =>
+      inAccount(AGENT, (c) => {
+        const at = SessionSql.selectLive(c.sql, AGENT)?.unheardAt;
+        if (at === undefined || at === null) throw new Error("not marked");
+        return at;
+      });
+    const take = async (at: number): Promise<void> => {
+      await call(
+        AGENT,
+        await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+        "POST",
+        "/session/heard",
+        { at },
+      );
+    };
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const lines = (): unknown[] =>
+      info.mock.calls.filter((c) => c[0] === "session/unheard: cleared");
+    try {
+      await wakeCheck({ at: 1001 });
+      const end = (await markedAt()) + 90_000;
+      await take(end);
+      // Nothing is marked now, so a second take says nothing.
+      await take(end + 1);
+      expect(lines()).toEqual([
+        ["session/unheard: cleared", { ms: 90_000, cleared: "listen" }],
+      ]);
+
+      await wakeCheck({ at: end + 2 });
+      await markedAt();
+      await move(moveOf(id, 2, "asleep"));
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toMatchObject([
+        "session/unheard: cleared",
+        { cleared: "asleep" },
+      ]);
+    } finally {
+      info.mockRestore();
+    }
+  });
 });
 
 describe("a person's web sign-in link, made with their full personal token", () => {
@@ -4523,6 +4568,42 @@ describe("the owner's list", () => {
     expect(await runsTold()).toHaveLength(said);
     await move(moveOf(id, 3, "running"));
     expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
+  });
+
+  it("says its own spent budget stops it before its first session and while one is open, until it's funded or someone stops it", async () => {
+    await world();
+    const money = (change: (c: Account.Context) => void) =>
+      inAccount(AGENT, (c) => {
+        change(c);
+        c.storage.transactionSync(() => {
+          SessionOps.restop(c);
+        });
+      });
+    const budget = {
+      stopped: {
+        cause: "budget",
+        about: { kind: "account", id: String(ACCOUNTS.person) },
+        until: null,
+      },
+    };
+    await money((c) => {
+      Money.given(c, 5);
+      Money.spent(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "none", ...budget });
+    await money((c) => {
+      Money.given(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "none", stopped: null });
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await money((c) => {
+      Money.spent(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "running", ...budget });
+    // Someone stopped it: that's what it waits on now, and they chose it.
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await lastRun()).toMatchObject({ state: "none", stopped: null });
   });
 
   it("has each agent it already had tell its home its run and spend, once, from the owner's next wake", async () => {

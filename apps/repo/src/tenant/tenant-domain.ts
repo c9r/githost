@@ -917,6 +917,12 @@ class TenantDomain extends DurableObject<Env> {
           return contract("sort must be name, created, updated or pushed");
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
+        const privacy = url.searchParams.get("privacy");
+        if (privacy !== null && privacy !== "public" && privacy !== "private")
+          return contract("privacy must be public or private");
+        const fork = url.searchParams.get("fork");
+        if (fork !== null && fork !== "true" && fork !== "false")
+          return contract("fork must be true or false");
         return json(
           await DirectoryOps.listRepos(
             context,
@@ -931,6 +937,8 @@ class TenantDomain extends DurableObject<Env> {
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, MAX_LIST_REPOS),
               skip: skipParam(url),
+              ...(privacy === null ? {} : { privacy }),
+              ...(fork === null ? {} : { fork: fork === "true" }),
             },
             now,
           ),
@@ -944,6 +952,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /directory/repos/shown":
         return json(DirectoryOps.shownRepos(context, url.searchParams));
+      case "GET /directory/repos/:repoId/agents":
+        return json(
+          DirectoryOps.agentsWithRole(
+            context,
+            param(params, "repoId"),
+            url.searchParams,
+          ),
+        );
       case "GET /directory/search":
         return json(
           DirectoryOps.search(

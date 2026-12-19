@@ -6080,15 +6080,19 @@ async function realRunnerChecks(
           ).check_runs.find((c) => c.name === "lint"),
           "the lint check run",
         );
-        eq(
-          check.output.annotations_count,
-          2,
-          "two annotations on the job's check run",
-        );
-        const anns = await ok<FileAnnotation[]>(
+        const all = await ok<FileAnnotation[]>(
           "GET",
           `${A}/check-runs/${check.id}/annotations`,
           { auth: bearer(rita) },
+        );
+        // Where the runner has no sandbox and was told to run anyway, it says so on the check run too.
+        const anns = all.filter(
+          (a) => !a.message.startsWith("This job is not isolated"),
+        );
+        eq(
+          [check.output.annotations_count, anns.length],
+          [all.length, 2],
+          "two annotations on the job's check run, besides the runner's own",
         );
         const err = anns.find((a) => a.annotation_level === "failure");
         eq(

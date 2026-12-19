@@ -14,7 +14,8 @@
 //   slice=<fieldId>|none                 the field the slice panel lists
 //   sums=count,<fieldId>,…|none          what a heading sums: the count, number fields
 //
-// and three that are never unsaved changes: `value=<key>`, the slice panel's value shown; `more=<group>:<column>:<after>`, one cell's "Load more",
+// and four that are never unsaved changes: `value=<key>`, the slice panel's value shown;
+// `groups=<after>`, a later page of groups; `more=<group>:<column>:<after>`, one cell's "Load more",
 // and `at=YYYY-MM-DD`, the day a roadmap's window is drawn around (Today and ‹ › move it; never saved).
 // A parameter that doesn't parse is left out, as if it weren't there: the saved view applies.
 
@@ -71,14 +72,21 @@ export interface ViewHref {
   readonly overrides: ViewOverrides;
   /** The cell whose next page this address asks for; undefined for none. */
   readonly more: MoreCell | undefined;
+  /** The page of groups it shows, the cursor the page before gave; undefined for the first. */
+  readonly groups: string | undefined;
   /** Whether any override applies: "Unsaved changes". */
   readonly unsaved: boolean;
-  /** This view with `partial` changed and the other overrides kept (`undefined` drops one). */
+  /**
+   * This view with `partial` changed and the other overrides kept (`undefined` drops one). The page
+   * of groups is kept too, unless the change is to which groups there are.
+   */
   with(partial: Partial<ViewOverrides>): string;
   /** The view as saved: every override dropped (Discard). */
   saved(): string;
   /** This address with one cell's next page asked for (Load more). */
   loadMore(cell: MoreCell): string;
+  /** This address at the page of groups `after` begins; undefined for the first page. */
+  groupsAt(after: string | undefined): string;
   /** The same address with the overrides that equal the saved view dropped: they change nothing. */
   settled(view: ViewVal): ViewHref;
   /** The Grid's query for this address's first page. */
@@ -222,7 +230,26 @@ const sameSort = (a: readonly ViewSort[], b: readonly ViewSort[]): boolean =>
 const sameIds = (a: readonly number[], b: readonly number[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
-function search(o: ViewOverrides, more: MoreCell | undefined): string {
+/** A cursor as the Domain gives it (base64url). */
+const cursorIn = (v: string | null): string | undefined =>
+  v !== null && /^[\w-]{1,64}$/.test(v) ? v : undefined;
+
+/** The overrides that leave a view's groups as they are, so a change to one keeps the page of groups. */
+const KEEPS_GROUPS: ReadonlySet<string> = new Set<keyof ViewOverrides>([
+  "visibleFields",
+  "fieldSums",
+  "zoom",
+  "startField",
+  "targetField",
+  "markers",
+  "at",
+]);
+
+function search(
+  o: ViewOverrides,
+  more: MoreCell | undefined,
+  groups: string | undefined,
+): string {
   const p = new URLSearchParams();
   if (o.filter !== undefined) p.set("filter", o.filter);
   if (o.layout !== undefined) p.set("layout", o.layout);
@@ -249,6 +276,7 @@ function search(o: ViewOverrides, more: MoreCell | undefined): string {
       o.markers.length === 0 ? "none" : o.markers.map(markerKey).join(","),
     );
   if (o.at !== undefined) p.set("at", o.at);
+  if (groups !== undefined) p.set("groups", groups);
   if (more !== undefined)
     p.set("more", more.group + ":" + more.column + ":" + more.after);
   const q = p.toString();
@@ -277,7 +305,9 @@ function make(
   base: string,
   o: ViewOverrides,
   more: MoreCell | undefined,
+  groups: string | undefined,
 ): ViewHref {
+  const groupsPage = { groups: { after: groups ?? null } };
   const gridQuery = (page: GridQuery["page"], perCell: number): GridQuery => ({
     layout: o.layout ?? null,
     filter: o.filter ?? null,
@@ -295,6 +325,7 @@ function make(
     base,
     overrides: o,
     more,
+    groups,
     unsaved:
       o.filter !== undefined ||
       o.sortBy !== undefined ||
@@ -308,10 +339,19 @@ function make(
       o.startField !== undefined ||
       o.targetField !== undefined ||
       o.markers !== undefined,
-    with: (partial) => base + search({ ...o, ...partial }, undefined),
+    with: (partial) =>
+      base +
+      search(
+        { ...o, ...partial },
+        undefined,
+        Object.keys(partial).every((k) => KEEPS_GROUPS.has(k))
+          ? groups
+          : undefined,
+      ),
     // Discard keeps where the roadmap is scrolled to: `at` was never a change.
-    saved: () => base + search(NONE_WITH(o.at), undefined),
-    loadMore: (cell) => base + search(o, cell),
+    saved: () => base + search(NONE_WITH(o.at), undefined, undefined),
+    loadMore: (cell) => base + search(o, cell, groups),
+    groupsAt: (after) => base + search(o, undefined, after),
     settled: (view) =>
       make(
         base,
@@ -360,13 +400,14 @@ function make(
           at: o.at,
         },
         more,
+        groups,
       ),
-    query: () => gridQuery({ groups: { after: null } }, PER_CELL),
+    query: () => gridQuery(groupsPage, PER_CELL),
     // A cell's next page holds as many as a page may: Load more is a reload, so each one counts.
     moreQuery: () =>
       more === undefined ? undefined : gridQuery({ cell: more }, MAX_PER_CELL),
     roadmapQuery: (window) => ({
-      ...gridQuery({ groups: { after: null } }, PER_CELL),
+      ...gridQuery(groupsPage, PER_CELL),
       startField: o.startField ?? null,
       targetField: o.targetField ?? null,
       markers: o.markers ?? null,
@@ -407,5 +448,6 @@ export function viewHref(url: URL): ViewHref {
       at: atOf(p.get("at")),
     },
     moreOf(p.get("more")),
+    cursorIn(p.get("groups")),
   );
 }
