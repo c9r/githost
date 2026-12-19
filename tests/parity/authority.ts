@@ -2797,7 +2797,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:218",
       check:
         "Every runner call (view, jobs/take, jobs/:id/ack, sessions/:id/state, report) acts only on the queue of the runner the credential verified as; a revoked queue leases nothing (runner-queue-sql.ts:456).",
-      system: "apps/api/src/runner/runner-protocol.ts:633",
+      system: "apps/api/src/runner/runner-protocol.ts:637",
       anchor: "const queueAccess = (",
       status: "same",
       how: "Every call goes to the RunnerQueue named by the verified runner, on the runner seal auth minted from the row; the queue (runner-queue-domain.ts requireRunner) checks the seal names this runner and its owner and refuses a revoked row, and take leases nothing once revoked (jobs-ops.ts take). Sessions and jobs are the queue's own, so another runner's are 404.",
@@ -2835,7 +2835,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:272",
       check:
         "POST /api/runner/sessions/:id/token mints an hour-long session token only for a session on this runner, refused once ended, and for a revoked agent only a retired agent's stopping session in its last hour (account.ts:1415-1436).",
-      system: "apps/api/src/runner/runner-protocol.ts:961",
+      system: "apps/api/src/runner/runner-protocol.ts:965",
       anchor: "const t = await SessionClient.getSessionToken(",
       status: "same",
       how: "The session's agent comes from this runner's queue (404 when it isn't one of its sessions), then the agent's GET /session/token on the runner seal (apps/auth/src/session/session-ops.ts sessionToken): the seal must name the session's runner and owner, mayHoldToken refuses an ended session (409) and keeps a retired agent's stopping one for its hour.",
@@ -2847,7 +2847,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:312",
       check:
         "PUT /api/runner/sessions/:id/transcript: an append is at most MAX_PIECE (4 MiB) by Content-Length and by body, only for a session on this runner, only at the transcript's end (409 have), refused once closed or a day after the session ended, and past MAX_PARTS/MAX_BYTES (account.ts:4723, transcripts-sql.ts:130).",
-      system: "apps/api/src/runner/runner-protocol.ts:979",
+      system: "apps/api/src/runner/runner-protocol.ts:983",
       anchor:
         "if (declared !== null && Number(declared) > MAX_PIECE) throw tooBig();",
       status: "same",
