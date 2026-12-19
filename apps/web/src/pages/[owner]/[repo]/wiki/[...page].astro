@@ -114,7 +114,7 @@ if (writing) {
       if (edit?.oid !== undo || parent === undefined) return Astro.redirect(back, 303);
       const [was, became] = await Promise.all([parent, undo].map((ref) => code.blob(wiki, { ref, path }).catch(() => null)));
       if (was == null || became == null || was.content === null || was.encoding !== "utf-8") return Astro.redirect(back, 303);
-      form = { ...form, action: "save", content: was.content, base: became.oid, message: `Undo "${subject(edit.message)}"` };
+      form = { ...form, action: "save", content: was.content, base: became.oid, message: `Revert "${subject(edit.message)}"` };
     }
     const pageName = isNew ? nameOfTitle(form.name) : route.name;
     const taken = isNew ? index.find(pageName) : undefined;
@@ -303,10 +303,14 @@ const merged = Astro.url.searchParams.get("merged") === "1";
         {!made ? (
           <div class="wk-empty">
             <PageHeader title="Wiki" />
-            <Blankslate icon="pages" title="Nothing here yet" level={2}>
-              {canWrite ? "This wiki has no pages. Start it with its Home page, the first thing a reader sees." : "This wiki has no pages. Once someone writes its Home page, it reads here."}
-              {canWrite && <Button slot="action" variant="primary" href={wikiNewPath(name, HOME)} icon="plus">Start Home</Button>}
-            </Blankslate>
+            {canWrite ? (
+              <Blankslate icon="pages" title="Nobody has written anything here yet" level={2}>
+                A wiki is for what people should know about this repository that isn't in its code, such as guides, plans and decisions.
+                <Button slot="action" variant="primary" href={wikiNewPath(name, HOME)} icon="plus">Create the first page</Button>
+              </Blankslate>
+            ) : (
+              <Blankslate icon="pages" title="Nobody has written anything here yet" level={2} />
+            )}
           </div>
         ) : recent !== null ? (
           <>
@@ -326,10 +330,10 @@ const merged = Astro.url.searchParams.get("merged") === "1";
         ) : edits !== null ? (
           <>
             <PageHeader title={heading} />
-            <p class="wk-lede">Every edit to <a href={wikiPath(name, page)}>{title}</a>, newest first. Each opens as what it changed{canWrite && ", where you can undo it"}.</p>
+            <p class="wk-lede">Every edit to <a href={wikiPath(name, page)}>{title}</a>, newest first. Each opens as what it changed{canWrite && ", where you can revert it"}.</p>
             {q.get("pick") === "1" && <Flash variant="attention" title="Choose two edits to compare." focus>The page is compared as each of them left it.</Flash>}
             <form action={`${wikiPath(name, page === HOME ? "" : page)}${page === HOME ? `/${HOME}` : ""}/_compare`}>
-              {edits.commits.length > 1 && <Button type="submit" size="sm" icon="git-compare">Compare two versions</Button>}
+              {edits.commits.length > 1 && <Button type="submit" size="sm" icon="git-compare">Compare revisions</Button>}
               <WikiEdits commits={edits.commits} href={(oid) => wikiEditPath(name, page, oid)} pick={edits.commits.length > 1} />
             </form>
             <Pagination label="Edit pages" newest={q.has("cursor") ? wikiView(name, page, "_history") : undefined} older={edits.next ? `${wikiView(name, page, "_history")}?${new URLSearchParams({ cursor: edits.next }).toString()}` : undefined} />
@@ -344,7 +348,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
                 </span>
               </PageHeader>
               {change.one ? (
-                <p class="wk-by"><Who name={editorOf(change.edit).name} kind={editorOf(change.edit).kind} size={20} /><span>{change.from === undefined || (change.files === null && change.before === null) ? "started" : "edited"} <a href={wikiPath(name, page)}>{title}</a> <Time at={change.edit.committer.at} /></span></p>
+                <p class="wk-by"><Who name={editorOf(change.edit).name} kind={editorOf(change.edit).kind} size={20} /><span>{change.from === undefined || (change.files === null && change.before === null) ? "created" : "edited"} <a href={wikiPath(name, page)}>{title}</a> <Time at={change.edit.committer.at} /></span></p>
               ) : (
                 <p class="wk-by"><span>From {change.since !== null ? <a href={wikiVersionPath(name, page, change.from ?? "")}><Time at={change.since.at} format="moment" /></a> : "before it was written"} to <a href={wikiVersionPath(name, page, change.to)}><Time at={change.edit.committer.at} format="moment" /></a></span></p>
               )}
@@ -361,7 +365,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
                 {canWrite && change.one && change.from !== undefined && (change.files !== null ? change.files[0]?.status !== "added" : change.before !== null) && (
                   <form method="post" action={wikiView(name, page, "_edit")}>
                     <input type="hidden" name="edit" value={change.to} />
-                    <Button type="submit" name="action" value="undo">Undo this edit</Button>
+                    <Button type="submit" name="action" value="undo">Revert changes</Button>
                   </form>
                 )}
                 {change.one && <a class="btn" href={wikiVersionPath(name, page, change.to)}>See the page as it was</a>}
@@ -379,15 +383,15 @@ const merged = Astro.url.searchParams.get("merged") === "1";
         ) : rendered === null || body === null ? (
           <div class="wk-empty">
             <PageHeader title={title} />
-            <Blankslate icon="pages" title="Not written yet" level={2}>
+            <Blankslate icon="pages" title="This page doesn't exist yet" level={2}>
               There's no page called <strong>{title}</strong> in this wiki. <a href={wikiPath(name)}>Go to Home</a>.
-              {canWrite && <Button slot="action" variant="primary" href={wikiNewPath(name, page)} icon="plus">Start it</Button>}
+              {canWrite && <Button slot="action" variant="primary" href={wikiNewPath(name, page)} icon="plus">Create this page</Button>}
             </Blankslate>
           </div>
         ) : (
           <>
             {merged && <Flash variant="success" title="Saved." focus>This page was saved again while you were writing, in other lines; both edits are kept.</Flash>}
-            {undone && <Flash variant="success" title="Undone." focus>That edit is taken out, as a new edit. The <a href={wikiView(name, page, "_history")}>history</a> keeps both.</Flash>}
+            {undone && <Flash variant="success" title="Reverted." focus>That edit is taken out, as a new edit. The <a href={wikiView(name, page, "_history")}>history</a> keeps both.</Flash>}
             {version !== undefined && (
               <Flash variant="attention" title="An earlier version.">
                 This is the page as it was{last !== null && <> on <Time at={last.at} format="moment" /></>}. <a href={wikiPath(name, page)}>Read it as it is now</a>{canWrite && <>, or <a href={`${wikiView(name, page, "_edit")}?version=${version}`}>go back to this version</a></>}.
@@ -420,7 +424,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
                 <Icon name="file" size={16} />
                 <a href={blobPath(wiki, "", file ?? "")}>{file}</a>
                 <span aria-hidden="true">·</span>
-                <a href={repoPath(wiki)}>Clone the wiki</a>
+                <a href={repoPath(wiki)}>Clone this wiki</a>
               </p>
             </footer>
           </>

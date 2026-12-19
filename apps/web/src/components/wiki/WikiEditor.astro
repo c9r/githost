@@ -49,7 +49,7 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
       <div class="wk-moved" role="alert">
         {overlap.by !== undefined && <IdentityMark name={overlap.by.name} kind={overlap.by.kind} size={20} />}
         <div>
-          <p><span class="ink">{undo && !overlap.deleted ? "Later edits changed the same lines, so this edit can't be taken out by itself." : overlap.deleted ? `${other} deleted this page ${here}. Saving starts it again with your text.` : overlap.passages.length === 0 ? `${other} saved this page again while this save was on its way.` : `${other} saved this page ${here}, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"}.`}</span> Nothing is saved yet.{undo && !overlap.deleted ? " The editor has the page with the edit taken out, and the lines from before it where they overlap. Make the page say what it should, then save." : overlap.passages.length > 0 ? " The editor has the page with both edits, and what you wrote here where they overlap. Here is each overlap as it's saved and as you have it: make the page say what it should, then save." : overlap.deleted ? "" : " The editor has the page with both edits: check it and save again."}</p>
+          <p><span class="ink">{undo && !overlap.deleted ? "Later edits changed the same lines, so this edit can't be taken out by itself." : overlap.deleted ? `${other} deleted this page ${here}. Saving creates it again with your text.` : overlap.passages.length === 0 ? `${other} saved this page again while this save was on its way.` : `${other} saved this page ${here}, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"}.`}</span> Nothing is saved yet.{undo && !overlap.deleted ? " The editor has the page with the edit taken out, and the lines from before it where they overlap. Make the page say what it should, then save." : overlap.passages.length > 0 ? " The editor has the page with both edits, and what you wrote here where they overlap. Here is each overlap as it's saved and as you have it: make the page say what it should, then save." : overlap.deleted ? "" : " The editor has the page with both edits: check it and save again."}</p>
           {overlap.passages.length > 0 && <ol class="wk-passages">
             {overlap.passages.map((p) => (
               <li>
@@ -67,8 +67,8 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
     )}
     {isNew && (
       <div class="wk-name">
-        <label class="wk-field"><span>Name</span><input class="input" type="text" name="name" value={title} required autocomplete="off" aria-describedby="wk-name-hint" /></label>
-        <p class="wk-meta" id="wk-name-hint">The name is the page's title and its address. No slashes: the sidebar is how pages are organized.</p>
+        <label class="wk-field"><span>Title</span><input class="input" type="text" name="name" value={title} required autocomplete="off" aria-describedby="wk-name-hint" /></label>
+        <p class="wk-meta" id="wk-name-hint">The title is also the page's address, so it can't have slashes. Pages are organized in the sidebar.</p>
       </div>
     )}
     <input type="hidden" name="base" value={base} />
@@ -83,9 +83,9 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
       {previewing && <div class="markdown docs-prose wk-preview" set:html={preview} />}
     </div>
     <div class="wk-save">
-      <label class="wk-field"><span>What you changed</span><input class="input" type="text" name="message" value={message} /></label>
+      <label class="wk-field"><span>Edit message</span><input class="input" type="text" name="message" value={message} /></label>
       <div class="wk-acts">
-        <button class="btn btn-primary" type="submit" name="action" value="save">{isNew ? "Save page" : "Save"}</button>
+        <button class="btn btn-primary" type="submit" name="action" value="save">Save page</button>
         <a class="btn" href={cancel}>Cancel</a>
         <p class="wk-meta">Saved as an edit by you.</p>
       </div>
