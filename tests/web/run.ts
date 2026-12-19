@@ -12440,6 +12440,29 @@ jobs:
         "the linked Project isn't listed",
       );
       inBudget(barePath, after);
+      // It's linked in the menu now, and choosing it again unlinks it.
+      const pressed =
+        /value="unlink"[\s\S]{0,300}?value="Unlinked idea"[\s\S]{0,120}?aria-pressed="true"/;
+      expect(
+        pressed.test(after.html),
+        "the linked Project isn't offered to unlink",
+      );
+      const unlinked = await b.post(barePath, {
+        op: "unlink",
+        project: offered,
+        title: "Unlinked idea",
+      });
+      const gone = await b.get(
+        must(unlinked.location ?? undefined, "where unlinking went"),
+      );
+      expect(
+        unlinked.status === 303 &&
+          shows(gone.html, "Unlinked Unlinked idea.") &&
+          shows(gone.html, "No projects linked to this repository") &&
+          !pressed.test(gone.html),
+        `unlinking: ${unlinked.status} ${unlinked.location}`,
+      );
+      inBudget(barePath, gone);
       // New project: made for the owner and linked here in one post, then its page; listed after.
       expect(
         shows(page.html, "New project"),

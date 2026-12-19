@@ -3,6 +3,7 @@
 // with `POST /replication/deliver`. The wire is the Tenant's (tenant/ingest/ingest.ts): a batch
 // that follows on is applied in one transaction and acked; a resend at or below the ack is acked
 // again; a batch past the next seq is answered `resendFrom`, and nothing of it is applied.
+import type { Unread } from "../../replication/replication.ts";
 import type * as Inbox from "../inbox.ts";
 
 /**
@@ -64,7 +65,7 @@ const MAX_STREAM_EVENTS = 100;
 interface StreamBody {
   readonly stream: StreamRef;
   /** In seq order, contiguous. */
-  readonly events: readonly StreamEvent[];
+  readonly events: readonly (StreamEvent | Unread)[];
 }
 
 /** As the Tenant answers: `acked` (with seqs it couldn't apply), or where to resend from. */
