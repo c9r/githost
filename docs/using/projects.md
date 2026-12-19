@@ -56,6 +56,14 @@ gh project field-create 1 --owner acme --name Estimate --data-type NUMBER
 `1` is the Project's number, the last part of its address. In the browser, you can add only
 a [roadmap's](#a-roadmap) two dates so far.
 
+## Put finished work away
+
+Archiving takes an item out of every view and keeps it, with its fields, so a Project can stay about what's
+left to do. Choose **Archive** in the item's **⋯** menu or, in a table, check several items and archive them together.
+
+**Archived items**, in the Project's **⋯** menu, lists them, the latest first. Choose **Restore** to bring
+one back where it was. The issue or pull request itself doesn't change either way.
+
 ## See it your way
 
 Each tab is a view with its own layout and settings. **New view** adds one. The **▾** on the open tab

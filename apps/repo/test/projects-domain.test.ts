@@ -870,6 +870,44 @@ describe("a Project", () => {
       call<Projects.FramedItems>(P, owner, "GET", "/items?first=1"),
     );
     expect(ownerSees.page.rows[0]?.values.length).toBeGreaterThan(0);
+    // Archived, they're hidden the same, and no search finds, or counts, what its reader can't read.
+    const all = await ok(
+      call<Projects.FramedItems>(P, owner, "GET", "/items?first=10"),
+    );
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: all.page.rows.map((r) => r.itemId),
+        archived: true,
+      }),
+    );
+    const archived = async (token: string | undefined, query: string) => {
+      const { page } = await ok(
+        call<Projects.FramedArchive>(P, token, "GET", "/archive" + query),
+      );
+      return [page.total, shown(page.rows)];
+    };
+    const readsB = await sealOf(READS_B);
+    expect(await archived(undefined, "")).toEqual([
+      2,
+      ["Redacted", "Redacted"],
+    ]);
+    expect(await archived(undefined, "?query=alpha")).toEqual([0, []]);
+    expect(await archived(readsB, "")).toEqual([2, ["Bravo task", "Redacted"]]);
+    expect(await archived(readsB, "?query=alpha")).toEqual([0, []]);
+    expect(await archived(readsB, "?query=TASK")).toEqual([1, ["Bravo task"]]);
+    expect(await archived(owner, "?query=task%20alp")).toEqual([
+      1,
+      ["Alpha task"],
+    ]);
+    // One who only reads the Project archives nothing and brings nothing back.
+    expect(
+      (
+        await call(P, readsB, "POST", "/archive", {
+          items: all.page.rows.map((r) => r.itemId),
+          archived: false,
+        })
+      ).status,
+    ).toBe(403);
   });
 });
 
@@ -1141,6 +1179,73 @@ describe("its fields and items", () => {
     expect(first.views.map((v) => v.name)).toEqual(["Board", "View 1"]);
     expect(first.page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
     expect((await call(P, owner, "GET", "/views/99/items")).status).toBe(404);
+  });
+
+  it("archives several items in one write, lists the latest archived first, and brings them back in place", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Archive");
+    const P = projectOf(p.id);
+    const ids: number[] = [];
+    for (const title of ["One", "Two", "Three", "Four"])
+      ids.push(
+        (
+          await ok(
+            call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+          )
+        ).item.itemId,
+      );
+    const [one = 0, two = 0, three = 0, four = 0] = ids;
+    const set = async (items: readonly number[], archived: boolean) =>
+      (
+        await ok(
+          call<Projects.FramedArchived>(P, owner, "POST", "/archive", {
+            items,
+            archived,
+          }),
+        )
+      ).items.map((i) => i.itemId);
+    const list = async (query: string) =>
+      (
+        await ok(
+          call<Projects.FramedArchive>(P, owner, "GET", "/archive" + query),
+        )
+      ).page;
+    const live = async () =>
+      (
+        await ok(call<Projects.FramedItems>(P, owner, "GET", "/items"))
+      ).page.rows.map((r) => r.itemId);
+
+    expect(await set([three], true)).toEqual([three]);
+    await new Promise((r) => setTimeout(r, 5));
+    // One there already, and one that isn't here, are left out of the answer.
+    expect(await set([two, one, three, 9999], true)).toEqual([one, two]);
+    expect(await live()).toEqual([four]);
+
+    // Two went together, after Three: the latest first, a page at a time.
+    const first = await list("?first=2");
+    expect(first.rows.map((r) => r.itemId)).toEqual([two, one]);
+    expect(first.total).toBe(3);
+    const rest = await list("?first=2&after=" + String(first.after));
+    expect(rest.rows.map((r) => r.itemId)).toEqual([three]);
+    expect(rest.after).toBeNull();
+
+    // Back where they were, and the directory's count with them.
+    expect(await set([three, one], false)).toEqual([one, three]);
+    expect(await live()).toEqual([one, three, four]);
+    expect((await list("")).rows.map((r) => r.itemId)).toEqual([two]);
+    const row = await projectByNumber(reads(env.directory), "p4801", p.number);
+    expect(row?.items).toBe(3);
+
+    const status = async (body: unknown) =>
+      (await call(P, owner, "POST", "/archive", body)).status;
+    expect(await status({ items: [], archived: true })).toBe(400);
+    expect(await status({ items: [one] })).toBe(400);
+    expect(
+      await status({
+        items: Array.from({ length: 101 }, (_, i) => i + 1),
+        archived: true,
+      }),
+    ).toBe(400);
   });
 
   it("drops a card in one write, says what it was, and refuses a stale one", async () => {

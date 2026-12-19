@@ -214,6 +214,10 @@ export const CEILINGS: Record<string, number> = {
   // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
   "orgs/[org]/projects/[n]/workflows.astro": 4,
   "users/[user]/projects/[n]/workflows.astro": 4,
+  // A Project's archived items (lib/projects/project-archive.ts): the shell's 2, the directory's
+  // number (1), a page of items (1). A form posts one write in its place, whatever it names.
+  "orgs/[org]/projects/[n]/archive.astro": 4,
+  "users/[user]/projects/[n]/archive.astro": 4,
   // Making a copy (lib/projects/project-copy.ts): the shell's 2, the directory's number (1), the
   // Project (1). Its post: the number (1), the new owner by login (1), the copy (1), then a redirect.
   "orgs/[org]/projects/[n]/copy.astro": 5,
@@ -226,7 +230,7 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/settings/billing.astro": 9, // its plan, and with billing its subscription; a billing action is Stripe's redirect instead
   "orgs/[org]/teams/[slug].astro": 11, // the org (3), the team by its slug (1), a page of its members and their names (2), its first page of repositories (1), the shell's 2; an owner's change finds the team and the account again (2) and writes (1)
   "orgs/[org]/teams/index.astro": 7, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls
-  "orgs/index.astro": 4,
+  "orgs/index.astro": 6, // the shell's 2, the viewer's organizations and their names (2), the invitations waiting for them and theirs (2)
   "pulls.astro": 5,
   "r/[...path].ts": 2,
   "repos.astro": 7,
@@ -494,7 +498,7 @@ export function budgetRecorder(pagesDir: string) {
       for (const f of Object.keys(CEILINGS))
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404.astro, 429.astro, 500.astro and -/refused.astro render inside another page's invocation
+      // 404, 429, 500, -/refused and -/kept.astro render inside another page's invocation
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
@@ -502,7 +506,8 @@ export function budgetRecorder(pagesDir: string) {
           f !== "404.astro" &&
           f !== "429.astro" &&
           f !== "500.astro" &&
-          f !== "-/refused.astro"
+          f !== "-/refused.astro" &&
+          f !== "-/kept.astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,

@@ -331,7 +331,8 @@ function browser(session = "", also = "") {
      */
     async post(
       path: string,
-      fields: Record<string, string> | FormData,
+      /** Pairs, when a form names one field several times. */
+      fields: Record<string, string> | [string, string][] | FormData,
       asPage = false,
     ): Promise<Page> {
       const res = await fetch(BASE + path, {
@@ -1965,7 +1966,10 @@ jobs:
         (await b.get(`${at}/_edit`)).html,
       )?.[1];
       expect(base !== undefined, "the editor has no base");
-      const off = await b.post(settings, { action: "wiki" });
+      const off = await b.post(settings, {
+        action: "wiki",
+        has_wiki_was: "on",
+      });
       expect(
         done(off).startsWith("The wiki is off."),
         `turning it off: ${off.status} ${off.location ?? ""}`,
@@ -1989,7 +1993,11 @@ jobs:
           late.html.includes("Words nobody should lose."),
         `a save with the wiki off lost its text: ${late.status} ${late.location ?? ""}`,
       );
-      const on = await b.post(settings, { action: "wiki", has_wiki: "on" });
+      const on = await b.post(settings, {
+        action: "wiki",
+        has_wiki: "on",
+        has_wiki_was: "off",
+      });
       expect(done(on) === "The wiki is on.", "it didn't turn on");
       const back = await b.get(at);
       expect(
@@ -3703,6 +3711,7 @@ jobs:
       const on = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "3",
         "q-minMerge": "1",
@@ -3721,6 +3730,7 @@ jobs:
       const bad = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "0",
         "q-minMerge": "1",
@@ -3732,7 +3742,7 @@ jobs:
         bad.status === 200 && bad.html.includes("a whole number from 1 to 100"),
         `queue out of range: status ${bad.status}`,
       );
-      const off = await b.post(path, { action: "queue" });
+      const off = await b.post(path, { action: "queue", queue_was: "on" });
       expect(off.status === 303, `queue off: status ${off.status}`);
       const after = await b.get(path);
       expect(
@@ -6430,9 +6440,11 @@ jobs:
       // `notes` merges cleanly with what main gets next; `clash` changes the same line.
       await git(uw, "checkout", "-q", "-b", "notes");
       await commit("NOTES.md", "Notes.\n", "Add notes");
+      await git(uw, "checkout", "-q", "-b", "late", "main");
+      await commit("LATE.md", "Late.\n", "Add late");
       await git(uw, "checkout", "-q", "-b", "clash", "main");
       await commit("README.md", "# clash\n", "Rename it");
-      await git(uw, "push", "-q", uremote, "main", "notes", "clash");
+      await git(uw, "push", "-q", uremote, "main", "notes", "late", "clash");
       await git(uw, "checkout", "-q", "main");
       await commit("README.md", "# ahead\n", "Move main on");
       await git(uw, "push", "-q", uremote, "main");
@@ -6505,6 +6517,22 @@ jobs:
         (await settled(notes.number)).head.sha === notes.head.sha,
         "a refused update moved the branch",
       );
+      // Said in the merge box, where it was pressed, and nowhere else.
+      const saidInBox = async (at: string | null, words: string) => {
+        expect(
+          /[?&]at=merge#merge$/.test(at ?? ""),
+          `not back to the merge box: ${at}`,
+        );
+        const { html } = await b.get((at ?? "").replace(/#.*/, ""));
+        const [above = "", below = ""] = html.split('id="merge"');
+        expect(
+          below.includes(words) &&
+            below.includes("data-focus-on-load") &&
+            !above.includes(words),
+          `"${words}" isn't said in the merge box alone`,
+        );
+      };
+      await saidInBox(r.location, "someone pushed to it");
 
       r = await b.post(path, {
         action: "update-branch",
@@ -6515,6 +6543,7 @@ jobs:
         said(r, "done").startsWith("Branch updated"),
         `update: ${r.location}`,
       );
+      await saidInBox(r.location, "Branch updated");
       const after = await settled(notes.number);
       await git(uw, "fetch", "-q", uremote, "main", "notes");
       expect(after.head.sha !== notes.head.sha, "the branch didn't move");
@@ -6549,6 +6578,91 @@ jobs:
       expect(
         (await settled(clash.number)).head.sha === clash.head.sha,
         "a refused update moved the conflicting branch",
+      );
+
+      // Asking its author to rebase says so in the button's place, until they push again.
+      const asks = /name="body" value="([^"]*Please rebase[^"]*)"/;
+      const ask = asks.exec(box((await b.get(clashPath)).html))?.[1];
+      expect(ask !== undefined, "a conflict doesn't offer to ask its author");
+      r = await b.post(clashPath, {
+        action: "comment",
+        at: "merge",
+        body: ask.replaceAll("&#96;", "`"),
+      });
+      await saidInBox(r.location, "Comment posted");
+      page = await b.get(clashPath);
+      expect(
+        /You asked [^<]* to rebase/.test(box(page.html)) &&
+          /href="#issuecomment-\d+"/.test(box(page.html)) &&
+          !asks.test(box(page.html)),
+        "someone who asked for a rebase isn't told they have",
+      );
+      await git(uw, "checkout", "-q", "clash");
+      await commit("README.md", "# clash again\n", "Rename it again");
+      await git(uw, "push", "-q", uremote, "clash");
+      await git(uw, "checkout", "-q", "main");
+      await settled(clash.number);
+      expect(
+        asks.test(box((await b.get(clashPath)).html)),
+        "after a push that still conflicts, they can't ask again",
+      );
+
+      // Its author, held to a rule that asks for no approval, isn't told that someone else approves.
+      const late = await api<Pull>("POST", `${U}/pulls`, {
+        body: { title: "Take late", head: "late", base: "main" },
+      });
+      const latePath = `/acceptance/behind/pull/${late.number}`;
+      await settled(late.number);
+      const held = box((await b.get(latePath)).html);
+      expect(
+        held.includes('data-blocker="strict"') &&
+          !held.includes("someone other than") &&
+          !held.includes('name="bypass"'),
+        `held to the rule: ${held.replace(/<[^>]+>/g, " ").slice(0, 400)}`,
+      );
+      // An administrator the rule leaves out reads the same, and may merge past it only on purpose.
+      await api("PUT", `${U}/branches/main/protection`, {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: false,
+          restrictions: null,
+        },
+      });
+      page = await b.get(latePath);
+      const may = box(page.html);
+      expect(
+        may.includes('data-blocker="strict"') &&
+          may.includes('data-blocker="required_status_checks"') &&
+          may.includes(offers) &&
+          !may.includes("Ready to merge") &&
+          !may.includes("All requirements are met") &&
+          may.includes('name="bypass"') &&
+          may.includes("Bypass the rule and merge") &&
+          !may.includes("Merge into "),
+        `let past the rule: ${may.replace(/<[^>]+>/g, " ").slice(0, 600)}`,
+      );
+      const skips = await audit(latePath, page.html);
+      expect(skips.length === 0, skips.join("\n    "));
+      const merge = { action: "merge", method: "merge", head: late.head.sha };
+      r = await b.post(latePath, merge);
+      expect(
+        said(r, "failed") !== "" &&
+          (await settled(late.number)).merged === false,
+        `a plain merge skipped the rule: ${r.location}`,
+      );
+      r = await b.post(latePath, { ...merge, bypass: "1" });
+      expect(said(r, "done").startsWith("Merged"), `bypass: ${r.location}`);
+      const words =
+        /bypassing the rule[\s\S]{0,200}pending check[\s\S]{0,60}ci/;
+      expect(
+        words.test(box((await b.get(latePath)).html)),
+        "the merged box doesn't say the rule was bypassed",
+      );
+      await until(
+        () => b.get("/activity"),
+        (p) => /bypassing its rule[\s\S]{0,80}pending check ci/.test(p.html),
+        "Activity to say the rule was bypassed",
       );
     },
   );
@@ -7466,7 +7580,9 @@ jobs:
         worked > rec.html.indexOf(">Status<") &&
           rec.html.indexOf("Fix the nav", worked) > worked &&
           />Next</.test(rec.html.slice(worked)) &&
-          rec.html.includes('aria-label="Move “Write the launch copy”"'),
+          rec.html.includes(
+            'aria-label="Move or archive “Write the launch copy”"',
+          ),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
       const none = await b.get("/acceptance/brd/projects/nowhere");
@@ -7475,19 +7591,21 @@ jobs:
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
       // commits the card's rank (and column) as them, and the page drawn after shows it there.
       expect(
-        /aria-label="Move “Write the launch copy”"/.test(r.html) &&
+        /aria-label="Move or archive “Write the launch copy”"/.test(r.html) &&
           /name="to" value="top"(?![^>]*disabled)[^>]*>Move to top/.test(
-            r.html.slice(r.html.indexOf("Move “Write the launch copy”")),
+            r.html.slice(
+              r.html.indexOf("Move or archive “Write the launch copy”"),
+            ),
           ) &&
           /name="to" value="up" disabled[^>]*>Move up/.test(
-            r.html.slice(r.html.indexOf("Move “Fix the nav”")),
+            r.html.slice(r.html.indexOf("Move or archive “Fix the nav”")),
           ) &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
       const outsider = await browser().get(page);
       expect(
-        !outsider.html.includes('aria-label="Move “'),
+        !outsider.html.includes('aria-label="Move or archive “'),
         "someone signed out gets no Move menu",
       );
       const moved = await b.post(page, {
@@ -7617,7 +7735,7 @@ jobs:
         `lanes by name, nobody's last, done folded, said in the summary: ${lanes.status}`,
       );
       const menu = lanes.html.slice(
-        lanes.html.indexOf("Move “Write the launch copy”"),
+        lanes.html.indexOf("Move or archive “Write the launch copy”"),
       );
       expect(
         !/name="to" value="top"/.test(menu.slice(0, menu.indexOf("</form>"))) &&
@@ -8263,9 +8381,7 @@ jobs:
         "a file's labels and assignees show",
       );
       expect(
-        /#\d+<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
-          r.html,
-        ),
+        /<span[^>]*>#\d+ · Doing\b/.test(r.html.replace(/\s+/g, " ")),
         `an open issue file says its board column after its number: ${/Underline the current tab[\s\S]{0,400}/.exec(r.html)?.[0] ?? "no row"}`,
       );
       const v = await audit(page, r.html);
@@ -9034,6 +9150,7 @@ jobs:
         action: "policy",
         join: "domains",
         domains: "example.com",
+        verifiedEmail_was: "off",
       });
       expect(
         saved.status === 303 && saved.location!.includes("done="),
@@ -9936,12 +10053,22 @@ jobs:
         new RegExp(`name="${name}"[^>]*>([^<]*)</textarea>`).exec(
           edit.html,
         )?.[1] ?? "";
+      const was = {
+        permission_was: "push",
+        patterns_was: field("patterns"),
+        paths_was: field("paths"),
+      };
+      expect(
+        edit.html.includes('name="permission_was" value="push"'),
+        "the change form doesn't say what it started from",
+      );
       await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "maintain",
         patterns: field("patterns"),
         paths: field("paths"),
+        ...was,
       });
       const kept = rowOf((await b.get(page)).html);
       expect(
@@ -9952,12 +10079,30 @@ jobs:
       );
       v = await audit(`${page}?edit=ada%2Fada-bot`, edit.html);
       expect(v.length === 0, v.join("\n    "));
+      // A tab still open from before that: its own new role is refused, and comes back beside the one there is.
+      const old = await b.post(page, {
+        action: "change",
+        login: "ada/ada-bot",
+        permission: "pull",
+        patterns: field("patterns"),
+        paths: field("paths"),
+        ...was,
+      });
+      expect(
+        old.status === 409 &&
+          old.html.includes("Maintain now") &&
+          old.html.includes('name="permission_was" value="maintain"') &&
+          /value="pull" checked/.test(old.html),
+        `an old tab's change: ${old.status}`,
+      );
       const ch = await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
         paths: "",
+        ...was,
+        permission_was: "maintain",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -12112,7 +12257,7 @@ jobs:
       // redirects (303) to it, the outcome in its address, drawn from a fresh read.
       expect(
         shown.html.includes("data-pj-board") &&
-          shows(shown.html, "Move “Sketch the onboarding”") &&
+          shows(shown.html, "Move or archive “Sketch the onboarding”") &&
           shows(shown.html, "Add item"),
         "a writer's board has no Move menu, drag or Add item",
       );
@@ -12382,7 +12527,7 @@ jobs:
         new RegExp(
           `<select name="value:${status.id}"[^>]*aria-label="Status of “Sketch the onboarding”"`,
         ).test(writable.html) &&
-          shows(writable.html, "Move “Sketch the onboarding”") &&
+          shows(writable.html, "Move or archive “Sketch the onboarding”") &&
           shows(writable.html, "Add item"),
         "a writer's table has no Status select, Move menu or Add item",
       );
@@ -12405,7 +12550,7 @@ jobs:
       expect(read.status === 200, `a reader's board: ${read.status}`);
       expect(
         !read.html.includes("data-pj-board") &&
-          !shows(read.html, "Move “") &&
+          !shows(read.html, "Move or archive “") &&
           !shows(read.html, "Add item") &&
           !read.html.includes('name="op"'),
         "a reader sees move controls",
@@ -12424,6 +12569,96 @@ jobs:
         `a reader's move went through: ${refusedPost.status} ${refusedPost.location}`,
       );
       inBudget(boardPath, refusedPost);
+      {
+        // Archiving: two rows checked in the table go in one write, Undo brings both back; Archived
+        // items lists and finds them, and a Restore there puts one back. A reader only reads it.
+        const table = `${base}/views/1`;
+        const archivePath = `${base}/archive`;
+        const pair: [string, string][] = [
+          ["item", String(sketch)],
+          ["item", String(review)],
+        ];
+        const two = await b.post(table, [["op", "archive"], ...pair]);
+        inBudget(table, two);
+        const gone = await b.get(
+          must(two.location ?? undefined, "the archive's redirect"),
+        );
+        expect(
+          shows(gone.html, "Archived 2 items.") &&
+            !shows(gone.html, "Sketch the onboarding") &&
+            !shows(gone.html, "Review the pricing copy"),
+          "two items archived from the table are still in it, or it doesn't say so",
+        );
+        expect(
+          [...gone.html.matchAll(/name="op" value="restore"/g)].length === 1 &&
+            gone.html.includes(`name="item" value="${sketch}"`) &&
+            gone.html.includes(`name="item" value="${review}"`),
+          "an archive's outcome has no Undo for both items",
+        );
+        const kept = await b.get(archivePath);
+        expect(kept.status === 200, `${archivePath}: ${kept.status}`);
+        inBudget(archivePath, kept);
+        expect(
+          shows(kept.html, "2 archived items") &&
+            shows(kept.html, "Sketch the onboarding") &&
+            shows(kept.html, "Review the pricing copy"),
+          "Archived items doesn't list the two",
+        );
+        v = await audit(archivePath, kept.html);
+        expect(v.length === 0, v.join("\n    "));
+        const found = await b.get(`${archivePath}?query=PRICING`);
+        expect(
+          shows(found.html, "1 archived item matching “PRICING”") &&
+            !shows(found.html, "Sketch the onboarding"),
+          "the archive's search doesn't find by title",
+        );
+        const readArchive = await reader.get(archivePath);
+        expect(
+          readArchive.status === 200 &&
+            shows(readArchive.html, "Review the pricing copy") &&
+            !readArchive.html.includes('name="only"') &&
+            !/<input[^>]*data-pick/.test(readArchive.html),
+          "a reader can't read the archive, or is offered a Restore",
+        );
+        const readerRestores = await reader.post(archivePath, {
+          only: String(review),
+        });
+        expect(
+          must(
+            readerRestores.location ?? undefined,
+            "a reader's redirect",
+          ).includes("failed=") &&
+            shows((await b.get(archivePath)).html, "2 archived items"),
+          "a reader brought an item back",
+        );
+        const one = await b.post(`${archivePath}?query=pricing`, {
+          only: String(review),
+        });
+        inBudget(archivePath, one);
+        const after = await b.get(
+          must(one.location ?? undefined, "the restore's redirect"),
+        );
+        expect(
+          shows(after.html, "Restored “Review the pricing copy”.") &&
+            shows(after.html, "No archived items match this search"),
+          "a Restore doesn't say what came back, on the same search",
+        );
+        // Undo still brings back the one left, and says the one it changed.
+        const undone = await b.post(table, [["op", "restore"], ...pair]);
+        const back = await b.get(
+          must(undone.location ?? undefined, "Undo's redirect"),
+        );
+        expect(
+          shows(back.html, "Restored “Sketch the onboarding”.") &&
+            shows(back.html, "Review the pricing copy"),
+          "Undo didn't bring the items back",
+        );
+        const none = await b.get(archivePath);
+        expect(
+          shows(none.html, "Nothing is archived"),
+          "an empty archive doesn't say so",
+        );
+      }
       // Dragging, in a real browser (the platform's Chrome at $PROGRAM_BROWSER; skipped without):
       // by keyboard (Space, →, Space) and by pointer, each one write that lands where it was dropped.
       const programBrowser = envOr("PROGRAM_BROWSER", "");
@@ -13893,8 +14128,8 @@ jobs:
         (await b.get(issue)).html.includes("nowhere else."),
         "sent again: the comment isn't there",
       );
-      // An issue that isn't there.
-      shows(await b.post(`${issues}/999999`, form, true), 404, "not found");
+      // An issue that isn't there: the comment is refused, and kept.
+      shows(await b.post(`${issues}/999999`, form, true), 422, "not found");
       // A script's own post is answered as ever.
       const script = await browser().post(issue, form);
       expect(

@@ -24,6 +24,8 @@ export interface Collaborator {
   login: string;
   type: "User" | "Bot";
   permission: Permission;
+  /** Given access here itself; not for an agent that only acts with its maker's. */
+  direct: boolean;
   /** Writes limited to refs matching these; null: every ref. */
   refPatterns: string[] | null;
   /** Writes limited to these folders ("docs/") and files ("AGENTS.md"); null: every path. */

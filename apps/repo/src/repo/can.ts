@@ -729,7 +729,7 @@ function lacking(rule: ActionRule, f: CanFacts): CanLacks | null {
     return {
       code: "agent_grant",
       message: `outside this agent's grant: ${grant}`,
-      hint: "its creator makes a new agent with a grant that includes it",
+      hint: "whoever manages its grant can add it: its owner, or an agent above it",
     };
   const arranged =
     f.arranged === null || f.arranged.credential.scopes === null

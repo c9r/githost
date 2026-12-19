@@ -219,6 +219,35 @@ describe("an account's codespace secrets", () => {
     expect(again.body.secret.version).toBe(2);
   });
 
+  it("still answers once started without its name, which it keeps from before", async () => {
+    const id = fresh();
+    const a = await account(id);
+    const put = await call(a.name, a.token, "PUT", "/secrets/KEPT", {
+      by: id,
+      value: { value: VALUE },
+    });
+    expect(put.status).toBe(201);
+    // Started by its id alone, it has no name, and calls by name after that find it as it is.
+    const unnamed = () =>
+      env.KeysDomain.get(
+        env.KeysDomain.idFromString(
+          env.KeysDomain.idFromName(a.name).toString(),
+        ),
+      );
+    await runInDurableObject(unnamed(), (_d, state: DurableObjectState) => {
+      state.abort("started again without its name");
+    }).catch(() => undefined);
+    await runInDurableObject(unnamed(), (_d, state: DurableObjectState) => {
+      expect(state.id.name).toBeUndefined();
+    });
+    const kept = await call(a.name, a.token, "GET", "/secrets/KEPT");
+    expect(kept.status).toBe(200);
+    const { token } = await account(id + 100_000);
+    expect((await call(a.name, token, "GET", "/secrets/KEPT")).status).not.toBe(
+      200,
+    );
+  });
+
   it("opens a value sealed to this level's public key, as gh seals one, and refuses another level's key", async () => {
     const a = await account(fresh());
     const b = await account(fresh());
