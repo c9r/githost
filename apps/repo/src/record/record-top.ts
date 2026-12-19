@@ -141,6 +141,15 @@ function frontOf(text: string): Record<string, unknown> {
   }
 }
 
+/**
+ * Where a seek starts: the lowest rank there is. Cards without a rank sort first in the index (NULL
+ * before every number), and `IS NOT NULL` on an expression is only a filter, so a seek written with
+ * it walked every unranked card in its state before the first ranked one (measured: about 135 rows
+ * a state at 3,000 issues). A range from minus infinity (9e999 overflows to infinity in SQLite)
+ * starts past them, and no NULL satisfies it.
+ */
+const FROM_LOWEST = "-9e999";
+
 /** Issue files in one state (`?`, or none) with a rank, lowest first, at most `?`: the index alone. */
 const FILES_TOP = (none: boolean): string =>
   "SELECT " +
@@ -150,7 +159,9 @@ const FILES_TOP = (none: boolean): string =>
   (none ? " IS NULL" : " = ?") +
   " AND " +
   FILE_RANK +
-  " IS NOT NULL ORDER BY " +
+  " >= " +
+  FROM_LOWEST +
+  " ORDER BY " +
   FILE_RANK +
   ", path LIMIT ?";
 
@@ -162,7 +173,9 @@ const ISSUES_TOP =
   ISSUE_STATE +
   " = ? AND " +
   ISSUE_RANK +
-  " IS NOT NULL ORDER BY " +
+  " >= " +
+  FROM_LOWEST +
+  " ORDER BY " +
   ISSUE_RANK +
   ", number LIMIT ?";
 
