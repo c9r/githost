@@ -764,7 +764,10 @@ describe("an agent with nothing left of its budget", () => {
     await runInDurableObject(
       env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
       (instance) => {
-        if (instance instanceof AccountDomain) instance.context = undefined;
+        if (instance instanceof AccountDomain) {
+          instance.context = undefined;
+          instance.schema.forget();
+        }
       },
     );
     await raise();
