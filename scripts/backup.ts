@@ -1765,6 +1765,63 @@ export async function backupAll(
  * Repositories that already exist and aren't empty are reported, not touched.
  */
 /**
+ * Give the retired agents a backup's rows name their names back. The accounts file carries only live
+ * ones, and a login the target doesn't have restores as the ghost, so each of an organization's is
+ * made a placeholder: an agent already retired, with no token, grant or budget, that history can
+ * name. Returns how many were named, and how many couldn't be (an agent of a person, or of an owner
+ * that isn't here), whose rows show the ghost.
+ */
+async function nameRetired(
+  c: Client,
+  dir: string,
+  repos: readonly string[],
+): Promise<{ named: number; unnamed: number }> {
+  const accounts = readFileSync(join(dir, "accounts.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .slice(1)
+    .map((l) => JSON.parse(l) as Account);
+  const live = new Set(accounts.map((a) => a.login.toLowerCase()));
+  const orgs = new Set(
+    accounts
+      .filter((a) => a.type === "Organization")
+      .map((a) => a.login.toLowerCase()),
+  );
+  const missing = new Map<string, string>();
+  for (const full of repos) {
+    const f = join(dir, ...full.split("/"), "tables", "people.jsonl");
+    if (!existsSync(f)) continue;
+    const [h, ...rows] = readFileSync(f, "utf8").split("\n").filter(Boolean);
+    const at = (JSON.parse(h!) as { columns: string[] }).columns.indexOf(
+      "login",
+    );
+    for (const r of rows) {
+      const login = (JSON.parse(r) as unknown[])[at];
+      if (typeof login === "string" && !live.has(login.toLowerCase()))
+        missing.set(login.toLowerCase(), login);
+    }
+  }
+  let named = 0;
+  let unnamed = 0;
+  for (const login of missing.values()) {
+    const owner = login.slice(0, Math.max(0, login.indexOf("/")));
+    if (!orgs.has(owner.toLowerCase())) {
+      unnamed++;
+      continue;
+    }
+    // 409: an agent here has or had the name, and the rows take it.
+    const r = await c.req("POST", "/api/principals", {
+      body: { name: login, kind: "agent", owner, placeholder: true },
+      ok: [200, 201, 409, 422],
+    });
+    await r.arrayBuffer();
+    if (r.status === 422) unnamed++;
+    else named++;
+  }
+  return { named, unnamed };
+}
+
+/**
  * What `restore-all --only` names: accounts by login and repositories as owner/name, lower case. A
  * builder's copy of one account or one repository to test against, without the rest of a backup.
  */
@@ -1831,8 +1888,16 @@ export async function restoreAll(
     for (const f of out.accounts.failed)
       out.failed.push({ account: f.login, step: f.step, error: f.error });
   }
-  for (const name of b.done) {
-    if (only !== undefined && !takesRepo(only, name)) continue;
+  const names = b.done.filter((n) => only === undefined || takesRepo(only, n));
+  // Before the rows that name them.
+  if (out.accounts !== null) {
+    const retired = await nameRetired(c, dir, names);
+    if (retired.named + retired.unnamed > 0)
+      log(
+        `${retired.named} retired agents named again for history; ${retired.unnamed} can't be, and show as the ghost`,
+      );
+  }
+  for (const name of names) {
     try {
       await restoreRepo(c, join(dir, ...name.split("/")), name);
       // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.

@@ -103,12 +103,8 @@ export interface PullWrites {
     add: readonly string[],
     remove: readonly string[],
   ): Promise<void>;
-  askDecision(to: string, note: string | undefined): Promise<void>;
-  delegateDecision(
-    id: number,
-    to: string,
-    note: string | undefined,
-  ): Promise<void>;
+  /** A comment on its conversation, as issueAction's "comment" posts. */
+  comment(body: string): Promise<{ id: number }>;
   answerDecision(
     id: number,
     verdict: "approve" | "feedback",
@@ -182,12 +178,7 @@ export function gatewayPullWrites(
       Promise.reject(
         new ApiError(501, "Review requests are made on the ported page."),
       ),
-    askDecision: async (to, note) => {
-      await api.askDecision(repo, Number(n), to, note);
-    },
-    delegateDecision: async (id, to, note) => {
-      await api.delegateDecision(repo, id, to, note);
-    },
+    comment: (body) => api.issueComment(repo, n, body),
     answerDecision: async (id, verdict, note) => {
       await api.answerDecision(repo, id, verdict, note);
     },
@@ -458,24 +449,26 @@ export async function pullAction(
   }
   switch (action) {
     case "review": {
-      // Delegate (docs/api/record.md "Delegation"): hand the decision you hold to someone (or back to the
-      // asker), or, with none held (the author's row), ask someone to decide the merge.
-      if (event === "DELEGATE") {
-        const named = formText(form, "delegate").trim().replace(/^@/, "");
-        const to =
-          named !== "" ? named : formText(form, "delegate_default").trim();
+      // Ask someone: their review is requested, and the viewer's own request, if they had one, is
+      // withdrawn. A request holds no words, so what they typed is their comment, once it's made.
+      if (event === "ASK") {
+        const to = formText(form, "reviewer").trim().replace(/^@/, "");
         if (to === "")
           throw new ApiError(
             422,
-            "Name who should decide: a user or an agent.",
+            "Name whose review to request: a user or an agent.",
           );
-        const id = Number(form.get("decision"));
-        const note = body !== "" ? body : undefined;
-        if (id > 0) await w.delegateDecision(id, to, note);
-        else await w.askDecision(to, note);
-        return {
-          done: `Asked ${to}. They answer in your place; you're told when they do.`,
-        };
+        const mine = formText(form, "handing_on");
+        if (to.toLowerCase() === mine.toLowerCase())
+          throw new ApiError(422, "Your review is already requested.");
+        await w.requestReviewers([to], mine !== "" ? [mine] : []);
+        const done =
+          mine !== ""
+            ? `Requested a review from ${to}. Your own request is withdrawn.`
+            : `Requested a review from ${to}.`;
+        if (body === "") return { done, anchor: "side-reviewers" };
+        const c = await w.comment(body);
+        return { done, anchor: `issuecomment-${c.id}` };
       }
       if (
         event !== "APPROVE" &&
