@@ -1572,7 +1572,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[0] === "statuses" ||
       tail[0] === "branches" ||
       tail[0] === "rules" ||
-      tail[0] === "rulesets"
+      tail[0] === "rulesets" ||
+      tail[0] === "secret-scanning"
     )
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
@@ -1708,6 +1709,7 @@ async function routeNotifications(
     d === "subscription"
   )
     return on({
+      GET: () => NotificationsOps.getThreadSubscription(call, c),
       PUT: () => NotificationsOps.putThreadSubscription(call, c),
       DELETE: () => NotificationsOps.deleteThreadSubscription(call, c),
     });
@@ -1749,6 +1751,14 @@ async function routeCi(
     );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
+  if (
+    s.length === 2 &&
+    a === "secret-scanning" &&
+    b === "push-protection-bypasses"
+  )
+    return await only("POST", () =>
+      CiOps.createPushProtectionBypass(call, owner, name),
+    );
   // A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.
   if (s.length >= 3 && a === "branches" && s.at(-1) === "protection") {
     const branch = s.slice(1, -1).join("/");

@@ -210,6 +210,17 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "GET",
+    path: "/items/contains",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Contains: which of `numbers` (comma-separated, at most MAX_BATCH_ADD) of the repository `repoId`'s issues and pull requests are items here, archived ones included, ascending; none for a repository the caller doesn't read. The Tenant (1).",
+    // Measured 11 read for none asked, and about one more for each number (63 at 50), with a fifth over.
+    rows: { read: 76, written: 0 },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
     path: "/archive",
     accepts: READ,
     subrequests: 1,

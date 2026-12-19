@@ -245,17 +245,24 @@ export function codeReads(d: CodeReadDeps) {
         throw e;
       }
     },
-    /** A commit. `pull`: the pull request it's read from, whose fork may be where it is. */
+    /**
+     * A commit. `pull`: the pull request it's read from, whose fork may be where it is. `w`:
+     * whitespace changes hidden (lib/diff-view.ts), sent only then.
+     */
     commit: (
       r: string,
       oid: string,
-      q?: { hl?: 1; pull?: number | undefined },
+      q?: { hl?: 1; pull?: number | undefined; w?: boolean },
     ) =>
       json(
         d,
         r,
         "commit",
-        { oid, ...(q?.hl === 1 ? { hl: true } : {}) },
+        {
+          oid,
+          ...(q?.hl === 1 ? { hl: true } : {}),
+          ...(q?.w === true ? { ignoreWhitespace: true } : {}),
+        },
         q?.pull,
       ),
     history: async (
@@ -391,10 +398,20 @@ export function codeReads(d: CodeReadDeps) {
         lines: h.lines,
       };
     },
-    /** `path`: that one file's diff alone, under the engine's one-file budget (a "Load diff"). */
+    /**
+     * `path`: that one file's diff alone, under the engine's one-file budget (a "Load diff"). `w`:
+     * whitespace changes hidden (lib/diff-view.ts).
+     */
     compare: (
       r: string,
-      q: { base: string; head: string; page?: number; hl?: 1; path?: string },
+      q: {
+        base: string;
+        head: string;
+        page?: number;
+        hl?: 1;
+        path?: string;
+        w?: boolean;
+      },
     ) =>
       json(
         d,
@@ -407,6 +424,7 @@ export function codeReads(d: CodeReadDeps) {
           perPage: 250,
           hl: q.hl === 1 ? true : undefined,
           path: q.path,
+          ignoreWhitespace: q.w === true ? true : undefined,
         }),
       ),
     /**
@@ -455,12 +473,19 @@ export function codeReads(d: CodeReadDeps) {
     /**
      * A page of a pull request's changed files, PULL_FILES_PAGE at a time, from the merge base of
      * `base` (the base branch's name for an open pull; the stored base commit for a closed one) and
-     * its head, with highlighting tokens: diff's. `last` is the last page; `pull` as pullCommits'.
+     * its head, with highlighting tokens: diff's. `last` is the last page; `pull` as pullCommits';
+     * `w` whitespace changes hidden (lib/diff-view.ts).
      * One subrequest.
      */
     pullFiles: async (
       r: string,
-      q: { base: string; head: string; page: number; pull: number },
+      q: {
+        base: string;
+        head: string;
+        page: number;
+        pull: number;
+        w?: boolean;
+      },
     ) => {
       const out = await json(
         d,
@@ -472,6 +497,7 @@ export function codeReads(d: CodeReadDeps) {
           page: q.page,
           perPage: PULL_FILES_PAGE,
           hl: true,
+          ignoreWhitespace: q.w === true ? true : undefined,
         }),
         q.pull,
       );
