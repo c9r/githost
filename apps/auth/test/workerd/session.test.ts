@@ -5909,13 +5909,14 @@ describe("each route's calls, within its row", () => {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
       expect(calls, key).toEqual(expected);
-      // Not made here: the directory's (D1), and an agent with no budget of its own asking its
-      // chain again for the budget above (at most 7, counted in spend.test.ts).
+      // Not made here: the directory's (D1), an agent with no budget of its own asking its chain
+      // again for the budget above (at most 7, counted in spend.test.ts), and an agent recasting
+      // reading its own grant (1, #236): a deputy agent's worst is its check (2), that, and the guide's.
       const d1 =
         {
           "POST /session": 2 + 7,
           "POST /session/wake": 7,
-          "PUT /session/role": 1,
+          "PUT /session/role": 1 + 1,
         }[key] ?? 0;
       expect(calls.length + d1, key).toBe(ceiling(key));
     }
