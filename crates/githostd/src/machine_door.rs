@@ -928,9 +928,10 @@ impl Pty {
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
-                // Mutable pointers: macOS declares them so, and Linux's const ones take them too.
+                // Mutable pointers: macOS declares them so, and Linux's const ones take them too
+                // (`from_mut`, since clippy on Linux calls `&mut ws` needless).
                 std::ptr::null_mut(),
-                &mut ws,
+                std::ptr::from_mut(&mut ws),
             )
         };
         if r != 0 {
