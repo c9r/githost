@@ -504,6 +504,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postRemove(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
+      case "POST /session/covered":
+        return await SessionDomain.postCovered(access);
       case "POST /session/heard":
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":

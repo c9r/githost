@@ -4274,6 +4274,22 @@ async function wakeCheck(
 }
 
 /**
+ * POST /session/covered (the wake consumer, auth `inbox/wake` for this agent): whether a budget with
+ * something left covers it, its own or one above it (1 call, and 1 for each it's passed on to).
+ */
+async function covered(
+  access: Account.ContextAccess,
+): Promise<Session.Covered> {
+  const { context } = access;
+  requireActingFor(access, context.entity.accountId);
+  if (context.entity.type !== "Bot") return { covered: false };
+  const budget = await BudgetSpendOps.standing(context, access.rid);
+  return {
+    covered: budget.state.budget !== null && budget.spentAt === null,
+  };
+}
+
+/**
  * POST /session/heard (the wake consumer, a took): something takes its deliveries again. The take's
  * time is kept, so a wake from before it, delivered after it, marks nothing; its live session is no
  * longer unheard.
@@ -4692,5 +4708,6 @@ export {
   tellListed,
   undoStart,
   wakeCheck,
+  covered,
   wakeSession,
 };
