@@ -1026,6 +1026,77 @@ function milestone(
     );
 }
 
+/** A rule as protection-ops.ts records it in its event (settingsOf); undefined for any other shape. */
+function eventRule(
+  v: Events.Json | undefined,
+): ProtectionEventRule | undefined {
+  if (typeof v !== "object" || v === null || v instanceof Array)
+    return undefined;
+  const p = object(v);
+  const flag = (key: string): boolean | undefined =>
+    typeof p[key] === "boolean" ? p[key] : undefined;
+  const strings = (w: Events.Json | undefined): string[] | undefined =>
+    w instanceof Array && w.every((x) => typeof x === "string")
+      ? w.filter((x) => typeof x === "string")
+      : undefined;
+  const r = p["reviews"] === null ? null : object(p["reviews"]);
+  const c = p["checks"] === null ? null : object(p["checks"]);
+  const reviews =
+    r === null
+      ? null
+      : typeof r["count"] === "number" &&
+          typeof r["dismissStale"] === "boolean" &&
+          typeof r["lastPush"] === "boolean" &&
+          typeof r["codeOwners"] === "boolean"
+        ? {
+            count: r["count"],
+            dismissStale: r["dismissStale"],
+            lastPush: r["lastPush"],
+            codeOwners: r["codeOwners"],
+          }
+        : undefined;
+  const contexts = c === null ? undefined : strings(c["contexts"]);
+  const runner = c === null ? undefined : strings(c["runner"]);
+  const checks =
+    c === null
+      ? null
+      : typeof c["strict"] === "boolean" &&
+          contexts !== undefined &&
+          runner !== undefined
+        ? { strict: c["strict"], contexts, runner }
+        : undefined;
+  const enforceAdmins = flag("enforceAdmins");
+  const linearHistory = flag("linearHistory");
+  const forcePushes = flag("forcePushes");
+  const deletions = flag("deletions");
+  const lock = flag("lock");
+  const conversationResolution = flag("conversationResolution");
+  const mergeQueue = flag("mergeQueue");
+  if (
+    reviews === undefined ||
+    checks === undefined ||
+    enforceAdmins === undefined ||
+    linearHistory === undefined ||
+    forcePushes === undefined ||
+    deletions === undefined ||
+    lock === undefined ||
+    conversationResolution === undefined ||
+    mergeQueue === undefined
+  )
+    return undefined;
+  return {
+    reviews,
+    checks,
+    enforceAdmins,
+    linearHistory,
+    forcePushes,
+    deletions,
+    lock,
+    conversationResolution,
+    mergeQueue,
+  };
+}
+
 /** A branch protection rule, whole from its event (protection-ops.ts record): a deleted one has no row. */
 function protection(
   access: Repo.ContextAccess,
@@ -1033,16 +1104,15 @@ function protection(
   action: string,
 ): Shaped {
   const id = num(ev.payload, "id");
-  const rule = ev.payload["rule"];
+  const rule = eventRule(ev.payload["rule"]);
   // Recorded before events kept the rule.
   if (id === undefined || rule === undefined) return () => null;
-  const was = ev.payload["was"];
   const facts = {
     id,
     repoId: access.context.entity.repoId,
     pattern: ev.subject.id,
-    rule: rule as unknown as ProtectionEventRule,
-    was: was === undefined ? null : (was as unknown as ProtectionEventRule),
+    rule,
+    was: eventRule(ev.payload["was"]) ?? null,
     at: ev.at,
   };
   return () => protectionPayload(action, facts);
