@@ -1684,7 +1684,7 @@ async function notesRepo(request: Request): Promise<Response> {
     });
   if (url.pathname === "/" && request.method === "PATCH") {
     // ada has an old-notes already (the directory's, deleted and restorable).
-    const { name } = await request.clone().json();
+    const { name } = (await request.clone().json()) as { name?: string };
     return name === "old-notes"
       ? json(
           {
