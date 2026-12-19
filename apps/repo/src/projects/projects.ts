@@ -1010,6 +1010,8 @@ interface GridRow {
   readonly merged: boolean;
   /** A draft pull request. */
   readonly draft: boolean;
+  /** An open issue waiting on another that's open (GitHub's Blocked icon, on a board's cards). */
+  readonly blocked: boolean;
   readonly issueType: string | null;
   readonly assignees: readonly ProjectPerson[];
   readonly labels: readonly { readonly name: string; readonly color: string }[];

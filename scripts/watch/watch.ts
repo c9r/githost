@@ -1,8 +1,9 @@
 // The watch: whether an instance is serving, checked from outside it, and told by a path that doesn't go through it.
 //
-//   node scripts/watch/watch.ts
+//   node scripts/watch/watch.ts      checks once
 //
-// .github/workflows/watch.yml runs it on GitHub every five minutes, in githost's public mirror (github.com/githostai/githost).
+// scripts/watch/keep.ts does this every five minutes, on GitHub (.github/workflows/watch.yml), in githost's public
+// mirror (github.com/githostai/githost). A drill runs this file by itself.
 // An instance can't report its own outage: on 2026-12-17 githost.ai answered 503 to everything for 26 minutes and
 // nobody running it noticed. GitHub shares nothing with the instance's Cloudflare account, so it can.
 //
@@ -16,12 +17,12 @@
 //   down, and no open issue labeled `outage`: opens one. Whoever can act watches that label; GitHub's notifications
 //     also carry it to the repository's watchers, and anyone can see it without signing in.
 //   down, and one is open: nothing new.
-//   up, and one is open: comments with the window and closes it.
+//   up, and one is open: comments with the window and closes it. A drill's stays open for DRILL_MS first.
 //
 // The drill (WATCH_DRILL=1, from workflow_dispatch): the checks run against WATCH_BASE, a URL that fails (default
 // <WATCH_HOST>/watch-drill), so the down path runs for real and opens an outage issue, labeled `drill` as well and
-// titled "[drill]". The run stops there. The next scheduled run checks the real instance and closes it, so the drill
-// proves both halves, each by the run that would do it in a real outage.
+// titled "[drill]". The run stops there. The ordinary watch checks the real instance and closes it, so the drill proves
+// both halves, the second by the run that would do it in a real outage.
 //
 // Where it lives and how to turn it off: docs/selfhost/watch.md.
 
@@ -322,7 +323,10 @@ export interface Outcome {
 
 const hostName = (url: string): string => new URL(url).host;
 
-/** What one run does with what it saw. */
+/** How long a drill's issue stays open at least, so that whoever looks every five minutes sees it. */
+export const DRILL_MS = 10 * 60_000;
+
+/** What one check does with what it saw. */
 export async function act(
   cfg: Config,
   results: readonly Result[],
@@ -378,7 +382,7 @@ export async function act(
         "",
         detail,
         "",
-        "This stays open while it's down. The watch closes it with the window on the first run that sees it serving.",
+        "This stays open while it's down. The watch closes it with the window on the first check that sees it serving.",
         "Where the watch lives and how to turn it off: docs/selfhost/watch.md.",
         "",
         marker(nowIso),
@@ -390,13 +394,20 @@ export async function act(
 
   if (open !== undefined) {
     const since = readSince(open.body);
+    const isDrill = open.labels.some((l) => l.name === "drill");
+    if (
+      isDrill &&
+      since !== undefined &&
+      Date.parse(nowIso) - Date.parse(since) < DRILL_MS
+    )
+      return { state: "up", line: `up; a drill is on: ${open.html_url}` };
     const window =
       since === undefined
         ? `until ${nowIso}`
         : `from ${since} to ${nowIso} (about ${lasted(since, nowIso)}, give or take the watch's five minutes)`;
     // A drill's issue is public too, and mustn't say the instance was down.
-    const said = open.labels.some((l) => l.name === "drill")
-      ? `The drill is over: this run checked ${name} itself, and it's serving. The drill's issue was open ${window}. That wasn't an outage.`
+    const said = isDrill
+      ? `The drill is over: the watch checked ${name} itself, and it's serving. The drill's issue was open ${window}. That wasn't an outage.`
       : `${name} is serving again: it was down ${window}.`;
     await github.close(
       repo,
@@ -409,20 +420,22 @@ export async function act(
   return { state: "up", line: "up" };
 }
 
-function env(name: string, fallback?: string): string {
+export function env(name: string, fallback?: string): string {
   const v = process.env[name];
   if (v !== undefined && v !== "") return v;
   if (fallback !== undefined) return fallback;
   throw new Error(`${name} isn't set`);
 }
 
-async function main(): Promise<void> {
-  const host = env("WATCH_HOST", "https://githost.ai");
-  const drill = env("WATCH_DRILL", "0") === "1";
+export const pause = (ms: number): Promise<void> =>
+  new Promise((r) => setTimeout(r, ms));
+
+/** What the workflow set. */
+export function configured(): Config {
   const repo = env("GITHUB_REPOSITORY");
-  const cfg: Config = {
-    host,
-    drill,
+  return {
+    host: env("WATCH_HOST", "https://githost.ai"),
+    drill: env("WATCH_DRILL", "0") === "1",
     runUrl: `${env("GITHUB_SERVER_URL", "https://github.com")}/${repo}/actions/runs/${env("GITHUB_RUN_ID", "0")}`,
     github: new GitHub(
       env("GITHUB_API_URL", "https://api.github.com"),
@@ -430,27 +443,24 @@ async function main(): Promise<void> {
     ),
     repo,
   };
+}
+
+/** Checks once, deals with what it saw, and logs it. */
+export async function check(cfg: Config): Promise<void> {
   const results = await survey({
     fetch: (url, init) => fetch(url, init),
-    base: drill ? env("WATCH_BASE", `${host}/watch-drill`) : host,
+    base: cfg.drill ? env("WATCH_BASE", `${cfg.host}/watch-drill`) : cfg.host,
     repo: env("WATCH_REPO", "githost/githost"),
     tries: Number(env("WATCH_TRIES", "3")),
     retryMs: Number(env("WATCH_RETRY_MS", "45000")),
     timeoutMs: Number(env("WATCH_TIMEOUT_MS", "20000")),
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    sleep: pause,
     now: () => Date.now(),
   });
-  const out = await act(cfg, results, new Date().toISOString());
-  console.log(out.line);
-  console.log(summary(results));
-  const file = process.env["GITHUB_STEP_SUMMARY"];
-  if (file !== undefined && file !== "") {
-    const { appendFileSync } = await import("node:fs");
-    appendFileSync(
-      file,
-      `## ${hostName(host)}: ${out.state}${drill ? " (drill)" : ""}\n\n${out.line}\n\n${summary(results)}\n`,
-    );
-  }
+  const at = new Date().toISOString();
+  const out = await act(cfg, results, at);
+  console.log(`${at} ${out.line}`);
+  if (out.line !== "up") console.log(summary(results));
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) await check(configured());
