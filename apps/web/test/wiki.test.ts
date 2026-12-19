@@ -159,7 +159,10 @@ void test("_Sidebar.md as navigation: headings group, links are entries, a neste
     ],
   );
   assert.equal(nav[1].items.at(1)?.href, "https://example.com/docs");
-  assert.equal(sidebarNav("Just words.", { repo: "acme/x", index, canWrite: true }), undefined);
+  assert.equal(
+    sidebarNav("Just words.", { repo: "acme/x", index, canWrite: true }),
+    undefined,
+  );
   const missing = (canWrite: boolean) =>
     sidebarNav("- [[Not there]]", { repo: "acme/x", index, canWrite })?.[0]
       ?.items[0]?.href;

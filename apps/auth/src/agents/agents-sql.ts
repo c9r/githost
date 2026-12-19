@@ -15,6 +15,7 @@ import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
 import migration0012 from "../../migrations/agents/0012-retold.sql";
 import migration0013 from "../../migrations/agents/0013-tell-home.sql";
+import migration0014 from "../../migrations/agents/0014-ask-retired.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -37,6 +38,7 @@ const agentsMigrations: readonly Migration[] = [
   },
   { aspect: "agents", version: 12, name: "retold", sql: migration0012 },
   { aspect: "agents", version: 13, name: "tell-home", sql: migration0013 },
+  { aspect: "agents", version: 14, name: "ask-retired", sql: migration0014 },
 ];
 
 const OWNED_COLUMNS =
@@ -477,7 +479,7 @@ function setRetellAfter(sql: SqlStorage, after: number | null): void {
     sql.exec("UPDATE AgentsRetell SET after = ? RETURNING id", after).toArray();
 }
 
-/** The next `limit` of the owner's made, live agents above `after`, by id. */
+/** The next `limit` of the agents the owner made, retired ones too, above `after`, by id. */
 function selectMadeAfter(
   sql: SqlStorage,
   after: number,
@@ -485,8 +487,7 @@ function selectMadeAfter(
 ): number[] {
   return sql
     .exec<{ accountId: number }>(
-      "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 AND retiredAt IS NULL " +
-        "ORDER BY accountId LIMIT ?",
+      "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 ORDER BY accountId LIMIT ?",
       after,
       limit,
     )
