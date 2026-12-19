@@ -20,7 +20,7 @@ import { agentState, fundedRecently, stateWords, type AgentState } from "../../l
 import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
 import StatusText from "../../components/StatusText.astro";
-import { namesIssue } from "../../lib/status-refs";
+import WithLinks from "../../components/statuses/WithLinks.astro";
 import PullRows from "../../components/agents/PullRows.astro";
 import SaidToYou from "../../components/agents/SaidToYou.astro";
 import SinceLooked from "../../components/agents/SinceLooked.astro";
@@ -521,8 +521,8 @@ const haltRunner = live === undefined ? null : (() => {
               <li class="item-row started-row">
                 <a class="started-who" href={agentPath(c.login)}><IdentityMark name={c.login} kind="Bot" size={24} />{c.name}</a>
                 <div class="started-said">
-                  <p class="started-text">{c.said !== null ? <StatusText text={c.said.text} home={c.said.issue?.repo} /> : <span class="muted">Hasn't said what it's on yet.</span>}</p>
-                  <p class="started-meta">{(() => { const w = stateWords(c.state, { exhausted: c.budget !== null && c.spent !== null && c.spent >= c.budget, stopped: false, hadWork: c.said !== null }); return <StateLabel kind="session" state={w.state} label={w.label} size="sm" />; })()}{c.said !== null && <> · <Time at={c.said.at} /></>}{c.said !== null && c.said.issue !== null && !("number" in c.said.issue && namesIssue(c.said.text, c.said.issue.number)) && <> · <a href={"number" in c.said.issue ? issuePath(c.said.issue.repo, c.said.issue.number) : repoPath(c.said.issue.repo)}>{"number" in c.said.issue ? `${c.said.issue.repo}#${c.said.issue.number}` : c.said.issue.path}</a></>}</p>
+                  {c.said !== null ? <WithLinks said={c.said} links={a.links}><p class="started-text"><StatusText text={c.said.text} home={c.said.issue?.repo} links={a.links} /></p></WithLinks> : <p class="started-text"><span class="muted">Hasn't said what it's on yet.</span></p>}
+                  <p class="started-meta">{(() => { const w = stateWords(c.state, { exhausted: c.budget !== null && c.spent !== null && c.spent >= c.budget, stopped: false, hadWork: c.said !== null }); return <StateLabel kind="session" state={w.state} label={w.label} size="sm" />; })()}{c.said !== null && <> · <Time at={c.said.at} /></>}</p>
                 </div>
                 {c.spent !== null && <span class="started-spend">{usd(c.spent)}{c.budget !== null && <span class="muted"> of {usd(c.budget)}</span>}</span>}
               </li>
