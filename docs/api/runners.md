@@ -552,6 +552,9 @@ answered over HTTP, as any job is. The computer sends `ping` each minute and git
   ignores one it's already running.
 - While the socket can't connect, the computer takes its jobs with `POST /api/runner/jobs/take`. A
   container always does: for one, the socket answers 409. Without `Upgrade: websocket` it answers 426.
+- Once the computer is removed, its socket is closed with the code 4003 and the reason `removed`, and
+  it's sent no more jobs, not even those it held. Connecting again is refused: 401 once its credential
+  stops, and 403 from its queue.
 
 ### Jobs
 

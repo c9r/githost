@@ -1,7 +1,7 @@
 // Ingest (design/tenant.md, "Ingest"): a batch of ≤ MAX_DELIVER_EVENTS from one stream, applied in
 // order and once, in one transaction. Account's stream (auth → repo) and each Repo's stream (repo)
-// deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
-// pick up after a gap. An event the Tenant can't apply (a contract bug between versions, or one
+// deliver here with an ack in the answer: `acked` lets the sender prune. Seqs may skip (a Repo's
+// stream numbers items log seq x SLOTS); each past the ack is applied in order. An event the Tenant can't apply (a contract bug between versions, or one
 // that throws, such as a CHECK its row breaks) is rolled back alone, recorded in `refused` and acked
 // past, and kept whole: `POST /ingest/replay` applies it again once a deploy has fixed the cause.
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
@@ -483,6 +483,8 @@ function parseEvent(v: unknown): StreamEvent | null {
             setAt: v.setAt,
             claim,
             lastCall,
+            // A fact told before facts carried it has none.
+            version: isInt(v.version) ? v.version : null,
           }
         : null;
     }
@@ -726,9 +728,10 @@ function parseDeliver(body: unknown): ParsedBatch {
       isObject(e) && isInt(e.seq) ? e.seq : contract("Every event needs a seq");
     return { seq, event: parseEvent(e), raw: e };
   });
+  // Increasing, with gaps: a Repo numbers its items by its log (replication-ops.ts SLOTS).
   for (let i = 1; i < events.length; i++)
-    if (events[i]?.seq !== (events[i - 1]?.seq ?? 0) + 1)
-      contract("Events must be in seq order and contiguous");
+    if ((events[i]?.seq ?? 0) <= (events[i - 1]?.seq ?? 0))
+      contract("Events must be in increasing seq order");
   return { stream, events };
 }
 
@@ -868,6 +871,7 @@ function applyEvent(
           setAt: e.setAt,
           claim: e.claim,
           lastCall: e.lastCall,
+          version: e.version,
         },
         e.at,
       );
@@ -1213,8 +1217,8 @@ function failClosed(
 
 /**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
- * ack are acked again (a resend); a batch that starts past the next seq is answered `resendFrom`
- * and nothing is applied.
+ * ack are acked again (a resend). Seqs increase with gaps; the sender keeps what isn't acked and
+ * sends it in order, so a gap is never a loss.
  */
 function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
   const batch = parseDeliver(body);
@@ -1306,7 +1310,6 @@ function applyBatch(
     if (epoch > here.epoch) IngestSql.clearLatest(context.sql, batch.stream);
     const first = batch.events[0];
     if (first === undefined) return { acked, refused: [] };
-    if (first.seq > acked + 1) return { resendFrom: acked + 1 };
     const refused: number[] = [];
     let last = acked;
     const now = Date.now();
@@ -1433,24 +1436,56 @@ function replay(context: Tenant.Context, body: unknown) {
       type: "not-refused",
       message: "No such refused event is kept here",
     });
-  const event = parseEvent(JSON.parse(row.event));
-  const epoch = IngestSql.selectStream(context.sql, stream).epoch;
-  const now = Date.now();
-  const newer =
-    event !== null && STATES.has(event.type)
-      ? IngestSql.selectLatest(context.sql, stream, event.type)
-      : 0;
-  if (event !== null && newer > event.seq)
+  const out = replayKept(context, stream, seq, row.event, Date.now());
+  if (out.kind === "superseded")
     throw new HttpError({
       status: 409,
       type: "superseded",
       message:
         "seq " +
-        String(newer) +
+        String(out.newer) +
         " of this stream, a newer " +
-        event.type +
+        out.type +
         ", has applied since: replaying this one would set it back",
     });
+  return out.kind === "applied"
+    ? { applied: true, stream, seq }
+    : { applied: false, stream, seq, why: out.why };
+}
+
+/** What replaying a kept event did: applied (and forgotten), kept with why, or left as superseded. */
+type Replayed =
+  | { readonly kind: "applied" }
+  | { readonly kind: "kept"; readonly why: string }
+  | {
+      readonly kind: "superseded";
+      readonly type: string;
+      readonly newer: number;
+    };
+
+/**
+ * A kept event (`raw`, as it arrived) applied again as delivered now, in the caller's transaction:
+ * POST /ingest/replay's, and the replay a change of code runs (refused-replay-ops.ts). With `only`,
+ * an event of any other type is left kept, untouched, for an administrator to replay by hand.
+ */
+function replayKept(
+  context: Tenant.Context,
+  stream: StreamRef,
+  seq: number,
+  raw: string,
+  now: number,
+  only?: ReadonlySet<StreamEvent["type"]>,
+): Replayed {
+  const event = parseEvent(JSON.parse(raw));
+  if (event !== null && only !== undefined && !only.has(event.type))
+    return { kind: "kept", why: "authority: replay by hand" };
+  const epoch = IngestSql.selectStream(context.sql, stream).epoch;
+  const newer =
+    event !== null && STATES.has(event.type)
+      ? IngestSql.selectLatest(context.sql, stream, event.type)
+      : 0;
+  if (event !== null && newer > event.seq)
+    return { kind: "superseded", type: event.type, newer };
   const why =
     event === null
       ? "unreadable"
@@ -1465,9 +1500,8 @@ function replay(context: Tenant.Context, body: unknown) {
   if (why === undefined) IngestSql.deleteRejected(context.sql, stream, seq);
   const entity = TenantSql.select(context.sql);
   if (entity !== undefined) context.entity = entity;
-  return why === undefined
-    ? { applied: true, stream, seq }
-    : { applied: false, stream, seq, why };
+  return why === undefined ? { kind: "applied" } : { kind: "kept", why };
 }
 
-export { deliver, parseEvent, refused, replay };
+export { deliver, parseEvent, refused, replay, replayKept };
+export type { Replayed };

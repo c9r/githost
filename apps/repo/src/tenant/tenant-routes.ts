@@ -72,7 +72,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["auth", "repo"], "replication")],
     subrequests: 0,
     summary:
-      "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
+      "A batch of ≤100 events from one stream, in increasing seq order, applied in one transaction. Answers {acked, refused}. Recipients are computed here; the send runs on the next alarm turn.",
     rows: { read: 40, written: 32 },
   },
   {
@@ -269,6 +269,16 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the agent's home: the repositories where it may have a saved key, Reach.AgentKeys, and whether an agent below it may have one. Never too few; each repository says whether it still has one.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/compare",
+    whileStopped: true,
+    accepts: [service(["auth"], "role-compare")],
+    subrequests: 0,
+    summary:
+      "A page of every agent here against every repository here, its role by today's rule beside the one its own rows would give (?agentId=&repoId=, where the last page got to): Reach.RoleComparison, counts alone. It changes nothing, and goes when the new rule decides.",
   },
   {
     aspect: "reach",

@@ -8,7 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Agents from "@githost/rest/agents";
 import * as Home from "@githost/rest/home";
 import type { Services } from "../services/request";
-import type { Spoke, SpokeIssue, Trouble } from "./spoke-words";
+import type { HeldGoal, Spoke, SpokeIssue, Trouble } from "./spoke-words";
 
 /** Statuses a page shows. */
 export const SPOKE_PAGE = 50;
@@ -65,6 +65,25 @@ function troubleOf(a: Row): Trouble | null {
   return null;
 }
 
+/** Its goal, while it has one: a cleared goal is none. */
+function goalOf(a: Row): HeldGoal | null {
+  const g = a.held_goal;
+  if (g === null || g.state === "cleared") return null;
+  return {
+    state: g.state,
+    sentence: g.sentence,
+    setBy: g.set_by,
+    setAt: ms(g.set_at) ?? 0,
+    version: g.version,
+    claimedAt: ms(g.claim?.at ?? null),
+    lastCall:
+      g.last_call === null
+        ? null
+        : { ...g.last_call, at: ms(g.last_call.at) ?? 0 },
+    mayCall: g.may_call,
+  };
+}
+
 export function spokeOf(a: Row): Spoke {
   const trouble = troubleOf(a);
   return {
@@ -84,8 +103,10 @@ export function spokeOf(a: Row): Spoke {
     working:
       trouble === null &&
       (a.run?.status === "in_progress" || a.run?.status === "queued"),
+    asleep: trouble === null && a.run?.status === "waiting",
     retired: a.retired_at !== null,
     trouble,
+    goal: goalOf(a),
   };
 }
 

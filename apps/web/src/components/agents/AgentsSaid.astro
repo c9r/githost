@@ -8,6 +8,7 @@ import AgentStatus from "./AgentStatus.astro";
 import Icon from "../Icon.astro";
 import Pagination from "../Pagination.astro";
 import { causeOfMany, causeWords } from "../../lib/account/cause-words";
+import type { GoalActed } from "../../lib/account/goal-row";
 import type { SpokePage, StoppedNow } from "../../lib/account/spoke";
 import { mentionOf, spokeAt, type Spoke } from "../../lib/account/spoke-words";
 import { accountPath, agentShown, dayOf, momentDay } from "../../lib/format";
@@ -29,9 +30,14 @@ interface Props {
   mayActOn: (owner: string) => boolean;
   /** This list's address with `params`: an older page, or the newest. */
   here: (params: Record<string, string>) => string;
+  /** An answer to an agent's goal just given on this page (lib/account/goal-row.ts), for its row to say. */
+  called?: GoalActed | null;
 }
 
-const { page, links, stopped, before, self, only, mayActOn, here } = Astro.props;
+const { page, links, stopped, before, self, only, mayActOn, here, called = null } = Astro.props;
+// Answers to goals post to this page as it's open, and come back to it.
+const action = here(before !== undefined ? { before } : {});
+const goalsOf = (a: Spoke) => ({ viewer: self, action, acted: called !== null && called.agent.toLowerCase() === a.login.toLowerCase() ? called : null });
 const rows = page?.rows ?? [];
 const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
 // Whose an agent is, said only where this page holds more than one owner's.
@@ -140,7 +146,7 @@ const and = (names: readonly string[]) => new Intl.ListFormat("en-US").format(na
     <section aria-labelledby={`day-${String(i)}`}>
       <h2 id={`day-${String(i)}`} class="ags-day">{d.name}</h2>
       <ol class="said-list">
-        {d.rows.map((a) => <AgentStatus agent={a} links={links} whose={whoseAgent(a)} mention={mentioned(a)} mayAct={mayActOn(ownerOf(a.login))} />)}
+        {d.rows.map((a) => <AgentStatus agent={a} links={links} whose={whoseAgent(a)} mention={mentioned(a)} mayAct={mayActOn(ownerOf(a.login))} goals={goalsOf(a)} />)}
       </ol>
     </section>
   ))

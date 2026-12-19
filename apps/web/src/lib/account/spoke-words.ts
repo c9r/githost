@@ -23,8 +23,35 @@ export interface Spoke {
   /** Who made it, by login: an agent has an owner in its. Null where that's unknown. */
   readonly creator: string | null;
   readonly working: boolean;
+  /** Its session is asleep: something sent to it wakes it. */
+  readonly asleep: boolean;
   readonly retired: boolean;
   readonly trouble: Trouble | null;
+  /** The goal it was set, while it has one; null with none, or where its statuses are withheld. */
+  readonly goal: HeldGoal | null;
+}
+
+/** An agent's goal as a list has it: never its brief, which is its chain's (GET …/goal). */
+export interface HeldGoal {
+  /** `says_done`: the agent says it's met, and nobody has answered yet. `done`: somebody said so. */
+  readonly state: "working" | "says_done" | "idle" | "done";
+  readonly sentence: string;
+  /** Who set it, by login. */
+  readonly setBy: string;
+  readonly setAt: number;
+  /** Which setting of it this is: an answer names it, and is refused once it's set anew. Null where not yet known. */
+  readonly version: number | null;
+  /** When the agent said it's done; null where it hasn't. */
+  readonly claimedAt: number | null;
+  /** The last answer anyone gave it. */
+  readonly lastCall: {
+    readonly verdict: "done" | "not_yet";
+    readonly by: string;
+    readonly at: number;
+    readonly reason: string;
+  } | null;
+  /** The viewer may answer it: they stand over whoever set it. */
+  readonly mayCall: boolean;
 }
 
 /** Why an agent isn't working, where that isn't simply that it finished. */

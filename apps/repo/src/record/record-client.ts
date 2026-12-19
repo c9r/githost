@@ -4,6 +4,8 @@ import type { DevcontainerStart } from "@githost/lib/devcontainer";
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Issues from "../issues/issues.ts";
+import { roadmapParams } from "../projects/projects-params.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as ViewsFile from "./record-views-file.ts";
 import type * as Record_ from "./record.ts";
 
@@ -246,6 +248,23 @@ async function readBoardList(
   ).json<Record_.BoardList>();
 }
 
+/** `GET /record/board/grid`: a project's board in the Projects shapes, one view's page as its query asks. */
+async function readFileGrid(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  /** A views.yaml view's slug; null for the first. */
+  view: string | null,
+  q: Projects.RoadmapQuery,
+): Promise<Record_.FileGrid> {
+  const p = roadmapParams(q);
+  p.set("project", project);
+  if (view !== null) p.set("view", view);
+  return (
+    await callRepo(access, repoId, "GET", "/record/board/grid?" + p.toString())
+  ).json<Record_.FileGrid>();
+}
+
 /** A comment's reach as the wire carries it: account id to "now" or "send". */
 type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
 
@@ -478,6 +497,7 @@ export {
   deleteCommentFile,
   readBoard,
   readBoardList,
+  readFileGrid,
   readSchema,
   readCounts,
 };

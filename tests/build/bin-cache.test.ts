@@ -37,7 +37,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "githost-bin-cache-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-const NAMES = ["githost-engine", "githost-runner"];
+const NAMES = ["githost-engine", "githost-job-runner"];
 /** The engine's path in a build's paths: missing fails the test. */
 function enginePath(paths: Record<string, string>): string {
   const p = paths["githost-engine"];
@@ -92,7 +92,7 @@ function fakeBuild(
 void test("a miss builds and publishes; the same hashes then hit without building", async () => {
   const { o, out } = setup({
     "githost-engine": "src-a",
-    "githost-runner": "src-r",
+    "githost-job-runner": "src-r",
   });
   const count = { n: 0 };
   const first = await cachedBuild(
@@ -116,7 +116,7 @@ void test("a miss builds and publishes; the same hashes then hit without buildin
 void test("a changed source misses: a new entry beside the old one", async () => {
   const hashes: Record<string, string> = {
     "githost-engine": "src-a",
-    "githost-runner": "src-r",
+    "githost-job-runner": "src-r",
   };
   const { o, out } = setup(hashes);
   const count = { n: 0 };
@@ -182,7 +182,7 @@ void test("two processes at once: one builds, the other waits and reuses it", as
 void test("a build that outlasts STALE_MS keeps its lock by its heartbeat: nobody builds alongside it", async () => {
   const { o, out } = setup({
     "githost-engine": "src-h",
-    "githost-runner": "src-i",
+    "githost-job-runner": "src-i",
   });
   // A build ten times longer than a silent lock may last, as a cold engine build is under load.
   const timing = { ...o, staleMs: 200, heartbeatMs: 40 };
@@ -210,7 +210,7 @@ void test("a build that outlasts STALE_MS keeps its lock by its heartbeat: nobod
 void test("a lookup alone never builds: the paths on a hit, null on a miss", async () => {
   const { o, out } = setup({
     "githost-engine": "src-l",
-    "githost-runner": "src-m",
+    "githost-job-runner": "src-m",
   });
   assert.equal(lookup(o), null);
   const count = { n: 0 };
@@ -225,7 +225,7 @@ void test("a lookup alone never builds: the paths on a hit, null on a miss", asy
 void test("a stale lock (its owner exited) is taken over", async () => {
   const { o, out } = setup({
     "githost-engine": "src-s",
-    "githost-runner": "src-t",
+    "githost-job-runner": "src-t",
   });
   const count = { n: 0 };
   // Take the lock as a process that no longer exists would have: build once to learn the lock id, then fake it.
@@ -265,7 +265,7 @@ void test("a stale lock (its owner exited) is taken over", async () => {
 void test("a build that doesn't verify (a stale uplift) is used but not published", async () => {
   const { o, out } = setup({
     "githost-engine": "src-v",
-    "githost-runner": "src-w",
+    "githost-job-runner": "src-w",
   });
   const count = { n: 0 };
   const r = await cachedBuild(
@@ -358,7 +358,10 @@ void test("only this user's own directory: made private, and refused when others
 });
 
 void test("a cached binary others can rewrite is a miss: rebuilt and replaced", async () => {
-  const { o, out } = setup({ "githost-engine": "e1", "githost-runner": "r1" });
+  const { o, out } = setup({
+    "githost-engine": "e1",
+    "githost-job-runner": "r1",
+  });
   const count = { n: 0 };
   const first = await cachedBuild(
     o,

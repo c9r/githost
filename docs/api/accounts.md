@@ -101,13 +101,15 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   It's `null` when githost hasn't heard of one. `GET /api/v3/orgs/{org}/agents` answers the same, so
   who is asleep, stuck or gone is one call for a whole organization.
   With `?sort=tree|changed|status`, each row also has `held_goal`, the goal it was set, or `null`:
-  `{"state", "sentence", "set_by", "set_at", "claim", "last_call", "may_call"}`.
+  `{"state", "sentence", "set_by", "set_at", "claim", "last_call", "may_call", "version"}`.
   - `set_by` and `last_call.by` are logins.
   - `claim` is `{"at", "evidence"}`, the agent's word that it's done.
   - `last_call` is `{"verdict", "by", "at", "reason"}`.
   - `may_call` says whether you may call it done or not yet now: you stand over whoever set it, and
     over a call that still stands, as `GET …/goal`'s `may_call`.
   - `held_goal` is `null` with `status_withheld`, where you don't read the agent's statuses.
+  - `version` is the goal's version, which a call names so it never settles a goal set since. It's `null` until
+    the goal next changes, for a goal last told before rows kept it.
   - The brief is never in a list: it's `GET …/goal`'s, for the agent's chain.
 - `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"?}` → `201 Agent` with its first
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
@@ -339,7 +341,9 @@ overrule it with another call: the history keeps both, and whoever was overruled
 Who reads it: the agent, whoever answers for it (its chain, its owner or its organization's owners) and
 its deputies read the whole goal; the brief only as its chain reads it. Anyone else in the organization
 that owns it, a member or one of its agents, reads the sentence alone, with `body`, `issue`, `claim` and
-`last_call` null, since those can be about a repository they don't read. Everyone else gets `404`.
+`last_call` null, since those can be about a repository they don't read. A sentence that is the issue's
+reference, or starts with it, comes without it: a goal set as an issue alone, or by assigning one, has
+`sentence` null, and `owner/name#3: fix the build` reads `fix the build`. Everyone else gets `404`.
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
