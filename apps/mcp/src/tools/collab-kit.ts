@@ -261,7 +261,10 @@ async function resolve(
   const { repo } = names;
   const full = owner + "/" + name;
   if (repo === undefined) return noRepository(full);
-  ctx.about.set(repo.id, full);
+  const noted = ctx.about.repo;
+  if (noted !== undefined && noted.id !== repo.id)
+    throw new Error("a call is about one repository: " + noted.full);
+  ctx.about.repo = { id: repo.id, full };
   return { ...names, repo };
 }
 

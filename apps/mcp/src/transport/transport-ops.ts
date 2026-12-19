@@ -347,7 +347,7 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
         ? undefined
         : { id: call.session.sessionId, clientName: call.session.clientName },
     directory: reads(call.env.directory),
-    about: new Map(),
+    about: {},
     async call(callee, fn, asked) {
       const purpose = asked ?? tool.purpose;
       if (
@@ -402,18 +402,26 @@ function sayingLeftOut(
 }
 
 /**
- * The answer instead of a tool's error when the caller can't read a repository the call is about
- * (`ctx.about`): an error's words may rest on what the directory knows of it. Undefined to let the
- * error stand, also when the Repo can't say now. One subrequest for each such repository.
+ * The answer instead of a tool's error when the caller can't read the repository the call is about
+ * (`ctx.about`), or when the Repo can't say now: an error's words may rest on what the directory
+ * knows of it. Undefined to let the error stand. At most one subrequest.
  */
 async function unreadable(ctx: ToolContext): Promise<ToolResult | undefined> {
-  for (const [repoId, full] of ctx.about)
-    try {
-      if (!(await readsRepo(ctx, repoId))) return noRepository(full);
-    } catch {
-      return undefined;
-    }
-  return undefined;
+  const { repo } = ctx.about;
+  if (repo === undefined) return undefined;
+  try {
+    return (await readsRepo(ctx, repo.id))
+      ? undefined
+      : noRepository(repo.full);
+  } catch {
+    // Not "no repository": someone who reads it would believe it gone.
+    return failed(
+      503,
+      "unavailable",
+      "couldn't check that repository just now: try again",
+      repo.full,
+    );
+  }
 }
 
 /**

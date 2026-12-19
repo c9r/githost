@@ -2213,6 +2213,25 @@ describe("the tool table", () => {
     expect(answered).toEqual([]);
   });
 
+  it("keeps a tool's error back while the Repo can't say who reads it", async () => {
+    const w = fakeWorld({
+      repo: (x) =>
+        x.path === "/" && x.method === "GET"
+          ? { status: 503, body: { message: "Service Unavailable" } }
+          : { status: 422, body: { message: "what only a reader is told" } },
+    });
+    const { token } = w.accounts.person;
+    const r = await callTool(w, token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const said = JSON.stringify(r.body);
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(said).toContain("couldn't check that repository just now");
+    expect(said).not.toContain("what only a reader is told");
+    expect(said).not.toContain("no repository");
+  });
+
   it("says a wiki has no page yet only to who reads its repository", async () => {
     const w = fakeWorld({
       repo: (x) => (x.path === "/" ? { status: 200, body: {} } : repoAnswer(x)),
@@ -5793,7 +5812,7 @@ describe("what an agent sees of those around it", () => {
       principal: { ...AGENT, ...as },
       links: "https://git.example.com",
       session: undefined,
-      about: new Map(),
+      about: {},
       directory: reads(bindings.directory),
       call: (_callee, fn) => fn("t"),
     });
