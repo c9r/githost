@@ -4045,7 +4045,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:923",
       check:
         "PATCH /repos/:o/:r and DELETE /repos/:o/:r (and /api/repos/:repo PATCH/DELETE) require can(members:admin).",
-      system: "apps/repo/src/repo/repo-ops.ts:240",
+      system: "apps/repo/src/repo/repo-ops.ts:244",
       anchor: 'const { subject, act } = await can(access, "members:admin");',
       status: "same",
       how: "",
