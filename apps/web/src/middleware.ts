@@ -736,7 +736,14 @@ async function keepingWords(
   const kept: Kept = {
     action: from.pathname + from.search,
     fields: words.fields,
-    sendAs: lost === "another" || words.secret ? null : writer,
+    // A merge or a review is of the commit its page showed (`head`): refused, it's answered from the
+    // page as it is now, since the same form would only be refused again.
+    sendAs:
+      lost === "another" ||
+      words.secret ||
+      (lost.status === 422 && words.fields.some((f) => f.name === "head"))
+        ? null
+        : writer,
     secret: words.secret,
     signedOut,
     ...(lost === "another"
