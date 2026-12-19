@@ -158,18 +158,16 @@ async function tenantReposByName(
   ).json<Directory.ByNameAnswer>();
 }
 
-/** `GET /directory/repos/public` (repo `public`): which of at most 100 repositories are public now. */
-async function publicTenantRepos(
+/** `GET /directory/repos/shown` (repo `shown`): which of at most 100 repositories are public, and which of those show everyone what agents say about them. */
+async function shownTenantRepos(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   ids: readonly number[],
-): Promise<readonly number[]> {
-  const path = "/directory/repos/public?ids=" + ids.join(",");
-  return (
-    await (
-      await callTenant(access, ref, "GET", path)
-    ).json<Directory.PublicAnswer>()
-  ).public;
+): Promise<Directory.ShownAnswer> {
+  const path = "/directory/repos/shown?ids=" + ids.join(",");
+  return await (
+    await callTenant(access, ref, "GET", path)
+  ).json<Directory.ShownAnswer>();
 }
 
 /** `GET /directory/search` (a principal). */
@@ -1815,7 +1813,7 @@ export {
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
-  publicTenantRepos as publicRepos,
+  shownTenantRepos as shownRepos,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
