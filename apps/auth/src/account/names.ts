@@ -24,6 +24,8 @@ const RESERVED = new Set(
     "api acceptance-admin acceptance-agents settings notifications orgs login logout signin signout new explore search admin internal healthz",
     // githost's MCP server and, with the owner's connector, its OAuth endpoints (src/mcp/mcp.ts).
     "mcp oauth",
+    // gh's Dev Tunnels calls for a codespace, served by api at the origin's root.
+    "tunnels",
     // The documentation and the changelog, served on every instance (apps/web/src/pages/docs, changelog).
     "docs changelog",
     "assets _astro r repos agents activity reviews pulls issues seen 404 429 500 favicon.svg favicon.ico robots.txt manifest.webmanifest",

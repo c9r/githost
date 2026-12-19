@@ -411,6 +411,14 @@ The route behind the tool refused. The message is the route's own, and is on thi
 The tool isn't offered to you. An app you connected as yourself has the connector's tools only,
 so it can't commit files, for one. [What the app can do](connect.md#what-the-app-can-do-and-as-whom)
 
+## Codespaces
+
+- **`gh codespace cp` fails partway, from scp**: a bug in gh, on GitHub's codespaces too
+  ([cli/cli#12775](https://github.com/cli/cli/issues/12775)). Add `-e`, or pass `-- -O`:
+  `gh codespace cp -e -c <codespace> file remote:/path`. [Codespaces](../api/codespaces.md#connecting-gh-codespace-ssh-cp-and-ports)
+- **`gh codespace stop` answers 409 `agent-working`**: the agent is working in its machine, and a machine call
+  never ends an agent's work. Stop the agent instead.
+
 ## Running your own instance
 
 The deploy command's errors aren't listed here: each says what to do ([Deploying](../selfhost/deploy.md)).

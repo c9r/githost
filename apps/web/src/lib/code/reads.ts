@@ -58,6 +58,12 @@ export const PULL_FILES_PAGE = 50;
  */
 export class GrantStale extends Error {}
 
+/** Why a pull's head can't be read (its fork deleted, no copy kept here), when `e` is that failure; else null. */
+export const headGoneWhy = (e: unknown): string | null =>
+  e instanceof ApiError && e.status === 409 && e.body["type"] === "head-gone"
+    ? e.message
+    : null;
+
 /** What the code reads call besides /code: each one call, injected so tests fake them without casts. */
 export interface CodeJoins {
   /** For each commit email, the account it names on this host (directory/people.ts commitPeople). */

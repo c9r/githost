@@ -16,7 +16,7 @@ import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms } from "../../../../../lib/collab";
 import { commitPath, pullCommitPath, commitsPath, subject, repoParam } from "../../../../../lib/format";
-import { PULL_COMMITS_PAGE } from "../../../../../lib/code/reads";
+import { PULL_COMMITS_PAGE, headGoneWhy } from "../../../../../lib/code/reads";
 import { flash, load } from "../../../../../lib/page";
 import { repoPage } from "../../../../../lib/repo/page";
 import { pullCommitOf, readPull } from "../../../../../lib/repo/collab";
@@ -40,6 +40,7 @@ const data = await load(Astro, async () => {
   let brought = 0;
   const base = stored.issue.state === "open" && stored.merged === null ? stored.base.ref : stored.base.oid;
   const head = stored.head.oid;
+  let gone: string | null = null;
   const w = await moreWindow(
     (page) =>
       code.pullCommits(name, { base, head, page, pull: num }).then((r) => {
@@ -49,17 +50,23 @@ const data = await load(Astro, async () => {
         return fromList({ items: r.commits.map(pullCommitOf), page: r.page, next: r.page < last ? r.page + 1 : null, last, total: r.listed }, PER);
       }),
     at,
-  );
-  return { pull, w, brought };
+  ).catch((e: unknown) => {
+    // Its fork deleted with no copy here: the page says so, with nothing to list.
+    gone = headGoneWhy(e);
+    if (gone === null) throw e;
+    return null;
+  });
+  return { pull, w, brought, gone };
 });
 if (data instanceof Response) return data;
-const { pull, w, brought } = data;
-const listed = w.total.n;
+const { pull, w, brought, gone } = data;
+const listed = w?.total.n ?? 0;
 // The first 250 commits are listed (as GitHub does); compare counts them all.
 const total = Math.max(brought, listed);
 const cut = total > listed;
-type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<typeof w.more>; kind: "next" } | { more: NonNullable<typeof w.earlier>; kind: "earlier" };
-const rows: Row[] = [
+type W = NonNullable<typeof w>;
+type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<W["more"]>; kind: "next" } | { more: NonNullable<W["earlier"]>; kind: "earlier" };
+const rows: Row[] = w === null ? [] : [
   ...w.head.map((c) => ({ c })),
   ...(w.earlier ? [{ more: w.earlier, kind: "earlier" as const }] : []),
   ...w.chunk.map((c, i) => ({ c, chunk: true as const, ...(i === 0 ? { first: true as const } : {}) })),
@@ -70,7 +77,9 @@ const rows: Row[] = [
 <Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PullHeader me={Astro.locals.me?.name} canWeighIn={abilities(Astro.locals.me, repo, pull).can_review.ok} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total} />
-    {listed === 0 ? (
+    {gone !== null ? (
+      <Blankslate level={2} icon="trash" title="Gone with the fork">{gone}</Blankslate>
+    ) : listed === 0 ? (
       <Blankslate level={2} icon="git-commit" title={pull.merged ? "Its commits are in the base branch" : "No commits beyond the base"}>
         {pull.merged ? <>Merged{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(name, pull.merge_commit_sha)} /></>}: its commits are in the history of {pull.base.ref}.</> : <>The head is already in {pull.base.ref}.</>}
       </Blankslate>

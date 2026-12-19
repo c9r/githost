@@ -34,6 +34,8 @@ function describe(body: unknown): string {
   switch (get("kind")) {
     case "wake":
       return `a wake: agent ${id("agentId")}`;
+    case "gone":
+      return `word that nothing listens: agent ${id("agentId")}`;
     case "took":
       return `a wake's answer: agent ${id("agentId")}`;
     case "session/moved":

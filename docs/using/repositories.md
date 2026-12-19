@@ -51,6 +51,9 @@ made and deleted; **Recent activity** on the Overview links to it.
 
 ## Branches in the browser
 
+The branch picker on the **Code** tab lists the branches pushed most recently first, and finds any
+branch by name.
+
 Anyone who can write to the repository can make a branch without a clone. Choose **New branch** on the **Branches** page, or
 type a name in the branch picker on the **Code** tab and choose **Create branch**. Say which branch it starts from.
 
