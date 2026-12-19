@@ -439,14 +439,16 @@ describe("a wiki's search", () => {
     );
     expect(first.done).toBe(false);
     expect(rest.map((s) => s.done)).toEqual([false, false, true]);
-    // The first step of a wiki never indexed: 100 pages, their words.
-    expect(first.read).toBeLessThan(5_000);
+    // A step reads a row for each page indexed already, and writes about 3 a page it indexes (its row
+    // and the index's): 9 read and 300 written for the first 100 of these, on GitHub's machines.
+    expect(first.read).toBeLessThan(100);
+    expect(first.written).toBeLessThan(100 * 4);
     // Two pages changed: a row read for each page there, and only those two rewritten.
     expect(two.done).toBe(true);
     expect(two.read).toBeLessThan(400 + 200);
     expect(two.written).toBeLessThan(400);
-    // Nothing moved: no rows at all past the tip's check.
-    expect(idle).toEqual({ read: 1, written: 0, done: true });
+    // Nothing moved: the tip and the index's own row, and nothing written.
+    expect(idle).toEqual({ read: 3, written: 0, done: true });
   });
 
   it("finds a page too long to index by its title", async () => {
