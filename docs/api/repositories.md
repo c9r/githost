@@ -83,6 +83,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
 - `PUT …/restore/:id/object?path=` with the bytes (at most 64 MiB), or in parts: `POST …/restore/:id/uploads?path=` → `{upload, partSize}`, then `PUT …/uploads/:upload/parts/:n?path=` → `{partNumber, etag}`, then `POST …/uploads/:upload/complete?path=` `{parts}`.
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
+- `POST …/restore/publish` → `{visibility}`. After the commit, makes the repository public if the export says it was. 409 if it wasn't, if its owner made the repository rather than the restore, or if anyone has acted in it since. 422 for a fork or a wiki.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
 

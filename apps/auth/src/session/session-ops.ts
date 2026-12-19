@@ -77,6 +77,7 @@ import * as UsageOps from "../usage/usage-ops.ts";
 import * as Machine from "../machine/machine.ts";
 import * as MachineOps from "../machine/machine-ops.ts";
 import * as MachineSql from "../machine/machine-sql.ts";
+import { failedWhy } from "@githost/lib/failed-turn";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
 import * as SessionSql from "./session-sql.ts";
@@ -504,7 +505,8 @@ function recompact(context: Account.Context): void {
  * What stopped the agent that nobody chose, and what it's about, or null while it works, rests with
  * nothing against it, or was stopped by someone. Its home counts the agents stopped by one thing
  * together, so `about` is the one thing that would put it right (MECHANISMS.md "Home"). A budget
- * above it is known spent here by what it refused: its last turn, or a wake (`heldAt`).
+ * above it is known spent here by what it refused: its last turn, or a wake (`heldAt`). Its own being
+ * spent is enough by itself, with a session still open or none yet: no call of its goes until it's funded.
  */
 function stoppedOf(
   context: Account.Context,
@@ -517,24 +519,34 @@ function stoppedOf(
   const session =
     SessionSql.selectOpen(sql, accountId) ??
     SessionSql.selectNewest(sql, accountId);
-  if (session === undefined) return null;
   // Its person closed it on their own machine: that's how such a run is over, not a stop.
-  if (session.state === "ended" && session.endedWhy === ENDED_THERE)
+  if (session?.state === "ended" && session.endedWhy === ENDED_THERE)
     return null;
   const budgetId = LedgerSql.selectFrom(sql, accountId);
   const spentAt =
     budgetId === accountId
       ? Ledger.spentAt(LedgerSql.booksOf(context))
       : heldAt;
-  const ending = Ending.endingOf({
-    state: session.state,
-    endedWhy: session.endedWhy,
-    wakeRefused: session.wakeRefused,
-    waitsUntil: session.waitsUntil,
-    exhausted: spentAt !== null,
-    by: null,
-  });
-  if (ending === null || !Ending.folds(ending.cause)) return null;
+  const ending =
+    session === undefined
+      ? null
+      : Ending.endingOf({
+          state: session.state,
+          endedWhy: session.endedWhy,
+          wakeRefused: session.wakeRefused,
+          waitsUntil: session.waitsUntil,
+          exhausted: spentAt !== null,
+          by: null,
+        });
+  if (ending === null && budgetId === accountId && spentAt !== null)
+    return {
+      cause: "budget",
+      about: budgetAbout(context, budgetId),
+      since: spentAt,
+      until: null,
+    };
+  if (session === undefined || ending === null || !Ending.folds(ending.cause))
+    return null;
   return {
     cause: ending.cause,
     about: aboutOf(context, session, ending.cause, budgetId),
@@ -544,6 +556,29 @@ function stoppedOf(
         : (session.endedAt ?? session.since),
     until: ending.until,
   };
+}
+
+/** Who a spent budget waits on: the account whose it is, or for its own, whoever last gave it money, or made it. */
+function budgetAbout(
+  context: Account.Context,
+  budgetId: number | undefined,
+): Ingest.AgentStopped["about"] {
+  const { accountId } = context.entity;
+  const account = (id: number): Ingest.AgentStopped["about"] => ({
+    kind: "account",
+    id: String(id),
+  });
+  if (budgetId !== undefined && budgetId !== accountId)
+    return account(budgetId);
+  const given = LedgerSql.booksOf(context).money.findLast(
+    (e) => e.agentId === accountId && e.microUsd > 0,
+  );
+  return account(
+    given?.otherId ??
+      given?.byId ??
+      AgentsSql.selectTree(context.sql, accountId)?.creatorId ??
+      accountId,
+  );
 }
 
 /** The one thing that would put a stop right. */
@@ -560,19 +595,7 @@ function aboutOf(
   });
   switch (cause) {
     case "budget":
-      // Its own share spent: whoever last gave it money, or made it.
-      if (budgetId === undefined || budgetId === accountId) {
-        const given = LedgerSql.booksOf(context).money.findLast(
-          (e) => e.agentId === accountId && e.microUsd > 0,
-        );
-        return account(
-          given?.otherId ??
-            given?.byId ??
-            AgentsSql.selectTree(context.sql, accountId)?.creatorId ??
-            accountId,
-        );
-      }
-      return account(budgetId);
+      return budgetAbout(context, budgetId);
     case "limit":
       // No session says which Claude login it's on, only whose: githost's own container runs on its
       // owner's key, Remote Control on the login of the person it answers to, a computer on its own.
@@ -1173,7 +1196,7 @@ async function startSession(
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const key = await startKey(by, body);
-  const again = startedAgain(context, key);
+  const again = startedAgain(access, key);
   if (again !== undefined) return again;
   const budget = await BudgetSpendOps.standing(context, access.rid);
   return await startAs(access, by, body, { mark, budget }, null, now, key);
@@ -1213,9 +1236,10 @@ async function startKey(
 
 /** The live session this very start already started, answered again; undefined when it's none. */
 function startedAgain(
-  context: Account.Context,
+  access: Account.ContextAccess,
   key: string,
 ): Session.Started | undefined {
+  const { context } = access;
   const live = SessionSql.selectLive(context.sql, context.entity.accountId);
   if (
     live === undefined ||
@@ -1223,7 +1247,7 @@ function startedAgain(
   )
     return undefined;
   return {
-    ...Session.viewOf(live),
+    ...viewFor(access, live),
     pending: pendingOf(context, live),
     again: true,
   };
@@ -1499,7 +1523,7 @@ async function startAs(
   const started = SessionSql.select(sql, ref);
   if (started === undefined) throw noSession();
   return {
-    ...Session.viewOf(started),
+    ...viewFor(access, started),
     pending: pendingOf(context, ref),
     again: false,
   };
@@ -2118,7 +2142,7 @@ async function wakeFunded(
   await enqueueWake(access, live, by);
   const woken = SessionSql.select(access.context.sql, live) ?? live;
   return {
-    ...Session.viewOf(woken),
+    ...viewFor(access, woken),
     pending: pendingOf(access.context, live),
     again: false,
   };
@@ -2699,7 +2723,7 @@ async function setGoal(
   });
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
-  return Session.viewOf(after);
+  return viewFor(access, after);
 }
 
 /** What the live session is told of its agent's goal. */
@@ -2784,7 +2808,7 @@ async function setRole(
       enqueuePrepare(context, live.id, 0, now);
     });
     return {
-      ...Session.viewOf(live),
+      ...viewFor(access, live),
       pending: pendingOf(context, live),
       again: false,
     };
@@ -2819,7 +2843,7 @@ async function setRole(
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return {
-    ...Session.viewOf(after),
+    ...viewFor(access, after),
     pending: pendingOf(context, after),
     again: false,
   };
@@ -3215,6 +3239,40 @@ function undoStart(
   );
 }
 
+/**
+ * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it: a
+ * session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
+ * read, as the transcript is, by the agent, its person owner and its chain with a full credential, and
+ * by whoever wrote it. Anyone else who may see the session or the goal (an owner of its organization, a
+ * deputy, a site administrator, a fine-grained token) gets it without them. Callers have settled that
+ * whoever is in its chain is still a member (requireReader, requireMayRun).
+ */
+function readsBrief(access: Account.ContextAccess, by: number): boolean {
+  const principal = AccountOps.principalOf(access);
+  return (
+    principal !== undefined &&
+    principal.token === null &&
+    (AccountOps.isSelf(access) ||
+      AccountOps.isPersonOwner(access) ||
+      principal.id === by ||
+      chainOf(access.context).includes(principal.id))
+  );
+}
+
+/**
+ * A session as this caller reads it: without its brief for one who may not read that. Whoever last set
+ * its goal wrote it: the start, or a goal set since, which replaces it (followGoal).
+ */
+function viewFor(
+  access: Account.ContextAccess,
+  session: Session.Val,
+): Session.View {
+  const view = Session.viewOf(session);
+  return readsBrief(access, session.goalSetBy)
+    ? view
+    : { ...view, message: null };
+}
+
 /** GET /session: its newest session; 404 when it has none. */
 async function getSession(
   access: Account.ContextAccess,
@@ -3233,7 +3291,7 @@ async function getSession(
       type: "no-session",
       message: "No session",
     });
-  return withLink(access, Session.viewOf(newest), newest);
+  return withLink(access, viewFor(access, newest), newest);
 }
 
 /**
@@ -3367,7 +3425,7 @@ async function detailsOf(
   return sessions.map((session) => {
     const { id, doing } = session;
     return {
-      ...Session.viewOf(session),
+      ...viewFor(access, session),
       usage:
         doing === null
           ? null
@@ -4214,10 +4272,15 @@ async function tellRested(
  */
 async function sessionMoved(
   access: Account.ContextAccess,
-  body: Session.MovedBody,
+  said: Session.MovedBody,
   now: number,
 ): Promise<void> {
   const { context } = access;
+  // A failed turn's own text is the transcript's: kept, told and shown as its cause alone.
+  const body = {
+    ...said,
+    why: said.why === null ? null : failedWhy(said.why),
+  };
   requireActingFor(access, context.entity.accountId);
   if (body.agentId !== context.entity.accountId)
     throw invalid("agentId: this agent's");
@@ -4490,7 +4553,9 @@ function sessionHeard(
     // Its machine back from a nap records nothing, as a runner's plain wake doesn't: the timeline is
     // for what someone did, and "resumed" is a person picking the conversation up (beginOnMachine).
     if (back) SessionSql.move(context.sql, live, "running", Date.now(), {});
-    if (SessionSql.markHeard(context.sql, live) || back) recompact(context);
+    const heard = SessionSql.markHeard(context.sql, live);
+    if (heard) SessionSql.logUnheard(live.unheardAt, body.at, "listen");
+    if (heard || back) recompact(context);
   });
 }
 
@@ -4885,6 +4950,7 @@ export {
   isFinalRefusal,
   refreshAgent,
   requireMayRun,
+  readsBrief,
   requireReader,
   setGoal,
   setRole,

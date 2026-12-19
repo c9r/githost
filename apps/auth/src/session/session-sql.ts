@@ -22,6 +22,7 @@ import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
 import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
+import causes0001 from "../../migrations/session-causes/0001-failed-causes.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -62,6 +63,19 @@ const sessionMigrations: readonly Migration[] = [
     version: 1,
     name: "model-choice",
     sql: modelChoice0001,
+  },
+];
+
+/**
+ * Failed turns' stored words made causes: an aspect of its own, after session's, so it runs on
+ * every object whatever numbers that aspect's record already holds. Append only.
+ */
+const causesMigrations: readonly Migration[] = [
+  {
+    aspect: "session-causes",
+    version: 1,
+    name: "failed-causes",
+    sql: causes0001,
   },
 ];
 
@@ -380,6 +394,23 @@ function insertModStart(
   return selectModStart(sql, accountId, answer.key) ?? answer;
 }
 
+/**
+ * How long a running session went without anything taking its messages, and what ended that: a listen,
+ * or the state it moved to. Clearing `unheardAt` erases its time, so this line is its only record. It
+ * names no one.
+ */
+function logUnheard(
+  unheardAt: number | null,
+  until: number,
+  cleared: "listen" | Session.State,
+): void {
+  if (unheardAt === null) return;
+  console.info("session/unheard: cleared", {
+    ms: Math.max(until - unheardAt, 0),
+    cleared,
+  });
+}
+
 /** What a move may carry beside its state. */
 interface SessionMove {
   /** Ending: why. */
@@ -445,6 +476,7 @@ function moveSession(
       ref.id,
     )
     .toArray();
+  if (to !== before.state) logUnheard(before.unheardAt, now, to);
   if (to === "ended")
     sql
       .exec(
@@ -1161,6 +1193,7 @@ export {
   setRemoteControl,
   upsertPrepare,
   selectRenewedBy,
+  causesMigrations,
   sessionMigrations as migrations,
   advanceMoveSeq,
   clearGuide,
@@ -1173,6 +1206,7 @@ export {
   markHeard,
   markListed,
   markWoken,
+  logUnheard,
   markUnheard,
   moveSession as move,
   noteHeard,

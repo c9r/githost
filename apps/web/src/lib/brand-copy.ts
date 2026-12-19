@@ -8,7 +8,8 @@ export const COPY = {
   /** v2 has no 404 line; written here in its craft and voice. */
   notFound: {
     title: "Page not found",
-    body: "Either it doesn't exist, or it's in a repository you can't read. If it's private, one of its admins can give you access.",
+    /** Settings pages answer this too, to someone who can read the repository but not change it. */
+    body: "Either it doesn't exist, or you don't have access to it. If you need access, ask one of its admins.",
     /** Signed out: a private page reads as missing until you sign in. */
     bodySignedOut:
       "Either it doesn't exist, or it's private. If you have access, sign in to see it.",

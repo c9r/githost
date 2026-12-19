@@ -192,6 +192,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
   statuses: routeSaid,
+  agents: routeSaid,
   record: routeRecord,
   provenance: routeProvenance,
   "push-hooks": routePushHooks,

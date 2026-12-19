@@ -1,6 +1,6 @@
 // A wiki's pages found by what's in them (program#395): the repository search's Wiki kind. A wiki is
 // a repository, so this is its code search, asked for its pages alone and shown as pages.
-import { nameOfTitle, titleOf } from "./wiki.ts";
+import { nameOfTitle, pagesOnly, titleOf } from "@githost/repo/wiki-links";
 
 /** A piece of a passage, and whether the search matched it. */
 export type Piece = readonly [text: string, hit: boolean];
@@ -31,12 +31,8 @@ export function pagesQuery(
   const terms = q.match(term) ?? [];
   const ignored = terms.filter((t) => ELSEWHERE.test(t));
   const words = terms.filter((t) => !ELSEWHERE.test(t)).join(" ");
-  // The wiki's own files (_Sidebar.md, _Footer.md, _Renamed.md) name pages without being any.
   return {
-    q:
-      words === ""
-        ? null
-        : `(${words}) extension:md -path:_Sidebar.md -path:_Footer.md -path:_Renamed.md`,
+    q: words === "" ? null : pagesOnly(words),
     ignored,
   };
 }
