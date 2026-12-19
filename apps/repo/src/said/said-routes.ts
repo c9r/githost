@@ -18,9 +18,9 @@ const SAID_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/statuses",
     accepts: [principal, COLLAB],
-    subrequests: 9,
+    subrequests: 7,
     summary:
-      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever has a role here, and by whoever else reads the issues while the setting `publicStatuses` is on. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it, and whether it is shown here (Said.Readers). What its words name is looked up in the directory (3), and whether each is public, and shows everyone what agents say about it, asked of its owner's Tenant (the directory for whose, 1, and ≤4 Tenants). A repeat changes nothing.",
+      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever has a role here, and by whoever else reads the issues while the setting `publicStatuses` is on. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it, and whether it is shown here (Said.Readers). What its words name is looked up in the directory (1), and whether each is public, and shows everyone what agents say about it, asked of its owner's Tenant (the directory for whose, 1, and ≤4 Tenants). A repeat changes nothing.",
   },
   {
     aspect: "said",
