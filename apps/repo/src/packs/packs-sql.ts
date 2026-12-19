@@ -1239,9 +1239,7 @@ function selectRootsBase(sql: SqlStorage): RootsBase | undefined {
       count: number;
       visible: number;
       queries: string;
-    }>(
-      "SELECT key, count, visible, queries FROM pack_roots_base WHERE id = 1",
-    )
+    }>("SELECT key, count, visible, queries FROM pack_roots_base WHERE id = 1")
     .toArray();
   return row;
 }

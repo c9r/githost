@@ -132,9 +132,8 @@ const folded = (sql: SqlStorage): [string, boolean][] =>
 
 /** The log's length, and whether the list of roots is exactly what the queries find. */
 const logged = (sql: SqlStorage): number =>
-  sql
-    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots_changed")
-    .one().n;
+  sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots_changed").one()
+    .n;
 
 describe("reclaim's roots log", () => {
   it("reads the tables a query joins, not only the one it's from", () => {
@@ -348,13 +347,9 @@ describe("reclaim's roots log", () => {
     await inRepo(9814, async (c) => {
       // A push between such a job's start and the deploy was never logged.
       expect(PacksSql.selectRootsBase(c.sql)).toBe(undefined);
-      expect(ReclaimOps.rootsChanged(c.sql, 9814)).toBe(
-        true,
-      );
+      expect(ReclaimOps.rootsChanged(c.sql, 9814)).toBe(true);
       await ReclaimOps.copyRoots(c);
-      expect(ReclaimOps.rootsChanged(c.sql, 9814)).toBe(
-        false,
-      );
+      expect(ReclaimOps.rootsChanged(c.sql, 9814)).toBe(false);
     });
   });
 

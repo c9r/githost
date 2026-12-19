@@ -199,11 +199,7 @@ async function syncRoots(
       ROOTS_DELTA_MAX,
       Math.max(ROOTS_DELTA_MIN, Math.floor((base?.count ?? 0) / 8)),
     );
-    if (
-      base?.key !== null &&
-      base?.key !== undefined &&
-      delta <= bound
-    )
+    if (base?.key !== null && base?.key !== undefined && delta <= bound)
       return { asked, marked, done };
     await rebase(context);
     // Stored: its rows settle, a page at a time, before anything folds or a job starts.

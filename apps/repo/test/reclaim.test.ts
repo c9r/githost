@@ -1759,7 +1759,13 @@ describe("reclaim", () => {
       kind: "scan",
       value: {
         packs: [
-          { key: pick, bytes: 1000, live: 400, unreachable: 600, duplicates: 0 },
+          {
+            key: pick,
+            bytes: 1000,
+            live: 400,
+            unreachable: 600,
+            duplicates: 0,
+          },
         ],
         reachable: 1,
         missing: 0,
@@ -1796,9 +1802,7 @@ describe("reclaim", () => {
     expect(await listed()).toEqual([pick]);
     await inRepo(9292, (c) => {
       expect(
-        c.sql
-          .exec("SELECT 1 FROM pack_garbage WHERE key = ?", pick)
-          .toArray(),
+        c.sql.exec("SELECT 1 FROM pack_garbage WHERE key = ?", pick).toArray(),
       ).toEqual([]);
       // What runs the rewrite again is queued already.
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBeDefined();
