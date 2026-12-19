@@ -410,7 +410,10 @@ function found(
   return same.length === 1 ? (same[0]?.oid ?? null) : null;
 }
 
-/** The git name of the record's signer (stored as JSON `{accountId, name}`), or "" for none. */
+/**
+ * The git name of the record's signer, or "" for none: what its commit's author line says, which the
+ * row keeps as `claimed` where the pusher is someone else (record.ts RecordWho).
+ */
 function whoOf(stored: string | null): string {
   if (stored === null) return "";
   let v: unknown;
@@ -419,12 +422,13 @@ function whoOf(stored: string | null): string {
   } catch {
     return stored;
   }
-  return typeof v === "object" &&
-    v !== null &&
-    "name" in v &&
-    typeof v.name === "string"
-    ? v.name
-    : "";
+  if (typeof v !== "object" || v === null) return "";
+  const claimed: unknown = Reflect.get(v, "claimed");
+  const name: unknown = Reflect.get(
+    typeof claimed === "object" && claimed !== null ? claimed : v,
+    "name",
+  );
+  return typeof name === "string" ? name : "";
 }
 
 /** The engine's history of `path` from the default branch's tip, oldest last. */

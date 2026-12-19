@@ -20,6 +20,7 @@
     "./routing": "./src/routing.ts",
     "./shed": "./src/shed.ts",
     "./route-table": "./src/route-table.ts",
+    "./rows-declared": "./src/rows-declared.ts",
     "./domain-fetch": "./src/domain-fetch.ts",
     "./domain-fetch-stream": "./src/domain-fetch-stream.ts",
     "./object-name": "./src/object-name.ts",

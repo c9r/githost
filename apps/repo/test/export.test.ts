@@ -1889,6 +1889,65 @@ describe("restore", () => {
     ]).toEqual(["column", "index", "update", "delete", "insert", "rebuild"]);
   });
 
+  it("credits an issue file's history to who pushed it, in an export from before record-credit too", async () => {
+    const src = await repository("private");
+    const sha = "5".repeat(40);
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO commit_pushes (oid, agent_id, seq, at, act) VALUES (?, ?, 1, 1000, 0)",
+        sha,
+        OWNER_ID,
+      );
+      // As it was stored before: the commit's author line, another account's.
+      s.exec(
+        "INSERT INTO record_history (subject, sha, at, author, changed, body, comments, created) VALUES ('issues/wrap.md', ?, 1000, ?, '[]', 0, '[]', 1)",
+        sha,
+        JSON.stringify({ accountId: OTHER_ID, name: "other" }),
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.migrations).toContain("record-credit/1");
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", {
+        manifest: {
+          ...m,
+          migrations: m.migrations.filter((k) => k !== "record-credit/1"),
+        },
+      }),
+      201,
+    );
+    for (const { name, rows } of m.tables)
+      if (rows > 0)
+        await body(
+          await restore(
+            dst.name,
+            "POST",
+            `/${id}/tables/${name}`,
+            await body<{ columns: string[]; rows: unknown[][] }>(
+              await call(src.name, "GET", `/${m.id}/tables/${name}`),
+            ),
+          ),
+        );
+    await body(await restore(dst.name, "POST", `/${id}/commit`));
+    const got = await sql(dst.repoId, (s) =>
+      s
+        .exec<{ who: number; pusher: number; claimed: string }>(
+          "SELECT json_extract(h.author, '$.accountId') AS who, c.agent_id AS pusher, json_extract(h.author, '$.claimed.name') AS claimed " +
+            "FROM record_history h JOIN commit_pushes c ON c.oid = h.sha WHERE h.sha = ?",
+          sha,
+        )
+        .one(),
+    );
+    expect(got.pusher).toEqual(expect.any(Number));
+    expect(got).toEqual({
+      who: got.pusher,
+      pusher: got.pusher,
+      claimed: "other",
+    });
+  });
+
   it("takes an export from before an aspect was retired, its tables dropped after (answers, 12-17)", async () => {
     const src = await repository("private");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);

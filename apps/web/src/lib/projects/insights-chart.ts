@@ -59,20 +59,32 @@ export function numberText(n: number): string {
 
 export function chartModel(read: Insights): ChartModel {
   const { chart, x, groups, values } = read;
-  const kept = groups.length > SLOTS ? groups.slice(0, SLOTS - 1) : groups;
-  const series: Series[] = kept.map((g, i) => ({
-    key: g.key,
-    name: g.name,
-    slot: i + 1,
-    values: x.map((_, xi) => values[xi]?.[i] ?? 0),
-  }));
-  if (groups.length > SLOTS)
+  // "No <field>" is neutral, as Other is, and takes no slot: the strong colors go to real values.
+  const indexed = groups.map((g, i) => ({ g, i }));
+  const set = indexed.filter(({ g }) => g.key !== "none");
+  const fold = set.length > SLOTS;
+  const kept = fold ? set.slice(0, SLOTS - 1) : set;
+  const folded = fold ? set.slice(SLOTS - 1) : [];
+  const series: Series[] = indexed.flatMap(({ g, i }) => {
+    const slot = g.key === "none" ? 0 : kept.findIndex((k) => k.i === i) + 1;
+    return slot === 0 && g.key !== "none"
+      ? []
+      : [
+          {
+            key: g.key,
+            name: g.name,
+            slot,
+            values: x.map((_, xi) => values[xi]?.[i] ?? 0),
+          },
+        ];
+  });
+  if (fold)
     series.push({
       key: "other",
-      name: `Other (${String(groups.length - kept.length + read.more.groups)})`,
+      name: `Other (${String(folded.length + read.more.groups)})`,
       slot: 0,
       values: x.map((_, xi) =>
-        (values[xi] ?? []).slice(kept.length).reduce((a, b) => a + b, 0),
+        folded.reduce((a, { i }) => a + (values[xi]?.[i] ?? 0), 0),
       ),
     });
   const totals = x.map((_, xi) =>
