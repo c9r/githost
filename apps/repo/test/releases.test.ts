@@ -148,6 +148,7 @@ function fakes(
         claimWiki: () => Promise.reject(new Error("unused")),
         settle: () => Promise.reject(new Error("unused")),
         restore: async () => undefined,
+        wikiOf: async () => null,
         markDeleted: async () => undefined,
         release: async () => undefined,
         placeholders: () => Promise.resolve(new Map()),
