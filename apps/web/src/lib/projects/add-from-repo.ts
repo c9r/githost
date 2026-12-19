@@ -26,6 +26,8 @@ export interface AddRow {
   readonly title: string;
   readonly pull: boolean;
   readonly state: "open" | "closed" | "merged";
+  /** A draft pull request. */
+  readonly draft: boolean;
 }
 
 export interface AddFromRepo {
@@ -129,6 +131,7 @@ export async function addFromRepo(
     pull: e.kind === "pull",
     state:
       e.mergedAt !== null ? "merged" : e.state === "open" ? "open" : "closed",
+    draft: e.pull?.draft === true,
   }));
   return {
     ...base,
