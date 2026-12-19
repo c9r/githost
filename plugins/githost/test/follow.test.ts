@@ -26,6 +26,7 @@ void test("a conversation opened with /clear has its own run and transcript, the
   const files = new Map<string, string>();
   const store = new Map<string, unknown>();
   const held = new Map<string, string>();
+  const closed = new Set<string>();
   const calls: { tool: string; args: Record<string, unknown> }[] = [];
   const waits: Promise<unknown>[] = [];
   let id = ONE;
@@ -43,6 +44,7 @@ void test("a conversation opened with /clear has its own run and transcript, the
     if (tool === "append_transcript") {
       const s = String(args.session);
       held.set(s, (held.get(s) ?? "") + String(args.text));
+      if (args.last === true) closed.add(s);
       return { bytes: bytes(held.get(s) ?? "").byteLength, final: false };
     }
     if (tool === "session") return { session: null };
@@ -127,6 +129,8 @@ void test("a conversation opened with /clear has its own run and transcript, the
   await turn("first");
   // /clear: the conversation ends, and the process goes on under another id.
   await fire("session.end", { reason: "clear", sessionId: ONE });
+  // Ended, it's closed on githost then, not only once a later session here catches up.
+  assert.ok(closed.has(`run-${ONE}`));
   id = TWO;
   // What Claude Code has in the new file by then: /clear's own lines.
   const own = [

@@ -3922,6 +3922,9 @@ export function register(on: On): void {
         ? undefined
         : (async () => {
             await s.shipper.ended(s.id);
+            // What's left, and the closing piece: what doesn't make it in time goes from the next
+            // session here (catchUp).
+            await s.shipper.ship(s.id);
             const kept = await s.shipper.kept(s.id);
             if (kept !== undefined)
               await callWithin($, END_MS, "end_session", {
