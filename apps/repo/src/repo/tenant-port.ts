@@ -123,6 +123,15 @@ interface TenantPort {
     actorId: Repo.AccountId,
     after: number,
   ): Promise<Reach.TeamsExpandAnswer>;
+  /**
+   * `GET /reach/approvers`: the people who administer the repository, by id, at most 20, but for
+   * `except`. ci tells them of a run held for approval.
+   */
+  approvers(
+    tenantId: Repo.AccountId,
+    repoId: number,
+    except: Repo.AccountId | null,
+  ): Promise<readonly Repo.AccountId[]>;
   /** `POST /reach/members/which`: whether this account is an owner of the organization, as it stands. */
   owns(orgId: Repo.AccountId, accountId: Repo.AccountId): Promise<boolean>;
   /** `GET /issue-types`: the owner's issue types (GitHub's: an organization's; [] for a person). */

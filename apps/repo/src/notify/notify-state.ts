@@ -8,7 +8,12 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
-import { facetsOf, wroteKey, type Facets } from "../inbox/inbox-json.ts";
+import {
+  APPROVAL,
+  facetsOf,
+  wroteKey,
+  type Facets,
+} from "../inbox/inbox-json.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -327,6 +332,29 @@ function subjectChange(
   }
 }
 
+/**
+ * A run's approval, asked for or given: a facet a workflow, whose value is the head that waits, so a
+ * newer push asks again and an approval leaves nothing waiting. Null for any other event of a run.
+ */
+function approvalChange(event: Events.Val): NotifyChange | null {
+  const { workflow, headOid, pull } = event.payload;
+  if (typeof workflow !== "string" || typeof headOid !== "string") return null;
+  if (pull === undefined) return null;
+  const name = APPROVAL + workflow;
+  return event.type === "runs.approved"
+    ? facet(name, headOid, "")
+    : facet(name, "", headOid);
+}
+
+/** The approvals `headOid`'s runs waited for, over: their pull request closed. */
+const approvalsOver = (
+  workflows: readonly string[],
+  headOid: string,
+): NotifyChange =>
+  workflows
+    .map((w) => facet(APPROVAL + w, headOid, ""))
+    .reduce(both, UNCHANGED);
+
 /** Who stopped the agent whose merge this put down (`stopped: {by}`), as the event carries it. */
 function stoppedBy(v: unknown): string {
   const by: unknown =
@@ -441,6 +469,8 @@ function stateFor(
 export type { NotifyChange as Change };
 export {
   UNCHANGED,
+  approvalChange,
+  approvalsOver,
   both,
   editsFile,
   facet,

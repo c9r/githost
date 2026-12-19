@@ -161,6 +161,7 @@ async function withRepo<T>(
               }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
+            approvers: () => Promise.reject(new Error("unused")),
             owns: async () => false,
             issueTypes: async () => [],
             deliver: async (to, body) => {
