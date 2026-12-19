@@ -3406,7 +3406,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:179",
     check: "A connector (`ghu_`) token verifies only inside /mcp.",
-    system: "apps/auth/src/credential/credential-ops.ts:921",
+    system: "apps/auth/src/credential/credential-ops.ts:1177",
     anchor: 'params.via !== "mcp" ||',
     status: "same",
     how: "[G-rest-6] It must come via mcp with mcp in aud, else 401.",
@@ -3453,7 +3453,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1449",
+    system: "apps/auth/src/credential/credential-ops.ts:1705",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
@@ -4062,7 +4062,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2094",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2105",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4074,7 +4074,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2091",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2102",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4605,7 +4605,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2157",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2168",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -5955,7 +5955,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/hooks/api.ts:225",
     check: 'hook name must be "web".',
-    system: "packages/rest/src/webhooks.ts:104",
+    system: "packages/rest/src/webhooks.ts:123",
     anchor: 'throw invalid("name must be web");',
     status: "same",
     how: "[G-rest-224] Same 422.",
@@ -6013,7 +6013,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/hooks/api.ts:110",
     check: "content_type json or form.",
-    system: "packages/rest/src/webhooks.ts:91",
+    system: "packages/rest/src/webhooks.ts:110",
     anchor: 'throw invalid("config.content_type must be json or form");',
     status: "same",
     how: "[G-rest-229] Same 422; the Repo's own body takes only json or form (400 otherwise).",
