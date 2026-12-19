@@ -195,8 +195,9 @@ type CollabEventType =
   | "provenance.session_attached"
   // Spend (spend-ops.ts tellSpent): the budget an agent worked on an issue here from is used up.
   | "budget.spent"
-  // Overlap: a push's ref newly shared paths with another ref's open work. No longer recorded (the
-  // overlap aspect, which wrote it, is retired); kept for the rows feeds already hold.
+  // Overlaps (overlaps-ops.ts recordFound): a push made its branch newly share paths with others' open
+  // work: one row per push, naming the first of them and how many more (rows from before 2026-12-19
+  // were one per pair, with no `more`).
   | "overlap.found";
 
 type EventType = ShellEventType | CollabEventType;
