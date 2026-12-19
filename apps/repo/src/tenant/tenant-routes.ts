@@ -131,7 +131,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "shown")],
     subrequests: 0,
     summary:
-      "Which of these agents (?ids=, 1 to 100) have a role on a repository, for its Agents page: {agents: ids}. Judged as a request of theirs is (judgedRank), over the whole chain this Tenant keeps for each, without what being public gives. About 15 rows read for each, and 12 more for each agent above it: at most 100 for one whose chain is as deep as one may be (MAX_CHAIN), 10,000 for a page.",
+      "Which of these agents (?ids=, 1 to 100) have a role on a repository, for its Agents page: {agents: ids}. Judged as a request of theirs is (judgedRank), over the whole chain this Tenant keeps for each, without what being public gives. About 8 rows read for each, its own and its chain's person's, however deep its chain: at most 10, 1,000 for a page.",
     rows: { read: 20, written: 0 },
   },
   {
