@@ -6692,6 +6692,13 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await waits()).toEqual([]);
     await tell(wrote("agent", 9, [A.person], hours(25)));
     expect(await waits()).toEqual([]);
+    // A person and an agent asked: not people's alone to move, until the agent has written.
+    await tell(wrote("agent", 10, [A.person, A.orgAgent], hours(1)));
+    expect(await waits()).toEqual([{ on: "mention", person: false }]);
+    await tell(wrote("orgAgent", 10, [], hours(1)));
+    expect(await waits()).toEqual([{ on: "mention", person: true }]);
+    await tell(wrote("person", 10, [], hours(1)));
+    expect(await waits()).toEqual([]);
     // Closed, nobody is waited for there.
     await tell(wrote("agent", 3, [A.person], hours(1)));
     expect(await waits()).toEqual([{ on: "mention", person: true }]);
