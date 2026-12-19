@@ -3277,12 +3277,7 @@ async function getSession(
 ): Promise<Session.View> {
   await requireReader(access);
   const { context } = access;
-  const newest = SessionSql.list(
-    context.sql,
-    context.entity.accountId,
-    null,
-    1,
-  )[0];
+  const newest = currentOf(context.sql, context.entity.accountId);
   if (newest === undefined)
     throw new HttpError({
       status: 404,
@@ -3354,15 +3349,24 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
   };
 }
 
-/** The agent's current session for whoami: its newest, or null. */
+/**
+ * The agent's current session: the newest not ended, else its newest. Not simply the newest: a renewal
+ * that didn't start ended after its old session was put back to work, and that one is the agent's.
+ */
+function currentOf(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  return (
+    SessionSql.selectOpen(sql, accountId) ??
+    SessionSql.list(sql, accountId, null, 1)[0]
+  );
+}
+
+/** The agent's current session for whoami (currentOf), or null. */
 function currentSession(context: Account.Context): Session.View | null {
   if (context.entity.type !== "Bot") return null;
-  const newest = SessionSql.list(
-    context.sql,
-    context.entity.accountId,
-    null,
-    1,
-  )[0];
+  const newest = currentOf(context.sql, context.entity.accountId);
   return newest === undefined ? null : Session.viewOf(newest);
 }
 

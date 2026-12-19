@@ -1209,6 +1209,15 @@ describe("starting", () => {
       { id: second, state: "ended" },
       { id: first, state: "running" },
     ]);
+    // It's the agent's session again: what acts on "its session" by id finds it.
+    const current = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session",
+      null,
+    );
+    expect(current.body).toMatchObject({ id: first, state: "running" });
     // Its agent stopped meanwhile, a session isn't put back.
     expect(
       (await call(AGENT, await seal("person"), "PUT", "/stop", null)).status,
@@ -1237,7 +1246,12 @@ describe("starting", () => {
     const first = await started({ runner: "r1" });
     await move(moveOf(first, 1, "running"));
     const second = text((await start({ fresh: true, goal: null })).body, "id");
-    const third = text((await start({ fresh: true, goal: null })).body, "id");
+    // Its own words: the same start said again is taken as a retry of the second.
+    const third = text(
+      (await start({ fresh: true, goal: null, message: "Again." })).body,
+      "id",
+    );
+    expect(third).not.toBe(second);
     await move(moveOf(second, 1, "ended", { why: "failed: no answer" }));
     // The third, which the runner's queue refuses, is still starting here: the move comes back later.
     const back = moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED });
