@@ -312,7 +312,8 @@ try {
     const id = containers(false)[0] ?? "";
     const killed = spawnSync(
       "docker",
-      ["exec", id, "sh", "-c", "kill -9 $(pgrep -f __session)"],
+      // The brackets keep the pattern from matching this shell's own command line.
+      ["exec", id, "sh", "-c", "kill -9 $(pgrep -f '[_]_session')"],
       { encoding: "utf8" },
     );
     const gone =
