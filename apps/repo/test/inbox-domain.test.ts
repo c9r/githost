@@ -54,6 +54,7 @@ import { noGrant } from "../src/tenant/reach/reach-grant.ts";
 import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = ACCOUNTS;
 
@@ -1705,7 +1706,7 @@ describe("a Repo's stream of notifications", () => {
       events,
     });
 
-  it("applies in order, acks a resend again without applying it twice, and answers a gap", async () => {
+  it("applies in order, acks a resend again without applying it twice, and applies past a gap", async () => {
     const name = await fresh("person");
     expect(await send(name, [item(1), item(2)])).toEqual({
       acked: 2,
@@ -1715,14 +1716,16 @@ describe("a Repo's stream of notifications", () => {
       acked: 3,
       refused: [],
     });
-    expect(await send(name, [item(6)])).toEqual({ resendFrom: 4 });
+    // A Repo numbers its items by its log, so a stream's seqs increase with gaps.
+    expect(await send(name, [item(6)])).toEqual({ acked: 6, refused: [] });
+    expect(await send(name, [item(5)])).toEqual({ acked: 6, refused: [] });
     await settle(name);
     const list = await threadsOf(name, "person");
     expect(
       list.threads
         .map((t) => t.subject.number)
         .sort((x, y) => (x ?? 0) - (y ?? 0)),
-    ).toEqual([21, 22, 23]);
+    ).toEqual([21, 22, 23, 26]);
   });
 
   it("refuses an event that isn't a delivery and acks past it", async () => {
@@ -2682,6 +2685,48 @@ describe("threads: settling, counts and reads", () => {
       expect(wordsOf(gone)).toEqual([]);
       expect(await stored(name)).not.toMatch(/old secret|First new|Second new/);
       expect(await statsOf(name, "stranger")).toMatchObject({ delivered: 1 });
+    });
+
+    it("follows the sentence that named an issue: edited, edited again with nothing between, then deleted", async () => {
+      const REF = "referenced:7.2.11";
+      const ref = (words: string): string =>
+        JSON.stringify({ from: "here", number: 2, title: "Billing", words });
+      const named = (v: number, words: string | null, event: string) =>
+        delivery(6, {
+          event,
+          reason: v === 1 ? "subscribed" : null,
+          ...(v === 1 ? {} : { rewrite: true }),
+          state: {
+            v,
+            now: { [REF]: words === null ? "" : ref(words) },
+            was: { [REF]: "" },
+          },
+        });
+      const refWords = (t: Inbox.Thread | undefined): string[] =>
+        (t?.change?.items ?? []).flatMap((c) =>
+          c.kind === "referenced" && c.from === "here" ? [c.words] : [],
+        );
+      const name = await fresh("stranger");
+      await deliver(name, named(1, "#6 leaks the old secret.", "x1"));
+      await settle(name);
+      expect(refWords((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "#6 leaks the old secret.",
+      ]);
+      await deliver(name, named(4, "#6 is fine.", "n4a"));
+      // Another repository's text edited twice with no event of its own between: the same version,
+      // and the later words stand.
+      await deliver(name, named(4, "#6 is fine now.", "n4b"));
+      await settle(name);
+      const [edited] = (await threadsOf(name, "stranger")).threads;
+      expect(refWords(edited)).toEqual(["#6 is fine now."]);
+      expect(edited?.change?.text).toBe(
+        'mentioned in #2 "Billing": "#6 is fine now."',
+      );
+      // Deleted, or edited to name it no more: the line it made is taken back.
+      await deliver(name, named(5, null, "n5"));
+      await settle(name);
+      expect((await threadsOf(name, "stranger")).threads).toEqual([]);
+      expect(await stored(name)).not.toMatch(/old secret|is fine/);
     });
 
     it("writes nothing but the stream's place where none of them is held", async () => {
@@ -5628,12 +5673,8 @@ describe("what an agent's line says changed", () => {
   ): Promise<Inbox.Delivery[]> {
     return withCollab((access) => {
       change(access);
-      return access.context.sql
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-          "inbox:" + String(A.agent) + "%",
-        )
-        .toArray()
+      return ReplicationOps.pending(access.context)
+        .filter((r) => r.dest === "inbox:" + String(A.agent))
         .flatMap((r) => {
           const item: unknown = JSON.parse(r.event);
           if (
