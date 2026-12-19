@@ -137,6 +137,7 @@ void describe("fromRow and viewOf", () => {
       createdBy: 101,
       lastUsedAt: null,
       revokedAt: null,
+      revokedBy: null,
     });
   });
 

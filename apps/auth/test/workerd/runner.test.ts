@@ -333,7 +333,7 @@ describe("a runner removing itself", () => {
     const left = await call("person", token, "POST", "/runner/leave", null);
     expect(left).toEqual({ status: 204, body: null });
     expect(await rowOf("person", id)).toMatchObject({
-      revokedAt: expect.any(Number),
+      revokedAt: expect.any(Number) as number,
       revokedBy: "self",
     });
     const again = await call("person", token, "POST", "/runner/leave", null);
@@ -355,7 +355,7 @@ describe("a runner removing itself", () => {
       null,
     );
     expect(await rowOf("person", id)).toMatchObject({
-      revokedAt: expect.any(Number),
+      revokedAt: expect.any(Number) as number,
       revokedBy: "owner",
     });
   });
@@ -387,7 +387,7 @@ describe("a runner removing itself", () => {
       expect.objectContaining({
         id: left.id,
         revokedBy: "self",
-        revokedAt: expect.any(Number),
+        revokedAt: expect.any(Number) as number,
       }),
     ]);
   });
