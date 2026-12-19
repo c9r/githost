@@ -3269,6 +3269,73 @@ describe("record: issue files by number", () => {
     });
   });
 
+  it("keeps why an issue file is closed in its front matter: not_planned through a close, a reopen and a second close (program#482)", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const input = {
+        project: "",
+        title: "Drop the old export",
+        body: "Nobody uses it.",
+        state: "todo",
+        parent: null,
+        assignees: [],
+        labels: [],
+      };
+      const made = await RecordWrites.openIssue(access, owner(), input, T0);
+      const n = String(made.number ?? 0);
+      let text = RecordText.issueText(input.title, input.body, {
+        state: input.state,
+      });
+      await keep(fake, made.path, text);
+      // Each write commits the file: the fake's tip follows it as the branch would, the text being
+      // the last one's with the front matter the record noted for it.
+      const step = async (
+        patch: Record<string, string>,
+        want: Record<string, string | null>,
+      ) => {
+        const out = await asked(access, "PATCH", `/issues/${n}`, patch);
+        expect(out, JSON.stringify(patch)).toMatchObject({
+          status: 200,
+          json: want,
+        });
+        const row = RecordSql.selectFileRow(
+          access.context.sql,
+          "record_files",
+          made.path,
+        );
+        const front = JSON.parse(row?.front ?? "{}") as Record<string, string>;
+        text = RecordText.withFront(text, {
+          state: front["state"],
+          state_reason: front["state_reason"],
+        });
+        await keep(fake, made.path, text);
+        expect(
+          (await asked(access, "GET", `/issues/${n}`)).json,
+          "read back",
+        ).toMatchObject(want);
+      };
+      await step(
+        { state: "closed", stateReason: "not_planned" },
+        { state: "closed", stateReason: "not_planned" },
+      );
+      await step({ state: "open" }, { state: "open", stateReason: null });
+      await step(
+        { state: "closed", stateReason: "not_planned" },
+        { state: "closed", stateReason: "not_planned" },
+      );
+      // Closed as completed, the reason leaves the file.
+      await step({ stateReason: "completed" }, { state: "closed", stateReason: "completed" });
+    });
+  });
+
   it("writes a front matter value on its one line, whatever it holds", () => {
     const broken = "done\nparent: other.md\r\n---\n# Not its title";
     const text = RecordText.withFront("---\nstate: todo\n---\n# Title\n", {
