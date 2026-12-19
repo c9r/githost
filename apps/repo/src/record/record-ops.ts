@@ -2435,17 +2435,6 @@ function titles(
   });
 }
 
-/** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */
-function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
-  const { sql } = access.context;
-  const folder = issuesFolderOf(sql);
-  const state =
-    folder === null
-      ? { key: "state", closed: null }
-      : RecordSchema.effectiveSchema(sql, "", folder).state;
-  return { items: RecordBoard.similar(sql, title, state).map(fileOf) };
-}
-
 export {
   settle,
   inProjectFolder,
@@ -2460,7 +2449,6 @@ export {
   board,
   schema,
   list,
-  similar,
   titles,
   refsMoved,
   compute,

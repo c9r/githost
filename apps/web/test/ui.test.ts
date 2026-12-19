@@ -1989,6 +1989,10 @@ void describe("server rendering", () => {
     // A shared link to it says what it is: the page has its own head, not Layout's.
     assert.match(page, /<meta property="og:title" content="[^"]+"/);
     assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(
+      page,
+      /<meta property="og:image" content="https?:\/\/[^"]+\/social-card\.png"/,
+    );
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {
@@ -3564,7 +3568,7 @@ void describe("server rendering", () => {
     assert.match(form, /name="assignee" value="ada"/);
     assert.match(form, /name="assignee" value="ada\/builder-1"/);
     assert.doesNotMatch(form, /id="assignees_text"/);
-    // The title's hint asks the page's own read of repo's similar issue files.
+    // The title's hint asks the page's own read of repo's similar open issues.
     assert.match(
       form,
       /endpoint&quot;:\[0,&quot;\/acceptance\/atlas\/similar&quot;\]/,
@@ -3577,9 +3581,9 @@ void describe("server rendering", () => {
     assert.deepEqual(await like.json(), {
       similar: [
         {
-          path: "issues/csv/quoting.md",
+          number: 102,
           title: "Quote-aware fields",
-          project: "csv",
+          pull: false,
         },
       ],
     });
