@@ -1,0 +1,147 @@
+# Builds the program people install to run agents on their own computer, and drafts its release.
+#
+# Started by hand, on GitHub, for a commit of main:
+#   gh workflow run release.yml -R githostai/githost -f version=0.1.0
+# It builds on no push and no pull request: GitHub's machines are few, and everyone's tests share them.
+#
+# With `draft`, it leaves a draft release on githostai/githost, which only people who can write there see.
+# A person reads it and publishes it, and nothing here does. The tag is the program's own
+# (`runner-v0.1.0`): `v*` are the releases of githost's server.
+#
+# What's in a release:
+# - an archive for each kind of computer, with the program and its license;
+# - SHA256SUMS, and the Homebrew formula, which names each archive's sum;
+# - GitHub's signed record that this workflow built each archive from that commit, which anyone can check:
+#     gh attestation verify <archive> -R githostai/githost
+#
+# The Linux programs are linked to no library of the system's, so one runs on any distribution.
+name: release
+
+run-name: release ${{ inputs.version }}${{ inputs.draft && ', a draft' || ', built and kept nowhere' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, such as 0.1.0. It has to be the one in crates/githostd/Cargo.toml.
+        required: true
+      draft:
+        description: Draft the release. Without it, the archives are built and tried, and that's all.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PROGRAM: githostd
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    if: github.server_url == 'https://github.com'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          # One Mac builds for both kinds.
+          - name: mac
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: linux, x86-64
+            os: ubuntu-latest
+            targets: x86_64-unknown-linux-musl
+          - name: linux, arm64
+            os: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-musl
+    env:
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The version is the program's
+        run: |
+          have="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/githostd/Cargo.toml | head -1)"
+          [ "$have" = "$VERSION" ] || { echo "::error::crates/githostd/Cargo.toml says $have, not $VERSION"; exit 1; }
+      - name: Rust
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          rustup default 1.98.1
+          rustup target add $TARGETS
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends musl-tools; fi
+      - name: Build and pack
+        run: |
+          mkdir -p dist
+          for target in $TARGETS; do
+            cargo build --release --locked -p githostd --target "$target"
+            d="$RUNNER_TEMP/$target"; mkdir -p "$d"
+            cp "target/$target/release/githostd" "$d/$PROGRAM"
+            strip "$d/$PROGRAM"
+            # Apple's chips run no program without a signature, and strip undoes the linker's.
+            if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - "$d/$PROGRAM"; codesign --verify --strict "$d/$PROGRAM"; fi
+            cp LICENSE "$d/"
+            tar -C "$d" -czf "dist/$PROGRAM-$VERSION-$target.tar.gz" "$PROGRAM" LICENSE
+          done
+          ls -l dist
+      - name: Each starts, unpacked
+        run: |
+          for target in $TARGETS; do
+            t="$(mktemp -d)"; tar -C "$t" -xzf "dist/$PROGRAM-$VERSION-$target.tar.gz"
+            case "$target" in
+              x86_64-apple-darwin) arch -x86_64 /usr/bin/true 2> /dev/null || { echo "no Rosetta here: $target isn't tried"; continue; } ;;
+              *-linux-musl) if ldd "$t/$PROGRAM" 2>&1 | grep '=>'; then echo "::error::it needs the system's libraries"; exit 1; fi ;;
+            esac
+            said="$("$t/$PROGRAM" 2>&1 || true)"
+            echo "$target: $said"
+            case "$said" in *usage:*) ;; *) exit 1 ;; esac
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ strategy.job-index }}
+          path: dist
+          retention-days: 1
+
+  release:
+    name: sums and formula
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Sums and formula
+        run: |
+          (cd dist && sha256sum *.tar.gz | tee SHA256SUMS)
+          node scripts/release/formula.ts "$PROGRAM" "$VERSION" dist | tee "dist/$PROGRAM.rb"
+      - name: The record of what built them
+        if: inputs.draft
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Draft the release
+        if: inputs.draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "runner-v$VERSION" dist/* --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$PROGRAM $VERSION" --notes "Runs githost's agents on your own computer. How to install it, what it changes and how to remove it: https://githost.ai/docs/using/agents"
