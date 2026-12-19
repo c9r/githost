@@ -369,7 +369,7 @@ void describe("the API's lists: open and closed in one, in number order", () => 
     );
   });
 
-  void it("walks projects_owner_number for an owner's page by number, seeking to the cursor", async () => {
+  void it("walks its order's index for an owner's page in any order, seeking to the cursor", async () => {
     const d1 = seeded();
     const plan = (sql: string): string =>
       d1.db
@@ -390,19 +390,26 @@ void describe("the API's lists: open and closed in one, in number order", () => 
         };
       },
     };
-    await listedProjects(reads(spy), { owner: 3 }, stranger, {
-      ...both,
-      after: 4,
-    });
-    const [counted, paged] = statements;
-    assert.ok(counted !== undefined && paged !== undefined);
-    assert.match(
-      plan(paged),
-      /projects_owner_number \(owner_id=\? AND number<\?\)/,
-    );
-    assert.doesNotMatch(plan(paged), /TEMP B-TREE/);
-    // The counts are one aggregate row: no GROUP BY's b-tree.
-    assert.doesNotMatch(plan(counted), /TEMP B-TREE/);
+    const orders = [
+      ["number", /projects_owner_number \(owner_id=\? AND number<\?\)/],
+      ["updated", /projects_owner_updated \(owner_id=\? AND updated_at<\?\)/],
+      ["created", /projects_owner_created \(owner_id=\? AND created_at<\?\)/],
+      ["title", /projects_owner_title \(owner_id=\? AND title_lc<\?\)/],
+    ] as const;
+    for (const [by, index] of orders) {
+      statements.length = 0;
+      await listedProjects(reads(spy), { owner: 3 }, stranger, {
+        ...both,
+        sort: { by, dir: "desc" },
+        after: 4,
+      });
+      const [counted, paged] = statements;
+      assert.ok(counted !== undefined && paged !== undefined);
+      assert.match(plan(paged), index, by);
+      assert.doesNotMatch(plan(paged), /TEMP B-TREE/, by);
+      // The counts are one aggregate row: no GROUP BY's b-tree.
+      assert.doesNotMatch(plan(counted), /TEMP B-TREE/);
+    }
   });
 
   void it("names a page by an opaque cursor, and refuses an older list's", () => {
