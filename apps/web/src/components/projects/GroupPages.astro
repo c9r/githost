@@ -1,0 +1,32 @@
+---
+/**
+ * Which of a view's groups the page shows, when they don't all fit, and the links to the rest:
+ * "Groups 1–100 of 130 · Next 30 groups". Draws nothing when every group is on the page.
+ *
+ * @example <GroupPages read={grid} href={href} />
+ */
+import type { Grid } from "@githost/repo/projects";
+import type { ViewHref } from "../../lib/projects/view-href";
+import { plural } from "../../lib/format";
+
+interface Props {
+  read: Pick<Grid, "groupsAfter" | "groupsBefore" | "groupsMore"> & { readonly groups: readonly unknown[] };
+  href: ViewHref;
+}
+const { read, href } = Astro.props;
+const { groupsAfter: after, groupsBefore: before, groupsMore: more } = read;
+const last = before + read.groups.length;
+---
+{(before > 0 || after !== null) && (
+  <nav class="pj-gpages small" aria-label="Groups">
+    <span class="muted">{last === before + 1 ? `Group ${last}` : `Groups ${before + 1}–${last}`} of {last + more}</span>
+    {before > 0 && <a href={href.groupsAt(undefined)}>First groups</a>}
+    {after !== null && <a href={href.groupsAt(after)} rel="next">{plural(more, "more group")}</a>}
+  </nav>
+)}
+<style>
+  .pj-gpages { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); padding: var(--space-2) var(--space-3); }
+  @media (pointer: coarse) {
+    .pj-gpages a { display: inline-flex; align-items: center; min-height: 44px; }
+  }
+</style>

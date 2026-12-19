@@ -58,6 +58,15 @@ const SAID_ROUTES: readonly Route[] = [
     summary:
       "Remove one, here and at the agent's home (1): its words go, and who removed it and when stay. The agent itself, or triage (whoever may delete a comment here). From the agent's home (?by=&agentId=), which has judged it: only here. 204, also when it's already removed.",
   },
+  {
+    aspect: "said",
+    method: "GET",
+    path: "/agents/now",
+    accepts: [anonymous, principal, job, COLLAB],
+    subrequests: 9,
+    summary:
+      "What the repository's agents are doing, for its Agents page: the newest each said here in the last day that can be shown, whoever spoke last first, at most 100 agents (Said.Now). For whoever has a role here, and everyone who reads the issues while the setting `publicStatuses` is on: 404 otherwise. The answer is the same whoever asks. Leaves out an agent with no role here now (its owner's Tenant, 1), and a status as GET /statuses would for someone without a role (≤5). At most 400 rows.",
+  },
 ];
 
 export { SAID_ROUTES };

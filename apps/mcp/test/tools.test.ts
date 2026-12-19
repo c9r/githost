@@ -1288,6 +1288,7 @@ function repoAnswer(s: Sent): Answer {
         commit: "c".repeat(40),
         blob: "e".repeat(40),
         merged: false,
+        unchanged: false,
       },
     };
   if (s.path === "/commits" && s.method === "POST")
@@ -2176,7 +2177,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
-      readers: "Whoever has a role in mona/kiosk can read it.",
+      readers: "People with access to mona/kiosk can read this.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),

@@ -44,6 +44,28 @@ void test("a slice and sums ride the address; the slice's value is never an unsa
   assert.equal(only.saved(), only.base);
 });
 
+void test("a later page of groups rides the address, read by the grid and the roadmap, never an unsaved change", () => {
+  const h = at("?group=7&groups=RzoyMA");
+  const window = { from: "2026-01-01", to: "2026-12-31" };
+  const page = { groups: { after: "RzoyMA" } };
+  assert.deepEqual(h.query().page, page);
+  assert.deepEqual(h.roadmapQuery(window).page, page);
+  assert.equal(at("?groups=RzoyMA").unsaved, false);
+  assert.equal(at("").groupsAt("RzoyMA"), h.base + "?groups=RzoyMA");
+  assert.equal(h.groupsAt(undefined), h.base + "?group=7");
+  // A write, a group's Show more and a zoom come back to the same groups.
+  assert.equal(h.with({}), h.base + "?group=7&groups=RzoyMA");
+  assert.match(h.with({ zoom: "year" }), /groups=RzoyMA/);
+  assert.match(
+    h.loadMore({ group: "g", column: "all", after: "c" }),
+    /groups=RzoyMA&more=g%3Aall%3Ac$/,
+  );
+  // Another filter or grouping has other groups: its first page.
+  assert.doesNotMatch(h.with({ filter: "is:open" }), /groups=/);
+  assert.doesNotMatch(h.with({ groupBy: [8] }), /groups=/);
+  assert.equal(at("?groups=a%20b").groups, undefined);
+});
+
 void test("slice=none and sums=none turn the view's own off; what doesn't parse is left out", () => {
   const none = at("?slice=none&sums=none");
   assert.equal(none.overrides.sliceBy, null);
