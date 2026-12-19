@@ -331,7 +331,8 @@ function browser(session = "", also = "") {
      */
     async post(
       path: string,
-      fields: Record<string, string> | FormData,
+      /** Pairs, when a form names one field several times. */
+      fields: Record<string, string> | [string, string][] | FormData,
       asPage = false,
     ): Promise<Page> {
       const res = await fetch(BASE + path, {
@@ -7466,7 +7467,9 @@ jobs:
         worked > rec.html.indexOf(">Status<") &&
           rec.html.indexOf("Fix the nav", worked) > worked &&
           />Next</.test(rec.html.slice(worked)) &&
-          rec.html.includes('aria-label="Move “Write the launch copy”"'),
+          rec.html.includes(
+            'aria-label="Move or archive “Write the launch copy”"',
+          ),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
       const none = await b.get("/acceptance/brd/projects/nowhere");
@@ -7475,19 +7478,21 @@ jobs:
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
       // commits the card's rank (and column) as them, and the page drawn after shows it there.
       expect(
-        /aria-label="Move “Write the launch copy”"/.test(r.html) &&
+        /aria-label="Move or archive “Write the launch copy”"/.test(r.html) &&
           /name="to" value="top"(?![^>]*disabled)[^>]*>Move to top/.test(
-            r.html.slice(r.html.indexOf("Move “Write the launch copy”")),
+            r.html.slice(
+              r.html.indexOf("Move or archive “Write the launch copy”"),
+            ),
           ) &&
           /name="to" value="up" disabled[^>]*>Move up/.test(
-            r.html.slice(r.html.indexOf("Move “Fix the nav”")),
+            r.html.slice(r.html.indexOf("Move or archive “Fix the nav”")),
           ) &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
       const outsider = await browser().get(page);
       expect(
-        !outsider.html.includes('aria-label="Move “'),
+        !outsider.html.includes('aria-label="Move or archive “'),
         "someone signed out gets no Move menu",
       );
       const moved = await b.post(page, {
@@ -7617,7 +7622,7 @@ jobs:
         `lanes by name, nobody's last, done folded, said in the summary: ${lanes.status}`,
       );
       const menu = lanes.html.slice(
-        lanes.html.indexOf("Move “Write the launch copy”"),
+        lanes.html.indexOf("Move or archive “Write the launch copy”"),
       );
       expect(
         !/name="to" value="top"/.test(menu.slice(0, menu.indexOf("</form>"))) &&
@@ -12112,7 +12117,7 @@ jobs:
       // redirects (303) to it, the outcome in its address, drawn from a fresh read.
       expect(
         shown.html.includes("data-pj-board") &&
-          shows(shown.html, "Move “Sketch the onboarding”") &&
+          shows(shown.html, "Move or archive “Sketch the onboarding”") &&
           shows(shown.html, "Add item"),
         "a writer's board has no Move menu, drag or Add item",
       );
@@ -12382,7 +12387,7 @@ jobs:
         new RegExp(
           `<select name="value:${status.id}"[^>]*aria-label="Status of “Sketch the onboarding”"`,
         ).test(writable.html) &&
-          shows(writable.html, "Move “Sketch the onboarding”") &&
+          shows(writable.html, "Move or archive “Sketch the onboarding”") &&
           shows(writable.html, "Add item"),
         "a writer's table has no Status select, Move menu or Add item",
       );
@@ -12405,7 +12410,7 @@ jobs:
       expect(read.status === 200, `a reader's board: ${read.status}`);
       expect(
         !read.html.includes("data-pj-board") &&
-          !shows(read.html, "Move “") &&
+          !shows(read.html, "Move or archive “") &&
           !shows(read.html, "Add item") &&
           !read.html.includes('name="op"'),
         "a reader sees move controls",
@@ -12424,6 +12429,96 @@ jobs:
         `a reader's move went through: ${refusedPost.status} ${refusedPost.location}`,
       );
       inBudget(boardPath, refusedPost);
+      {
+        // Archiving: two rows checked in the table go in one write, Undo brings both back; Archived
+        // items lists and finds them, and a Restore there puts one back. A reader only reads it.
+        const table = `${base}/views/1`;
+        const archivePath = `${base}/archive`;
+        const pair: [string, string][] = [
+          ["item", String(sketch)],
+          ["item", String(review)],
+        ];
+        const two = await b.post(table, [["op", "archive"], ...pair]);
+        inBudget(table, two);
+        const gone = await b.get(
+          must(two.location ?? undefined, "the archive's redirect"),
+        );
+        expect(
+          shows(gone.html, "Archived 2 items.") &&
+            !shows(gone.html, "Sketch the onboarding") &&
+            !shows(gone.html, "Review the pricing copy"),
+          "two items archived from the table are still in it, or it doesn't say so",
+        );
+        expect(
+          [...gone.html.matchAll(/name="op" value="restore"/g)].length === 1 &&
+            gone.html.includes(`name="item" value="${sketch}"`) &&
+            gone.html.includes(`name="item" value="${review}"`),
+          "an archive's outcome has no Undo for both items",
+        );
+        const kept = await b.get(archivePath);
+        expect(kept.status === 200, `${archivePath}: ${kept.status}`);
+        inBudget(archivePath, kept);
+        expect(
+          shows(kept.html, "2 archived items") &&
+            shows(kept.html, "Sketch the onboarding") &&
+            shows(kept.html, "Review the pricing copy"),
+          "Archived items doesn't list the two",
+        );
+        v = await audit(archivePath, kept.html);
+        expect(v.length === 0, v.join("\n    "));
+        const found = await b.get(`${archivePath}?query=PRICING`);
+        expect(
+          shows(found.html, "1 archived item matching “PRICING”") &&
+            !shows(found.html, "Sketch the onboarding"),
+          "the archive's search doesn't find by title",
+        );
+        const readArchive = await reader.get(archivePath);
+        expect(
+          readArchive.status === 200 &&
+            shows(readArchive.html, "Review the pricing copy") &&
+            !readArchive.html.includes('name="only"') &&
+            !/<input[^>]*data-pick/.test(readArchive.html),
+          "a reader can't read the archive, or is offered a Restore",
+        );
+        const readerRestores = await reader.post(archivePath, {
+          only: String(review),
+        });
+        expect(
+          must(
+            readerRestores.location ?? undefined,
+            "a reader's redirect",
+          ).includes("failed=") &&
+            shows((await b.get(archivePath)).html, "2 archived items"),
+          "a reader brought an item back",
+        );
+        const one = await b.post(`${archivePath}?query=pricing`, {
+          only: String(review),
+        });
+        inBudget(archivePath, one);
+        const after = await b.get(
+          must(one.location ?? undefined, "the restore's redirect"),
+        );
+        expect(
+          shows(after.html, "Restored “Review the pricing copy”.") &&
+            shows(after.html, "No archived items match this search"),
+          "a Restore doesn't say what came back, on the same search",
+        );
+        // Undo still brings back the one left, and says the one it changed.
+        const undone = await b.post(table, [["op", "restore"], ...pair]);
+        const back = await b.get(
+          must(undone.location ?? undefined, "Undo's redirect"),
+        );
+        expect(
+          shows(back.html, "Restored “Sketch the onboarding”.") &&
+            shows(back.html, "Review the pricing copy"),
+          "Undo didn't bring the items back",
+        );
+        const none = await b.get(archivePath);
+        expect(
+          shows(none.html, "Nothing is archived"),
+          "an empty archive doesn't say so",
+        );
+      }
       // Dragging, in a real browser (the platform's Chrome at $PROGRAM_BROWSER; skipped without):
       // by keyboard (Space, →, Space) and by pointer, each one write that lands where it was dropped.
       const programBrowser = envOr("PROGRAM_BROWSER", "");
