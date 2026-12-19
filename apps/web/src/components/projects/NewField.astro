@@ -82,6 +82,8 @@ const ownerHref = project.ownerType === "Organization" ? orgPath(project.ownerLo
   .pfn-kind strong { font-weight: var(--fw-medium); }
   /* The kind's name, and under it what it's for. */
   .pfn-kind-t { display: grid; gap: 2px; }
+  /* The radio beside the kind's name, not between its two lines (line-height's half-leading). */
+  .pfn-kind input { align-self: flex-start; margin-top: 0.15rem; }
   /* What a kind needs, shown once it's the one chosen. */
   .pfn-part { display: none; }
   form:has([value="SINGLE_SELECT"]:checked) .pfn-options { display: grid; }
