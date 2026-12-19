@@ -186,9 +186,15 @@ export function logPublished(): void {
   published = true;
 }
 
-/** `s` with every repository name met so far (and its URL form) replaced by its stand-in. */
+/**
+ * `s` as a published log may have it: every repository name met so far (and its URL form) replaced by
+ * its stand-in, an account's or a team's in a request's path by `*`, and an answer's text, which may
+ * name anyone, cut to its status. The report has them whole.
+ */
 export function redact(s: string): string {
-  let out = s;
+  let out = s
+    .replace(/(\/(?:accounts|orgs|teams|users)\/)[^/?\s]+/g, "$1*")
+    .replace(/(→ \d{3})\b[\s\S]*/, "$1");
   for (const [name, as] of unnamed)
     out = out.replaceAll(encodeURIComponent(name), as).replaceAll(name, as);
   return out;

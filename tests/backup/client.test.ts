@@ -30,6 +30,7 @@ import {
   exportFresh,
   exportRepo,
   firstInvalidUtf8,
+  redact,
   shapeOf,
   tablePages,
   verifyExport,
@@ -124,6 +125,29 @@ void test("a POST that never answers isn't sent twice: it fails", async () => {
   } finally {
     await s.close();
   }
+});
+
+void test("a published line names no account, organization or team, nor what an answer said", () => {
+  assert.equal(
+    redact("GET /api/admin/accounts/ana%2Fbot?x=1: cut off; trying again"),
+    "GET /api/admin/accounts/*?x=1: cut off; trying again",
+  );
+  assert.equal(
+    redact(
+      "GET /api/orgs/acme/teams/core/members?limit=100: 502; trying again",
+    ),
+    "GET /api/orgs/*/teams/*/members?limit=100: 502; trying again",
+  );
+  assert.equal(
+    redact(
+      'accounts: FAILED GET /api/admin/accounts/ana → 500 {"message":"ana"}',
+    ),
+    "accounts: FAILED GET /api/admin/accounts/* → 500",
+  );
+  assert.equal(
+    redact("GET /api/admin/export/accounts?limit=1: 502; trying again"),
+    "GET /api/admin/export/accounts?limit=1: 502; trying again",
+  );
 });
 
 void test("the limit grows with the body: a minute, plus 64 KiB a second", () => {
