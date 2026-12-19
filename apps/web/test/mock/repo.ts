@@ -1855,6 +1855,7 @@ const ciCheck = (
   workflowName: "CI",
   runEvent: "push",
   summaryBytes: null,
+  cause: null,
   waitsFor: null,
   createdAt: now - 4 * H,
   updatedAt: now - 4 * H,
