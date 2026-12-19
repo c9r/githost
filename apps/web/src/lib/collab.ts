@@ -72,10 +72,11 @@ export const REACTIONS: readonly {
   { content: "rocket", emoji: "🚀", name: "rocket" },
   { content: "eyes", emoji: "👀", name: "eyes" },
 ];
-export type Reactions = { total_count: number } & Record<
-  ReactionContent,
-  number
->;
+export type Reactions = {
+  total_count: number;
+  /** Those the viewer gave, shown pressed: pressing one again takes it back. */
+  mine?: readonly ReactionContent[] | undefined;
+} & Record<ReactionContent, number>;
 
 /** Abilities as the API reports them (`viewer` on an issue or pull request). */
 export type Ability =

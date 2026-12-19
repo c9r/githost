@@ -157,15 +157,32 @@ export function repoIssueWrites(
         }),
       );
     },
-    async react(target: ReactTarget, content) {
-      if ("reviewComment" in target)
-        throw refused("Reactions on line comments are the pull request page's");
+    async react(target: ReactTarget, content, on) {
+      // Taking back what's already gone (pressed twice, or in another tab) is done.
+      const gone = (e: unknown) => {
+        if (!(e instanceof HttpError && e.status === 404)) throw e;
+      };
+      if ("reviewComment" in target) {
+        const id = idOf(target.reviewComment, "comment");
+        await onRepo(s, "repo react", (a) =>
+          on
+            ? PullsClient.reactOnLine(a, repo.repoId, id, content)
+            : PullsClient.unreactOnLine(a, repo.repoId, id, content).catch(
+                gone,
+              ),
+        );
+        return;
+      }
       const [subject, id] =
         "comment" in target
           ? (["issue-comment", idOf(target.comment, "comment")] as const)
           : (["issue", idOf(target.issue, "issue")] as const);
       await onRepo(s, "repo react", (a) =>
-        IssuesClient.react(a, repo.repoId, subject, id, content),
+        on
+          ? IssuesClient.react(a, repo.repoId, subject, id, content)
+          : IssuesClient.unreact(a, repo.repoId, subject, id, content).catch(
+              gone,
+            ),
       );
     },
     async subscribe(on) {

@@ -2259,15 +2259,32 @@ function readIssuePage(
   const repoId = context.entity.repoId;
   const row = mustIssueRow(access, number);
   const issue = mustIssue(access, number);
+  const timeline = IssuesSql.selectTimelineWindow(
+    sql,
+    repoId,
+    number,
+    sliceOf(params),
+  );
+  const comments = [
+    ...timeline.head,
+    ...(timeline.middle?.items ?? []),
+    ...timeline.tail,
+  ].flatMap((t) => (t.kind === "comment" ? [t.comment.commentId] : []));
   return {
     issue,
-    viewer: viewerOf(access, acting, row),
-    timeline: IssuesSql.selectTimelineWindow(
-      sql,
-      repoId,
-      number,
-      sliceOf(params),
-    ),
+    viewer: {
+      ...viewerOf(access, acting, row),
+      reacted:
+        acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              sql,
+              "issue-comment",
+              comments,
+              acting.actor.accountId,
+            ),
+    },
+    timeline,
     labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
     milestones: IssuesSql.selectMilestonePicker(
       sql,

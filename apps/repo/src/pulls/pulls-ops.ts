@@ -2859,10 +2859,22 @@ function readPullPage(
   const page = readIssuePage(access, acting, number, params);
   const own =
     acting === null ? undefined : pendingReview(access, acting, number);
+  const threads = newestThreads(access, number);
   return {
     pull,
     viewer: {
       ...page.viewer,
+      reacted: [
+        ...(page.viewer.reacted ?? []),
+        ...(acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              access.context.sql,
+              "review-comment",
+              threads.items.flatMap((t) => t.comments.map((c) => c.commentId)),
+              acting.actor.accountId,
+            )),
+      ],
       pull: pullAllowances(
         access.context.sql,
         acting,
@@ -2879,7 +2891,7 @@ function readPullPage(
       number,
       Pulls.PAGE_VERDICTS,
     ),
-    threads: newestThreads(access, number),
+    threads,
     unresolved: PullsSql.countUnresolvedThreads(access.context.sql, number),
     pending: own ?? null,
     labels: page.labels,

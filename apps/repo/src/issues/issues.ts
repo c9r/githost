@@ -844,6 +844,13 @@ interface IssueAllowance {
   readonly hint: string | null;
 }
 
+/** A reaction the caller left on something a page carries. */
+interface IssueReacted {
+  readonly subject: IssueReactionSubject;
+  readonly subjectId: number;
+  readonly content: IssueReaction;
+}
+
 interface IssueViewer {
   /** null for an anonymous caller. */
   readonly account: Repo.AccountId | null;
@@ -851,6 +858,8 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /** The caller's own reactions on the comments this page carries, so a second press takes one back. */
+  readonly reacted?: readonly IssueReacted[];
   /**
    * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
    * not, and what subscribed it; null for an anonymous caller or one who never was.
@@ -1006,6 +1015,7 @@ export type {
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
   IssueReactionSubject as ReactionSubject,
+  IssueReacted as Reacted,
   IssueReactionVal as ReactionVal,
   IssueReactionMade as ReactionMade,
   IssueState as State,

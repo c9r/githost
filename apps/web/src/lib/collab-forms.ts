@@ -43,7 +43,12 @@ export interface IssueWrites {
   update(patch: IssueUpdate): Promise<void>;
   /** A conversation comment's new text, or null to delete it. */
   changeComment(entry: string, markdown: string | null): Promise<void>;
-  react(target: ReactTarget, content: ReactionContent): Promise<void>;
+  /** The viewer's reaction, given (`on`) or taken back. Either is done when it was so already. */
+  react(
+    target: ReactTarget,
+    content: ReactionContent,
+    on: boolean,
+  ): Promise<void>;
   /** The viewer subscribes to it (Subscribe), or unsubscribes (docs/using/notifications.md#subscriptions). */
   subscribe(on: boolean): Promise<void>;
   /**
@@ -255,7 +260,10 @@ export async function issueAction(
       return { done: "Saved." };
     }
     case "react": {
-      const content = formText(form, "content") as ReactionContent;
+      // One the viewer gave is drawn pressed, and its button says to take it back (Reactions.astro).
+      const said = formText(form, "content");
+      const on = !said.startsWith("off:");
+      const content = (on ? said : said.slice(4)) as ReactionContent;
       if (!REACTIONS.some((r) => r.content === content))
         throw new ApiError(422, "Unknown reaction.");
       const [kind, id] = formText(form, "target").split(":");
@@ -268,10 +276,11 @@ export async function issueAction(
             ? { reviewComment: id }
             : { issue: id },
         content,
+        on,
       );
       const anchor = formText(form, "anchor");
       return {
-        done: "Reaction added.",
+        done: on ? "Reaction added." : "Reaction removed.",
         ...(/^[\w-]+$/.test(anchor) ? { anchor } : {}),
       };
     }

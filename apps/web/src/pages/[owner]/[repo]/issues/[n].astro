@@ -122,7 +122,7 @@ if ("file" in data) {
   return Astro.rewrite(issueFilePath(name, data.file) + Astro.url.search);
 }
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
-const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
+const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html, data.page.viewer);
 // The menus as the Sidebar reads them: one page each, with repo's totals.
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
