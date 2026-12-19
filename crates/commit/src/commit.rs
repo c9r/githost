@@ -133,12 +133,42 @@ pub const MAX_NAME_BYTES: usize = 255;
 /// What Windows alone can't hold (`aux`, a `:`) git takes, and GitHub, and so does this. The engine's
 /// receive checks every pushed tree's names with it, and commits made here every path's.
 pub fn check_name(name: &[u8], symlink: bool) -> Result<(), String> {
+    judge_name(name, symlink).map_err(|(_, why)| why)
+}
+
+/// Which of check_name's rules a name breaks, for counts that name no name (a check of what's stored).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameFault {
+    /// `.git` in any spelling a file system reads as one.
+    DotGit,
+    /// A `.gitmodules` that's a symlink.
+    LinkedGitmodules,
+    /// Past MAX_NAME_BYTES.
+    TooLong,
+    /// Empty, `.`, `..`, or a `/` inside it.
+    Other,
+}
+
+/// The rule `name` breaks, if any: check_name's, by kind.
+pub fn name_fault(name: &[u8], symlink: bool) -> Option<NameFault> {
+    judge_name(name, symlink).err().map(|(kind, _)| kind)
+}
+
+fn judge_name(name: &[u8], symlink: bool) -> Result<(), (NameFault, String)> {
     use gix_validate::path::component;
     if name.len() > MAX_NAME_BYTES {
-        return Err(format!("a file's or folder's name is at most {MAX_NAME_BYTES} bytes, or a clone can't check it out"));
+        let why = format!("a file's or folder's name is at most {MAX_NAME_BYTES} bytes, or a clone can't check it out");
+        return Err((NameFault::TooLong, why));
     }
     let options = component::Options { protect_windows: false, protect_hfs: true, protect_ntfs: true };
-    component(name.into(), symlink.then_some(component::Mode::Symlink), options).map(|_| ()).map_err(|e| e.to_string())
+    component(name.into(), symlink.then_some(component::Mode::Symlink), options).map(|_| ()).map_err(|e| {
+        let kind = match e {
+            component::Error::DotGitDir => NameFault::DotGit,
+            component::Error::SymlinkedGitModules => NameFault::LinkedGitmodules,
+            _ => NameFault::Other,
+        };
+        (kind, e.to_string())
+    })
 }
 
 /// Checks one path and returns it unchanged, or says why it's refused.
