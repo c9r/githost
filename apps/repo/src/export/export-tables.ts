@@ -403,6 +403,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   overlap_seen:
     "derived: overlap notices already sent; at worst one is sent again",
   overlap_marks: "the overlap aspect's marks: work in flight",
+  // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
+  overlap_branches:
+    "derived: each open branch's paths, measured again by its pull request's next merge/compute",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",

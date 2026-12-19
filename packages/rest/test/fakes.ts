@@ -19,6 +19,7 @@ import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
   Directory,
+  Listing,
   Reach,
   Views,
 } from "@githost/repo/tenant";
@@ -674,6 +675,8 @@ function tenantHandler(
       trimmed: url.searchParams.get("affiliation") === "direct",
     } satisfies Reach.PeopleAnswer;
   }
+  if (path === "GET /agents/listing" && options?.listing !== undefined)
+    return options.listing(id, url);
   if (path === "GET /views/sources")
     return (
       sources.get(id) ??
@@ -1707,6 +1710,8 @@ export interface WorldOptions {
    * the org or an active member owns it), so it reads as a member does.
    */
   readonly insideAgent?: boolean | undefined;
+  /** What an owner's Tenant answers GET /agents/listing; a throw is its failure. */
+  readonly listing?: ((owner: number, url: URL) => Listing.Page) | undefined;
 }
 
 /** A fresh world for one test, as `viewer` (undefined: anonymous). */

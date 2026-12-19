@@ -2,6 +2,7 @@
 //! projects/runner/notebooks/local-runner.md for why.
 
 pub mod api;
+pub mod cause;
 pub mod claude_login;
 pub mod clones;
 pub mod config;
@@ -19,4 +20,5 @@ pub mod session_env;
 pub mod sweep;
 pub mod trust;
 pub mod util;
+pub mod walls;
 pub mod web_door;

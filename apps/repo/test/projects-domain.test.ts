@@ -895,7 +895,7 @@ describe("its fields and items", () => {
     expect(item.content.type).toBe("Issue");
     if (item.content.type === "Issue") {
       expect(item.content.facts.title).toBe("Fix the hooks");
-      expect(item.content.facts.body).toBe("They drop deliveries");
+      expect(item.content.facts).not.toHaveProperty("body");
     }
     // Added again, it's the same item.
     const { item: again } = await ok(
@@ -1403,6 +1403,165 @@ describe("its items follow their issues", () => {
     expect(await members(repo.id)).toEqual([]);
   });
 
+  it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const { number } = await ok(
+      call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+        title: "Reworded",
+        body: "The first wording",
+      }),
+    );
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number,
+      }),
+    );
+    const { item: draft } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+        title: "A draft",
+        body: "The draft's own text",
+      }),
+    );
+    const texts = async (by: string, ...ids: number[]) =>
+      call<Projects.ItemTexts>(
+        P,
+        by,
+        "GET",
+        "/items/texts?items=" + ids.join(","),
+      );
+    const stored = () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ facts: string }>("SELECT facts FROM items ORDER BY item_id")
+          .toArray()
+          .map((r) => r.facts),
+      );
+    expect((await stored())[0]).not.toContain("The first wording");
+    expect((await ok(texts(owner, item.itemId, draft.itemId))).texts).toEqual([
+      { itemId: item.itemId, body: "The first wording" },
+    ]);
+
+    await ok(
+      call(repoOf(repo.id), owner, "PATCH", "/issues/" + String(number), {
+        body: "The second wording",
+      }),
+    );
+    // Before the repository has told the Project anything.
+    expect((await ok(texts(owner, item.itemId))).texts).toEqual([
+      { itemId: item.itemId, body: "The second wording" },
+    ]);
+    await runDurableObjectAlarm(repoOf(repo.id));
+    expect((await stored())[0]).not.toContain("wording");
+
+    // A member reads the Project and not the private repository; a stranger reads neither.
+    expect(
+      await texts(await sealOf(MEMBER), item.itemId, draft.itemId),
+    ).toEqual({ status: 200, body: { texts: [] } });
+    expect((await texts(await sealOf(STRANGER), item.itemId)).status).toBe(404);
+
+    // A token says what it says of the repository itself: without Issues, no issue's text.
+    const token = async (scopes: Record<string, "read">) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...person(OWNER),
+          token: {
+            id: "texts",
+            scopes: { organization_projects: "read", ...scopes },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+    const held = async (scopes: Record<string, "read">) =>
+      (await ok(texts(await token(scopes), item.itemId))).texts.length;
+    expect([
+      await held({}),
+      await held({ pull_requests: "read" }),
+      await held({ issues: "read" }),
+    ]).toEqual([0, 0, 1]);
+    // And a pull request's text takes Pull requests, as reading it does.
+    await runInDurableObject(
+      repoOf(repo.id),
+      (_o, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE issues SET is_pull = 1 WHERE number = ?",
+          number,
+        );
+      },
+    );
+    expect([
+      await held({ issues: "read" }),
+      await held({ pull_requests: "read" }),
+    ]).toEqual([0, 1]);
+  });
+
+  it("clears the issue text older items kept, and leaves a draft's", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Kept a copy");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const { number } = await ok(
+      call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+        title: "An issue",
+        body: "",
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number,
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/drafts", {
+        title: "A draft",
+        body: "The draft's own text",
+      }),
+    );
+    const facts = (state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ facts: string }>("SELECT facts FROM items ORDER BY item_id")
+        .toArray()
+        .map((r) => JSON.parse(r.facts) as Record<string, unknown>);
+    const before = await runInDurableObject(
+      P,
+      (o: ProjectDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const had = facts(state);
+        // As older code left it: a copy of the body, and the migration not yet run.
+        sql.exec(
+          "UPDATE items SET facts = json_set(facts, '$.body', 'An old copy') WHERE content_type <> 'DraftIssue'",
+        );
+        sql.exec("DELETE FROM _schema");
+        o.schema.forget();
+        sql.exec(
+          "DELETE FROM _migrations WHERE aspect = 'projects' AND version = 7",
+        );
+        return had;
+      },
+    );
+    await ok(call(P, owner, "GET", "/items"));
+    const after = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      facts(state),
+    );
+    expect(after).toEqual(before);
+    expect(after[0]).not.toHaveProperty("body");
+    expect(after[1]).toMatchObject({ body: "The draft's own text" });
+  });
+
   it("runs its workflows as set: Item added, closed and reopened set Status, or nothing when off", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Workflows");
@@ -1710,10 +1869,21 @@ describe("its items follow their issues", () => {
     );
     expect(item.itemId).toBe(draft.itemId);
     if (item.content.type !== "Issue") throw new Error("not an issue");
-    expect([item.content.facts.title, item.content.facts.body]).toEqual([
-      "Sketch the panel",
-      "First notes.",
-    ]);
+    expect(item.content.facts.title).toBe("Sketch the panel");
+    // Its text went to the issue, and the Project keeps none of it.
+    expect(item.content.facts).not.toHaveProperty("body");
+    expect(
+      (
+        await ok(
+          call<Projects.ItemTexts>(
+            projectOf(p.id),
+            owner,
+            "GET",
+            "/items/texts?items=" + String(item.itemId),
+          ),
+        )
+      ).texts,
+    ).toEqual([{ itemId: item.itemId, body: "First notes." }]);
     expect(item.values.find((v) => v.fieldId === status?.fieldId)).toEqual({
       fieldId: status?.fieldId,
       kind: "option",

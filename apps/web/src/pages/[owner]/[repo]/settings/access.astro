@@ -17,7 +17,7 @@ import PageHeader from "../../../../components/PageHeader.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
-import { flash } from "../../../../lib/page";
+import { flash, unsent } from "../../../../lib/page";
 import { PERMISSIONS, parsePaths, parsePatterns, permissionLabel, refLimitWords, toPermission, type Permission } from "../../../../lib/access";
 import { accessView, cancelInvitation, grantAccess, grantTeam, removeAccess, removeTeam } from "../../../../lib/repo/access";
 import { repoPage } from "../../../../lib/repo/page";
@@ -53,6 +53,9 @@ if (Astro.request.method === "POST" && manage) {
   const paths = String(form.get("paths") ?? "");
   typed = { login, permission, patterns, paths };
   failed = action;
+  // Its limits too: read as empty, a form without them would let an agent push anywhere.
+  const gone = action === "add" || action === "change" ? unsent(form, { permission: "role", patterns: "branches", paths: "folders" }) : action === "add-team" ? unsent(form, { permission: "role" }) : null;
+  if (gone !== null) return Astro.redirect(withQ({ failed: gone }), 303);
   try {
     if (action === "add" || action === "change") {
       if (!login) formError = "Name the user or agent.";

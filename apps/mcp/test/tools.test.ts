@@ -145,6 +145,13 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
+    begin_session: {
+      native_id: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+      machine_id: "0b5e2a4c-6f1d-4e8a",
+      machine_name: "laptop",
+    },
+    end_session: { session: "0123456789abcdef0123", how: "away" },
+    append_transcript: { session: "0123456789abcdef0123", offset: 0, text: "" },
     status_since: {},
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
@@ -618,6 +625,18 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path === "/session/machine")
+    return {
+      status: 200,
+      body: {
+        session: "0123456789abcdef0123",
+        transcripts: "unasked",
+        again: false,
+      },
+    };
+  if (s.method === "PUT" && s.path.startsWith("/transcripts/"))
+    return { status: 200, body: { ok: true } };
+  if (s.path === "/session/machine/end") return { status: 204, body: null };
   if (s.path.endsWith("/reassign"))
     return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
   if (s.path === "/creator")
@@ -5669,6 +5688,71 @@ describe("status_since", () => {
       more: false,
     });
     expect(w.repoCalls()).toEqual([]);
+  });
+});
+
+describe("a session on a person's own machine (begin_session, append_transcript, end_session)", () => {
+  it("begins the run, appends whole lines as text by offset, asks where githost's copy ends with empty text, and ends it, each one call with S(mcp, session)", async () => {
+    const w = fakeWorld({
+      account: (s: Sent): Answer =>
+        s.path === "/session/machine"
+          ? {
+              status: 200,
+              body: {
+                session: "0123456789abcdef0123",
+                transcripts: "githost",
+                again: false,
+              },
+            }
+          : s.method === "PUT"
+            ? { status: 200, body: { have: 8 } }
+            : s.path.startsWith("/transcripts/")
+              ? { status: 200, body: { bytes: 16, final: false } }
+              : { status: 204, body: null },
+    });
+    const token = w.accounts.agent.token;
+    const begun = await callTool(w, token, "begin_session", {
+      native_id: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+      machine_id: "0b5e2a4c-6f1d-4e8a",
+      machine_name: "Ada's laptop",
+    });
+    expect(at(begun.body, "result", "structuredContent")).toEqual({
+      session: "0123456789abcdef0123",
+      transcripts: "githost",
+      again: false,
+    });
+    const appended = await callTool(w, token, "append_transcript", {
+      session: "0123456789abcdef0123",
+      offset: 8,
+      text: '{"b":2}\n',
+    });
+    expect(at(appended.body, "result", "structuredContent")).toEqual({
+      bytes: 16,
+      final: false,
+    });
+    const asked = await callTool(w, token, "append_transcript", {
+      session: "0123456789abcdef0123",
+      offset: 0,
+      text: "",
+    });
+    expect(at(asked.body, "result", "structuredContent")).toEqual({ have: 8 });
+    await callTool(w, token, "end_session", {
+      session: "0123456789abcdef0123",
+      how: "ended",
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/session/machine"],
+      ["account", "POST", "/transcripts/0123456789abcdef0123?start=8"],
+      ["account", "PUT", "/transcripts/0123456789abcdef0123"],
+      ["account", "POST", "/session/machine/end"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      nativeId: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+      machine: { id: "0b5e2a4c-6f1d-4e8a", name: "Ada's laptop" },
+    });
+    for (const s of sent)
+      expect((await claimAt(s, "auth")).purpose).toBe("session");
   });
 });
 
