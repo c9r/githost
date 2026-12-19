@@ -753,7 +753,20 @@ type Commit implements Node {
   abbreviatedOid: String!
   url: URI!
   statusCheckRollup: StatusCheckRollup
+  "Answered on a pull request's commits (its list of at most 250)."
+  message: String!
+  messageHeadline: String!
+  messageBody: String!
+  committedDate: DateTime!
+  authoredDate: DateTime!
+  author: GitActor
+  committer: GitActor
+  "Its author, then each Co-authored-by trailer's."
+  authors(first: Int, after: String, last: Int, before: String): GitActorConnection!
 }
+type GitActor { name: String, email: String, date: DateTime, user: User, avatarUrl(size: Int): URI! }
+type GitActorEdge { cursor: String!, node: GitActor }
+type GitActorConnection { nodes: [GitActor], edges: [GitActorEdge], totalCount: Int!, pageInfo: PageInfo! }
 type PullRequestCommit implements Node { id: ID!, commit: Commit!, url: URI! }
 type PullRequestCommitConnection { nodes: [PullRequestCommit], totalCount: Int, pageInfo: PageInfo! }
 

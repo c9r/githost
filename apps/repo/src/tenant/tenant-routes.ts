@@ -399,7 +399,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Rename a team (an org owner); 404 for a team that isn't. 409 slug-taken as for create (the directory, 1).",
+      "Rename a team (an org owner, or the team's maintainer); 404 for a team that isn't. 409 slug-taken as for create (the directory, 1), and for a maintainer a slug another team has had.",
   },
   {
     aspect: "reach",
@@ -408,7 +408,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "Delete a team with its members and grants, in one transaction (an org owner).",
+      "Delete a team with its members and grants, in one transaction (an org owner; never a team maintainer).",
   },
   {
     aspect: "reach",
@@ -417,7 +417,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["api"], "admin")],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "Add a team member, who must be an org member (not-a-member): an org owner, or a site administrator through api.",
+      "{role?: member|maintainer}: add a team member, who must be an org member (not-a-member), or set their role (none: member, or the role they have); answers {role}. An org owner, the team's maintainer, or a site administrator through api.",
   },
   {
     aspect: "reach",
@@ -426,7 +426,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "Remove a team member (an org owner); their home's source is cleared in the request (1).",
+      "Remove a team member (an org owner, or the team's maintainer); their home's source is cleared in the request (1).",
   },
   {
     aspect: "reach",
@@ -434,7 +434,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/teams/:teamId/members",
     accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
-    summary: "A team's members, paged (?after=&limit=).",
+    summary:
+      "A team's members with their roles, paged (?after=&limit=), ?role=member|maintainer|all.",
   },
   {
     aspect: "reach",
@@ -443,7 +444,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "One team by slug with its member count, and with ?account= whether that account is on it (api's team reads). A principal inside only: anyone else, and an unknown slug, 404.",
+      "One team by slug with its member count, and with ?account= whether that account is on it and its role there (api's team reads). A principal inside only: anyone else, and an unknown slug, 404.",
   },
   {
     aspect: "reach",
@@ -839,7 +840,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed|status|incident&below=<id or name>&ready=1&creator=<id or name>&cause=&about=&after=&limit≤100: one index range of at most limit + 1 rows, and below's or creator's own (status: the live agents, the one that spoke last first; with creator, those it made, and their total). Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
+      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed|status|incident|machine&below=<id or name>&ready=1&creator=<id or name>&cause=&about=&repo=<id>&after=&limit≤100: one index range of at most limit + 1 rows, and below's or creator's own (status: the live agents, the one that spoke last first; with creator, those it made, and their total; machine: those with a machine by id, or one repository's, MECHANISMS.md §8). Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
   },
   {
     aspect: "listing",
@@ -847,9 +848,9 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/agents/home",
     accepts: [principal],
     subrequests: 1,
-    // GET /agents/incidents and GET /agents/spend together: 224 read with 300 agents, each a lead
+    // GET /agents/incidents and GET /agents/spend together: 63 read with 300 agents, each a lead
     // spending on all nine days (listing.test, "keeps Home's reads").
-    rows: { read: 240, written: 0 },
+    rows: { read: 70, written: 0 },
     summary:
       "Home's reads 1 and 2 in one call: {incidents, spend}, as GET /agents/incidents and GET /agents/spend?at= answer them, at the two's rows together. Whoever reads the Tenant's people.",
   },
@@ -870,10 +871,10 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/agents/spend",
     accepts: [principal],
     subrequests: 1,
-    // 182 read with 300 leads spending on all nine days (listing.test).
-    rows: { read: 200, written: 0 },
+    // 21 read with 300 leads spending on all nine days (listing.test): 17 for the spend itself.
+    rows: { read: 25, written: 0 },
     summary:
-      "Home, read 2: ?at=<2 to 9 rising instants on quarter hours>: the team's spend in each day between them, its last hour, the money left of its agents' budgets and how many made by a person have none, since when it's counted, and the leads (the agents a person made, or where one of them spent today, those right below it; ≤15), each with its days. ≤ 200 rows read: 9 day rows for the team and each lead, a listing row each and the totals. Whoever reads the Tenant's people.",
+      "Home, read 2: ?at=<2 to 9 rising instants on quarter hours>: the team's spend in each day between them, its last hour, the money left of its agents' budgets and how many made by a person have none, since when it's counted, and the leads (the agents a person made that spent most in the nine days kept, or where only one of them spent, those right below it; ≤15), each with its days. One row for the team and one for each lead, its listing row, whatever the team's size. Whoever reads the Tenant's people.",
   },
   {
     aspect: "listing",
@@ -1057,6 +1058,18 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Agents, whoever spoke last first and then those that never have, each with the newest thing it said or null (?creatorId=&after=&limit=, at most 100): the agents an account made, or every agent here, for whoever reads those statuses. ?repoId= adds when each last acted there; the front has judged its viewer reads that repository.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/newest",
+    // A front only, acting on its caller's seal or for a stranger: the repositories it answers are
+    // ids the caller may not read, which only the front, asking each as the caller, may hold.
+    accepts: [service(FRONTS, "newest-status")],
+    subrequests: 1,
+    summary:
+      "The newest thing an agent said that the caller may read (?accountId=): judged here from the caller's seal, {reads: true, status} (its newest, or null where it said nothing or removed it) for whoever reads its statuses; for anyone else, {reads: false, named: [{repoId, statusId}]}, the repositories its newest 10 statuses named, at most 4, newest first, each with the newest status that named it, ids only, for the front to ask each as the caller for that status.",
+    rows: { read: 40, written: 0 },
   },
   {
     aspect: "status",

@@ -376,8 +376,14 @@ void describe("access taken away holds on the next request", () => {
       watching: await page("/settings/watching"),
       notifications: await page("/settings/notifications"),
     });
-    for (const [where, text] of Object.entries(await every()))
+    const before = await every();
+    for (const [where, text] of Object.entries(before))
       ok(text.includes(`${ORG}/attic`), where + ": " + text.slice(0, 600));
+    const listed: unknown = JSON.parse(before["told"] ?? "null");
+    const thread: unknown = (Array.isArray(listed) ? listed : []).find(
+      (t: unknown) => field(t, "subject", "title") === title,
+    );
+    const threadId = String(field(thread, "id"));
 
     await did(bob, "DELETE", `/api/v3/orgs/${ORG}/members/${MEMBER}`);
     await did(bob, "PATCH", attic, { name: "cellar" });
@@ -385,24 +391,20 @@ void describe("access taken away holds on the next request", () => {
     for (const [where, text] of Object.entries(after))
       ok(!text.includes("cellar"), where + " says the new name");
     strictEqual(after["watches"], "[]");
-    // What they were told stays, with its title and not where it was; it can still be read.
+    // What they were told there is gone, as on GitHub: no title, no words, no name, on every surface.
     for (const where of ["told", "mcpTold", "inbox"]) {
       const text = after[where] ?? "";
-      ok(text.includes(title), where + ": " + text.slice(0, 600));
+      ok(
+        !text.includes(title),
+        where + " shows the title: " + text.slice(0, 600),
+      );
       ok(!text.includes(`${ORG}/attic`), where + " says the old name");
     }
-    const threads: unknown = JSON.parse(after["told"] ?? "null");
-    const thread: unknown = (Array.isArray(threads) ? threads : []).find(
-      (t: unknown) => field(t, "subject", "title") === title,
+    const alone = await fetch(
+      `${base}/api/v3/notifications/threads/${threadId}`,
+      { headers: { Authorization: "Bearer " + cal } },
     );
-    strictEqual(field(thread, "repository"), null);
-    strictEqual(field(thread, "repository_hidden"), "unreadable");
-    strictEqual(field(thread, "subject", "url"), null);
-    await did(
-      cal,
-      "PATCH",
-      `/api/v3/notifications/threads/${String(field(thread, "id"))}`,
-    );
+    strictEqual(alone.status, 404, await alone.text());
     // The mute stays theirs to lift, by the name it had when they made it.
     const mutes: unknown = JSON.parse(after["mutes"] ?? "null");
     strictEqual(field(mutes, "0", "repository"), null);

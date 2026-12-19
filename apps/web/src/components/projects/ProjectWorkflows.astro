@@ -93,7 +93,7 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
                 <h2 class="pjw-name">Auto-archive items</h2>
                 <Label variant={autoArchive.enabled ? "success" : "default"}>{autoArchive.enabled ? "On" : "Off"}</Label>
               </div>
-              <p class="pjw-when small muted" id="pjw-archive-why">Archives items this filter matches, at once and then every few hours. They leave the views for <a href={`${base}/archive`}>Archived items</a>, where you can restore one; it then stays until the filter stops matching it.</p>
+              <p class="pjw-when small muted" id="pjw-archive-why">Archives items this filter matches, at once, within a minute of a change, and every few hours. They leave the views for <a href={`${base}/archive`}>Archived items</a>, where you can restore one; it then stays until the filter stops matching it.</p>
               <div class="pjw-filter">
                 <label for="pjw-archive" class="pjw-field">Filter</label>
                 <input id="pjw-archive" name="filter" type="text" value={typed("auto-archive")?.filter ?? autoArchive.filter} required maxlength="1024" autocomplete="off" spellcheck="false" aria-describedby="pjw-archive-why" />

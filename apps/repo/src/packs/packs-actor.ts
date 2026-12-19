@@ -207,6 +207,8 @@ async function receivePacksMessage(
       return OrphansOps.sweep(access.context);
     case "packs/swap":
       return JobsOps.swap(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

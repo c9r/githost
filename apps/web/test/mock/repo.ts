@@ -1484,6 +1484,7 @@ const started = (
   more: Partial<Listing.Listed>,
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: saidAt,
@@ -1496,6 +1497,7 @@ const started = (
   retiredAt: null,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -4297,6 +4299,7 @@ const teamRow = (
   rest: Partial<Listing.Listed> = {},
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: now - 90 * H,
@@ -4310,6 +4313,7 @@ const teamRow = (
   goalWithheld: false,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -4790,8 +4794,37 @@ const TENANTS: Record<
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
+    const bySlug = /^\/reach\/teams\/by-slug\/([^/]+)$/.exec(url.pathname);
+    if (method === "GET" && bySlug !== null) {
+      const known = [
+        { slug: "core", teamId: 1, name: "Core", members: 2 },
+        { slug: "reviewers", teamId: 2, name: "Reviewers", members: 0 },
+        { slug: "triage", teamId: 3, name: "Triage", members: 0 },
+      ];
+      const team = known.find((t) => t.slug === bySlug[1]);
+      if (team === undefined)
+        return new Response(
+          JSON.stringify({ type: "not-found", message: "Not Found" }),
+          { status: 404, headers: { "content-type": "application/json" } },
+        );
+      // ada (101) maintains core, as its members say.
+      const account = url.searchParams.get("account");
+      const role = team.teamId === 1 && account === "101" ? "maintainer" : null;
+      return json({
+        team,
+        onTeam: account === null ? null : role !== null,
+        role,
+      });
+    }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
-      return json({ accountIds: [101, 102], next: null });
+      return json({
+        accountIds: [101, 102],
+        members: [
+          { accountId: 101, role: "maintainer" },
+          { accountId: 102, role: "member" },
+        ],
+        next: null,
+      });
     // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
     if (
       method === "GET" &&
@@ -4838,6 +4871,23 @@ const TENANTS: Record<
     }
     if (method === "POST" && url.pathname === "/reach/teams")
       return json({ teamId: 3, slug: "triage", name: "Triage", members: 0 });
+    // A team member added: the role they have now.
+    if (
+      method === "PUT" &&
+      /^\/reach\/teams\/\d+\/members\/\d+$/.test(url.pathname)
+    )
+      return json({ role: "member" });
+    // A team renamed: as it is now.
+    const renamed = /^\/reach\/teams\/(\d+)$/.exec(url.pathname)?.[1];
+    if (method === "PUT" && renamed !== undefined) {
+      const b = body as { slug?: unknown; name?: unknown } | null;
+      return json({
+        teamId: Number(renamed),
+        slug: b?.slug,
+        name: b?.name,
+        members: 2,
+      });
+    }
     if (
       (method === "PUT" || method === "DELETE") &&
       /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(

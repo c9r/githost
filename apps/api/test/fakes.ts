@@ -79,6 +79,7 @@ import type {
   Listing,
   Places,
   Reach,
+  Status,
   Timeline,
   Views,
   teamGrantBySlug,
@@ -1754,13 +1755,13 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
-    const commit = (oid: string, parents: string[]) => ({
+    const commit = (oid: string, parents: string[], body = "") => ({
       oid,
       tree: "d".repeat(40),
       parents,
       author: sig,
       committer: sig,
-      message: "Pins " + oid.slice(0, 1) + "\n",
+      message: "Pins " + oid.slice(0, 1) + "\n" + body,
       pushedBy: null,
       provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
     });
@@ -1783,7 +1784,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           perPage: 30,
           commits: [
             commit("b".repeat(40), ["a".repeat(40)]),
-            commit("c".repeat(40), ["b".repeat(40)]),
+            // A body and a co-author, for GraphQL's messageBody and authors.
+            commit(
+              "c".repeat(40),
+              ["b".repeat(40)],
+              "\nSo the version holds.\n\nCo-authored-by: Hubot <hubot@example.com>\n",
+            ),
           ],
           files: null,
           filesTruncated: false,
@@ -2269,14 +2275,20 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: 501,
       } satisfies Reach.TeamReposAnswer,
     };
-  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
+  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members")) {
+    // Its one member, 101, a member: ?role= keeps it or leaves none.
+    const role = new URL("https://t" + s.path).searchParams.get("role");
+    const members: Reach.TeamMember[] =
+      role === "maintainer" ? [] : [{ accountId: 101, role: "member" }];
     return {
       status: 200,
       body: {
-        accountIds: [101],
+        accountIds: members.map((m) => m.accountId),
+        members,
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  }
   if (s.method === "PUT" && s.path === "/reach/teams/7")
     return field(s.body, "slug") === "scout"
       ? {
@@ -2307,9 +2319,29 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
   if (s.method === "DELETE" && member !== null)
     return { status: 204, body: null };
+  // An agent is never made a maintainer (reach-ops putTeamMember).
+  if (
+    s.method === "PUT" &&
+    member !== null &&
+    Number(member[1]) === 2 ** 40 + 1025 &&
+    field(s.body, "role") === "maintainer"
+  )
+    return {
+      status: 422,
+      body: {
+        type: "validation",
+        message: "An agent can't be a team's maintainer",
+      },
+    };
   if (s.method === "PUT" && member !== null)
-    return Number(member[1]) === 101
-      ? { status: 204, body: null }
+    return Number(member[1]) === 101 || Number(member[1]) === 2 ** 40 + 1025
+      ? {
+          status: 200,
+          body: {
+            role:
+              field(s.body, "role") === "maintainer" ? "maintainer" : "member",
+          } satisfies Reach.TeamMemberPut,
+        }
       : {
           status: 422,
           body: {
@@ -2396,6 +2428,7 @@ async function fakeTenant(
             retiredAt: null,
             run: { state: "none", since: null, session: null },
             goal: null,
+            held: null,
             stop: null,
             incident: null,
             spend: null,
@@ -2405,6 +2438,7 @@ async function fakeTenant(
               modelsAllowed: null,
               effortMax: null,
             },
+            machine: null,
             status: null,
             changedAt: 0,
             saidAt: 0,
@@ -2529,6 +2563,16 @@ async function fakeTenant(
       } satisfies Timeline.Page,
     };
   }
+  // The newest a caller may read (statuses-ops.ts getNewestStatus): asked as someone who doesn't read
+  // mona/scout's, so the repositories to ask, each at the bound.
+  if (s.path.startsWith("/statuses/newest"))
+    return {
+      status: 200,
+      body: {
+        reads: false,
+        named: [501, 502, 503, 504].map((repoId) => ({ repoId, statusId: 4 })),
+      } satisfies Status.Newest,
+    };
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
   if (s.path.startsWith("/statuses")) {
     const said = {
@@ -3095,6 +3139,20 @@ async function fakeRepo(
     };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
+    if (s.method === "GET" && /^\/statuses\/\d+\/\d+$/.test(s.path))
+      return {
+        status: 200,
+        body: {
+          homeId: 101,
+          statusId: 4,
+          agentId: 2 ** 40 + 1025,
+          at: Date.UTC(2026, 11, 3),
+          text: "On the carriers",
+          issue: { number: 7 },
+          first: null,
+          removed: null,
+        } satisfies Said.Val,
+      };
     if (s.method === "POST")
       return {
         status: 201,
@@ -5233,19 +5291,34 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       status: 200,
       body: {
         team: ORG_TEAM,
-        onTeam: account === null ? null : account === "101",
+        // mona maintains it; her agent mona/scout is a member.
+        onTeam:
+          account === null
+            ? null
+            : account === "101" || account === String(2 ** 40 + 1025),
+        role:
+          account === "101"
+            ? "maintainer"
+            : account === String(2 ** 40 + 1025)
+              ? "member"
+              : null,
       } satisfies Reach.TeamNamedAnswer,
     };
   }
-  return teamMembers?.[1] === String(ORG_TEAM.teamId)
-    ? {
-        status: 200,
-        body: {
-          accountIds: [101],
-          next: null,
-        } satisfies Reach.TeamMembersAnswer,
-      }
-    : NOT_FOUND;
+  if (teamMembers?.[1] !== String(ORG_TEAM.teamId)) return NOT_FOUND;
+  // Its one member, mona, its maintainer: ?role=member leaves none.
+  const members: Reach.TeamMember[] =
+    new URLSearchParams(search ?? "").get("role") === "member"
+      ? []
+      : [{ accountId: 101, role: "maintainer" }];
+  return {
+    status: 200,
+    body: {
+      accountIds: members.map((m) => m.accountId),
+      members,
+      next: null,
+    } satisfies Reach.TeamMembersAnswer,
+  };
 }
 
 /** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */

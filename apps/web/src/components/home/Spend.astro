@@ -18,7 +18,9 @@ interface Props {
 }
 const { spend: s } = Astro.props;
 const usual = usualOf(s);
-const top = Math.max(...s.days.map((d) => d.usd));
+/** The bars: a week, ending today. */
+const week = s.days.slice(-7);
+const top = Math.max(...week.map((d) => d.usd));
 // Nothing counted and no budgets: nothing to say, so no part for it.
 const any = top > 0 || s.left_usd !== null;
 /** When the budgets run out at the last hour's pace, said only within a week: past that it's no news. */
@@ -44,8 +46,8 @@ const unread = s.left_out.filter((l) => l.reason === "unread").map((l) => l.owne
             : <p>A usual day is about {usd(usual.usd)}</p>)}
         </div>
         {top > 0 && (
-          <div class:list={["sp-bars", usual?.high === true && "high"]} role="img" aria-label={`Spend a day: ${s.days.map((d, i) => `${i === s.days.length - 1 ? "today" : day(d.date, "long")} ${usd(d.usd)}`).join(", ")}`}>
-            {s.days.map((d, i) => <span class:list={[i === s.days.length - 1 && "today"]}><i style={`height:calc((100% - 1rem) * ${(d.usd > 0 ? Math.max(0.04, d.usd / top) : 0).toFixed(3)})`} /><b>{day(d.date, "narrow")}</b></span>)}
+          <div class:list={["sp-bars", usual?.high === true && "high"]} role="img" aria-label={`Spend a day: ${week.map((d, i) => `${i === week.length - 1 ? "today" : day(d.date, "long")} ${usd(d.usd)}`).join(", ")}`}>
+            {week.map((d, i) => <span class:list={[i === week.length - 1 && "today"]}><i style={`height:calc((100% - 1rem) * ${(d.usd > 0 ? Math.max(0.04, d.usd / top) : 0).toFixed(3)})`} /><b>{day(d.date, "narrow")}</b></span>)}
           </div>
         )}
       </div>
@@ -53,7 +55,7 @@ const unread = s.left_out.filter((l) => l.reason === "unread").map((l) => l.owne
       {s.left_usd !== null && <p>{usd(s.left_usd)} left in your agents’ budgets{outWords !== null && <>, {outWords} at the last hour’s pace</>}.</p>}
       {s.unlimited_agents_count > 0 && <p class="ink-links">{plural(s.unlimited_agents_count, "agent")} {s.unlimited_agents_count === 1 ? "has" : "have"} no limit.</p>}
       {unread.length > 0 && <p>Without {unread.join(", ")}, which couldn’t be read just now.</p>}
-      <p class="sp-note">An estimate at list prices, as of <Time at={Date.parse(s.as_of)} format="clock" />. It can run a few minutes behind.{usual === null && s.since !== null && <>{" "}Counted since <Time at={Date.parse(s.since)} format="date" />.</>}</p>
+      <p class="sp-note">An estimate at list prices, as of <Time at={Date.parse(s.as_of)} format="words" />. It can run a few minutes behind.{usual === null && s.since !== null && <>{" "}Counted since <Time at={Date.parse(s.since)} format="date" />.</>}</p>
     </div>
   </section>
 )}

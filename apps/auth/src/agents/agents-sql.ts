@@ -19,7 +19,9 @@ import migration0012 from "../../migrations/agents/0012-retold.sql";
 import migration0013 from "../../migrations/agents/0013-tell-home.sql";
 import migration0014 from "../../migrations/agents/0014-ask-retired.sql";
 import migration0015 from "../../migrations/agents/0015-ask-stopped.sql";
+import migration0016 from "../../migrations/agents/0016-ask-goals.sql";
 import since0001 from "../../migrations/chain-since/0001-initial.sql";
+import machine0001 from "../../migrations/agents-machine/0001-ask-machine.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -46,6 +48,14 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 15, name: "ask-stopped", sql: migration0015 },
   // A table of its own, so an aspect of its own.
   { aspect: "chain-since", version: 1, name: "initial", sql: since0001 },
+  { aspect: "agents", version: 16, name: "ask-goals", sql: migration0016 },
+  // An aspect of its own, after the table it fills.
+  {
+    aspect: "agents-machine",
+    version: 1,
+    name: "ask-machine",
+    sql: machine0001,
+  },
 ];
 
 const OWNED_COLUMNS =

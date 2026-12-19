@@ -391,7 +391,13 @@ export interface Pull {
   assignees: User[];
   requested_reviewers: User[];
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
-  head: { ref: string; sha: string; fork?: boolean | undefined };
+  head: {
+    ref: string;
+    sha: string;
+    fork?: boolean | undefined;
+    /** The fork holding it was deleted. */
+    gone?: boolean | undefined;
+  };
   base: { ref: string; sha: string | null };
   /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
   head_not_copied?: string | null;
@@ -578,7 +584,7 @@ export interface PullFile {
   changes: number;
   patch?: string;
   /** githost's: why the diff budget left `patch` out (docs/api/repositories.md). */
-  omitted?: "budget" | "large" | "binary" | "generated";
+  omitted?: "budget" | "large" | "binary" | "generated" | "whitespace";
   previous_filename?: string;
   /** With hl=1 (ours): per patch line, highlighting tokens or null (as compare's files[]). */
   hl?: (Array<[string, string]> | null)[];

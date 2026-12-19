@@ -340,6 +340,8 @@ class ProjectDomain extends DurableObject<Env> {
       // What a change left to copy is sent from the alarm; a deleted Project has nothing left.
       if (matched.route.method !== "DELETE" || matched.route.path !== "/") {
         await ProjectsAudit.ensureSending(this.ctx.storage);
+        if (matched.route.method !== "GET" && this.schema.built())
+          ProjectsOps.archiveSoon(this.sql, Date.now());
         await this.schedule();
       }
     }
@@ -396,6 +398,8 @@ class ProjectDomain extends DurableObject<Env> {
             this.schema.build();
           },
         });
+        // Its fields and views were written under it: nothing kept from before stands.
+        ProjectsSql.forget(this.sql);
         await ProjectsAudit.ensureSending(storage);
         return json(made);
       }
@@ -409,6 +413,7 @@ class ProjectDomain extends DurableObject<Env> {
         return noContent();
       case "DELETE /restore/:restore":
         await ProjectsRestore.drop(env, storage, id, this.schema.built());
+        ProjectsSql.forget(this.sql);
         return noContent();
       default:
         return notFound();
@@ -583,6 +588,10 @@ class ProjectDomain extends DurableObject<Env> {
       case "GET /items/texts":
         return json(
           await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
+        );
+      case "GET /items/contains":
+        return json(
+          await ProjectsOps.contains(ctx, ProjectsParse.parseContains(url)),
         );
       case "GET /archive":
         return json(

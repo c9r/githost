@@ -159,8 +159,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1), the directory's counts (1).",
-    // Measured 52 in the rows suite's world (the same recount); §4's 40 once it doesn't grow.
-    rows: { read: 53, written: 6 },
+    // §4's figure: the fields kept, the items counted on the Project's row, so nothing grows here.
+    rows: { read: 40, written: 6 },
   },
   {
     aspect: "projects",
@@ -177,7 +177,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. The Tenant (1).",
+      "Projects.FieldPatch (a writer's): renamed, options replaced, or the iterations it showed (the active one, 50 upcoming, the last 3 completed) replaced, older ones kept; values naming one gone are cleared. The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -206,6 +206,17 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1 + MAX_TEXT_REPOS,
     summary:
       "Projects.ItemTexts: what the issue or pull request of each of `items` (comma-separated ids, at most 100) says now, read from its repository as the caller may; one the caller can't read is left out. The Tenant (1), then each repository's GET /issues/texts (1 each, at most MAX_TEXT_REPOS: a page asked with `texts=1` holds no more; more is a 422).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items/contains",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Contains: which of `numbers` (comma-separated, at most MAX_BATCH_ADD) of the repository `repoId`'s issues and pull requests are items here, archived ones included, ascending; none for a repository the caller doesn't read. The Tenant (1).",
+    // Measured 11 read for none asked, and about one more for each number (63 at 50), with a fifth over.
+    rows: { read: 76, written: 0 },
   },
   {
     aspect: "projects",
@@ -255,9 +266,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
-    // The rows suite's world measured 56 read (its recount reads every item: that grows, and is
-    // being fixed); §4's 30 holds once it doesn't.
-    rows: { read: 57, written: 15 },
+    // §4's figure: the items counted on the Project's row, so a draft costs the same at any size.
+    rows: { read: 30, written: 15 },
   },
   {
     aspect: "projects",
