@@ -12,7 +12,9 @@
 import { agentPath, issuePath, repoPath } from "./format.ts";
 import { issueSlug } from "@githost/lib/record-page";
 
+/** `uncertain` is all that someone outside is told, whatever is so. */
 export type ReachState =
+  | "uncertain"
   | "working"
   | "asleep"
   | "stopped"
@@ -28,11 +30,18 @@ export interface ReachGoal {
   title: string | null;
 }
 
+/** The read for someone outside: the same whatever the agent is doing or has left to spend. */
+export interface OutsideRead {
+  login: string;
+  state: "uncertain";
+  owner: string;
+}
+
 /** The read, as runner sends it (runner-lead, 2026-12-14). */
 export interface ReachRead {
   /** The agent's whole name, `owner/name`, however the draft named it. */
   login: string;
-  state: ReachState;
+  state: Exclude<ReachState, "uncertain">;
   goal: ReachGoal | null;
   /** The agent's person. */
   owner: string;
@@ -135,10 +144,12 @@ export type Piece = {
  */
 export function statePieces(
   login: string,
-  r: ReachRead,
+  r: ReachRead | OutsideRead,
   here: ReachHere | null,
   viewer: string,
 ): Piece[] {
+  if (r.state === "uncertain")
+    return [{ text: " may not read this right away." }];
   const p: Piece[] = [];
   switch (r.state) {
     case "working":
