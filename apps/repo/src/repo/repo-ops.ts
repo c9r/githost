@@ -20,6 +20,7 @@ import * as ForksSql from "../forks/forks-sql.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
+import * as IssuesDepsAway from "../issues/issues-deps-away.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -194,6 +195,7 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     // Bounded: at most Protection.MAX_RULES rows.
     protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
     openPulls: IssuesSql.countOpenPulls(sql),
+    forksCount: ForksSql.selectForkCount(sql),
     inside: answer.inside,
     ...(answer.visitor === true ? { visitor: true } : {}),
     record: RecordSql.hasRecord(sql),
@@ -334,8 +336,11 @@ async function editRepo(
     // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts), its
     // wiki's too. A public one's wiki turned off: the wiki's alone.
     if (current.visibility === "public") {
-      if (after.visibility !== "public") enqueueBeaconPurge(context, now);
-      else if (current.settings.hasWiki && !after.settings.hasWiki)
+      if (after.visibility !== "public") {
+        enqueueBeaconPurge(context, now);
+        // Its issues' dependencies with other owners' issues go (access-set, issues-deps-away.ts).
+        IssuesDepsAway.turnedPrivate(context, now);
+      } else if (current.settings.hasWiki && !after.settings.hasWiki)
         enqueueWikiBeaconPurge(context, now);
     }
     context.entity = after;
