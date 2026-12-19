@@ -39,7 +39,9 @@ function matchOf(
   ];
   let not = false;
   let words = 0;
-  for (const raw of q.match(/"[^"]*"?|[^\s"]+/g) ?? []) {
+  // A phrase is quoted from the start of a word to a closing quote. A quote inside a word is a
+  // character of it, so one left open never takes the rest of the search as its phrase.
+  for (const raw of q.match(/"[^"]*"|\S+/g) ?? []) {
     if (raw === "AND") continue;
     if (raw === "OR") {
       groups.push({ all: [], none: [] });

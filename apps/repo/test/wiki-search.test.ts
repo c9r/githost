@@ -383,7 +383,7 @@ describe("a wiki's search", () => {
       ["script OR cafe OR nothing", ["Cafe", "Script"]],
       ["stat*", ["Cafe"]],
       ["stat", []],
-      ["statuses", ["Cafe"]],
+      ["cafes", ["Cafe"]],
       ['title : "x" ) ( *', []],
       ["near(call save)", []],
     ];
@@ -440,7 +440,7 @@ describe("a page's lines", () => {
   it("keeps FTS5's syntax in a word as text", () => {
     expect(matchOf('a"b OR title:c')).toEqual({
       ok: true,
-      match: '(("a" AND "b")) OR (("title:c"))',
+      match: '(("a b")) OR (("title:c"))',
     });
   });
 });
