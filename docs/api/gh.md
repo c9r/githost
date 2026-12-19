@@ -148,6 +148,8 @@ and the resulting state over REST:
   reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.
+- `gh project create`, `list`, `view`, `field-list`, `field-create`, `item-add`, `item-create`, `item-edit`,
+  `item-list`, `copy`, `mark-template` (also `--undo`) and `delete`.
 
 `gh pr update-branch` isn't served.
 
@@ -164,8 +166,8 @@ depends on something githost doesn't have.
 
 **Known not to work:**
 
-- `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
-  `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
+- `gh codespace`, `gh gist`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
+  `gh org`: githost has no Codespaces, gists, Copilot, attestations or SSH access.
 - `gh status`, and `sort:` or any other qualifier githost can't apply in a `--search`: refused by name.
   GraphQL's `search` takes one `repo:`, which `gh issue list` and `gh pr list` always send. Their
   `--label`, `--author`, `--assignee`, `--mention` and `--milestone` go through the same search, and
