@@ -128,6 +128,22 @@ export function rollbackArgs(worker: string, version: string): string[] {
 }
 
 /**
+ * How to put `uploaded` back by hand: the commands, the last uploaded first, and the Workers no command
+ * covers, since they have no one earlier version (they served two, or weren't live).
+ */
+export function wayBack(uploaded: readonly Before[]): {
+  readonly goBack: readonly (readonly string[])[];
+  readonly leftOut: readonly string[];
+} {
+  const goBack: string[][] = [];
+  const leftOut: string[] = [];
+  for (const b of [...uploaded].reverse())
+    if (b.version === undefined) leftOut.push(b.worker);
+    else goBack.push(rollbackArgs(b.worker, b.version));
+  return { goBack, leftOut };
+}
+
+/**
  * Puts each uploaded Worker back on its earlier version, the last uploaded first. Answers the lines
  * to report: what went back, and what couldn't.
  */
