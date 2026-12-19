@@ -17,7 +17,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { PERMISSIONS, type Permission } from "../../../../lib/access";
 import { accountPath, repoPath, repoSettingsPath, teamPath } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
-import { flash } from "../../../../lib/page";
+import { flash, unsent } from "../../../../lib/page";
 import { readOrg } from "../../../../lib/account/orgs";
 import { addTeamMember, deleteTeam, grantTeamRepo, removeTeamMember, teamBySlug, teamPeople, teamRepoPage } from "../../../../lib/account/org-settings";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../../lib/paging";
@@ -49,6 +49,8 @@ if (Astro.request.method === "POST") {
         await removeTeamMember(services, o, team.slug, login);
         return go(`${login} left ${team.name}.`);
       case "team-repo": {
+        const gone = unsent(form, { permission: "role" });
+        if (gone !== null) return Astro.redirect(back({ failed: gone }), 303);
         const repo = String(form.get("repo") ?? "").trim().replace(new RegExp(`^${o.login}/`, "i"), "");
         const asked = String(form.get("permission") ?? "push");
         const permission: Permission = PERMISSIONS.find((p) => p.key === asked)?.key ?? "push";

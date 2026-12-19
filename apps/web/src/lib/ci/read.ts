@@ -151,6 +151,14 @@ export function jobOf(c: Ci.CheckVal): CiJob {
     workflow_name: c.workflowName,
     summary_bytes: c.summaryBytes,
     waits_for: c.waitsFor,
+    ended:
+      c.status === "completed" && c.output.title !== null
+        ? {
+            title: c.output.title,
+            why: c.output.summary ?? "",
+            cause: c.cause,
+          }
+        : null,
     steps: c.steps.map((s) => ({
       number: s.number,
       name: s.name,
