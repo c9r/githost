@@ -39,6 +39,9 @@ interface Props {
   start: number;
   end: number | null;
   state: string;
+  /** A wake was asked for and not yet taken: stored as asleep until its runner starts it, it's said as
+   *  starting (lib/account/woken-from.ts wokenWhen), and a poll's "asleep" doesn't undo that. */
+  waking?: boolean;
   /** The first chunk, read and rendered on the server. */
   first: TranscriptRows;
   acts: ActRow[];
@@ -582,7 +585,11 @@ export default function Transcript(p: Props) {
             });
             if (sr.ok) {
               const got = (await sr.json()) as SessionTick;
-              setState(got.state);
+              setState(
+                p.waking === true && got.state === "asleep"
+                  ? "starting"
+                  : got.state,
+              );
               ended = got.state === "ended";
               const now = sessionActs([...got.events], {
                 id: p.session,
@@ -742,15 +749,20 @@ export default function Transcript(p: Props) {
             : hydrated
               ? (STATE_WORDS[state] ?? STATE_WORDS.running)
               : "Still going. Reload for more of it.";
+  // Starting (or being woken) with nothing said yet, the box says so itself: "It worked, and no
+  // transcript was received" over "Starting…" read as two states. The bar then only announces it.
+  const startingEmpty = rows.length === 0 && state === "starting";
   return (
     <div className="tx" ref={root}>
       {rows.length === 0 ? (
         <p className="tx-empty">
-          {p.reported
-            ? "It worked, and no transcript was received."
-            : live
-              ? "Nothing here yet: its computer sends the conversation at each turn's end."
-              : "This session left no transcript."}
+          {startingEmpty
+            ? STATE_WORDS.starting
+            : p.reported
+              ? "It worked, and no transcript was received."
+              : live
+                ? "Nothing here yet: its computer sends the conversation at each turn's end."
+                : "This session left no transcript."}
         </p>
       ) : (
         <ol className="tx-list" aria-label="Conversation">
@@ -762,7 +774,7 @@ export default function Transcript(p: Props) {
           <a href={`?offset=${next.current}`}>More of the conversation</a>
         </p>
       )}
-      <p className={status === "" ? "sr-only" : "tx-bar"}>
+      <p className={status === "" || startingEmpty ? "sr-only" : "tx-bar"}>
         {status !== "" && (
           <span className={`tx-dot tx-dot-${look.v}`} aria-hidden="true">
             <Svg name={look.icon} size={12} />

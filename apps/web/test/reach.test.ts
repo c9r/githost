@@ -102,7 +102,15 @@ void test("the goal is 'this issue' only on its own issue, never on a pull reque
   assert.equal(goalIsHere(six, { ...pull, number: 6 }), false);
   assert.equal(
     words("ines/builder-7", read({ goal: six }), pull),
-    "ines/builder-7 is working on Queries with diacritics return 404 atlas#6. It reads this after the step it's on.",
+    "ines/builder-7 is working on Queries with diacritics return 404 #6. It reads this after the step it's on.",
+  );
+  // From another repository, the reference names its repository, as GitHub writes one.
+  assert.equal(
+    words("ines/builder-7", read({ goal: six }), {
+      ...pull,
+      repo: "acme/orbit",
+    }),
+    "ines/builder-7 is working on Queries with diacritics return 404 acme/atlas#6. It reads this after the step it's on.",
   );
   assert.equal(
     words("ines/builder-7", read(), pull),
@@ -213,7 +221,7 @@ void test("an untitled goal: its reference, or its file's name, is the link", ()
       read({ goal: { repo: "acme/atlas", number: 6, title: null } }),
       pull,
     ),
-    "ines/builder-7 is working on atlas#6. It reads this after the step it's on.",
+    "ines/builder-7 is working on #6. It reads this after the step it's on.",
   );
 });
 
@@ -231,4 +239,21 @@ void test("mentionIds: the mentions as the account ids repo's comment write take
     [41, 42, 7],
   );
   assert.deepEqual(mentionIds([], new Map()), []);
+});
+
+void test("a name the caret is at the end of is still being typed, whatever follows it", () => {
+  // A line comment's box starts with a suggested change and its newline: typing after the block.
+  const block = "```suggestion\nconst x = 1;\n```\n";
+  const typing = `${block}@ines/rea\n`;
+  assert.deepEqual(mentions(typing, typing.length - 1), []);
+  const done = `${block}@ines/reach-check-bot is this right?\n`;
+  assert.deepEqual(mentions(done, done.length - 1), ["ines/reach-check-bot"]);
+  // In the middle of a draft: the name at the caret waits; the caret elsewhere, it's finished.
+  const middle = "thanks @ines/buil and more";
+  assert.deepEqual(mentions(middle, "thanks @ines/buil".length), []);
+  assert.deepEqual(mentions(middle, middle.length), ["ines/buil"]);
+  // Last in the draft, once the caret has left it, it's finished too.
+  assert.deepEqual(mentions("thanks @ines/builder-7", 0), ["ines/builder-7"]);
+  // A mention inside a suggestion block is code, not a mention.
+  assert.deepEqual(mentions("```\n@ines/bot\n```\n", 99), []);
 });
