@@ -2446,6 +2446,7 @@ async function fakeTenant(
             readyForYou: false,
             statusWithheld: true,
             goalWithheld: false,
+            mayCall: false,
             creatorLeft: false,
           },
         ],
@@ -3487,10 +3488,14 @@ async function fakeRepo(
   return await fakeLog(s, log);
 }
 
-/** A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found. */
+/**
+ * A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found,
+ * and so is every hook route to a caller who sends no seal (the repository isn't public).
+ */
 function fakeWebhooks(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0] ?? "";
   if (!path.startsWith("/webhooks")) return undefined;
+  if (s.authorization === null) return NOT_FOUND;
   const asked: unknown = s.body;
   const url = field(asked, "url");
   const hook: Webhooks.Val = {

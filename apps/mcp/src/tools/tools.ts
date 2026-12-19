@@ -10,6 +10,7 @@ import {
   receipts,
   send,
   takeDelivery,
+  waitingDelivery,
   watches,
 } from "./inbox-tools.ts";
 import {
@@ -130,6 +131,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   notifications,
   readNotification,
   takeDelivery,
+  waitingDelivery,
   ackDelivery,
   send,
   receipts,
@@ -221,7 +223,11 @@ function toolsFor(connector: boolean, views: boolean): readonly Tool[] {
  * them, takes what their own agents said to them (githost#287). Listed to no connector, so a chat
  * app's list is what it was; one that called them would only read the person's own deliveries.
  */
-const PLUGIN_ONLY: readonly Tool[] = [takeDelivery, ackDelivery];
+const PLUGIN_ONLY: readonly Tool[] = [
+  takeDelivery,
+  waitingDelivery,
+  ackDelivery,
+];
 
 /** The tools a caller may call: what it sees, and for a connector the plugin's unlisted ones. */
 function callableBy(connector: boolean, views: boolean): readonly Tool[] {
