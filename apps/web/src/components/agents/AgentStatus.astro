@@ -48,7 +48,6 @@ const from = said === null ? 0 : said.text.length - said.text.slice(lead).trimSt
 const long = rest.length > 330 || rest.split("\n").length > 5;
 const act = trouble?.kind === "fault" ? actOf(trouble.cause, trouble.until) : "wait";
 const by = trouble?.kind === "chosen" ? trouble : null;
-const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 ---
 <li class="said-row" id={`a-${shown}`}>
   <div class="sr-who">
@@ -77,7 +76,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
         {long && <details class="sr-all"><summary><span class="sr-more">Show all</span><span class="sr-less">Show less</span><span class="sr-only"> of what {shown} said</span></summary></details>}
       </div>
     )}
-    {by !== null && <p class="sr-chosen">{capital(by.by)} stopped it{by.since !== null && <> <Time at={by.since} format="words" /></>}{by.why !== null && <>: {by.why}</>}</p>}
+    {by !== null && <p class="sr-chosen">Stopped by {by.by}{by.since !== null && <> <Time at={by.since} format="words" /></>}{by.why !== null && <>: {by.why}</>}</p>}
     {trouble !== null && trouble.kind !== "chosen" && (
       <div class:list={["sr-fault", { "sr-wait": trouble.kind === "unheard" || act === "wait" }]}>
         <Icon name="alert" />
