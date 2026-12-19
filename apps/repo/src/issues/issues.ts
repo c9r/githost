@@ -538,7 +538,8 @@ type IssueEventData =
       readonly bypass?: IssueBypass;
     }
   | {
-      readonly event: "head_ref_force_pushed";
+      /** New commits on a pull request's head; pushed past what was there, it's force_pushed. Ours. */
+      readonly event: "head_ref_pushed" | "head_ref_force_pushed";
       readonly before: Repo.Oid;
       readonly after: Repo.Oid;
     }

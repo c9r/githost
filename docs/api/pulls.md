@@ -220,6 +220,9 @@ The issue's events: `{"id", "actor", "event", "created_at", "commit_id", …}` w
 `assignee`, `requested_reviewer`, `rename`, `milestone` or `state_reason` where they apply.
 `assignee` and `requested_reviewer` are user objects whose `type` is `Bot` for agents. A merged
 pull request shows a `merged` event (with the merge `commit_id`) immediately before its `closed`.
+A push to a pull request's head is `head_ref_pushed`, or `head_ref_force_pushed` when it replaced
+commits, its `commit_id` the new head. The first is githost's own: where GitHub's timeline has a
+`committed` for each commit, this says each push, and `GET …/pulls/:number/commits` lists the commits.
 
 **References.** `#n` or `owner/repo#n` in an issue's or pull request's body (when opened or
 edited) or in a comment on its conversation adds a `cross-referenced` event to issue or pull request
