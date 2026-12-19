@@ -361,7 +361,7 @@ const UNDER_USER = new Set([
   "repository_invitations",
   "adopt",
   "reassign",
-  "stop",
+  "suspended",
   "remove",
   "budget",
   "usage",
@@ -685,8 +685,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])
         : notAllowed();
-    if (what === "stop" && login.includes("/") && rest.length === 0)
-      return await SessionsOps.stopRoute(call, login);
+    if (what === "suspended" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.suspendedRoute(call, login);
     if (what === "remove" && login.includes("/") && rest.length === 0)
       return await SessionsOps.removeRoute(call, login);
     if (what === "tokens" && rest.length <= 1)

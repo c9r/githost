@@ -3752,8 +3752,8 @@ const CASES: readonly Case[] = [
       ["POST", "/:session_id/renew", "/" + SESSION + "/renew", {}, "person"],
       [
         "POST",
-        "/:session_id/stop",
-        "/" + SESSION + "/stop",
+        "/:session_id/cancel",
+        "/" + SESSION + "/cancel",
         undefined,
         "person",
       ],
@@ -4200,15 +4200,15 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
-        "POST",
-        "/api/v3/users/:agent/stop",
-        "/api/v3/users/mona/scout/stop",
+        "PUT",
+        "/api/v3/users/:agent/suspended",
+        "/api/v3/users/mona/scout/suspended",
         undefined,
       ],
       [
         "DELETE",
-        "/api/v3/users/:agent/stop",
-        "/api/v3/users/mona/scout/stop",
+        "/api/v3/users/:agent/suspended",
+        "/api/v3/users/mona/scout/suspended",
         undefined,
       ],
       [
