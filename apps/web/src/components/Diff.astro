@@ -1,6 +1,7 @@
 ---
 import type { Comment, DiffFile } from "../lib/api";
 import { indentStyle, parsePatch } from "../lib/diff";
+import { WHITESPACE_ONLY } from "../lib/diff-view";
 import { plural } from "../lib/format";
 import FileTree from "./FileTree.astro";
 import Hl from "./Hl.astro";
@@ -31,6 +32,7 @@ const inline = files.filter((f) => f.patch !== null).length;
 const spent = files.some((f) => f.omitted === "budget");
 const left = (f: DiffFile): { say: string; lines: boolean; loads: boolean } =>
   f.binary || f.omitted === "binary" ? { say: "Binary file not shown.", lines: false, loads: false }
+  : f.omitted === "whitespace" ? { say: WHITESPACE_ONLY, lines: false, loads: false }
   : f.omitted === "generated" ? { say: "Generated file not shown", lines: true, loads: true }
   : f.omitted === "budget" ? { say: "Diff not shown here", lines: true, loads: true }
   : f.omitted === "large" && f.lines != null ? { say: "Large diff not shown", lines: true, loads: true }

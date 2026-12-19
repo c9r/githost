@@ -40,7 +40,11 @@ The top of the page says who opened it, for whom, and from which session. **Next
 pull request needs now, in one sentence. Below it:
 
 - **Conversation:** the description, comments, reviews and line threads, in order.
-- **Commits** and **Files changed**, with comments on lines.
+- **Commits** and **Files changed**, with comments on lines. **Hide whitespace** stops marking lines
+  that changed only in their spacing, so when a block is re-indented the one line that really
+  changed stands out. Line comments stay on their lines either way. githost remembers the choice
+  for you, on a commit and a comparison too, and the address carries it as `?w=1`, as GitHub's
+  does, so a link you share shows the same thing.
 - **Other branches changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
 
