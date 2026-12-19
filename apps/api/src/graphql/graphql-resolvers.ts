@@ -2847,21 +2847,28 @@ async function changeBlockedBy(
   };
 }
 
-/** An issue of `parent`'s repository by its id: what a sub-issue, or the sibling beside it, must be. */
-function besideOf(
+/**
+ * A sub-issue by its id: in `parent`'s repository, or in another of the same owner, as GitHub allows.
+ * One of another owner gets the words one that isn't there would.
+ */
+function subIssueOf(
   ctx: GraphqlContext,
   parent: IssueNode | PullRequestNode,
   id: string,
 ): IssueNode | PullRequestNode {
   const sub = conversationOf(ctx, id, ["Issue"]);
-  if (sub.scope.dir.id !== parent.scope.dir.id) throw elsewhere();
+  if (sub.scope.dir.ownerId !== parent.scope.dir.ownerId)
+    throw new GqlFail(
+      "UNPROCESSABLE",
+      "subIssueId names no issue you can read in a repository of this owner",
+    );
   return sub;
 }
 
 const elsewhere = (): GqlFail =>
   new GqlFail(
     "UNPROCESSABLE",
-    "githost keeps sub-issues in their parent's repository only, so far",
+    "githost names a sibling, or a sub-issue by its URL, in the parent's repository only, so far",
   );
 
 /** The issue a `subIssueUrl` names, in `parent`'s repository. */
@@ -3520,15 +3527,21 @@ const rootValue = {
         "give one of subIssueId and subIssueUrl",
       );
     const sub =
-      id !== undefined ? besideOf(ctx, s, id) : subIssueAt(ctx, s, url ?? "");
+      id !== undefined ? subIssueOf(ctx, s, id) : subIssueAt(ctx, s, url ?? "");
+    const replaceParent = given(i.replaceParent) ?? false;
     const j = await ctx.data
-      .changeSubIssues(s.scope, s.number, {
-        how: "add",
-        add: {
-          subIssue: sub.number,
-          replaceParent: given(i.replaceParent) ?? false,
-        },
-      })
+      .changeSubIssues(
+        s.scope,
+        s.number,
+        sub.scope.dir.id === s.scope.dir.id
+          ? { how: "add", add: { subIssue: sub.number, replaceParent } }
+          : {
+              how: "add-elsewhere",
+              sub: sub.scope,
+              number: sub.number,
+              replaceParent,
+            },
+      )
       .catch(mutationFail("add the sub-issue"));
     return {
       clientMutationId: mutationId(i),
@@ -3544,12 +3557,18 @@ const rootValue = {
     ctx: GraphqlContext,
   ) {
     const s = conversationOf(ctx, i.issueId, ["Issue"]);
-    const sub = besideOf(ctx, s, i.subIssueId);
+    const sub = subIssueOf(ctx, s, i.subIssueId);
     const j = await ctx.data
-      .changeSubIssues(s.scope, s.number, {
-        how: "remove",
-        subIssue: sub.number,
-      })
+      .changeSubIssues(
+        s.scope,
+        s.number,
+        sub.scope.dir.id === s.scope.dir.id
+          ? { how: "remove", subIssue: sub.number }
+          : {
+              how: "remove-elsewhere",
+              sub: { repoId: sub.scope.dir.id, number: sub.number },
+            },
+      )
       .catch(mutationFail("remove the sub-issue"));
     return {
       clientMutationId: mutationId(i),
@@ -3574,22 +3593,20 @@ const rootValue = {
     const before = given(i.beforeId);
     if ((after === undefined) === (before === undefined))
       throw new GqlFail("UNPROCESSABLE", "give one of afterId and beforeId");
-    const at = (
-      id: string | undefined,
-    ): { repoId: null; number: number } | undefined =>
-      id === undefined
-        ? undefined
-        : { repoId: null, number: besideOf(ctx, s, id).number };
+    const key = (id: string): Issues.SubIssueKey => {
+      const n = subIssueOf(ctx, s, id);
+      return {
+        repoId: n.scope.dir.id === s.scope.dir.id ? null : n.scope.dir.id,
+        number: n.number,
+      };
+    };
     const j = await ctx.data
       .changeSubIssues(s.scope, s.number, {
         how: "move",
         move: {
-          subIssue: {
-            repoId: null,
-            number: besideOf(ctx, s, i.subIssueId).number,
-          },
-          after: at(after),
-          before: at(before),
+          subIssue: key(i.subIssueId),
+          after: after === undefined ? undefined : key(after),
+          before: before === undefined ? undefined : key(before),
         },
       })
       .catch(mutationFail("move the sub-issue"));
