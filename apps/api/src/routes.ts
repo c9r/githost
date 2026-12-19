@@ -4654,18 +4654,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "The issue's sub-issues in their order, as issues: rest listSubIssues (≤3).",
+      "The issue's sub-issues in their order, as issues; those in other repositories read there as the caller and left out where they can't open them: rest listSubIssues (≤3, and one for each of at most 4 other repositories).",
   },
   {
     aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{sub_issue_id, replace_parent?}: that issue (by its id) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
+      "{sub_issue_id, replace_parent?}: that issue (by its id, here or in another repository of this owner) made the last sub-issue, the parent after (201): rest addSubIssue (≤5). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels, a chain crossing repositories twice, or an issue elsewhere the caller can't read.",
   },
   {
     aspect: "rest",
@@ -4726,9 +4726,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/parent",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "The issue's parent, as an issue; 404 for none: rest getParent (≤3).",
+      "The issue's parent, as an issue, here or in another repository the caller can open; 404 for none: rest getParent (≤4).",
   },
   {
     aspect: "rest",
@@ -6083,6 +6083,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1), and for a container since when its agent shouldn't run, from the agent's Account (1).",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/api/runner",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The computer removes itself (githostd's `leave`), on its credential alone: verify (1), auth's POST /runner/leave at its owner (1), which finds the runner by the credential and revokes it, recorded as removed by itself, then its RunnerQueue's revoke (1) on its seal, as the owner's removal does. 204, and the credential is the one 401 after. A refusal at either auth call charges the limiter (1) instead of what follows. 404 for a container.",
   },
   {
     aspect: "runner",

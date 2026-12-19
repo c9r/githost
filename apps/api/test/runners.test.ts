@@ -17,6 +17,7 @@ const VIEW = {
   createdBy: 102,
   lastUsedAt: null,
   revokedAt: null,
+  revokedBy: null,
 };
 
 /** auth's runner routes at an owner, answering VIEW. */
@@ -26,7 +27,12 @@ function account(s: Sent): Answer | undefined {
   if (s.path === "/runners" && s.method === "GET")
     return {
       status: 200,
-      body: { runners: [VIEW, { ...VIEW, id: "f".repeat(16), revokedAt: 5 }] },
+      body: {
+        runners: [VIEW, { ...VIEW, id: "f".repeat(16), revokedAt: 5 }],
+        removed: [
+          { ...VIEW, id: "e".repeat(16), revokedAt: 6000, revokedBy: "self" },
+        ],
+      },
     };
   if (s.path === "/runners/" + ID && s.method === "GET")
     return { status: 200, body: VIEW };
@@ -98,7 +104,17 @@ describe("REST v3 runners", () => {
     const w = world();
     const auth = "Bearer " + w.accounts.person.token;
     const list = await call(w, "GET", "/api/v3/user/runners", { auth });
-    expect(list.body).toMatchObject({ total_count: 1, runners: [{ id: ID }] });
+    expect(list.body).toMatchObject({
+      total_count: 1,
+      runners: [{ id: ID, removed_at: null, removed_by: null }],
+      removed: [
+        {
+          id: "e".repeat(16),
+          removed_at: "1970-01-01T00:00:06Z",
+          removed_by: "self",
+        },
+      ],
+    });
     const one = await call(w, "GET", "/api/v3/user/runners/" + ID, { auth });
     expect(one.status).toBe(200);
     expect(one.body).toMatchObject({ id: ID, disk_free: 9, jobs: [] });

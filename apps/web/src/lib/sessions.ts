@@ -647,6 +647,8 @@ export interface Runner {
   /** The detail's: when it last reported. */
   seenAt: number | null;
   diskFree: number | null;
+  /** What stands on it, as githostd last said it, a sentence each: a permission mode it replaced, say. */
+  conditions: string[];
   sessions: {
     id: string;
     agent: string;
@@ -681,6 +683,9 @@ export function runnerOf(r: Json): Runner {
     lastUsedAt: time(r.last_used_at),
     seenAt: time(r.seen_at),
     diskFree: typeof r.disk_free === "number" ? r.disk_free : null,
+    conditions: Array.isArray(r.conditions)
+      ? r.conditions.filter((c): c is string => typeof c === "string")
+      : [],
     sessions: arr(r.sessions).map((s) => ({
       id: txt(s.id),
       agent: txt(s.agent),
