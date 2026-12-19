@@ -97,22 +97,6 @@ const SESSION_ROUTES: readonly Route[] = [
     summary:
       "A request's read of its session, marking it used. 404 when it isn't open, or the seal's subject didn't open it.",
   },
-  {
-    aspect: "session",
-    method: "PUT",
-    path: "/bindings/:bindingId",
-    accepts: [service(SESSION_ACCEPT.iss, SESSION_ACCEPT.purpose)],
-    subrequests: 0,
-    summary: "Bind what a view may act on, until its expiry.",
-  },
-  {
-    aspect: "session",
-    method: "GET",
-    path: "/bindings/:bindingId",
-    accepts: [service(SESSION_ACCEPT.iss, SESSION_ACCEPT.purpose)],
-    subrequests: 0,
-    summary: "A view's binding, while it's good.",
-  },
 ];
 
 /** mcp's `limits.subrequests`: its worst route. */

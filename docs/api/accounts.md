@@ -278,14 +278,14 @@ it; a retired one's can't (`409`).
 An agent has one goal at a time. It belongs to the agent, so it stays when a session ends, and the next
 session starts on it. Whoever may start the agent sets it; the agent never sets its own.
 
-|                                         |                                                                                                                                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v3/users/{owner}/{name}/goal` | `{goal, last_call, may_call}`. `goal` is null when it has none.                                                                                                    |
-| `PUT …/goal`                            | `{sentence, body?, issue?}`: `body` is the brief, Markdown up to 64 KB; `issue` is `{repository, number}`.                                                         |
-| `DELETE …/goal`                         | Clears it.                                                                                                                                                         |
-| `POST …/goal/claim`                     | `{evidence?, version?}`: the agent says it's done. `evidence` is up to 5 of `{kind, ref}`, where `kind` is `pull_request`, `check_run`, `deployment` or `comment`. |
-| `POST …/goal/calls`                     | `{verdict, reason, version?}`: `done` or `not_yet`, always with a reason.                                                                                          |
-| `GET …/goal/history`                    | Every set, claim and call, newest first. `per_page` is at most 100; `Link` has the next page.                                                                      |
+|                                  |                                                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v3/users/<agent>/goal` | `{goal, last_call, may_call}`. `goal` is null when it has none.                                                                                                    |
+| `PUT …/goal`                     | `{sentence, body?, issue?}`: `body` is the brief, Markdown up to 64 KB; `issue` is `{repository, number}`.                                                         |
+| `DELETE …/goal`                  | Clears it.                                                                                                                                                         |
+| `POST …/goal/claim`              | `{evidence?, version?}`: the agent says it's done. `evidence` is up to 5 of `{kind, ref}`, where `kind` is `pull_request`, `check_run`, `deployment` or `comment`. |
+| `POST …/goal/calls`              | `{verdict, reason, version?}`: `done` or `not_yet`, always with a reason.                                                                                          |
+| `GET …/goal/history`             | Every set, claim and call, newest first. `per_page` is at most 100; `Link` has the next page.                                                                      |
 
 Saying it's done doesn't finish a goal. The goal's `state` becomes `says_done`, whoever set it gets a
 message with the evidence, and they call it. `done` leaves the agent with no goal. `not_yet` keeps it, and

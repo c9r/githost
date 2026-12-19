@@ -30,6 +30,8 @@ const ACK = "ack_delivery";
 const SESSION = "session";
 const USAGE = "report_usage";
 const SINCE = "status_since";
+const TURN_END = "turn_end";
+const TURN_REST = "turn_rest";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
 export const HIDDEN = [
   TAKE,
@@ -40,6 +42,8 @@ export const HIDDEN = [
   "begin_session",
   "append_transcript",
   "end_session",
+  TURN_END,
+  TURN_REST,
 ].map((t) => `mcp__${SERVER}__${t}`);
 /** Turns one usage report carries (githost's limit); what's used while more wait is summed in one. */
 export const MAX_TURNS = 20;
@@ -1414,6 +1418,291 @@ export class Nudge {
   }
 }
 
+// ---- the goal: at a turn's end, whether an agent whose goal isn't met goes on or rests ----
+
+/** What githost holds about the agent's goal at a turn's end (`turn_end`). */
+export interface TurnEnd {
+  /** Undefined when it has none: never set, cleared, or called done. */
+  goal:
+    | { sentence: string; url: string; version: number; saysDone: boolean }
+    | undefined;
+  /** What of its own is pending on githost: a review, a check, a merge, a mention. */
+  waiting: readonly Pending[];
+}
+
+export interface Pending {
+  /** What kind of thing, in githost's word. */
+  on: string;
+  /** Only a person can move it. */
+  person: boolean;
+}
+
+/** `turn_end`'s answer, or undefined when it isn't that shape. */
+export function parseTurnEnd(x: unknown): TurnEnd | undefined {
+  if (!isObj(x) || !("goal" in x) || !Array.isArray(x.waiting))
+    return undefined;
+  const pending: readonly unknown[] = x.waiting;
+  // One of a kind this version doesn't know is still pending.
+  const waiting = pending.map((w) => ({
+    on: (isObj(w) ? str(w, "on") : undefined) ?? "other",
+    person: isObj(w) && w.person === true,
+  }));
+  if (x.goal === null) return { goal: undefined, waiting };
+  if (!isObj(x.goal)) return undefined;
+  const sentence = str(x.goal, "sentence");
+  const version = x.goal.version;
+  if (sentence === undefined || typeof version !== "number") return undefined;
+  return {
+    goal: {
+      sentence,
+      url: str(x.goal, "url") ?? "",
+      version,
+      saysDone: x.goal.state === "says_done",
+    },
+    waiting,
+  };
+}
+
+/** Nudges in a row that started no tool use, past which the agent isn't nudged again. */
+export const STALLED_AFTER = 3;
+
+/** How far ahead a wake-up is looked for. One further off isn't waited for. */
+const WAKE_WITHIN_MIN = 8 * 24 * 60;
+
+/** A cron field's values; undefined where this doesn't read it (a name, or out of its range). */
+function cronField(
+  field: string,
+  min: number,
+  max: number,
+): ReadonlySet<number> | undefined {
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (m === null) return undefined;
+    const step = Number(m[3] ?? 1);
+    const from = Number(m[1] ?? min);
+    // `5/15` runs on from 5; a plain 5 is itself.
+    const to = Number(
+      m[2] ?? (m[1] === undefined || m[3] !== undefined ? max : from),
+    );
+    if (step < 1 || from < min || to > max) return undefined;
+    for (let v = from; v <= to; v += step) values.add(v);
+  }
+  return values;
+}
+
+/**
+ * When a five-field cron schedule next fires after `now`, in this computer's time, as Claude Code
+ * reads it. Undefined past WAKE_WITHIN_MIN, or where it can't be read.
+ */
+export function nextFire(schedule: string, now: number): number | undefined {
+  const f = schedule.trim().split(/\s+/);
+  if (f.length !== 5) return undefined;
+  const minute = cronField(f[0] ?? "", 0, 59);
+  const hour = cronField(f[1] ?? "", 0, 23);
+  const day = cronField(f[2] ?? "", 1, 31);
+  const month = cronField(f[3] ?? "", 1, 12);
+  const weekday = cronField(f[4] ?? "", 0, 7);
+  if (
+    minute === undefined ||
+    hour === undefined ||
+    day === undefined ||
+    month === undefined ||
+    weekday === undefined
+  )
+    return undefined;
+  const anyDay = f[2]?.startsWith("*") === true;
+  const anyWeekday = f[4]?.startsWith("*") === true;
+  const start = Math.floor(now / 60_000) + 1;
+  for (let i = 0; i < WAKE_WITHIN_MIN; i++) {
+    const at = (start + i) * 60_000;
+    const d = new Date(at);
+    const onDay = day.has(d.getDate());
+    const onWeekday =
+      weekday.has(d.getDay()) || (d.getDay() === 0 && weekday.has(7));
+    // Both named: either does, as cron has it.
+    const today =
+      anyDay || anyWeekday ? onDay && onWeekday : onDay || onWeekday;
+    if (
+      minute.has(d.getMinutes()) &&
+      hour.has(d.getHours()) &&
+      month.has(d.getMonth() + 1) &&
+      today
+    )
+      return at;
+  }
+  return undefined;
+}
+
+/**
+ * The earliest wake-up the session set itself (Claude Code's Stop event lists them), ms since the
+ * epoch. One whose time can't be told doesn't count: githost couldn't wake the session to it.
+ */
+export function wakesAt(e: unknown, now: number): number | undefined {
+  const crons: unknown = isObj(e) ? e.session_crons : undefined;
+  if (!Array.isArray(crons)) return undefined;
+  const times = crons.flatMap((c) => {
+    const schedule = isObj(c) ? str(c, "schedule") : undefined;
+    const at = schedule === undefined ? undefined : nextFire(schedule, now);
+    return at === undefined ? [] : [at];
+  });
+  return times.length === 0 ? undefined : Math.min(...times);
+}
+
+/** What only this machine knows as the session stops. */
+export interface Machine {
+  /** A background task of the session is still running. */
+  background: boolean;
+  /** When the session wakes itself, if it set a time. */
+  wakeAt?: number | undefined;
+}
+
+/** What a turn's end is judged on: facts githost holds, and what only this machine knows. */
+export interface Ending extends TurnEnd, Machine {
+  /** The turn that just ended was this check's own nudge. */
+  nudged: boolean;
+  /** Nudges in a row, this one included, after which no tool was used. */
+  toolless: number;
+}
+
+/** `none`: no goal, so nothing to keep it at. The rest are rests githost is told of. */
+export type Verdict = "continue" | "none" | Rest;
+export type Rest = "waiting" | "idle" | "stalled";
+
+/**
+ * Continue or rest (MECHANISMS.md, "The goal"). Facts only: what the agent said never counts, and
+ * whether the goal is met is its supervisor's to say. An agent waiting on something is left alone;
+ * any other is nudged once, and rests if it stops again.
+ */
+export function continueOrRest(e: Ending): Verdict {
+  if (e.goal === undefined) return "none";
+  if (
+    e.goal.saysDone ||
+    e.waiting.length > 0 ||
+    e.background ||
+    e.wakeAt !== undefined
+  )
+    return "waiting";
+  if (e.toolless >= STALLED_AFTER) return "stalled";
+  return e.nudged ? "idle" : "continue";
+}
+
+/** The nudge, the goal quoted so it reads as the words of whoever set it. */
+export function renderNudge(goal: NonNullable<TurnEnd["goal"]>): string {
+  const at = goal.url === "" ? "" : `\n(${flat(goal.url, 200)})`;
+  return [
+    "githost: you stopped with your goal not yet called done, and githost sees nothing pending on it. Your goal:",
+    `${quoteWords(goal.sentence)}${at}`,
+    "Keep going, or ask whoever you're waiting on, with a mention or a review request on githost: then you can rest until they answer.",
+  ].join("\n");
+}
+
+/** What a waiting agent waits on, for githost: each kind once, and whether people alone can move it. */
+function waitingOn(
+  { goal, waiting }: TurnEnd,
+  { background, wakeAt }: Machine,
+): { on: string[]; person_only: boolean; wake_at?: string } {
+  const says = goal?.saysDone === true;
+  return {
+    on: [
+      ...new Set(waiting.map((w) => w.on)),
+      ...(says ? ["call"] : []),
+      ...(background ? ["background"] : []),
+      ...(wakeAt === undefined ? [] : ["wake"]),
+    ],
+    person_only:
+      !says &&
+      !background &&
+      wakeAt === undefined &&
+      waiting.length > 0 &&
+      waiting.every((w) => w.person),
+    ...(wakeAt === undefined
+      ? {}
+      : { wake_at: new Date(wakeAt).toISOString() }),
+  };
+}
+
+/** Whether Claude Code's Stop event lists a background task still running. */
+export function runsInBackground(e: unknown): boolean {
+  const tasks: unknown = isObj(e) ? e.background_tasks : undefined;
+  return (
+    Array.isArray(tasks) &&
+    tasks.some(
+      (t) => isObj(t) && (t.status === "running" || t.status === "pending"),
+    )
+  );
+}
+
+/**
+ * Asks githost at each turn's end and answers whether the session goes on. Where githost can't be
+ * reached, or is slow, the session rests: a nudge on a guess would cost a turn for nothing.
+ */
+export class GoalCheck {
+  private nudged = false;
+  private usedTool = false;
+  private toolless = 0;
+
+  private readonly ask: (args: Obj) => Promise<unknown>;
+  private readonly rest: (args: Obj) => Promise<unknown>;
+
+  constructor(
+    ask: (args: Obj) => Promise<unknown>,
+    rest: (args: Obj) => Promise<unknown>,
+  ) {
+    this.ask = ask;
+    this.rest = rest;
+  }
+
+  /** The main conversation used a tool. */
+  tool(): void {
+    this.usedTool = true;
+    this.toolless = 0;
+  }
+
+  /**
+   * The session is stopping; `reopened` when a Stop hook kept it going since its last prompt. The
+   * words that keep it going, or undefined to let it stop.
+   */
+  async stopping(
+    machine: Machine,
+    reopened: boolean,
+  ): Promise<string | undefined> {
+    // A prompt since the nudge starts over: the turn that ended wasn't the nudge's alone.
+    const nudged = this.nudged && reopened;
+    const usedTool = this.usedTool;
+    this.nudged = false;
+    this.usedTool = false;
+    if (nudged && !usedTool) this.toolless++;
+    let end: TurnEnd | undefined;
+    try {
+      end = parseTurnEnd(
+        await this.ask(nudged ? { nudged: { used_tool: usedTool } } : {}),
+      );
+    } catch {
+      return undefined;
+    }
+    if (end === undefined) return undefined;
+    const verdict = continueOrRest({
+      ...end,
+      ...machine,
+      nudged,
+      toolless: this.toolless,
+    });
+    if (end.goal === undefined || verdict === "none") return undefined;
+    if (verdict === "continue") {
+      this.nudged = true;
+      return renderNudge(end.goal);
+    }
+    // Not waited for: the session has stopped whether or not githost hears why.
+    void this.rest({
+      version: end.goal.version,
+      as: verdict,
+      ...(verdict === "waiting" ? waitingOn(end, machine) : {}),
+    }).catch(() => undefined);
+    return undefined;
+  }
+}
+
 // ---- the courier: one long-poll at a time, each delivery into the session once ----
 
 /** What the courier needs from the session; register() makes it from Claude Code's `$`. */
@@ -1486,6 +1775,8 @@ export class Courier {
   readonly unacked = new Map<string, number>();
   /** The live session as last read: undefined before the first read, null for none. */
   session: Session | null | undefined;
+  /** Whether githost says this is an agent's session, started by a runner or not; false until it does. */
+  isAgent = false;
   /** Drop machinery (GITHOST_MACHINERY, "drop" unless it says "keep"). */
   dropMachinery = true;
   /** What waits for the session, by thread. */
@@ -1590,7 +1881,9 @@ export class Courier {
 
   private async readSession(): Promise<void> {
     try {
-      const s = parseSession(await this.port.session());
+      const answer = await this.port.session();
+      if (isObj(answer)) this.isAgent = answer.agent === true;
+      const s = parseSession(answer);
       if (s === undefined)
         this.warn(
           "session",
@@ -2079,10 +2372,13 @@ export const PIECE_BYTES = 1 << 20;
 export const MAX_LINE = 2 << 20;
 /** The engine's `redact` takes this many characters at most. */
 const REDACT_CHARS = 100_000;
-/** A session's own record (Own), by Claude Code's session id: that session alone writes it. */
+/** A session's own record (Own), by shipId: that session alone writes it. */
 const SHIP = "transcript/";
 /** How far its transcript has gone (Sent), by the same id: whoever sends it writes it. */
 const SENT = "transcript-sent/";
+/** A transcript here: Claude Code's conversation, and whose run it was (the same one can be two agents'). */
+export const shipId = (nativeId: string, who: string): string =>
+  nativeId + " " + who;
 /** This machine's id and name, kept for every session on it. */
 const MACHINE = "machine";
 /** How long a transcript waits here for the person's answer before the plugin stops trying it. */
@@ -2388,6 +2684,7 @@ export class Shipper {
   private told = new Set<string>();
   /** The session running now, the only one whose data rules can be read, and its record. */
   private own: string | undefined;
+  private native: string | undefined;
   private mine: Own | undefined;
 
   private readonly dock: Dock;
@@ -2397,9 +2694,9 @@ export class Shipper {
   }
 
   /** A session's own record as it stands in the store now, which may be another process's doing. */
-  async kept(nativeId: string): Promise<Own | undefined> {
-    const v: unknown = await this.dock.store.get(SHIP + nativeId);
-    const mine = nativeId === this.own ? this.mine : undefined;
+  async kept(id: string): Promise<Own | undefined> {
+    const v: unknown = await this.dock.store.get(SHIP + id);
+    const mine = id === this.own ? this.mine : undefined;
     if (
       !isObj(v) ||
       typeof v.session !== "string" ||
@@ -2416,25 +2713,25 @@ export class Shipper {
       : own;
   }
 
-  private async keepOwn(nativeId: string, own: Own): Promise<void> {
+  private async keepOwn(id: string, own: Own): Promise<void> {
     this.mine = own;
-    await this.dock.store.set(SHIP + nativeId, own);
+    await this.dock.store.set(SHIP + id, own);
   }
 
   /** How far `own`'s transcript has gone. */
-  async sent(nativeId: string, own: Own): Promise<Sent> {
-    const v: unknown = await this.dock.store.get(SENT + nativeId);
+  async sent(id: string, own: Own): Promise<Sent> {
+    const v: unknown = await this.dock.store.get(SENT + id);
     return isObj(v) && v.session === own.session && typeof v.local === "number"
       ? (v as unknown as Sent)
       : { session: own.session, local: 0, remote: 0, done: false, at: "" };
   }
 
   private async keepSent(
-    nativeId: string,
+    id: string,
     was: Sent,
     change: Partial<Sent>,
   ): Promise<void> {
-    await this.dock.store.set(SENT + nativeId, {
+    await this.dock.store.set(SENT + id, {
       ...was,
       ...change,
       at: new Date(this.dock.now()).toISOString(),
@@ -2442,14 +2739,21 @@ export class Shipper {
   }
 
   /**
-   * The session's run began: its own record, carried on where the conversation was open here before.
+   * The session's run began: its own record, carried on where this agent had the conversation open
+   * here before. Another agent's record of it is that agent's: what was said as one is never sent as
+   * another, whose chain would read it, so here it's text from before, and the other's stays as it was.
    * What its file already held past what was vouched for then holds it for good.
    */
-  async begun(start: Start, run: Pick<Own, "session" | "who">): Promise<void> {
+  async begun(
+    start: Start,
+    run: Pick<Own, "session" | "who">,
+  ): Promise<string> {
     const { nativeId, path, size } = start;
-    this.own = nativeId;
+    const id = shipId(nativeId, run.who);
+    this.native = nativeId;
+    this.own = id;
     this.mine = undefined;
-    const was = await this.kept(nativeId);
+    const was = await this.kept(id);
     const clear =
       was !== undefined && was.path === path && was.clear <= size
         ? was.clear
@@ -2470,14 +2774,15 @@ export class Shipper {
       ended: false,
       at: new Date(this.dock.now()).toISOString(),
     };
-    await this.keepOwn(nativeId, own);
-    const sent = await this.sent(nativeId, own);
+    await this.keepOwn(id, own);
+    const sent = await this.sent(id, own);
     await this.keepSent(
-      nativeId,
+      id,
       was?.path === path ? sent : { ...sent, local: 0, remote: 0 },
       { done: false },
     );
-    await this.note(nativeId, {});
+    await this.note(id, {});
+    return id;
   }
 
   /** Whether the file's bytes from `from` to `to` are only Claude Code's own bookkeeping. */
@@ -2507,21 +2812,22 @@ export class Shipper {
    * good; clear, and all its file held just before the reading may go.
    */
   private async note(
-    nativeId: string,
+    id: string,
     change: Partial<Pick<Own, "ended">>,
   ): Promise<void> {
-    if (nativeId !== this.own) return;
+    if (id !== this.own) return;
     const path = this.mine?.path ?? "";
     // The size first: a rule in force by the reading holds all that was written before it too.
     const size = await this.dock.size(path).catch(() => 0);
     // A person can open another conversation in this session: its rules say nothing of this file.
     const open = await this.dock.current().catch(() => undefined);
     const rules =
-      open === nativeId
+      open === this.native
         ? await this.dock.rules().catch((): Rules => "unknown")
         : undefined;
-    const was = await this.kept(nativeId);
+    const was = await this.kept(id);
     if (was === undefined) return;
+    const stored: unknown = await this.dock.store.get(SHIP + id);
     const next: Own = { ...was, ...change };
     if (was.rules !== "held" && rules !== undefined) {
       next.rules = rules;
@@ -2532,20 +2838,22 @@ export class Shipper {
       next.rules === was.rules &&
       next.clear === was.clear &&
       next.ended === was.ended &&
-      was.rules === this.mine?.rules
+      // Open in two processes, the other's reading may have been written over this one's hold.
+      isObj(stored) &&
+      stored.rules === next.rules
     )
       return;
     next.at = new Date(this.dock.now()).toISOString();
-    await this.keepOwn(nativeId, next);
+    await this.keepOwn(id, next);
   }
 
   /** Send what's new of one session's transcript, after whatever is already being sent. */
-  ship(nativeId: string): Promise<void> {
+  ship(id: string): Promise<void> {
     // Read now, not after what's being sent: the turn that just ended is vouched for at its end.
-    const noted = this.note(nativeId, {});
+    const noted = this.note(id, {});
     const next = this.running
       .then(() => noted)
-      .then(() => this.shipNow(nativeId))
+      .then(() => this.shipNow(id))
       .catch((e: unknown) => {
         this.dock.log("githost: transcript: " + String(e));
       });
@@ -2554,8 +2862,8 @@ export class Shipper {
   }
 
   /** The session ended: marked, so the last of it goes, now or from the next session here. */
-  async ended(nativeId: string): Promise<void> {
-    await this.note(nativeId, { ended: true });
+  async ended(id: string): Promise<void> {
+    await this.note(id, { ended: true });
   }
 
   /**
@@ -2568,9 +2876,9 @@ export class Shipper {
   async catchUp(current: string, who: string): Promise<void> {
     for (const key of await this.dock.store.keys()) {
       if (!key.startsWith(SHIP)) continue;
-      const nativeId = key.slice(SHIP.length);
-      if (nativeId === current) continue;
-      const own = await this.kept(nativeId);
+      const id = key.slice(SHIP.length);
+      if (id === current) continue;
+      const own = await this.kept(id);
       const there =
         own !== undefined &&
         (await this.dock.size(own.path).then(
@@ -2579,40 +2887,40 @@ export class Shipper {
         ));
       if (!there) {
         await this.dock.store.delete(key);
-        await this.dock.store.delete(SENT + nativeId);
+        await this.dock.store.delete(SENT + id);
         continue;
       }
       if (own.who !== who || own.rules !== "clear") continue;
-      const sent = await this.sent(nativeId, own);
+      const sent = await this.sent(id, own);
       const idle = this.dock.now() - Date.parse(own.at);
       if (sent.done || !(idle < SHIP_DAYS * 86_400_000)) continue;
       // Another live session here may be sending it now.
       if (idle < BUSY_MS || this.dock.now() - Date.parse(sent.at) < BUSY_MS)
         continue;
-      await this.ship(nativeId);
+      await this.ship(id);
     }
   }
 
-  private async shipNow(nativeId: string): Promise<void> {
+  private async shipNow(id: string): Promise<void> {
     // githost said yes to more of this one, as of its last answer.
     let welcome = false;
     for (;;) {
       // Before each piece: this session's rules as they are now, or what the session it belongs to
       // says now. Only what it vouched for goes, whatever the file has grown to since.
-      await this.note(nativeId, {});
-      const own = await this.kept(nativeId);
+      await this.note(id, {});
+      const own = await this.kept(id);
       if (own === undefined) return;
       if (own.rules !== "clear") {
         this.sayHeld(own);
         return;
       }
-      const s = await this.sent(nativeId, own);
+      const s = await this.sent(id, own);
       if (s.done) return;
       const size = await this.dock.size(own.path).catch(() => -1);
       if (size < 0) return;
       if (size < s.local) {
         // The file is shorter than what was sent: not the one it was. Nothing more from it.
-        await this.keepSent(nativeId, s, { done: true });
+        await this.keepSent(id, s, { done: true });
         return;
       }
       const upTo = Math.min(size, own.clear);
@@ -2628,12 +2936,12 @@ export class Shipper {
             : undefined;
         if (piece === undefined) {
           // All of it is up. An ended session's last piece closes it.
-          if ((await this.kept(nativeId))?.ended !== true) return;
+          if ((await this.kept(id))?.ended !== true) return;
           const end = await this.dock.append(own.session, s.remote, "", true);
           if (end === undefined) return;
-          if ("have" in end) await this.realign(nativeId, s, end.have);
+          if ("have" in end) await this.realign(id, s, end.have);
           else if ("bytes" in end || end.refused !== "not-chosen")
-            await this.keepSent(nativeId, s, { done: true });
+            await this.keepSent(id, s, { done: true });
           return;
         }
         read = piece.read;
@@ -2643,14 +2951,14 @@ export class Shipper {
       if ("bytes" in r) {
         welcome = true;
         if (read > 0)
-          await this.keepSent(nativeId, s, {
+          await this.keepSent(id, s, {
             local: s.local + read,
             remote: r.bytes,
           });
         continue;
       }
       if ("have" in r) {
-        if (!(await this.realign(nativeId, s, r.have))) return;
+        if (!(await this.realign(id, s, r.have))) return;
         // Asked again before anything goes: `have` says where, not whether.
         welcome = false;
         continue;
@@ -2663,7 +2971,7 @@ export class Shipper {
         return;
       }
       // closed, too-big, no-session: githost won't take more of it.
-      await this.keepSent(nativeId, s, { done: true });
+      await this.keepSent(id, s, { done: true });
       return;
     }
   }
@@ -2673,7 +2981,7 @@ export class Shipper {
       own.rules === "unknown"
         ? "Claude Code doesn't know yet whether a data rule applies to this session"
         : own.why === "before"
-          ? "it holds text from before this session that githost's plugin didn't see written, so it can't tell whether a data rule applied to it"
+          ? "it holds text from before this session that this agent's plugin didn't see written, so it can't tell whose it was, or whether a data rule applied to it"
           : "a data rule applies to this session, or did";
     this.once(why, "githost: transcript kept on this machine: " + why);
   }
@@ -2737,13 +3045,9 @@ export class Shipper {
    * start, which gives the same bytes. Where none ends there, it's left as it is (done). False when
    * there's no going on.
    */
-  private async realign(
-    nativeId: string,
-    s: Sent,
-    have: number,
-  ): Promise<boolean> {
+  private async realign(id: string, s: Sent, have: number): Promise<boolean> {
     // Read again: the session it belongs to may have vouched for, and sent, more since.
-    const own = await this.kept(nativeId);
+    const own = await this.kept(id);
     if (own?.rules !== "clear" || own.session !== s.session) return false;
     let local = 0;
     let remote = 0;
@@ -2773,7 +3077,7 @@ export class Shipper {
         "githost: transcript: githost's copy doesn't end on a line sent from here; left as it is",
       );
     await this.keepSent(
-      nativeId,
+      id,
       s,
       remote === have ? { local, remote } : { done: true },
     );
@@ -2869,7 +3173,8 @@ function parseBegun(x: unknown): { session: string; who: string } | undefined {
 /** This session's transcript on its way to githost, and whose it is. */
 interface Shipping {
   readonly shipper: Shipper;
-  readonly nativeId: string;
+  /** The transcript's, as the shipper knows it (shipId). */
+  readonly id: string;
   readonly who: string;
 }
 
@@ -2901,7 +3206,7 @@ export async function startHere($: Host): Promise<Start | undefined> {
  * At a session's start with no runner: its run begun on githost, and its transcript tracked. The
  * shipper comes back with whose run it is, for what that agent's earlier sessions here left.
  * Undefined where nothing is to go from here: githostd's session (GITHOST_SESSION), or githost said
- * no (not an agent's connection, a runner's session live), or couldn't be reached.
+ * no (not an agent's connection, a runner's session live). Throws where githost couldn't be reached.
  */
 export async function beginHere(
   $: Host,
@@ -2921,20 +3226,69 @@ export async function beginHere(
       }),
     );
   } catch (error) {
-    if (!(error instanceof Refused))
-      $.ui.log("githost: transcript: " + String(error));
-    return undefined;
+    if (error instanceof Refused) return undefined;
+    throw error;
   }
   if (begun === undefined) return undefined;
-  await shipper.begun(start, begun);
-  return { shipper, nativeId, who: begun.who };
+  const id = await shipper.begun(start, begun);
+  return { shipper, id, who: begun.who };
+}
+
+/** Begin a conversation's run, and send its transcript from here on, unless another is open by then. */
+function shipFrom($: Host, start: Start | undefined): Promise<void> {
+  open = start;
+  shipping = undefined;
+  unreached = false;
+  beginning = (async () => {
+    const s = await beginHere($, start);
+    if (open !== start) return;
+    shipping = s;
+    if (s !== undefined)
+      void s.shipper.catchUp(s.id, s.who).catch(() => undefined);
+  })().catch((error: unknown) => {
+    if (open !== start) return;
+    unreached = true;
+    $.ui.log(
+      "githost: transcript not being sent: its run couldn't begin on githost, which is tried again at each turn's end: " +
+        String(error),
+    );
+  });
+  return beginning;
+}
+
+/**
+ * After /clear, /resume or /branch the same process goes on in another conversation, with no
+ * session.start: at its first prompt, before anything of that prompt is written, its own run begins.
+ * The one before was marked ended as it was left (session.end).
+ */
+async function follow($: Host): Promise<void> {
+  if (open === undefined || (await $.session.id()) === open.nativeId) return;
+  const start = await startHere($);
+  // Not waited for: the prompt goes on, and the turn's end sends what there is.
+  if (start !== undefined) void shipFrom($, start);
+}
+
+/** At a turn's end: what's new of the open conversation, its run begun first where it isn't yet. */
+async function shipTurn($: Host): Promise<void> {
+  await beginning;
+  // Only where githost couldn't be reached: what it refused, it would refuse again.
+  if (unreached) await shipFrom($, open);
+  await shipping?.shipper.ship(shipping.id);
 }
 
 let courier: Courier | undefined;
 /** This session's transcript, sent to githost where no runner does (beginHere). */
 let shipping: Shipping | undefined;
+/** Where the conversation open now stood as it was opened: `shipping` is its, once its run began. */
+let open: Start | undefined;
+/** Its run being begun, and whether githost couldn't be reached for it, so a turn's end tries again. */
+let beginning: Promise<void> = Promise.resolve();
+let unreached = false;
 let purse: Purse | undefined;
 let nudge: Nudge | undefined;
+let goalCheck: GoalCheck | undefined;
+/** The budget refused the last request: the session can't go on, whatever its goal. */
+let refusedByBudget = false;
 
 /** A runner started this session (githostd sets GITHOST_SESSION), so githost keeps its budget. */
 let runs: boolean | undefined;
@@ -3001,13 +3355,7 @@ export function register(on: On): void {
       await Promise.race([connected, $.clock.sleep(CONNECT_MS)]);
       // With no runner, this session's run begins on githost here, so the session read below finds
       // it; its transcript is sent at each turn's end, and what earlier sessions left goes after.
-      const begun = beginHere($, start)
-        .then((s) => {
-          shipping = s;
-          if (s !== undefined)
-            void s.shipper.catchUp(s.nativeId, s.who).catch(() => undefined);
-        })
-        .catch(() => undefined);
+      const begun = shipFrom($, start);
       await Promise.race([begun, $.clock.sleep(BEGIN_MS)]);
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
@@ -3033,6 +3381,10 @@ export function register(on: On): void {
         nudge = n;
         c.goalSaid = () => n.goalSet();
       }
+      goalCheck = new GoalCheck(
+        (args) => callWithin($, SESSION_MS, TURN_END, args),
+        (args) => callWithin($, ANSWER_MS, TURN_REST, args),
+      );
       c.dropMachinery = (await $.env.get("GITHOST_MACHINERY")) !== "keep";
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
@@ -3074,7 +3426,8 @@ export function register(on: On): void {
 
   // A prompt starting a turn anyway (the person's, an agent's message, a task returning, a schedule),
   // or entering the running one: what piled up goes in beside it, as one summary the model reads.
-  on("prompt.submit", async (_$, e, next) => {
+  on("prompt.submit", async ($, e, next) => {
+    await follow($).catch(() => undefined);
     const p = courier?.beside();
     if (p === undefined || !isObj(e)) return next(e);
     const context: readonly unknown[] = Array.isArray(e.context)
@@ -3099,11 +3452,32 @@ export function register(on: On): void {
     return next(e);
   });
 
+  // Before the turn is over: an agent stopping with its goal unmet and nothing pending goes on once.
+  on("classic.Stop", async (_$, e, next) => {
+    const below = await next(e);
+    // Another hook already keeps it going, or ends it; a subagent's end isn't the session's.
+    if (
+      isObj(below) &&
+      (below.block !== undefined || below.preventContinuation === true)
+    )
+      return below;
+    if (!isObj(e) || e.agent_id !== undefined || refusedByBudget) return below;
+    // Only an agent has a goal: a person's stop never waits on githost.
+    if (courier?.isAgent !== true) return below;
+    const words = await goalCheck?.stopping(
+      { background: runsInBackground(e), wakeAt: wakesAt(e, Date.now()) },
+      e.stop_hook_active === true,
+    );
+    return words === undefined
+      ? below
+      : { ...(isObj(below) ? below : {}), block: words };
+  });
+
   on("turn.complete", async ($, e, next) => {
     if (isMain(e)) {
       // What's new of the transcript, in the background; a headless run waits for it at its exit.
-      if (shipping !== undefined) {
-        const sent = shipping.shipper.ship(shipping.nativeId);
+      if (open !== undefined) {
+        const sent = shipTurn($).catch(() => undefined);
         try {
           $.session.waitUntil(sent, { label: "githost transcript" });
         } catch {
@@ -3125,8 +3499,8 @@ export function register(on: On): void {
       s === undefined
         ? undefined
         : (async () => {
-            await s.shipper.ended(s.nativeId);
-            const kept = await s.shipper.kept(s.nativeId);
+            await s.shipper.ended(s.id);
+            const kept = await s.shipper.kept(s.id);
             if (kept !== undefined)
               await callWithin($, END_MS, "end_session", {
                 session: kept.session,
@@ -3158,6 +3532,7 @@ export function register(on: On): void {
       await hear(courier?.known());
     }
     const no = await purse?.ask(helper, hear, runs);
+    if (!helper) refusedByBudget = no !== undefined;
     if (no !== undefined) {
       yield { kind: "text", index: 0, text: no };
       yield { kind: "stop", stopReason: "end_turn", usage: null };
@@ -3181,6 +3556,9 @@ export function register(on: On): void {
       for (;;) {
         const r = await stream.next();
         if (r.done === true) {
+          const uses: unknown = isObj(r.value) ? r.value.toolUses : undefined;
+          if (!helper && Array.isArray(uses) && uses.length > 0)
+            goalCheck?.tool();
           done(isObj(r.value) ? r.value.usage : undefined);
           return r.value;
         }

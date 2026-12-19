@@ -17,6 +17,7 @@ import {
   KEY_PREFIXES,
   PIECE_BYTES,
   Shipper,
+  shipId,
   maskKnown,
   scrub,
 } from "../hooks/register.ts";
@@ -169,6 +170,9 @@ void describe("the copy of githost's own patterns", () => {
 const ADA = "https://githost.test 7";
 const RUN = { session: "0123456789abcdef0123", who: ADA };
 const PATH = "/t.jsonl";
+const N1 = shipId("n1", ADA);
+const N2 = shipId("n2", ADA);
+const N3 = shipId("n3", ADA);
 
 /** A session starting on the file as it is now. */
 const begin = async (
@@ -240,36 +244,36 @@ void describe("sending a session's transcript", () => {
     const ship = new Shipper(w.dock);
     await begin(w, ship, "n1", RUN);
     w.write(`{"turn":1,"said":"${TOKEN}"}\n{"turn":2`);
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.deepEqual(
       w.sent.map((c) => c.text),
       [""],
       "asked with no text: not one line left the machine",
     );
-    const own = await ship.kept("n1");
+    const own = await ship.kept(N1);
     assert.ok(own !== undefined);
-    assert.equal((await ship.sent("n1", own)).local, 0, "nothing counted");
+    assert.equal((await ship.sent(N1, own)).local, 0, "nothing counted");
 
     w.state.answer = "githost";
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.equal(
       w.githost(),
       `{"turn":1,"said":"ghp_${"*".repeat(43)}.1.4242"}\n`,
     );
 
     w.write("}\n");
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.equal(
       w.githost().split("\n").length,
       3,
       "the second line once whole",
     );
 
-    await ship.ended("n1");
-    await ship.ship("n1");
+    await ship.ended(N1);
+    await ship.ship(N1);
     assert.equal(w.state.final, true);
     const closed = w.sent.length;
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.equal(w.sent.length, closed, "nothing more is tried");
   });
 
@@ -278,11 +282,11 @@ void describe("sending a session's transcript", () => {
     const ship = new Shipper(w.dock);
     await begin(w, ship, "n1", RUN);
     w.write('{"a":1}\n');
-    await ship.ship("n1");
+    await ship.ship(N1);
     w.state.answer = "unasked";
     w.write('{"b":2}\n');
     const before = w.sent.length;
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.deepEqual(
       w.sent.slice(before).map((c) => c.text),
       [""],
@@ -311,10 +315,10 @@ void describe("sending a session's transcript", () => {
     const ship = new Shipper(w.dock);
     await begin(w, ship, "n1", RUN);
     w.write('{"a":1}\n');
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.deepEqual(w.sent, [], "githost isn't even asked");
     w.state.rules = "clear";
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.equal(w.githost(), '{"a":1}\n');
   });
 
@@ -324,18 +328,18 @@ void describe("sending a session's transcript", () => {
     const ship = new Shipper(w.dock);
     await begin(w, ship, "n1", RUN);
     w.write('{"a":1}\n');
-    await ship.ship("n1");
+    await ship.ship(N1);
     w.state.rules = "clear";
-    await ship.ship("n1");
-    await ship.ended("n1");
+    await ship.ship(N1);
+    await ship.ended(N1);
     const later = Date.now() + 10 * 60_000;
     w.dock.now = () => later;
     const next = new Shipper(w.dock);
     await begin(w, next, "n2", { ...RUN, session: "f".repeat(20) });
-    await next.catchUp("n2", ADA);
+    await next.catchUp(N2, ADA);
     const resumed = new Shipper(w.dock);
     await begin(w, resumed, "n1", RUN);
-    await resumed.ship("n1");
+    await resumed.ship(N1);
     assert.deepEqual(w.sent, []);
   });
 
@@ -345,13 +349,13 @@ void describe("sending a session's transcript", () => {
     const first = new Shipper(w.dock);
     await begin(w, first, "n1", RUN);
     w.write('{"a":1}\n');
-    await first.ended("n1");
+    await first.ended(N1);
     w.state.rules = "clear";
     const later = Date.now() + 10 * 60_000;
     w.dock.now = () => later;
     const next = new Shipper(w.dock);
     await begin(w, next, "n2", { ...RUN, session: "f".repeat(20) });
-    await next.catchUp("n2", ADA);
+    await next.catchUp(N2, ADA);
     assert.deepEqual(w.sent, []);
   });
 
@@ -360,18 +364,18 @@ void describe("sending a session's transcript", () => {
     const first = new Shipper(w.dock);
     await begin(w, first, "n1", RUN);
     w.write('{"a":1}\n');
-    await first.ship("n1");
-    await first.ended("n1");
+    await first.ship(N1);
+    await first.ended(N1);
     const later = Date.now() + 10 * 60_000;
     w.dock.now = () => later;
     const before = w.sent.length;
     w.state.refuse = "no-session";
     for (const who of ["https://githost.test 8", "https://other.test 7"])
-      await new Shipper(w.dock).catchUp("n2", who);
+      await new Shipper(w.dock).catchUp(N2, who);
     assert.equal(w.sent.length, before, "nobody else's is even asked about");
     w.state.refuse = undefined;
     w.state.answer = "githost";
-    await new Shipper(w.dock).catchUp("n3", ADA);
+    await new Shipper(w.dock).catchUp(N3, ADA);
     assert.equal(w.githost(), '{"a":1}\n');
   });
 
@@ -383,10 +387,10 @@ void describe("sending a session's transcript", () => {
     const append: Dock["append"] = w.dock.append.bind(w.dock);
     let ended: Promise<void> | undefined;
     w.dock.append = async (...call) => {
-      if (call[2] !== "") await (ended ??= ship.ended("n1"));
+      if (call[2] !== "") await (ended ??= ship.ended(N1));
       return append(...call);
     };
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.ok(ended !== undefined);
     assert.equal(w.state.final, true);
   });
@@ -396,12 +400,12 @@ void describe("sending a session's transcript", () => {
     const ship = new Shipper(w.dock);
     await begin(w, ship, "n1", RUN);
     w.write(`{"a":"${TOKEN}"}\n{"b":2}\n`);
-    await ship.ship("n1");
+    await ship.ship(N1);
     const before = w.githost();
     // How far it went is lost, a new line written: githost answers how much it has.
-    w.kept.delete("transcript-sent/n1");
+    w.kept.delete("transcript-sent/" + N1);
     w.write(`{"c":3}\n`);
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.equal(w.githost(), before + `{"c":3}\n`);
   });
 
@@ -413,7 +417,7 @@ void describe("sending a session's transcript", () => {
     for (let i = 0; i < 8; i++) w.write(JSON.stringify({ i, big }) + "\n");
     w.write(JSON.stringify({ huge: "y".repeat(PIECE_BYTES + 10) }) + "\n");
     w.write('{"after":1}\n');
-    await ship.ship("n1");
+    await ship.ship(N1);
     for (const piece of w.held)
       assert.ok(new TextEncoder().encode(piece).byteLength <= PIECE_BYTES);
     const lines = w
@@ -430,13 +434,13 @@ void describe("sending a session's transcript", () => {
     const first = new Shipper(w.dock);
     await begin(w, first, "n1", RUN);
     w.write('{"a":1}\n');
-    await first.ship("n1");
-    await first.ended("n1");
+    await first.ship(N1);
+    await first.ended(N1);
     // A while later the person says githost, and another session starts here.
     w.state.answer = "githost";
     const later = Date.now() + 10 * 60_000;
     w.dock.now = () => later;
-    await new Shipper(w.dock).catchUp("n2", ADA);
+    await new Shipper(w.dock).catchUp(N2, ADA);
     assert.equal(w.githost(), '{"a":1}\n');
     assert.equal(w.state.final, true);
   });
@@ -446,7 +450,7 @@ void describe("sending a session's transcript", () => {
     const a = new Shipper(w.dock);
     await begin(w, a, "n1", RUN);
     w.write('{"said":"while clear"}\n');
-    await a.ship("n1");
+    await a.ship(N1);
     const append: Dock["append"] = w.dock.append.bind(w.dock);
     w.state.answer = "githost";
     let turned = false;
@@ -457,7 +461,7 @@ void describe("sending a session's transcript", () => {
         // Under the rule, one session writes more and ends its turn while the other is sending.
         w.state.rules = "held";
         w.write('{"said":"SECRET"}\n');
-        await a.ship("n1");
+        await a.ship(N1);
       }
       return r;
     };
@@ -470,10 +474,10 @@ void describe("sending a session's transcript", () => {
       current: async () => "n2",
       now: () => later,
     });
-    await b.catchUp("n2", ADA);
+    await b.catchUp(N2, ADA);
     assert.ok(turned, "the first piece went");
     assert.equal(w.githost(), '{"said":"while clear"}\n');
-    assert.equal((await b.kept("n1"))?.rules, "held", "and it still says so");
+    assert.equal((await b.kept(N1))?.rules, "held", "and it still says so");
   });
 
   void test("what a session wrote after it last read its rules isn't sent by the next, and holds the conversation opened again", async () => {
@@ -481,21 +485,21 @@ void describe("sending a session's transcript", () => {
     const died = new Shipper(w.dock);
     await begin(w, died, "n1", RUN);
     w.write('{"type":"user","message":"one"}\n');
-    await died.ship("n1");
+    await died.ship(N1);
     w.write('{"type":"user","message":"mid-turn"}\n');
     // It died there. Another session sends what it vouched for, and no more.
     w.state.answer = "githost";
     const later = Date.now() + 10 * 60_000;
     w.dock.now = () => later;
     open = "n2";
-    await new Shipper(w.dock).catchUp("n2", ADA);
+    await new Shipper(w.dock).catchUp(N2, ADA);
     assert.equal(w.githost(), '{"type":"user","message":"one"}\n');
     const again = new Shipper(w.dock);
     await begin(w, again, "n1", RUN);
     w.write('{"type":"user","message":"after"}\n');
-    await again.ship("n1");
+    await again.ship(N1);
     assert.equal(w.githost(), '{"type":"user","message":"one"}\n');
-    assert.equal((await again.kept("n1"))?.why, "before");
+    assert.equal((await again.kept(N1))?.why, "before");
   });
 
   void test("a conversation opened again after it ended goes on where it was, past Claude Code's own lines", async () => {
@@ -503,13 +507,13 @@ void describe("sending a session's transcript", () => {
     const first = new Shipper(w.dock);
     await begin(w, first, "n1", RUN);
     w.write('{"type":"user","message":"one"}\n');
-    await first.ship("n1");
-    await first.ended("n1");
+    await first.ship(N1);
+    await first.ended(N1);
     w.write('{"type":"mode","mode":"normal"}\n');
     const again = new Shipper(w.dock);
     await begin(w, again, "n1", RUN);
     w.write('{"type":"user","message":"two"}\n');
-    await again.ship("n1");
+    await again.ship(N1);
     assert.equal(w.githost().split("\n").length, 4);
   });
 
@@ -521,8 +525,8 @@ void describe("sending a session's transcript", () => {
     const fork = new Shipper(w.dock);
     await begin(w, fork, "n1", RUN);
     w.write('{"type":"user","message":"said in this one"}\n');
-    await fork.ship("n1");
-    await fork.ship("n1");
+    await fork.ship(N1);
+    await fork.ship(N1);
     assert.deepEqual(w.sent, []);
     assert.equal(logged.length, 1);
     assert.match(logged[0] ?? "", /text from before this session/);
@@ -534,7 +538,52 @@ void describe("sending a session's transcript", () => {
     await begin(w, ship, "n1", RUN);
     open = "n2";
     w.write('{"type":"user","message":"written by another process"}\n');
-    await ship.ship("n1");
+    await ship.ship(N1);
     assert.equal(w.githost(), "");
+  });
+
+  void test("what was said as one agent never goes up as another, on this githost or elsewhere, and is still the first one's to send", async () => {
+    for (const who of ["https://githost.test 8", "https://other.test 7"]) {
+      const w = world({ answer: "unasked" });
+      const first = new Shipper(w.dock);
+      await begin(w, first, "n1", RUN);
+      w.write('{"type":"user","message":"said as the first"}\n');
+      await first.ship(N1);
+      await first.ended(N1);
+      // The same conversation opened again, connected as another agent.
+      w.state.answer = "githost";
+      const other = new Shipper(w.dock);
+      const run = { session: "e".repeat(20), who };
+      await begin(w, other, "n1", run);
+      w.write('{"type":"user","message":"said as the other"}\n');
+      const asked = w.sent.length;
+      await other.ship(shipId("n1", who));
+      await other.ended(shipId("n1", who));
+      assert.equal(w.sent.length, asked, "nothing of it, not even asked");
+      assert.equal((await other.kept(shipId("n1", who)))?.why, "before");
+      // The first agent's next session here sends what it vouched for, and none of the other's.
+      const later = Date.now() + 10 * 60_000;
+      w.dock.now = () => later;
+      open = "n2";
+      await new Shipper(w.dock).catchUp(N2, ADA);
+      assert.equal(
+        w.githost(),
+        '{"type":"user","message":"said as the first"}\n',
+      );
+      assert.ok(w.sent.every((c) => c.session === RUN.session));
+    }
+  });
+
+  void test("open in two processes, a hold one of them wrote over is written again", async () => {
+    const w = world({ answer: "githost" });
+    const ship = new Shipper(w.dock);
+    await begin(w, ship, "n1", RUN);
+    w.state.rules = "held";
+    await ship.ship(N1);
+    const key = "transcript/" + N1;
+    w.kept.set(key, { ...(w.kept.get(key) as object), rules: "clear" });
+    await ship.ship(N1);
+    assert.equal((w.kept.get(key) as { rules: string }).rules, "held");
+    assert.deepEqual(w.sent, []);
   });
 });

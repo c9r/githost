@@ -53,6 +53,7 @@ import {
   transcript,
 } from "./supervisor-tools.ts";
 import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
+import { turnEnd, turnRest } from "./goal-check-tools.ts";
 import type { Tool } from "./tool.ts";
 import {
   compare,
@@ -123,6 +124,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   beginSession,
   endSession,
   appendTranscript,
+  turnEnd,
+  turnRest,
 ];
 
 /** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */

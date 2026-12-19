@@ -38,6 +38,7 @@ import {
   AGENT,
   claimAt,
   DIRECTORY,
+  NO_CONTENT,
   fakeWorld,
   PERSON,
   type Answer,
@@ -126,6 +127,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     end_session: { session: "0123456789abcdef0123", how: "away" },
     append_transcript: { session: "0123456789abcdef0123", offset: 0, text: "" },
     status_since: {},
+    turn_end: {},
+    turn_rest: { version: 1, as: "idle" },
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
     unwatch: { repo: "mona/kiosk", id: "agents" },
@@ -183,13 +186,13 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     pull_files: { repo: "mona/kiosk", number: 7 },
     board: { repo: "mona/kiosk", path: "projects/web" },
     schema: { repo: "mona/kiosk" },
-    promote: { repo: "mona/kiosk", subject: "file:issues/a.md", item: "Do it" },
+    promote: { repo: "mona/kiosk", number: 7, item: "Do it" },
     overlaps: { repo: "mona/kiosk", ref: "fix" },
     session: {},
     program_status: { repo: "mona/kiosk" },
     show_project: { repo: "mona/kiosk", project: "app" },
     show_open: {},
-    view_mark_seen: { binding: "none" },
+    view_mark_seen: { thing: "record:501/app", at: 1 },
     commit_files: {
       repo: "mona/kiosk",
       message: "Note",
@@ -596,6 +599,19 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 };
 
 function accountAnswer(s: Sent): Answer {
+  if (s.path === "/goal/turn")
+    return {
+      status: 200,
+      body: {
+        goal: {
+          sentence: "Index the field notes",
+          issue: null,
+          version: 1,
+          state: "working",
+        },
+      },
+    };
+  if (s.path === "/goal/rest") return { status: 204, body: null };
   if (s.path === "/whoami") return { status: 200, body: WHO };
   if (s.path === "/session/machine")
     return {
@@ -1196,15 +1212,6 @@ function repoAnswer(s: Sent): Answer {
         commit: "c".repeat(40),
       } satisfies Issues.Promoted,
     };
-  if (s.path === "/record/promote")
-    return {
-      status: 201,
-      body: {
-        path: "issues/do-it.md",
-        commit: "c".repeat(40),
-        number: null,
-      } satisfies Record_.Written,
-    };
   if (s.path.startsWith("/overlaps?"))
     return {
       status: 200,
@@ -1441,6 +1448,16 @@ function repoAnswer(s: Sent): Answer {
     };
   if (s.path === "/record" || s.path.startsWith("/record?"))
     return { status: 200, body: RECORD };
+  if (s.path.startsWith("/issues/similar?"))
+    return {
+      status: 200,
+      body: {
+        items: [
+          { number: 6, title: "Flaky login test", isPull: false },
+          { number: 5, title: "Fix the flaky login", isPull: true },
+        ],
+      } satisfies Issues.Similar,
+    };
   if (s.path.startsWith("/issues?"))
     return {
       status: 200,
@@ -1613,6 +1630,8 @@ function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
 
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path === "/waiting")
+    return { status: 200, body: { waiting: [{ on: "check", person: false }] } };
   if (s.path.startsWith("/feed/agents/now?"))
     return {
       status: 200,
@@ -1934,7 +1953,12 @@ function codeAnswer(action: string): Answer {
 /** Whose token a tool runs with here: only an agent says what it's on. */
 function callerOf(t: (typeof ALL_TOOLS)[number]) {
   if (CONNECTOR_TOOLS.includes(t)) return "connector";
-  return t.name === "status" || t.name === "status_since" ? "agent" : "person";
+  return t.name === "status" ||
+    t.name === "status_since" ||
+    t.name === "turn_end" ||
+    t.name === "turn_rest"
+    ? "agent"
+    : "person";
 }
 
 describe("the tool table", () => {
@@ -1975,7 +1999,7 @@ describe("the tool table", () => {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
         expect([claim.iss, claim.on.id], t.name).toEqual([
           "mcp",
-          t.name === "status" || t.name === "status_since" ? SCOUT : PERSON.id,
+          callerOf(t) === "agent" ? SCOUT : PERSON.id,
         ]);
         expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
           claim.purpose,
@@ -2978,7 +3002,10 @@ describe("the issue tools", () => {
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const sent = w.repoCalls().filter((s) => s.to === "repo");
-    expect(sent.map((s) => [s.method, s.path])).toEqual([["POST", "/issues"]]);
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/issues"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
+    ]);
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
@@ -3003,12 +3030,96 @@ describe("the issue tools", () => {
     expect(sent.map((s) => [s.method, s.path])).toEqual([
       ["POST", "/issues"],
       ["POST", "/issues/4/sub_issues"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
     ]);
     expect(at(sent[1]?.body, "sub_issue_id")).toBe(8);
     expect(at(r.body, "result", "structuredContent", "parent")).toBeNull();
     expect(at(r.body, "result", "structuredContent", "parent_refused")).toMatch(
       /100 sub-issues/,
     );
+  });
+
+  it("open_issue names open issues with titles like it, and opens all the same when they can't be read", async () => {
+    const args = {
+      repo: "mona/kiosk",
+      title: 'Flaky "login" & more',
+      parent: 4,
+    };
+    const w = fakeWorld({ repo: repoAnswer });
+    const { token } = w.accounts.agent;
+    const r = await callTool(w, token, "open_issue", args);
+    const url = at(r.body, "result", "structuredContent", "url");
+    expect(at(r.body, "result", "structuredContent", "similar")).toEqual([
+      {
+        number: 6,
+        title: "Flaky login test",
+        url: String(url).replace(/8$/, "6"),
+      },
+      {
+        number: 5,
+        title: "Fix the flaky login",
+        url: String(url).replace(/issues\/8$/, "pull/5"),
+        pull: true,
+      },
+    ]);
+    expect(
+      at(r.body, "result", "structuredContent", "similar_error"),
+    ).toBeUndefined();
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "Possible duplicates (open, with similar titles): #6 Flaky login test, #5 Fix the flaky login",
+    );
+    const asked = w
+      .repoCalls()
+      .find((c) => c.path.startsWith("/issues/similar"));
+    const q = new URL("https://x" + String(asked?.path)).searchParams;
+    expect([q.get("title"), q.get("except")]).toEqual([args.title, "8"]);
+    // Its most calls: the directory, the issue, its parent, the issues like it.
+    expect(w.repoCalls()).toHaveLength(
+      ALL_TOOLS.find((t) => t.name === "open_issue")?.bound ?? 0,
+    );
+
+    const down = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/issues/similar")
+          ? {
+              status: 503,
+              body: { error: { type: "unavailable", message: "down" } },
+            }
+          : repoAnswer(s),
+    });
+    const still = await callTool(
+      down,
+      down.accounts.agent.token,
+      "open_issue",
+      args,
+    );
+    expect(at(still.body, "result", "isError")).toBeUndefined();
+    const said = at(still.body, "result", "structuredContent");
+    expect(at(said, "number")).toBe(8);
+    expect(at(said, "similar")).toBeUndefined();
+    expect(at(said, "similar_error")).toMatch(/couldn't be read just now/);
+  });
+
+  it("issues with similar answers the open issues like a title, in place of the list", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "issues", {
+      repo: "mona/kiosk",
+      similar: "Flaky login",
+    });
+    const data = at(r.body, "result", "structuredContent");
+    expect(at(data, "similar")).toMatchObject([
+      { number: 6, title: "Flaky login test" },
+      { number: 5, title: "Fix the flaky login", pull: true },
+    ]);
+    expect(at(data, "issues")).toBeUndefined();
+    expect(
+      w.repoCalls().flatMap((c) => (c.to === "directory" ? [] : [c.path])),
+    ).toEqual(["/issues/similar?title=Flaky+login"]);
+    const blank = await callTool(w, w.accounts.agent.token, "issues", {
+      repo: "mona/kiosk",
+      similar: " ",
+    });
+    expect(at(blank.body, "result", "isError")).toBe(true);
   });
 
   it("update_issue moves an issue to a parent, and null takes it from the one it has", async () => {
@@ -5567,6 +5678,116 @@ describe("status_since", () => {
   });
 });
 
+describe("turn_end and turn_rest", () => {
+  const goal = {
+    sentence: "Index the field notes",
+    issue: { repository: "mona/kiosk", number: 7 },
+    version: 3,
+    state: "working",
+  };
+  const facts = [{ on: "review", person: true }];
+  const answers = (
+    turn: object | null,
+    waiting: { status: number; body: unknown },
+  ) => ({
+    account: (s: { path: string }) =>
+      s.path === "/goal/turn"
+        ? { status: 200, body: { goal: turn } }
+        : { status: 204, body: null },
+    tenant: (s: { path: string }) =>
+      s.path === "/waiting" ? waiting : NO_CONTENT,
+  });
+
+  it("gives the goal with its page and what the agent waits on, and counts a nudge", async () => {
+    const w = fakeWorld(
+      answers(goal, { status: 200, body: { waiting: facts } }),
+    );
+    const r = await callTool(w, w.accounts.agent.token, "turn_end", {
+      nudged: { used_tool: true },
+    });
+    expect(
+      String(at(r.body, "result", "structuredContent", "goal", "url")),
+    ).toMatch(/^https?:\/\/[^/]+\/mona\/kiosk\/issues\/7$/);
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      goal: {
+        sentence: "Index the field notes",
+        version: 3,
+        state: "working",
+      },
+      waiting: facts,
+    });
+    const sent = w.repoCalls().filter((s) => s.to !== "directory");
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/goal/turn"],
+      ["tenant", "GET", "/waiting"],
+    ]);
+    expect(sent[0]?.body).toEqual({ nudged: { usedTool: true } });
+  });
+
+  it("with no goal, asks the home nothing; with the home failing, fails rather than say nothing is pending", async () => {
+    const none = fakeWorld(
+      answers(null, { status: 200, body: { waiting: [] } }),
+    );
+    const r = await callTool(none, none.accounts.agent.token, "turn_end", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      goal: null,
+      waiting: [],
+    });
+    expect(none.repoCalls().map((s) => s.path)).toEqual(["/goal/turn"]);
+    const down = fakeWorld(
+      answers(goal, {
+        status: 503,
+        body: { type: "unavailable", message: "down" },
+      }),
+    );
+    const failed = await callTool(
+      down,
+      down.accounts.agent.token,
+      "turn_end",
+      {},
+    );
+    expect(at(failed.body, "result", "isError")).toBe(true);
+  });
+
+  it("says a rest in auth's terms, its wake-up in ms", async () => {
+    const w = fakeWorld(answers(goal, NO_CONTENT));
+    const r = await callTool(w, w.accounts.agent.token, "turn_rest", {
+      version: 3,
+      as: "waiting",
+      on: ["review", "wake"],
+      person_only: false,
+      wake_at: "2026-12-18T09:00:00Z",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      rested: "waiting",
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/goal/rest"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      version: 3,
+      as: "waiting",
+      on: ["review", "wake"],
+      personOnly: false,
+      wakeAt: Date.UTC(2026, 11, 18, 9),
+    });
+    for (const bad of [
+      { version: 3, as: "asleep" },
+      { version: 3, as: "idle", on: ["Not a kind!"] },
+      { version: 3, as: "idle", wake_at: "soon" },
+    ]) {
+      const refused = await callTool(
+        w,
+        w.accounts.agent.token,
+        "turn_rest",
+        bad,
+      );
+      expect(at(refused.body, "result", "isError")).toBe(true);
+    }
+  });
+});
+
 describe("a session on a person's own machine (begin_session, append_transcript, end_session)", () => {
   it("begins the run, appends whole lines as text by offset, asks where githost's copy ends with empty text, and ends it, each one call with S(mcp, session)", async () => {
     const w = fakeWorld({
@@ -6382,36 +6603,12 @@ describe("board, schema, promote, overlaps, session", () => {
     ]);
   });
 
-  it("promote reads the file's blob, then promotes against it", async () => {
-    const w = fakeWorld({ repo: repoAnswer });
-    const r = await callTool(w, w.accounts.agent.token, "promote", {
-      repo: "mona/kiosk",
-      subject: "file:issues/a.md",
-      item: "Do it",
-      markdown: "Body",
-    });
-    const sent = repoSent(w);
-    expect(sent.map((c) => [c.method, c.path])).toEqual([
-      ["GET", "/record/file?path=issues%2Fa.md"],
-      ["POST", "/record/promote"],
-    ]);
-    expect(sent[1]?.body).toEqual({
-      path: "issues/a.md",
-      base: "f".repeat(40),
-      item: "Do it",
-      body: "Body",
-    });
-    expect(at(r.body, "result", "structuredContent", "subject")).toBe(
-      "file:issues/do-it.md",
-    );
-  });
-
   it("promote takes an issue by number in one write, whichever kind holds it", async () => {
-    const promoted = async (subject: string) => {
+    const promoted = async (number: unknown) => {
       const w = fakeWorld({ repo: repoAnswer });
       const r = await callTool(w, w.accounts.agent.token, "promote", {
         repo: "mona/kiosk",
-        subject,
+        number,
         item: "Do it",
         markdown: "For @mona",
       });
@@ -6421,23 +6618,21 @@ describe("board, schema, promote, overlaps, session", () => {
       };
     };
     const body = { item: "Do it", body: "For @mona", mentions: [101] };
-    for (const subject of ["issue:7", "#7", "7"]) {
-      const { sent, result } = await promoted(subject);
-      expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
-      expect(at(result, "structuredContent")).toMatchObject({
-        number: 12,
-        subject: "issue:12",
-      });
-      expect(at(result, "structuredContent", "page")).toMatch(
-        /\/mona\/kiosk\/issues\/12$/,
-      );
-    }
-    const file = await promoted("issue:8");
+    const { sent, result } = await promoted(7);
+    expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
+    expect(at(result, "structuredContent")).toMatchObject({
+      number: 12,
+      subject: "issue:12",
+    });
+    expect(at(result, "structuredContent", "page")).toMatch(
+      /\/mona\/kiosk\/issues\/12$/,
+    );
+    const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,
       subject: "file:issues/do-it.md",
     });
-    const bad = await promoted("issue:x");
+    const bad = await promoted("issue:7");
     expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
   });
 
@@ -6470,6 +6665,10 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(s, "id")).toBe(SCOUT_SESSION.id);
     expect(at(s, "goal", "number")).toBe(7);
     expect(typeof at(s, "goal", "title")).toBe("string");
+    // Whose it is, for the goal check: a person's never asks.
+    expect(at(r.body, "result", "structuredContent", "agent")).toBe(true);
+    const person = await callTool(w, w.accounts.person.token, "session", {});
+    expect(at(person.body, "result", "structuredContent", "agent")).toBe(false);
     expect(
       w.repoCalls().some((c) => c.path === "/session" && c.method === "GET"),
     ).toBe(true);
@@ -6510,20 +6709,6 @@ describe("a connected chat's record", () => {
 });
 
 describe("the project view", () => {
-  async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
-    const r = await rpc(w, {
-      token: w.accounts.connector.token,
-      method: "initialize",
-      modern: false,
-      params: {
-        protocolVersion: "2025-06-18",
-        clientInfo: { name: "x" },
-        capabilities: { "io.modelcontextprotocol/ui": {} },
-      },
-    });
-    return String(r.headers.get("mcp-session-id"));
-  }
-
   it("show_project reads the page, plan, board and marker; Mark seen moves the marker to the newest change shown", async () => {
     const w = fakeWorld({
       repo: repoAnswer,
@@ -6531,14 +6716,21 @@ describe("the project view", () => {
       inbox: answerFor,
     });
     const token = w.accounts.connector.token;
-    const id = await viewSession(w);
-    const shown = await callTool(
-      w,
-      token,
-      "show_project",
-      { repo: "mona/kiosk", project: "app" },
-      { modern: false, sessionId: id },
-    );
+    // A 2026 client: no session, and each request says it draws views.
+    const tap = (name: string, args: Readonly<Record<string, unknown>>) =>
+      callTool(w, token, name, args, {
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/clientCapabilities": {
+              "io.modelcontextprotocol/ui": {},
+            },
+          },
+        },
+      });
+    const shown = await tap("show_project", {
+      repo: "mona/kiosk",
+      project: "app",
+    });
     const out = at(shown.body, "result", "structuredContent");
     expect(at(out, "status", "opening")).toBe("Shipping the app.");
     expect(at(out, "plan", "outline")).toEqual(["First", "Second"]);
@@ -6550,32 +6742,37 @@ describe("the project view", () => {
     const marks = () =>
       w.repoCalls().filter((c) => c.path.startsWith("/marks/"));
     expect(marks().map((c) => at(c.body, "at"))).toEqual([0]);
-    const binding = String(at(out, "binding"));
-    const seen = await callTool(
-      w,
-      token,
-      "view_mark_seen",
-      { binding },
-      { modern: false, sessionId: id },
-    );
+    const mark = at(out, "mark_seen");
+    expect(mark).toEqual({
+      thing: "record:501/app",
+      at: Date.UTC(2026, 11, 4),
+    });
+    // The view passes back what it was given.
+    const seen = await tap("view_mark_seen", {
+      thing: at(mark, "thing"),
+      at: at(mark, "at"),
+    });
     expect(at(seen.body, "result", "isError")).toBeUndefined();
     expect(marks().map((c) => [c.path, at(c.body, "at")])).toEqual([
       ["/marks/record%3A501%2Fapp", 0],
       ["/marks/record%3A501%2Fapp", Date.UTC(2026, 11, 4)],
     ]);
-    // Another connection's session doesn't hold it.
-    const other = await viewSession(w);
-    const refused = await callTool(
-      w,
-      token,
-      "view_mark_seen",
-      { binding },
-      { modern: false, sessionId: other },
+    // Only a project page's marker, and never past now.
+    const other = await tap("view_mark_seen", {
+      thing: "feed",
+      at: 1,
+    });
+    expect(at(other.body, "result", "isError")).toBe(true);
+    expect(String(at(other.body, "result", "content", 0, "text"))).toContain(
+      "the one show_project gave",
     );
-    expect(at(refused.body, "result", "structuredContent", "reason")).toBe(
-      "not_yours",
-    );
-    expect(marks()).toHaveLength(2);
+    const later = Date.now() + 86_400_000;
+    await tap("view_mark_seen", {
+      thing: "record:501/app",
+      at: later,
+    });
+    const last = at(marks()[2]?.body, "at");
+    expect(typeof last === "number" && last < later).toBe(true);
     expect(
       (await refusedOf("the project view", w.repoCalls())).refused,
     ).toEqual([]);
