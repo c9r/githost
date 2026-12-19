@@ -791,7 +791,9 @@ describe("a Project item's Reviewers and Linked pull requests (GitHub's field va
               {
                 number: 9,
                 title: "Fix it",
-                url: expect.stringMatching(/\/acceptance\/pin\/pull\/9$/),
+                url: expect.stringMatching(
+                  /\/acceptance\/pin\/pull\/9$/,
+                ) as string,
                 state: "OPEN",
                 isDraft: true,
                 merged: false,
