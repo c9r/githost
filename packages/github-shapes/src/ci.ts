@@ -119,6 +119,8 @@ export interface JobFacts {
   readonly workflowName: string | null;
   readonly summaryBytes: number | null;
   readonly createdAt: number;
+  /** Why it ended, when its steps didn't decide it: a name from the causes table. */
+  readonly cause: string | null;
 }
 
 /** The parts of Repo's CheckVal the check run shape reads. */
@@ -394,6 +396,9 @@ export function jobShape(s: Naming, j: JobFacts) {
     archived_at: null,
     // Ours: the job's step summary (markdown), or null if it wrote none.
     summary_url: j.summaryBytes === null ? null : url + "/summary",
+    // Ours: why it ended when its steps didn't decide it (the causes table, MECHANISMS.md §7), else
+    // null. The check run's output (check_run_url) says it in words.
+    cause: j.cause,
   };
 }
 

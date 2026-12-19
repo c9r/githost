@@ -97,9 +97,30 @@ fn start_runner_in(
         String::from_utf8_lossy(&t.stdout),
         String::from_utf8_lossy(&t.stderr)
     );
+    // Stand-ins for what Claude Code's sandbox runs on Linux, which a CI machine may not have or
+    // let run. `"bwrap": "refuses"` among the knobs is a computer where it's installed and can't start.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = if knobs["bwrap"] == "refuses" {
+        "[ \"$1\" = --version ] || { echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1; }"
+    } else {
+        "exit 0"
+    };
+    for (name, does) in [("bwrap", bwrap), ("socat", "exit 0")] {
+        use std::os::unix::fs::PermissionsExt;
+        let f = bin.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
         .args(["run", "--home"])
         .arg(&home)
+        .env("PATH", path)
         .env("CLAUDE_CONFIG_DIR", home.join("claude"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -217,7 +238,34 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyWrite"],
-        json!([folder.join(".claude").display().to_string()])
+        json!([folder.join(".claude"), folder.join(".mcp.json")])
+    );
+    // It reads its own part of githostd's folder and no more (walls.rs), and leaves the sandbox never.
+    let reads = &settings["sandbox"]["filesystem"];
+    assert!(
+        reads["denyRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(r.home))
+    );
+    assert!(
+        reads["allowRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(folder))
+    );
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!("EnterWorktree")));
+    assert!(deny.contains(&json!(format!("Read(/{}/runner-token)", r.home.display()))));
+    assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_FILE_MENTIONS"], "1");
+    let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        guard.contains(" guard --rules ") && guard.ends_with("|| exit 2"),
+        "{guard}"
     );
     assert_eq!(
         settings["env"]["TMPPREFIX"],
@@ -225,9 +273,11 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     // githost is reachable from the session's sandbox (the first real run's git failed at connect).
     let hostport = fake.url.trim_start_matches("http://").to_string();
+    // And githostd's helper, through the sandbox's proxy, where it's on loopback as here.
+    let helper = std::fs::read_to_string(r.home.join("helper-addr")).unwrap();
     assert_eq!(
         settings["sandbox"]["network"]["allowedDomains"],
-        json!([hostport])
+        json!([hostport, helper.trim_start_matches("tcp:")])
     );
     assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
     let env = settings["env"].as_object().unwrap();
@@ -876,6 +926,31 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     drop(r);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn no_agent_starts_where_claude_codes_sandbox_cant() {
+    let fake = Fake::start();
+    let r = start_runner(&fake, json!({}), json!({ "bwrap": "refuses" }));
+    fake.agent("ada", "unused-until-minted");
+    fake.push_job(json!({
+        "id": "j1", "kind": "start", "session": "s1", "message": "Hello.", "by": "owner",
+        "agent": { "login": "ada", "name": "ada", "email": "1+ada@noreply.githost.test" }, "repos": []
+    }));
+    let a = ack_of(&fake, "j1", 30);
+    assert_eq!(a["ok"], false, "{a}");
+    let why = a["error"].as_str().unwrap();
+    assert!(
+        why.contains("can't start") && why.contains("uid map"),
+        "{why}"
+    );
+    assert!(
+        records(&r)
+            .iter()
+            .any(|x| x["warning"].as_str().is_some_and(|w| w.contains("uid map"))),
+        "said as githostd starts too"
+    );
+}
+
 /// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
 /// a budget isn't run at all, and the job says what to do about it. One without a budget is.
 #[test]
@@ -1145,11 +1220,86 @@ fn a_running_sessions_transcript_reaches_githost_once_its_turn_goes_quiet() {
         "the turn's end didn't reach githost while the session ran"
     );
     assert!(
-        fake.calls("/api/runner/sessions/s-finn-1/state").is_empty(),
+        !fake
+            .calls("/api/runner/sessions/s-finn-1/state")
+            .iter()
+            .any(|c| c.2["state"] == "asleep"),
         "it went to sleep first"
     );
     fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": { "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" }, "session": "s-finn-1" }));
     assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
+}
+
+/// A turn that writes as it goes, in a session that stays up after it: what the turn wrote last
+/// reaches githost when the turn ends, though an upload went while it ran.
+#[test]
+fn a_long_turns_last_lines_reach_githost_when_it_ends() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "stayAlive": true, "busyMs": 10000, "busyLines": 4 }).to_string(),
+    )
+    .unwrap();
+    let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
+    let a = ack_of(&fake, "f1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let sent = |f: &Fake| {
+        f.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-finn-1")
+            .map(|t| String::from_utf8_lossy(t).into_owned())
+            .unwrap_or_default()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while !sent(&fake).contains("done for now") && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let t = sent(&fake);
+    assert!(t.contains("step 4") && t.contains("done for now"), "{t}");
+    assert!(
+        !fake
+            .calls("/api/runner/sessions/s-finn-1/state")
+            .iter()
+            .any(|c| c.2["state"] == "asleep"),
+        "it went to sleep first"
+    );
+    fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": agent, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
+}
+
+/// The model gateway refuses with a little of the budget left, so githost's own count never says it's
+/// spent: what githostd says of the sleep is all that tells githost to wake the agent once it's funded.
+#[test]
+fn a_turn_the_gateway_refused_at_the_budget_says_so_as_it_sleeps() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "stayAlive": true, "answer": { "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "message": { "model": "<synthetic>", "content": [{ "type": "text",
+                "text": "API Error: 400 This agent's budget is spent, so the call wasn't made" }] } } })
+        .to_string(),
+    )
+    .unwrap();
+    let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f1", 60)["ok"], true);
+    let (_, _, said) = fake.wait_call(60, |c| {
+        c.1 == "/api/runner/sessions/s-finn-1/state" && c.2["state"] == "asleep"
+    });
+    assert_eq!(said["cause"], "budget-spent", "{said}");
+    let why = said["why"].as_str().unwrap_or_default();
+    assert!(why.contains("budget is spent"), "{said}");
+    assert!(!why.contains("API Error"), "the harness's words: {said}");
 }
 
 #[test]

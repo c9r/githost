@@ -23,7 +23,8 @@ import * as WatchesClient from "@githost/repo/watches-client";
 import type { Commit, Tree, TreeCommits } from "../../../lib/api";
 import { ApiError } from "../../../lib/api-error";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
-import { archivePath, blobPath, branchesPath, cloneUrl, refName, repoParam, shortRef, tagsPath, treeApiPath, treePath } from "../../../lib/format";
+import { archivePath, blobPath, branchesPath, cloneUrl, newBranchPath, refName, repoParam, shortRef, tagsPath, treeApiPath, treePath } from "../../../lib/format";
+import { viewerCan } from "../../../lib/can";
 import { load } from "../../../lib/page";
 import { onRepo } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
@@ -82,7 +83,7 @@ const head = entryCommits === null ? null : Object.values(entryCommits.commits).
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls, primary: true }}>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
-      <RefBar repo={name} current={current} ref={ref} branches={branches} tags={tags} defaultBranch={repo.defaultBranch} href={(r) => treePath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={refsRead?.capped} path={path}>
+      <RefBar create={current.startsWith("refs/heads/") && viewerCan(repo, "contents:write") ? newBranchPath(name, refName(current)) : undefined} repo={name} current={current} ref={ref} branches={branches} tags={tags} defaultBranch={repo.defaultBranch} href={(r) => treePath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={refsRead?.capped} path={path}>
         {canWatch && <WatchButton repo={name} glob={glob} ref={on} base={base} watching={watching} what={path !== "" ? path : "everything here"} />}
         <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
       </RefBar>
