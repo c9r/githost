@@ -15,7 +15,9 @@
 //   or a minute later if that has already passed;
 // - a renewal its computer refuses (its Claude Code is too old) leaves the old session running;
 // - a renewal githostd hasn't answered doesn't end the old session; once answered, the old one has
-//   ended and the new one runs.
+//   ended and the new one runs;
+// - a turn the computer stopped under (githostd and Claude Code killed at once) carries on in the same
+//   conversation when githostd starts again, told that its machine stopped.
 // Prints rows per use. Exit 0 iff every check passes.
 import {
   execFileSync,
@@ -426,19 +428,24 @@ async function main(): Promise<void> {
     }),
   );
   const log = createWriteStream(join(tmp, "githostd.log"));
-  const runnerProc = spawn(githostd, ["run", "--home", home], {
-    env: {
-      ...process.env,
-      CLAUDE_CONFIG_DIR: join(home, "claude"),
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  runnerProc.stdout.pipe(log);
-  runnerProc.stderr.pipe(log);
-  children.push(runnerProc);
+  /** githostd, as the computer starts it: in a group of its own, its output to the log. */
+  const startRunner = (): ChildProcess => {
+    const c = spawn(githostd, ["run", "--home", home], {
+      env: {
+        ...process.env,
+        CLAUDE_CONFIG_DIR: join(home, "claude"),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    c.stdout.pipe(log, { end: false });
+    c.stderr.pipe(log, { end: false });
+    children.push(c);
+    return c;
+  };
+  let runnerProc = startRunner();
 
   let session = "";
   const state = async (): Promise<Sessions> =>
@@ -826,6 +833,73 @@ async function main(): Promise<void> {
         `no new session running: ${JSON.stringify(all.sessions.map((x) => [x.id, x.state]))}`,
       );
       measure("renewal answered: old ended, new running", await usesSince(t0));
+    },
+  );
+
+  await check(
+    "a turn its computer stopped under carries on when githostd starts again, told so",
+    async () => {
+      const live = (await state()).sessions.find((x) => x.state === "running");
+      must(live !== undefined, "no session running to stop under");
+      session = live.id;
+      // A long turn, begun by a wake once its idle timeout has put it to sleep.
+      setScript({ busyMs: 600_000 });
+      await until("asleep", 90, async () =>
+        mine(await state())?.state === "asleep" ? true : undefined,
+      );
+      const w = await call(
+        "POST",
+        `${sessionsPath}/${session}/wake`,
+        person.token,
+      );
+      must(w.status === 202, `wake → ${w.status} ${w.text}`);
+      await until("running", 60, async () =>
+        mine(await state())?.state === "running" ? true : undefined,
+      );
+      await sleep(3_000);
+      // The computer stops: githostd and every Claude Code process at once, with no word to githost.
+      const pid = runnerProc.pid ?? 0;
+      process.kill(-pid, "SIGKILL");
+      reapFakes();
+      // Back up, the agent answers its next turn at once and goes to sleep after it.
+      setScript({ idleMs: 500 });
+      const t0 = await traceNow(BASE);
+      runnerProc = startRunner();
+      const roster = join(home, "claude", "fake", "roster.json");
+      const told = await until(
+        "woken, told its machine stopped",
+        90,
+        async () => {
+          let rows: { next?: string; runs?: number }[] = [];
+          try {
+            rows = JSON.parse(readFileSync(roster, "utf8")) as typeof rows;
+          } catch {
+            // Read as the fake writes it: asked again.
+            return undefined;
+          }
+          return rows.find(
+            (r) =>
+              r.next?.startsWith("The machine you were working on stopped") ===
+              true,
+          );
+        },
+      );
+      must(
+        (told.runs ?? 0) >= 2,
+        `the conversation didn't go on: ${JSON.stringify(told).slice(0, 300)}`,
+      );
+      await until("asleep after carrying on", 60, async () =>
+        mine(await state())?.state === "asleep" ? true : undefined,
+      );
+      const s = mine(await state());
+      must(
+        s?.ended_why === null || s?.ended_why === undefined,
+        `it was left failed: ${String(s?.ended_why)}`,
+      );
+      measure(
+        "machine stopped mid-turn: woken to carry on",
+        await usesSince(t0),
+      );
     },
   );
 
