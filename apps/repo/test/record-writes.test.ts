@@ -3447,8 +3447,8 @@ describe("record: issue files by number", () => {
       });
       expect(
         column((await asked(access, "GET", "/issues")).json, "title"),
-        "none but the first two in the table",
-      ).toEqual(["Next", "First"]);
+        "issue files are issues: listed with the two in the table",
+      ).toEqual(["Wrap the header", "Filed", "Next", "First"]);
       expect((await open({ title: "x", milestone: 1 })).status).toBe(422);
       expect((await open({ title: "x", project: "nowhere" })).status).toBe(404);
 

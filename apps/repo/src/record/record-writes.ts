@@ -34,6 +34,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as IssueRows from "./issue-rows.ts";
 import * as RecordBoard from "./record-board.ts";
 import * as RecordOps from "./record-ops.ts";
+import * as RecordPeople from "./record-people.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as RecordText from "./record-text.ts";
@@ -307,6 +308,20 @@ async function commit(
   );
 }
 
+/**
+ * Whose each name `inputs` assign is, so their rows read back at once (issue-rows.ts): 0 to 2
+ * subrequests, none when they assign no one.
+ */
+async function assignedAccounts(
+  context: Repo.Context,
+  inputs: readonly Record_.NewIssue[],
+): Promise<ReadonlyMap<string, Repo.AccountId | null> | undefined> {
+  const names = [...new Set(inputs.flatMap((i) => i.assignees))];
+  if (names.length === 0) return undefined;
+  const people = await RecordPeople.people(context, [], names);
+  return new Map(names.map((n) => [n.toLowerCase(), people.account(n)]));
+}
+
 /** POST /record/issues: an issue file in `project`'s issue folder, named for its title. */
 async function openIssue(
   access: Repo.ContextAccess,
@@ -330,7 +345,17 @@ async function openIssue(
     message,
     [{ path: planned.path, content: encoder.encode(planned.text), base: null }],
   );
-  note(context, answer.branch, caller, committed, message, [planned], now);
+  const accounts = await assignedAccounts(context, [input]);
+  note(
+    context,
+    answer.branch,
+    caller,
+    committed,
+    message,
+    [planned],
+    now,
+    accounts,
+  );
   return {
     path: planned.path,
     commit: committed.commit,
@@ -381,7 +406,17 @@ async function openIssues(
       base: null,
     })),
   );
-  note(context, answer.branch, caller, committed, message, planned, now);
+  const accounts = await assignedAccounts(context, inputs);
+  note(
+    context,
+    answer.branch,
+    caller,
+    committed,
+    message,
+    planned,
+    now,
+    accounts,
+  );
   return {
     commit: committed.commit,
     issues: planned.map((p) => ({

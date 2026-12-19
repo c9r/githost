@@ -75,6 +75,7 @@ const ITEMS_SCAN = Record_.BOARD_SCAN + 2 * NUMBERED_SCAN;
 /**
  * Numbered issues in one state as board items, newest first down issues_state, at most
  * NUMBERED_SCAN: BOARD_ITEMS' second and third parts. One parameter, the project (the root's only).
+ * An issue file's row is left out: the board has the file itself (BOARD_RANGE).
  */
 function numberedArm(state: "open" | "closed"): string {
   return (
@@ -86,7 +87,7 @@ function numberedArm(state: "open" | "closed"): string {
     "(SELECT json_group_array(a.account_id) FROM issue_assignees a WHERE a.number = i.number) " +
     "FROM issues i INDEXED BY issues_state WHERE i.state = '" +
     state +
-    "' AND ? = '' AND i.is_pull = 0 ORDER BY i.number DESC LIMIT " +
+    "' AND ? = '' AND i.is_pull = 0 AND i.path IS NULL ORDER BY i.number DESC LIMIT " +
     String(NUMBERED_SCAN) +
     ")"
   );

@@ -1189,9 +1189,11 @@ async function similar(
   const reads =
     (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
     true;
-  const numbered = reads
-    ? RecordSql.selectNewestFiles(sql, Issues.SIMILAR_AMONG)
-    : [];
+  // Once their rows are derived (issue-rows.ts), issue files are among the open titles already.
+  const numbered =
+    reads && !IssueRows.derivedOnce(sql)
+      ? RecordSql.selectNewestFiles(sql, Issues.SIMILAR_AMONG)
+      : [];
   const by = new Map(
     IssueRows.closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map((b) => [
       b.project,
