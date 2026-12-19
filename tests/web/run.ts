@@ -3086,21 +3086,30 @@ jobs:
         );
         expect(!r.html.includes("Sync fork"), `${path}: a reader syncs`);
       }
-      const forks = await audit(
-        "/acceptance/atlas/forks",
-        (await b.get("/acceptance/atlas/forks")).html,
-      );
-      expect(forks.length === 0, `forks: axe ${JSON.stringify(forks)}`);
-      const listed = (await b.get("/acceptance/atlas/forks")).html;
+      // A private fork is listed to its owner and maker only (forks-sql's selectForks), so ada, who
+      // reads it by invitation, gets the parent's page without it; critic, who made it, is listed it
+      // by the read the page makes (rest's listForks).
+      const page = await b.get("/acceptance/atlas/forks");
       expect(
-        listed.includes("acceptance-agents/atlas-fork"),
-        `the parent lists its fork: ${
+        page.status === 200 && page.html.includes("No forks you can see"),
+        `the parent's forks page, to a reader: ${page.status} ${
           /<main[\s\S]*?<\/main>/
-            .exec(listed)?.[0]
+            .exec(page.html)?.[0]
             .replace(/<[^>]+>/g, " ")
             .replace(/\s+/g, " ")
-            .slice(0, 400) ?? "no main"
-        }; the API, as ada: ${JSON.stringify((await api<{ full_name: string }[]>("GET", "/api/v3/repos/acceptance/atlas/forks", { auth: `Bearer ${ada.token}` })).map((x) => x.full_name))}`,
+            .slice(0, 300) ?? "no main"
+        }`,
+      );
+      const forks = await audit("/acceptance/atlas/forks", page.html);
+      expect(forks.length === 0, `forks: axe ${JSON.stringify(forks)}`);
+      const made = await api<{ full_name: string }[]>(
+        "GET",
+        "/api/v3/repos/acceptance/atlas/forks",
+        { auth: `Bearer ${critic.token}` },
+      );
+      expect(
+        made.some((x) => x.full_name === "acceptance-agents/atlas-fork"),
+        `the parent lists its fork to its maker: ${JSON.stringify(made.map((x) => x.full_name))}`,
       );
       const sync = await b.post("/acceptance-agents/atlas-fork/sync", {
         branch: "main",
