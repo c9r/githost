@@ -85,6 +85,8 @@ import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
 import { parsePaths } from "../repo/paths.ts";
 import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
+import * as LandedOps from "./landed/landed-ops.ts";
+import * as LandedSql from "./landed/landed-sql.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as StatusAroundOps from "./status/status-around-ops.ts";
@@ -151,6 +153,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
+  ...LandedSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -752,6 +755,10 @@ class TenantDomain extends DurableObject<Env> {
         return this.status(access, key, url, params, request);
       case "timeline":
         return this.timeline(access, key, url, request);
+      case "landed":
+        return json(
+          LandedOps.read(context, TenantAuth.readerOf(access), Date.now()),
+        );
       case "reviews":
         return json(
           ReviewsOps.list(

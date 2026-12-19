@@ -7,7 +7,7 @@ import { excerptOf } from "../events/excerpt.ts";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
-import { closingReferences } from "../issues/closing-refs.ts";
+import { closesHere } from "../issues/closing-refs.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 
@@ -32,14 +32,8 @@ function textOf(event: Events.Val): string | undefined {
 }
 
 /** The issue here that a pull request closes, the first it names; null with none. */
-function issueFor(row: IssuesSql.IssueRow): number | null {
-  if (row.isPull === 0) return null;
-  return (
-    closingReferences(row.body).find(
-      (r) => r.repo === null && r.number !== row.number,
-    )?.number ?? null
-  );
-}
+const issueFor = (row: IssuesSql.IssueRow): number | null =>
+  row.isPull === 0 ? null : closesHere(row.number, row.body);
 
 /**
  * What `event` asks of an account told by `reason`: `named` when the event names it (a review or an

@@ -233,6 +233,21 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
     .toArray();
 }
 
+/** An entry's title and state as they stand; undefined for one that isn't here. One row. */
+function selectTitle(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): { readonly title: string; readonly state: string } | undefined {
+  return sql
+    .exec<{ title: string; state: string }>(
+      "SELECT title, state FROM reviews WHERE repo_id = ? AND number = ?",
+      repoId,
+      number,
+    )
+    .toArray()[0];
+}
+
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
   for (const table of [
     "review_people",
@@ -614,6 +629,7 @@ export {
   pruneClosed,
   reviewsCount,
   reviewsPage,
+  selectTitle,
   upsertReview,
   removeReview,
   removeRepoReviews,

@@ -818,6 +818,16 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&parent=&type=&hasParent=&typed=&subIssues=&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
+  // landed
+  {
+    aspect: "landed",
+    method: "GET",
+    path: "/landed",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "What landed here in the last seven days, by what it was for (the issue a pull request closes, else the pull request, else pushes to the default branch), on repositories the reader reads: the newest 20 outcomes, each with its landings by quarter hour, and all of them added up. 403 for a credential without contents, issues and pull_requests.",
+  },
   // views
   {
     aspect: "views",

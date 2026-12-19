@@ -38,5 +38,13 @@ function closingReferences(text: string | null): ClosingRef[] {
   return [...out.values()];
 }
 
+/** The first issue in its own repository that a pull request's description closes; null for none. */
+function closesHere(number: number, body: string | null): number | null {
+  return (
+    closingReferences(body).find((r) => r.repo === null && r.number !== number)
+      ?.number ?? null
+  );
+}
+
 export type { ClosingRef };
-export { CLOSING_REFS, closingReferences };
+export { CLOSING_REFS, closesHere, closingReferences };

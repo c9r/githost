@@ -22,6 +22,7 @@ import type * as IssueTypes from "./issue-types/issue-types.ts";
 import type * as Projects from "../projects/projects.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as DirectoryNarrow from "./directory/directory-narrow.ts";
+import type * as Landed from "./landed/landed.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import type * as Reviews from "./reviews/reviews.ts";
 import type * as Status from "./status/status.ts";
@@ -1271,6 +1272,18 @@ async function tenantFeedAgentsNow(
   ).json<Feed.AgentsNowAnswer>();
 }
 
+// landed
+
+/** `GET /landed` (a principal): what landed in the last seven days, where the caller reads. */
+async function landed(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Landed.Answer> {
+  return (
+    await callTenant(access, ref, "GET", "/landed")
+  ).json<Landed.Answer>();
+}
+
 // reviews
 
 /** `GET /reviews` (a principal). */
@@ -1713,6 +1726,7 @@ export {
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
+  landed,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

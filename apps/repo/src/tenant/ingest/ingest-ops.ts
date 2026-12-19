@@ -21,6 +21,8 @@ import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
+import * as LandedOps from "../landed/landed-ops.ts";
+import * as LandedSql from "../landed/landed-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
@@ -456,6 +458,21 @@ function parseEvent(v: unknown): StreamEvent | null {
       return isInt(v.repoId) && isInt(v.number)
         ? { ...base, type: v.type, repoId: v.repoId, number: v.number }
         : null;
+    case "repo/landed": {
+      const o: unknown = v.outcome;
+      return isInt(v.repoId) &&
+        isObject(o) &&
+        (o.kind === "issue" || o.kind === "pull" || o.kind === "push") &&
+        isInt(o.number) &&
+        (o.pull === null || isInt(o.pull))
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            outcome: { kind: o.kind, number: o.number, pull: o.pull },
+          }
+        : null;
+    }
     default:
       return null;
   }
@@ -542,6 +559,7 @@ function applyEvent(
     case "feed/event":
     case "feed/reworded":
     case "review/removed":
+    case "repo/landed":
       if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
       break;
     case "review/upsert":
@@ -705,6 +723,7 @@ function applyEvent(
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
+      LandedSql.removeRepo(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/tags-replaced":
@@ -772,6 +791,10 @@ function applyEvent(
       return true;
     case "review/removed":
       ReviewsSql.removeReview(sql, e.repoId, e.number);
+      return true;
+    case "repo/landed":
+      LandedOps.landed(context, e.repoId, e.outcome, e.at, Date.now());
+      RetentionOps.written(context, Date.now());
       return true;
   }
 }

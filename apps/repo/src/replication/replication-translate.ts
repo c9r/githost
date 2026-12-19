@@ -1,17 +1,20 @@
 // What a Repo event means to the payer's Tenant (program event-path.md, piece A): Repo's own event,
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
+import { closesHere } from "../issues/closing-refs.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsChecks from "../pulls/pulls-checks.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import { ZERO_OID } from "../refs/refs.ts";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Repo from "../repo/repo.ts";
 import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
 import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
+import type * as Landed from "../tenant/landed/landed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import { MAX_FEED_PAYLOAD, type Outgoing } from "./replication.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -262,6 +265,37 @@ function feedPayload(
 }
 
 /**
+ * What `event` landed on the default branch, and what it was for: a pull request merged into it, for
+ * the issue its description closes here, else for itself; or a push straight to it. Null for
+ * anything else, a merge's own move of the branch among them (its `reason` isn't a push's).
+ */
+function landedFor(
+  sql: SqlStorage,
+  repo: Repo.Val,
+  event: Events.Def,
+): Landed.Outcome | null {
+  const main = "refs/heads/" + repo.defaultBranch;
+  const { payload } = event;
+  if (event.type === "refs.pushed")
+    return payload["ref"] === main &&
+      payload["reason"] === "push" &&
+      payload["old"] !== ZERO_OID &&
+      payload["new"] !== ZERO_OID
+      ? { kind: "push", number: 0, pull: null }
+      : null;
+  if (event.type !== "pulls.merged" || payload["baseRef"] !== main) return null;
+  const pull = Number(event.subject.id);
+  const row = IssuesSql.selectRow(sql, pull);
+  const closes = row === undefined ? null : closesHere(pull, row.body);
+  // An issue the Tenant lists: not a pull request's number, and not an issue file, which it has no
+  // entry of to name.
+  const issue = closes === null ? undefined : IssuesSql.selectRow(sql, closes);
+  return issue !== undefined && issue.isPull === 0
+    ? { kind: "issue", number: issue.number, pull }
+    : { kind: "pull", number: pull, pull };
+}
+
+/**
  * The Tenant events `event` stands for, against `repo` as it is when the fan-out reads it. A
  * transfer's new payer gets the repository whole; the old one's removal is put when it's recorded.
  */
@@ -375,6 +409,8 @@ function translate(
       ? [feed, ...label(sql, repoId, labelId)]
       : [feed];
   if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
+  const outcome = landedFor(sql, repo, event);
+  if (outcome !== null) out.push({ type: "repo/landed", repoId, outcome });
   if (wrote === "changed" && words !== undefined)
     out.unshift({
       type: "feed/reworded",

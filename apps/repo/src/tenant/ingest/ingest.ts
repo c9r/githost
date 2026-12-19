@@ -8,6 +8,7 @@ import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
+import type * as Landed from "../landed/landed.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
 
@@ -382,6 +383,16 @@ interface ReviewRemovedEvent extends StreamEventBase {
   readonly number: number;
 }
 
+/**
+ * Something landed on the repository's default branch, and what it was for: a pull request merged, or
+ * a push straight to the branch. Only the Tenant's counts of what landed read it (tenant/landed).
+ */
+interface RepoLandedEvent extends StreamEventBase {
+  readonly type: "repo/landed";
+  readonly repoId: number;
+  readonly outcome: Landed.Outcome;
+}
+
 type RepoEvent =
   | RepoCreatedEvent
   | RepoMadeEvent
@@ -395,7 +406,8 @@ type RepoEvent =
   | FeedEvent
   | FeedRewordedEvent
   | ReviewUpsertEvent
-  | ReviewRemovedEvent;
+  | ReviewRemovedEvent
+  | RepoLandedEvent;
 
 type StreamEvent = AccountEvent | RepoEvent;
 
@@ -450,6 +462,7 @@ export type {
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
+  RepoLandedEvent,
   DeliverBody,
   DeliverAnswer,
 };

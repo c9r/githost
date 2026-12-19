@@ -7,6 +7,7 @@ export * as Directory from "./directory/directory.ts";
 export * as Feed from "./feed/feed.ts";
 export * as IssueTypes from "./issue-types/issue-types.ts";
 export * as Ingest from "./ingest/ingest.ts";
+export * as Landed from "./landed/landed.ts";
 export * as Places from "./places/places.ts";
 export * as Reach from "./reach/reach.ts";
 export * as Reviews from "./reviews/reviews.ts";

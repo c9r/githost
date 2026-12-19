@@ -1,6 +1,6 @@
 // The Tenant's retention (design/tenant.md, `retention/prune`): the feed keeps 90 days, as does a
 // home's copy of its agents' activity, the review index drops what closed more than 90 days ago,
-// and rejected events go with the feed's window.
+// and rejected events go with the feed's window. What landed is kept nine days (landed.ts).
 // Pruning goes in bounded steps, however much a day wrote: one step deletes at most PRUNE_PAGE rows
 // of each table in one transaction, with no call. A full page queues the next step at once, and
 // one that comes up short leaves the next look a day away while anything prunable remains.
@@ -8,6 +8,8 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as FeedSql from "../feed/feed-sql.ts";
 import * as IngestSql from "../ingest/ingest-sql.ts";
+import * as Landed from "../landed/landed.ts";
+import * as LandedSql from "../landed/landed-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as ViewsSql from "../views/views-sql.ts";
 import type * as Tenant from "../tenant.ts";
@@ -49,13 +51,15 @@ function prune(context: Tenant.Context, now: number): void {
       ReviewsSql.pruneClosed(sql, cutoff, PRUNE_PAGE),
       IngestSql.pruneRejected(sql, cutoff, PRUNE_PAGE),
       ViewsSql.pruneActed(sql, cutoff, PRUNE_PAGE),
+      LandedSql.prune(sql, now - Landed.KEEP_MS, PRUNE_PAGE),
     ].some((n) => n === PRUNE_PAGE);
     if (full) arm(context, now);
     else if (
       FeedSql.anyEvents(sql) ||
       ReviewsSql.anyClosed(sql) ||
       IngestSql.anyRejected(sql) ||
-      ViewsSql.anyActed(sql)
+      ViewsSql.anyActed(sql) ||
+      LandedSql.any(sql)
     )
       arm(context, now + PRUNE_EVERY_MS);
   });
