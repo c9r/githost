@@ -64,6 +64,8 @@ export interface World {
   readonly push: () => Promise<void>;
   /** One save of the wiki's Home by the writer, so the wiki's history grows. */
   readonly saveWiki: () => Promise<void>;
+  /** Add `items` drafts with values to the person's Project, so its open items grow. */
+  readonly growProject: (items: number) => Promise<void>;
   readonly tool: (who: Agent, name: string, args: unknown) => Promise<unknown>;
   /** Each action, with the receiver's long-poll waiting `longPollS` seconds for nothing. */
   readonly actions: (longPollS: number) => readonly Action[];
@@ -606,7 +608,7 @@ export async function startWorld(): Promise<World> {
         act: () =>
           rest("POST", `/api/runner/sessions/${worker.session}/token`, runner),
       },
-      ...projects,
+      ...projects.actions,
       ...held,
     ];
     return {
@@ -617,6 +619,7 @@ export async function startWorld(): Promise<World> {
       reader,
       push,
       saveWiki,
+      growProject: projects.grow,
       tool,
       actions,
       stop,

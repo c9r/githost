@@ -23,8 +23,10 @@ interface Props {
   summary?: boolean;
   /** Where one left-out file's diff loads on its own ("Load diff"): a plain link to the page's fragment URL. */
   load?: ((path: string) => string) | undefined;
+  /** Old beside new (DiffOptions' Split). */
+  split?: boolean;
 }
-const { files, comments = [], idPrefix = "f", tree = false, total, totalNote = "", summary = true, load } = Astro.props;
+const { files, comments = [], idPrefix = "f", tree = false, total, totalNote = "", summary = true, load, split = false } = Astro.props;
 const adds = files.reduce((s, f) => s + (f.additions ?? 0), 0);
 const dels = files.reduce((s, f) => s + (f.deletions ?? 0), 0);
 // The diff budget (docs/api/repositories.md): why a file's patch isn't here, in the reader's words.
@@ -40,7 +42,7 @@ const left = (f: DiffFile): { say: string; lines: boolean; loads: boolean } =>
   : { say: "File too large to diff here.", lines: false, loads: false };
 const fileNotes = (path: string) => comments.filter((c) => c.path === path && c.line === null);
 // A long path is cut in the middle: its directory gives way first, so the file name stays readable.
-const split = (path: string) => { const i = path.lastIndexOf("/") + 1; return [path.slice(0, i), path.slice(i)] as const; };
+const dirAndName = (path: string) => { const i = path.lastIndexOf("/") + 1; return [path.slice(0, i), path.slice(i)] as const; };
 // Long changes start folded, as GitHub folds them, so the page shows what changed rather than one
 // file's whole length: a file over FILE_ROWS lines folds, and once FILE_BUDGET lines are open the
 // rest fold too, as do deleted files and lockfiles (their lines say nothing a reader reviews). A
@@ -81,7 +83,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
     <nav aria-label="Changed files" class="small">
       <ul class="filelist">
         {files.map((f, i) => {
-          const [dir, file] = split(f.path);
+          const [dir, file] = dirAndName(f.path);
           return <li><a href={`#${idPrefix}${i}`} class="mono" title={f.path}>{dir && <span class="dir">{dir}</span>}<span class="name">{file}</span></a> {(f.additions ?? 0) + (f.deletions ?? 0) > 0 && <span class="stats">{(f.additions ?? 0) > 0 && <span class="adds">+{f.additions}</span>} {(f.deletions ?? 0) > 0 && <span class="dels">−{f.deletions}</span>}</span>}</li>;
         })}
       </ul>
@@ -91,7 +93,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
     <section class="file" id={`${idPrefix}${i}`} aria-labelledby={`${idPrefix}${i}-h`} data-path={f.path}>
       <details class="fd" open={!folded[i] || load !== undefined}>
       <summary class="fd-head">
-        <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{split(f.path)[0] && <span class="fd-dir">{split(f.path)[0]}</span>}<span class="fd-name">{split(f.path)[1]}</span></h3>
+        <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{dirAndName(f.path)[0] && <span class="fd-dir">{dirAndName(f.path)[0]}</span>}<span class="fd-name">{dirAndName(f.path)[1]}</span></h3>
         <Label size="sm">{status[f.status]}</Label>
         {/* Never "+0 −0": a file with no lines counted says why in its body, and a zero side isn't shown. */}
         {(f.additions ?? 0) + (f.deletions ?? 0) > 0 && <span class="fd-stat"><LineCounts adds={f.additions} dels={f.deletions} /><span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
@@ -112,7 +114,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
             </p>
           );
         })() : (
-          <DiffTable file={f} rows={parsed[i] ?? []} notes={comments.filter((c) => c.path === f.path && c.line !== null)} />
+          <DiffTable file={f} rows={parsed[i] ?? []} notes={comments.filter((c) => c.path === f.path && c.line !== null)} split={split} />
         )}
       </div>
       </details>
