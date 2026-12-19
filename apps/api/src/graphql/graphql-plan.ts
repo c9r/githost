@@ -47,6 +47,7 @@ import { resourceOf } from "./graphql-resolvers.ts";
 import {
   CALLS,
   CALLS_AFTER,
+  COMMIT_INFO,
   CALLS_LAST,
   FREE_WITH,
   LEVEL_IMPLIES,
@@ -190,6 +191,38 @@ function fieldDef(
 
 /** A cursor argument as the resolvers read it: an empty one is no cursor. */
 const isCursor = (v: unknown): v is string => typeof v === "string" && v !== "";
+
+/** A Commit's fields its pull request's list of commits answers. */
+const COMMIT_INFO_FIELDS: ReadonlySet<string> = new Set(
+  COMMIT_INFO.split(" "),
+);
+
+/**
+ * Whether a pull request's `commits` asks its list (pullCommits): nodes or edges past its head
+ * commit. `commits(last: 1)` with no cursor is the head, which the pull's view has (gh's checks
+ * and status ask that); a count alone reads no list either.
+ */
+function commitList(
+  a: Readonly<Record<string, unknown>>,
+  f: FieldNode,
+): boolean {
+  const cursor = isCursor(a["after"]) || isCursor(a["before"]);
+  const last = a["last"];
+  const first = a["first"];
+  const headOnly =
+    typeof last === "number" &&
+    last <= 1 &&
+    (first === undefined || first === null) &&
+    !cursor;
+  const nodes =
+    f.selectionSet?.selections.some(
+      (s) =>
+        s.kind !== Kind.FIELD ||
+        s.name.value === "nodes" ||
+        s.name.value === "edges",
+    ) ?? false;
+  return nodes && !headOnly;
+}
 
 /** Where a walk stands: the objects' multiplier and depth, and what they carry. */
 interface Walk {
@@ -511,6 +544,22 @@ function planOf(
             ),
           );
       }
+      if (
+        owner === "Commit" &&
+        COMMIT_INFO_FIELDS.has(name) &&
+        !w.have.has("commitInfo") &&
+        !w.have.has("prHead")
+      )
+        errors.push(
+          err(
+            "UNPROCESSABLE",
+            "A commit's `" +
+              name +
+              "` is answered on a pull request's `commits` here.",
+            f,
+            fieldPath,
+          ),
+        );
       if (key === "Ref.branchProtectionRule" && !w.have.has("baseRule"))
         errors.push(
           err(
@@ -558,6 +607,13 @@ function planOf(
             : new Set<string>();
       for (const l of STICKY) if (w.have.has(l)) childHave.add(l);
       if (listed && key === "PullRequest.commits") childHave.add("countsOnly");
+      // A pull request's commits past its head are its list of commits, each with its message,
+      // dates and authors: one read for the pull, whatever page is asked.
+      if (key === "PullRequest.commits" && !listed && commitList(a, f)) {
+        charge(sourceOf("pullCommits"), "");
+        childHave.delete("prHead");
+        childHave.add("commitInfo");
+      }
 
       if (f.selectionSet === undefined) continue;
       const named = getNamedType(def.type);

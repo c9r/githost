@@ -1754,13 +1754,13 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
-    const commit = (oid: string, parents: string[]) => ({
+    const commit = (oid: string, parents: string[], body = "") => ({
       oid,
       tree: "d".repeat(40),
       parents,
       author: sig,
       committer: sig,
-      message: "Pins " + oid.slice(0, 1) + "\n",
+      message: "Pins " + oid.slice(0, 1) + "\n" + body,
       pushedBy: null,
       provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
     });
@@ -1783,7 +1783,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           perPage: 30,
           commits: [
             commit("b".repeat(40), ["a".repeat(40)]),
-            commit("c".repeat(40), ["b".repeat(40)]),
+            // A body and a co-author, for GraphQL's messageBody and authors.
+            commit(
+              "c".repeat(40),
+              ["b".repeat(40)],
+              "\nSo the version holds.\n\nCo-authored-by: Hubot <hubot@example.com>\n",
+            ),
           ],
           files: null,
           filesTruncated: false,

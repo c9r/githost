@@ -365,7 +365,9 @@ export async function listPullCommits(
   name: string,
   number: number,
   q: NumberedPage,
-): Promise<PullPage<ReturnType<typeof commitShape>>> {
+): Promise<
+  PullPage<ReturnType<typeof commitShape>> & { readonly total: number }
+> {
   const c = answered<CodeActions["compare"]["answer"]>(
     await codeClient.read(await deps.code(), {
       repo: { owner, name },
@@ -393,6 +395,8 @@ export async function listPullCommits(
   return {
     items: c.commits.map((m) => commitShape(links, m, people, named)),
     more: q.page * q.perPage < listed,
+    // How many commits the pull request has, though its pages list PULL_COMMITS_MAX at most.
+    total: c.totalCommits,
   };
 }
 
