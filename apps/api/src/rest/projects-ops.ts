@@ -24,7 +24,12 @@ import {
   projectByNumber,
   type DirectoryProject,
 } from "@githost/directory/project-reads";
-import { nodeId, projectNodeId } from "@githost/github-shapes/ids";
+import {
+  issueId,
+  issueOf,
+  nodeId,
+  projectNodeId,
+} from "@githost/github-shapes/ids";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
@@ -360,7 +365,7 @@ function valueOf(
               ...rawHtml(facts.title),
               number: facts.number,
               url: contentUrls(origin, facts).html_url,
-              issue_id: facts.number,
+              issue_id: issueId(facts.repoId, facts.number),
               state: facts.state,
               state_reason: facts.stateReason,
               is_draft: false,
@@ -754,10 +759,18 @@ async function getItems(call: RestCall, path: ProjectPath): Promise<Response> {
   const caller = await callerOf(call, READ_METER);
   if (call.url.searchParams.get("before") !== null)
     return unprocessable("before isn't served: page with after");
-  const q = call.url.searchParams.get("q");
-  if (q !== null && q.trim() !== "")
+  // Of GitHub's filters, `q` takes only is:archived (the archived items) and -is:archived (the
+  // rest, as with no q); a view's own filter is read through its items (…/views/:n/items).
+  const q = (call.url.searchParams.get("q") ?? "").trim().toLowerCase();
+  const archived =
+    q === "is:archived"
+      ? "yes"
+      : q === "" || q === "-is:archived"
+        ? "no"
+        : null;
+  if (archived === null)
     return unprocessable(
-      "q isn't served yet: githost filters items with a Project's views",
+      "q takes is:archived or -is:archived; for any other filter, read a view's items (…/views/:view_number/items)",
     );
   const asked = fieldIdsOf(call.url);
   const found = await located(call, path);
@@ -766,7 +779,7 @@ async function getItems(call: RestCall, path: ProjectPath): Promise<Response> {
     fields: all,
     page,
   } = await ProjectsClient.items(access(call, caller), found.id, {
-    archived: "no",
+    archived,
     first: perPageOf(call.url),
     after: call.url.searchParams.get("after") ?? undefined,
     texts: true,
@@ -814,8 +827,8 @@ async function getItem(
 }
 
 /**
- * POST …/items's body: `type` and the issue by `owner`, `repo` and `number`. GitHub's `id` alone
- * can't name one here, where an issue's id is its number in its repository.
+ * POST …/items's body: `type`, and the issue by its `id` or by `owner`, `repo` and `number`. Adding it
+ * asks its repository as the caller, so an issue they can't read and one that isn't there answer alike.
  */
 async function itemAddOf(
   call: RestCall,
@@ -824,6 +837,30 @@ async function itemAddOf(
   const type = b["type"];
   if (type !== "Issue" && type !== "PullRequest")
     return unprocessable("type must be Issue or PullRequest");
+  const id = b["id"];
+  if (id !== undefined) {
+    const named = typeof id === "number" ? issueOf(id) : undefined;
+    if (named === undefined)
+      return unprocessable(
+        "id is the issue's id, as its JSON gives it, and not its number",
+      );
+    const [at] = await rows<{ id: number; owner: string; name: string }>(
+      reads(call.env.directory),
+      {
+        sql:
+          "SELECT r.id, a.login AS owner, r.name FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+          "WHERE r.id = ? AND r.state = 'ready'",
+        params: [named.repoId],
+      },
+    );
+    if (at === undefined) return notFound();
+    return {
+      repoId: at.id,
+      owner: at.owner,
+      repo: at.name,
+      number: named.number,
+    };
+  }
   const owner = b["owner"];
   const repo = b["repo"];
   const number = b["number"];
@@ -832,9 +869,7 @@ async function itemAddOf(
     typeof repo !== "string" ||
     typeof number !== "number"
   )
-    return unprocessable(
-      "give owner, repo and number: on githost an issue's id is its number in its repository",
-    );
+    return unprocessable("give the issue's id, or its owner, repo and number");
   const [row] = await rows<{ id: number; owner: string; name: string }>(
     reads(call.env.directory),
     {

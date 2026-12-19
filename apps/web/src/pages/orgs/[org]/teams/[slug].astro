@@ -1,6 +1,8 @@
 ---
 // One team (target URL `/orgs/<org>/teams/<slug>`, GitHub's team page): its members, to the org's
-// members. An owner manages it here: add or remove a member, give it a repository, delete it.
+// members. Its maintainers and the org's owners manage its people here: add or remove a member, make
+// one a maintainer or a member again, rename it. Giving it a repository and deleting it are the
+// owners' alone.
 // Every change is the org's Tenant's, on the viewer's seal (lib/account/org-settings.ts); its
 // refusals become Flashes. Subrequests: the org, the team by its slug, a page of its members named
 // in one directory call.
@@ -12,14 +14,16 @@ import Flash from "../../../../components/Flash.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
 import Label from "../../../../components/Label.astro";
 import Pagination from "../../../../components/Pagination.astro";
+import OrgFacts from "../../../../components/OrgFacts.astro";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { PERMISSIONS, type Permission } from "../../../../lib/access";
 import { accountPath, repoPath, repoSettingsPath, teamPath } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
-import { flash, unsent } from "../../../../lib/page";
+import { unsent } from "../../../../lib/form-fields";
+import { flash } from "../../../../lib/page";
 import { readOrg } from "../../../../lib/account/orgs";
-import { addTeamMember, deleteTeam, grantTeamRepo, removeTeamMember, teamBySlug, teamPeople, teamRepoPage } from "../../../../lib/account/org-settings";
+import { addTeamMember, deleteTeam, grantTeamRepo, removeTeamMember, renameTeam, setTeamRole, teamBySlug, teamPeople, teamRepoPage } from "../../../../lib/account/org-settings";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../../lib/paging";
 
 const { services } = Astro.locals;
@@ -29,12 +33,14 @@ if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
 const owner = o.viewerRole === "owner";
 const team = await teamBySlug(services, o, Astro.params.slug!);
 if (team === null) return Astro.rewrite("/404");
+// A maintainer manages the team's people and its name; the Tenant decides each change all the same.
+const manages = owner || team.viewerRole === "maintainer";
 const here = teamPath(o.login, team.slug);
 const at = keyAt(Astro.url);
 const back = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...keyQuery(at), ...q })}`;
 
 if (Astro.request.method === "POST") {
-  if (!owner) return Astro.rewrite("/404");
+  if (!manages) return Astro.rewrite("/404");
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   const login = String(form.get("login") ?? "").trim();
@@ -48,7 +54,19 @@ if (Astro.request.method === "POST") {
       case "remove-team-member":
         await removeTeamMember(services, o, team.slug, login);
         return go(`${login} left ${team.name}.`);
+      case "team-role": {
+        const role = form.get("role") === "maintainer" ? "maintainer" : "member";
+        await setTeamRole(services, o, team.slug, login, role);
+        return go(role === "maintainer" ? `${login} now maintains ${team.name}.` : `${login} is a member of ${team.name} again.`);
+      }
+      case "rename-team": {
+        const name = String(form.get("name") ?? "").trim();
+        if (name === "") return Astro.redirect(back({ failed: "Name the team." }), 303);
+        const slug = await renameTeam(services, o, team.id, name);
+        return go(`Renamed to ${name}. A CODEOWNERS file that names @${o.login}/${team.slug} needs @${o.login}/${slug} now.`, teamPath(o.login, slug));
+      }
       case "team-repo": {
+        if (!owner) return Astro.rewrite("/404");
         const gone = unsent(form, { permission: "role" });
         if (gone !== null) return Astro.redirect(back({ failed: gone }), 303);
         const repo = String(form.get("repo") ?? "").trim().replace(new RegExp(`^${o.login}/`, "i"), "");
@@ -59,6 +77,7 @@ if (Astro.request.method === "POST") {
         return go(`${team.name} now has ${PERMISSIONS.find((p) => p.key === permission)?.label ?? permission} on ${o.login}/${repo}.`);
       }
       case "delete-team":
+        if (!owner) return Astro.rewrite("/404");
         await deleteTeam(services, o, team.slug);
         return go(`Team ${team.name} deleted. Its members keep their other access.`, teamPath(o.login));
     }
@@ -74,30 +93,43 @@ const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.ne
 // A team's members aren't counted by the Tenant: exact on the last page, a lower bound before it.
 const count = list.next === null && at.after === null ? exactly(members.length) : atLeast(members.length + 1);
 const q = Astro.url.searchParams;
-const removing = owner && q.get("confirm") === "remove-team-member" ? members.find((m) => m.login === q.get("login")) : undefined;
+const removing = manages && q.get("confirm") === "remove-team-member" ? members.find((m) => m.login === q.get("login")) : undefined;
 const deleting = owner && q.get("confirm") === "delete-team";
 const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`${team.name} · Teams · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`${team.name} · Teams · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="stack-lg">
   <nav aria-label="Teams" class="small ot-back"><a href={teamPath(o.login)}>← Teams</a></nav>
   {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
   <section class="set-sec" aria-labelledby="members-h">
   <div class="sec-head">
     <h2 id="members-h">{team.name} {members.length > 0 && <Count n={count} quiet one="member" />}</h2>
-    {owner && <div class="sec-acts"><Button size="sm" href="#add" icon="person-add">Add a member</Button></div>}
+    {manages && <div class="sec-acts"><Button size="sm" href="#add" icon="person-add">Add a member</Button></div>}
   </div>
   {members.length === 0 ? (
-    <Blankslate icon="people" title="No members yet" level={3}>{owner ? `Add ${o.login}’s members to ${team.name} below, then give it repositories.` : `${team.name} has no members yet.`}</Blankslate>
+    <Blankslate icon="people" title="No members yet" level={3}>{manages ? `Add ${o.login}’s members to ${team.name} below${owner ? ", then give it repositories" : ""}.` : `${team.name} has no members yet.`}</Blankslate>
   ) : (
     <ul class="sheet ot-sheet" aria-labelledby="members-h">
       {members.map((m) => (
         <li>
           <div class="ot-row">
             <IdentityMark name={m.login} kind={m.type} size={24} />
-            <span class="ot-who"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}</span>
-            {owner && removing !== m && <Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${team.name}`}>Remove…</Button>}
+            <span class="ot-who"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}{m.teamRole === "maintainer" && <Label size="sm">Maintainer</Label>}</span>
+            {manages && removing !== m && (
+              <span class="ot-acts">
+                {/* An agent maintains a team only through the people it answers to: never made one here. */}
+                {(m.teamRole === "maintainer" || m.type !== "Bot") && (
+                  <form method="post" action={here}>
+                    <input type="hidden" name="login" value={m.login} />
+                    <input type="hidden" name="role" value={m.teamRole === "maintainer" ? "member" : "maintainer"} />
+                    <Button size="sm" type="submit" name="action" value="team-role" aria-label={m.teamRole === "maintainer" ? `Make ${m.login} a member of ${team.name}` : `Make ${m.login} a maintainer of ${team.name}`}>{m.teamRole === "maintainer" ? "Make member" : "Make maintainer"}</Button>
+                  </form>
+                )}
+                <Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${team.name}`}>Remove…</Button>
+              </span>
+            )}
           </div>
           {removing === m && (
             <Confirm id="remove-team-member" title={`Remove ${m.login} from ${team.name}?`} action={here} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>
@@ -132,7 +164,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     {repos.more && <p class="small">The first {repos.items.length} are listed; each repository’s Settings › Collaborators and teams says the rest.</p>}
   </section>
 
-  {owner && (
+  {manages && (
     <>
       <section id="add" class="set-sec" aria-labelledby="add-h">
         <div class="sec-head"><h2 id="add-h">Add a member</h2></div>
@@ -144,6 +176,21 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
           <Button type="submit" variant="primary" name="action" value="team-member">Add to team</Button>
         </form>
       </section>
+      <section class="set-sec" aria-labelledby="rename-h">
+        <div class="sec-head"><h2 id="rename-h">Rename</h2></div>
+        <form method="post" action={here} class="set-sheet set-add">
+          <div class="field">
+            <label for="team-name">Name</label>
+            <input id="team-name" name="name" type="text" value={team.name} autocomplete="off" spellcheck="false" aria-describedby="team-name-hint" />
+          </div>
+          <Button type="submit" name="action" value="rename-team">Rename team</Button>
+          <p class="hint" id="team-name-hint">Its address and @{o.login}/{team.slug} change with the name, so a CODEOWNERS file that names it has to change too.{owner ? "" : " A name another team has had is refused."}</p>
+        </form>
+      </section>
+    </>
+  )}
+  {owner && (
+    <>
       <section class="set-sec" aria-labelledby="repos-h">
         <div class="sec-head"><h2 id="repos-h">Add a repository</h2></div>
         <form method="post" action={here} class="set-sheet set-add">
@@ -187,6 +234,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   .ot-row { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--card-pad); min-height: 2.75rem; }
   /* A repository has no mark: its name leads. */
   .ot-row.ot-repo { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ot-acts { display: flex; gap: var(--space-2); align-items: center; }
   .ot-sheet > li + li { border-top: 1px solid var(--border-muted); }
   .ot-who { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
   .ot-who a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }

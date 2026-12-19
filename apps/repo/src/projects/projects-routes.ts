@@ -38,6 +38,31 @@ function underMcp(opened: OpenedClaims | undefined) {
   return purpose === "projects" && acting.kind === "on" ? acting : undefined;
 }
 
+/** api for a site administrator, or for the instance's backup acting as one: a Project's export and restore. */
+const ADMIN = service(["api"], "admin");
+
+// A Project's export and restore touch the whole Project, so their rows are bounded by its limits,
+// not by a page: what backing a Project up costs. Written here for the same reason as MAX_TEXT_REPOS.
+const MAX_ITEMS: typeof Projects.MAX_ITEMS = 50_000;
+const MAX_FIELDS: typeof Projects.MAX_FIELDS = 50;
+const MAX_STANDING_REPOS: typeof Projects.MAX_STANDING_REPOS = 1000;
+/** export.ts's PAGE_ROWS: a table's page, and twice it a restore's staged page. */
+const PAGE_ROWS = 5000;
+/**
+ * The rows a Project holds at its limits: each item with a value in every field, its kept-from-archive
+ * row and its number, and 10,000 for the small tables (fields, their options and iterations, views,
+ * collaborators, workflows, charts, auto-adds).
+ */
+const PROJECT_ROWS = MAX_ITEMS * (MAX_FIELDS + 3) + 10_000;
+/** Rows one written row costs at most, its indexes' entries counted: an item and its three indexes. */
+const PER_ROW = 4;
+/** The accounts its rows can name: each item's creator, author and at most 10 assignees. */
+const PROJECT_PEOPLE = MAX_ITEMS * 12;
+/** The repositories they can name: each item's, and those it's linked to. */
+const PROJECT_REPOS = MAX_ITEMS + MAX_STANDING_REPOS;
+/** Schema rows an export or a restore makes or drops: a table, its index and triggers, per table. */
+const SCHEMA_ROWS = 500;
+
 const READ = [anonymous, principal, MCP];
 const WRITE = [principal, MCP];
 
@@ -59,6 +84,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ProjectView: the Project, the caller's role, its items and fields counted. The owner's Tenant for the caller's standing (1).",
+    // Measured 6 to 10 with the fields and views kept (projects-sql.ts Kept). The first request after
+    // the object wakes reads them whole, about 100 to 250 rows more; the ceilings here price a warm use.
+    rows: { read: 12, written: 0 },
   },
   {
     aspect: "projects",
@@ -131,6 +159,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1), the directory's counts (1).",
+    // §4's figure: the fields kept, the items counted on the Project's row, so nothing grows here.
+    rows: { read: 40, written: 6 },
   },
   {
     aspect: "projects",
@@ -147,7 +177,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. The Tenant (1).",
+      "Projects.FieldPatch (a writer's): renamed, options replaced, or the iterations it showed (the active one, 50 upcoming, the last 3 completed) replaced, older ones kept; values naming one gone are cleared. The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -166,6 +196,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. With ?texts=1 the page ends before its items come from more than MAX_TEXT_REPOS repositories. The Tenant (1).",
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",
@@ -179,11 +210,23 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "GET",
+    path: "/items/contains",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Contains: which of `numbers` (comma-separated, at most MAX_BATCH_ADD) of the repository `repoId`'s issues and pull requests are items here, archived ones included, ascending; none for a repository the caller doesn't read. The Tenant (1).",
+    // Measured 11 read for none asked, and about one more for each number (63 at 50), with a fifth over.
+    rows: { read: 76, written: 0 },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
     path: "/archive",
     accepts: READ,
     subrequests: 1,
     summary:
       "The archived items, the latest archived first (?first ≤ 100, ?after the last page's cursor, ?query words of a title, matched only in what the caller reads): Projects.FramedArchive. The Tenant (1).",
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",
@@ -193,6 +236,18 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.ArchiveSet {items ≤ 100, archived} (a writer's): items archived, or brought back, in one write → Projects.FramedArchived, the ones it changed. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/items/batch",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "Projects.ItemsAdd {repoId, owner, repo, numbers ≤ MAX_BATCH_ADD, values} (a writer's): GitHub's Add item from repository, each taking `values` → 201 Projects.FramedItemsAdded: those added, those already here, and those not there or the caller can't read, together. A value that doesn't fit, or more items than the Project holds, refuses all of them (422). The Tenant (1), the Repo's POST /project-items/batch, which reads them and records their memberships with their Status (1), the directory's logins (1), its counts (1).",
+    // Three issues measured 333 read (the fields' and options' reads, the same for any batch) and 16
+    // written, about 5 an issue: so for MAX_BATCH_ADD, 50.
+    rows: { read: 600, written: 400 },
   },
   {
     aspect: "projects",
@@ -211,6 +266,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+    // §4's figure: the items counted on the Project's row, so a draft costs the same at any size.
+    rows: { read: 30, written: 15 },
   },
   {
     aspect: "projects",
@@ -250,6 +307,41 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/insights",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Insights: GitHub's Insights (current charts), one chart drawn from the items (`chart`, a saved chart's number, else the first or the default by Status), with unsaved `layout`, `xField`, `groupField`, `sumField` (empty: none) and `filter`; and every saved chart. Redacted before filtering. The Tenant (1), whatever the items.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/charts",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ChartSave {name, layout, xField, groupField, sumField, filter} (a writer's) → 201 {number}. 422 for a field that can't go there, or past MAX_CHARTS. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/charts/:chartNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Part of a Projects.ChartSave (a writer's; present and null clears groupField, sumField or filter) → {number}. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/charts/:chartNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary: "A chart deleted (a writer's) → 204. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/items/:itemId(\\d+)/convert",
     accepts: WRITE,
@@ -273,6 +365,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
+    // The answer is the item with all its values: 20, and 1 for each (≤ 50 fields). Writes are 2, and
+    // 2 for each value set, up to all 50 in one call (MECHANISMS §4).
+    rows: { read: 70, written: 102 },
   },
   {
     aspect: "projects",
@@ -295,6 +390,51 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "PUT",
+    path: "/workflows/auto-archive",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.AutoArchiveSave {enabled, filter} (an admin's) → Projects.FramedWorkflows: GitHub's auto-archive, run by the object's alarm, at once and then every six hours. 422 for an empty filter, one that doesn't apply whole, or @me. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/workflows/auto-add",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "Projects.AutoAddSave {repoId, owner, repo, filter, enabled} (an admin's who reads the repository) → 201 Projects.FramedWorkflows: its issues and pull requests the filter takes are added as they open or change. 422 past MAX_AUTO_ADDS, or for a filter that doesn't apply whole. The Tenant (1), the repository (1, 2 when made off).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/workflows/auto-add/:autoAddNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.AutoAddPatch {filter, enabled} (an admin's; on, one who reads the repository) → Projects.FramedWorkflows. The Tenant (1), the repository (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/workflows/auto-add/:autoAddNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "An auto-add deleted (an admin's) → Projects.FramedWorkflows; what it added stays. The Tenant (1), the repository (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/offer",
+    accepts: [FACTS],
+    subrequests: 2,
+    summary:
+      "Projects.FactsTold, from a repository this Project adds from (S(repo, project-facts)) → Projects.OfferAnswer: the item it's added as, or already is, or null where no auto-add's filter takes it. The directory's logins (1), its counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
     path: "/items/facts",
     accepts: [FACTS],
     subrequests: 1,
@@ -309,6 +449,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.FramedViews: every view, in order (≤ MAX_VIEWS), with the Project and its fields. The Tenant (1).",
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",
@@ -335,6 +476,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
+    rows: { read: 20, written: 8 },
   },
   {
     aspect: "projects",
@@ -353,6 +495,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.Grid: a board's or a table's one read (projects-grid.ts). The view, with the query's unsaved overrides (filter, sortBy, groupBy, verticalGroupBy), its items filtered, grouped by columns and paged per cell, \"No <field>\" first; or one cell's next page. The Tenant (1), whatever the items, groups or cells.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/access",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedAccess (an admin's): every collaborator with their role, and the base role on the Project. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/base-role",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "{role: none | read | write | admin} (an admin's, an organization's Project): what every member may do here, recorded in the audit log → Projects.FramedAccess. 422 on a person's Project. The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -389,7 +549,130 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
+    rows: { read: 100, written: 0 },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/export",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "A snapshot of the Project started for the instance's backup, any open one replaced (projects-export.ts). 201 its manifest. The directory: the repositories it's linked to (1), its owner's login (1).",
+    rows: {
+      read: PROJECT_ROWS + 4 * MAX_ITEMS + 100,
+      written: PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/export/:export",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary: "The open snapshot's manifest, held longer. 404 once it's gone.",
+    rows: { read: 2, written: 2 },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/export/:export/tables/:table",
+    accepts: [ADMIN],
+    subrequests: 1,
+    summary:
+      "?after=: a page of a table at the snapshot's moment {columns, rows, next}; `people` and `repositories` name the accounts and repositories its rows hold, from the directory (1).",
+    rows: { read: 2 * PAGE_ROWS + 10, written: 2 },
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/export/:export",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary: "The snapshot ended. 204.",
+    rows: {
+      read: 2 * PROJECT_ROWS + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+      written: 2 * PROJECT_ROWS + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary:
+      "{id, owner, manifest}, from RepoService once the directory has numbered it (projects-service.ts): a restore begun in this new object (projects-restore.ts). 201 {id}; 409 for a Project that's made already, or an export this githost can't restore.",
+    rows: { read: 10, written: 20 },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/tables/:table",
+    accepts: [ADMIN],
+    subrequests: 3,
+    summary:
+      "{columns, rows}: a page staged, its ids made this instance's → {staged}. The directory, for a page of `people` (3) or of `repositories` (1).",
+    rows: {
+      read: PROJECT_PEOPLE + PROJECT_REPOS + 2 * PAGE_ROWS + 20,
+      written: 2 * PAGE_ROWS + 10,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/commit",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "The staged rows made the Project, private → {rows, repositories}. The directory's row (1) and counts (1).",
+    rows: {
+      read: 2 * PROJECT_ROWS + PROJECT_PEOPLE + PROJECT_REPOS + 100,
+      written:
+        PROJECT_ROWS * (PER_ROW + 1) +
+        PROJECT_PEOPLE +
+        PROJECT_REPOS +
+        SCHEMA_ROWS,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/repositories/:repoId(\\d+)",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "One repository restored with it told its issues that are items here (1), and linked again if it was (the directory, 1). 204.",
+    rows: { read: 4 * MAX_ITEMS + 50, written: 0 },
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/restore/:restore",
+    accepts: [ADMIN],
+    subrequests: 1,
+    summary:
+      "The restore over. One not committed gives its number back (the directory, 1) and the object is emptied. 204.",
+    rows: {
+      read:
+        PROJECT_ROWS * PER_ROW + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+      written:
+        PROJECT_ROWS * PER_ROW + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+    },
   },
 ];
 
-export { CONSTRUCT, PROJECTS_ROUTES, underMcp };
+/** RepoService's, before a restored Project has an object (projects-service.ts). */
+const PROJECTS_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/projects/restore",
+    accepts: [ADMIN],
+    subrequests: 4,
+    summary:
+      "{manifest}: a backup's Project numbered in the directory as it was, under the owner's login (2), and its restore begun in its new object (1); the number given back if that refuses (1). 201 {id, restore}; 404 no such owner; 409 the number is taken.",
+  },
+];
+
+export { CONSTRUCT, PROJECTS_ROUTES, PROJECTS_SERVICE_ROUTES, underMcp };

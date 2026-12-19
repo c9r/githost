@@ -63,6 +63,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Enqueue a job (dispatch, session start, wake, fresh, stop, retire): auth's session or wake seal (mayRun was checked there), repo's dispatch, or the row's person owner. Sends 'ready' on the channel.",
+    rows: { read: 30, written: 10 },
   },
   {
     aspect: "machine",
@@ -81,6 +82,17 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A file put into a container runner's agent's machine: its body streamed to its ContainerDomain (1).",
+  },
+  {
+    aspect: "machine",
+    method: "POST",
+    path: "/machine/down",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 1,
+    summary:
+      "A person's codespace stop for a container runner's asleep agent (program#394), auth having decided they may: its ContainerDomain asks githostd to save and exit (1).",
+    // No SQL of its own: the runner is the object's entity, held in memory (a cold object reads its row).
+    rows: { read: 2, written: 0 },
   },
   {
     aspect: "channel",
@@ -108,6 +120,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "Take the next job, leased, or null. No wait; lapsed leases are read here.",
+    rows: { read: 20, written: 8 },
   },
   {
     aspect: "jobs",
@@ -125,6 +138,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "A session went to sleep or is running again.",
+    rows: { read: 20, written: 14 },
   },
   {
     aspect: "sessions",
@@ -133,6 +147,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "The agent whose session it is (ended ones too, while kept).",
+    rows: { read: 10, written: 4 },
   },
   {
     aspect: "sessions",
@@ -142,6 +157,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The runner's reconcile: what it holds. 413 past the report caps. A container's renews its place among its owner's agents running at once when it nears its end (the Tenant's places, 1), and a container's free disk dropping past a mark tells its agent and whoever made it (githost-session-moved, 1).",
+    rows: { read: 40, written: 21 },
   },
   {
     aspect: "sessions",

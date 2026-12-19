@@ -64,13 +64,11 @@ export async function pullText(
     params: { format },
     pull: number,
   });
+  // `auth` is the code service's to a signed-out caller of a private or missing repository: 404, as on GitHub.
   if ("refused" in got)
-    throw new HttpError({
-      status:
-        got.refused === "auth" ? 401 : got.refused === "forbidden" ? 403 : 404,
-      type: got.refused === "not-found" ? "not-found" : got.refused,
-      message: got.refused === "not-found" ? "Not Found" : got.message,
-    });
+    throw got.refused === "forbidden"
+      ? new HttpError({ status: 403, type: "forbidden", message: got.message })
+      : new HttpError({ status: 404, type: "not-found", message: "Not Found" });
   if (!got.ok) {
     const v = got.value;
     if (got.status === 406) {

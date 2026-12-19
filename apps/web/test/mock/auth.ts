@@ -79,6 +79,82 @@ export class AccountDomain {
               ? this.env.VERIFIED_BY_TOKEN
               : this.env.VERIFIED,
       );
+    // builder-1's goal, set by ada, with its brief, and x-sync's without; every other Account has none here.
+    if (request.method === "GET" && path === "/goal")
+      return this.name === `a${2 ** 40 + 1}`
+        ? json(
+            JSON.stringify({
+              goal: {
+                sentence: "Atlas's index loads in under a second",
+                body: "Measure first.\nThen fix the slowest query.",
+                issue: { repository: "ada/atlas", number: 3 },
+                state: "working",
+                stateAt: 1,
+                setBy: 101,
+                setAt: Date.UTC(2026, 11, 1),
+                version: 1,
+                claim: null,
+              },
+              lastCall: null,
+              mayCall: true,
+            }),
+          )
+        : this.name === `a${String(2 ** 40 + 9)}`
+          ? // x-sync's, read as by someone outside its chain: the brief withheld.
+            json(
+              JSON.stringify({
+                goal: {
+                  sentence: "Sync keeps up with every push",
+                  body: null,
+                  issue: null,
+                  state: "working",
+                  stateAt: 1,
+                  setBy: 101,
+                  setAt: Date.UTC(2026, 11, 1),
+                  version: 1,
+                  claim: null,
+                },
+                lastCall: null,
+                mayCall: false,
+              }),
+            )
+          : new Response("not in the mock", { status: 404 });
+    // GET /page: each part as its own route answers it here, a refusal (403, 404) kept as that part's.
+    if (request.method === "GET" && path === "/page") {
+      const q = new URL(request.url).searchParams;
+      const part = async (route: string): Promise<unknown> => {
+        const r = await this.fetch(
+          new Request(new URL(route, request.url), {
+            headers: request.headers,
+          }),
+        );
+        if (r.status === 403 || r.status === 404) return { refused: r.status };
+        if (!r.ok) throw new Error(`page part ${route}: ${String(r.status)}`);
+        const value: unknown = await r.json();
+        return { value };
+      };
+      const [account, tree, grant, goal, sessions, budget, tokens] =
+        await Promise.all([
+          part("/"),
+          part("/tree"),
+          part("/grant"),
+          part("/goal"),
+          part(`/session/list?limit=${q.get("sessions") ?? "10"}`),
+          part(`/budget?limit=${q.get("ledger") ?? "1"}`),
+          q.get("tokens") === "1" ? part("/tokens") : Promise.resolve(null),
+        ]);
+      return json(
+        JSON.stringify({
+          account,
+          tree,
+          grant,
+          goal,
+          sessions,
+          budget,
+          tokens,
+        }),
+      );
+    }
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
     // An administrator signs a person out everywhere (auth's DELETE /credentials).
@@ -449,14 +525,6 @@ async function agentRoutes(
               ] ?? { agents: [], next: null },
             ),
           );
-    // The agents one of them made (?creator=), for its Revoke confirm.
-    const creator = asked.get("creator");
-    if (method === "GET" && path === "/agents" && creator !== null)
-      return json(
-        JSON.stringify(
-          record(fixture.made)[creator] ?? { agents: [], next: null, total: 0 },
-        ),
-      );
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {

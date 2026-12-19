@@ -68,12 +68,13 @@ const WHAT: Readonly<Record<string, string>> = {
   "computer-use": "who may use a computer",
   rule: "branch rule",
   bypass: "branch rule skipped",
+  "push-protection-bypass": "push protection bypassed",
   import: "issue imported from a file",
   webhook: "webhook",
   visibility: "visibility",
   owner: "owner",
   agent: "agent",
-  stop: "stop",
+  stop: "suspension",
   funds: "budget",
   creator: "creator",
   goal: "goal",
@@ -93,9 +94,12 @@ const WHY: Readonly<Record<string, string>> = {
   "key-deleted": "as the key was deleted",
   "maker-shut-out": "as its maker was shut out",
   "maker-left": "as its maker left the organization",
+  retired: "as the agent was retired",
+  // As entries from before the causes table have it.
   "agent-retired": "as the agent was retired",
   "agent-ended": "as the agent was revoked or retired",
   "revoked-above": "as an agent above it was revoked",
+  budget: "as its budget ran out",
   "budget-spent": "as its budget ran out",
   "supervisor-stopped": "as its supervisor was stopped",
   "start-undone": "as its start was undone",
@@ -120,6 +124,10 @@ const FIELD: Readonly<Record<string, string>> = {
   pattern: "Branches",
   base: "Base permissions",
   permissions: "Permissions",
+  scopes: "Permissions",
+  repos: "Repositories",
+  grant: "Grant",
+  makesRepos: "Can make repositories",
   repositories: "Repositories",
   full: "Full access",
   allotted: "Budget",
@@ -136,6 +144,44 @@ const fieldName = (k: string): string => {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 };
 
+/** A grant's permissions in words, the widest first: "write contents, issues; read checks". */
+function scopeWords(v: object): string {
+  const at = (level: string): string =>
+    Object.entries(v)
+      .filter(([, l]) => l === level)
+      .map(([name]) => name.replace(/_/g, " "))
+      .join(", ");
+  const levels = ["write", "read"].filter((l) => at(l) !== "");
+  return levels.length === 0
+    ? "none"
+    : levels.map((l) => `${l} ${at(l)}`).join("; ");
+}
+
+/** The repositories a grant reaches: every one, or how many, since the entry keeps only their ids. */
+const reposWords = (v: readonly unknown[]): string =>
+  v.length === 1 ? "1 repository" : `${String(v.length)} repositories`;
+
+/**
+ * An agent's grant as its own fields, in the place of the one field the entry keeps it in. Null, an
+ * agent with no grant of its own, stays the one field.
+ */
+function grantOpened(state: Audit.State | null): Audit.State | null {
+  const g: unknown = state?.["grant"];
+  return typeof g === "object" && g !== null ? { ...g } : state;
+}
+
+/** How a list of repositories moved, where its length alone wouldn't say: "3 repositories (1 added, 1 taken off)". */
+function reposMoved(before: unknown, after: readonly unknown[]): string {
+  if (!Array.isArray(before)) return reposWords(after);
+  const added = after.filter((id) => !before.includes(id)).length;
+  const off = before.filter((id) => !after.includes(id)).length;
+  const how = [
+    ...(added > 0 ? [`${String(added)} added`] : []),
+    ...(off > 0 ? [`${String(off)} taken off`] : []),
+  ].join(", ");
+  return `${reposWords(after)}${how === "" ? "" : ` (${how})`}`;
+}
+
 /** A field's value in words: dates as dates, money as dollars, "all" for a limit that isn't one. */
 function valueWords(
   k: string,
@@ -148,6 +194,10 @@ function valueWords(
     return branch(v);
   if (k === "refs" && Array.isArray(v) && v.every((x) => typeof x === "string"))
     return v.length === 0 ? "none" : v.map(branch).join(", ");
+  if (k === "scopes" && typeof v === "object" && v !== null)
+    return scopeWords(v);
+  if (k === "repos") return Array.isArray(v) ? reposWords(v) : "every one";
+  if (k === "grant" && v === null) return "none of its own";
   if (v === null) return k === "refs" || k === "paths" ? "all" : "none";
   if (typeof v === "boolean") return v ? "yes" : "no";
   // In the reader's zone.
@@ -178,6 +228,12 @@ const UNSHOWN = new Set([
 /** Words that say a field sets no limit: worth showing when they changed, not when something was given or taken whole. */
 const NO_LIMIT = new Set(["all", "none", "no", "{}", "[]", "—"]);
 
+/** The dates an agent's own entry gets as it ends, and loses as it's restored. */
+const ENDINGS = [
+  { field: "retiredAt", ended: "retired" },
+  { field: "revokedAt", ended: "revoked" },
+] as const;
+
 /**
  * The fields that moved between two states, in the order the later one has them. Where the whole of
  * it was given or taken (one side is none), only its limits show: the role is in the sentence, and
@@ -185,10 +241,14 @@ const NO_LIMIT = new Set(["all", "none", "no", "{}", "[]", "—"]);
  */
 function changesOf(
   what: string,
-  before: Audit.State | null,
-  after: Audit.State | null,
+  was: Audit.State | null,
+  is: Audit.State | null,
   named: (id: number) => string,
 ): AuditChange[] {
+  // A stop's sentence says it all: its mark is who and when, which the entry has.
+  if (what === "stop") return [];
+  const before = grantOpened(was);
+  const after = grantOpened(is);
   // Taken away whole, or a repository made (its sentence says it and how visible): nothing below.
   if (after === null || (what === "repository" && before === null)) return [];
   const whole = before === null;
@@ -203,12 +263,17 @@ function changesOf(
           JSON.stringify(before?.[k]) !== JSON.stringify(after[k]),
       )
       .filter((k) => !whole || (k !== "role" && k !== "base"))
+      // Its sentence says an agent retired or was revoked, and the entry when.
+      .filter((k) => what !== "agent" || !ENDINGS.some((e) => e.field === k))
       // A rule's branches are in its sentence.
       .filter((k) => what !== "rule" || (k !== "pattern" && k !== "refs"))
       .map((k) => ({
         name: fieldName(k),
         before: before === null ? "—" : valueWords(k, before[k], named),
-        after: valueWords(k, after[k], named),
+        after:
+          k === "repos" && Array.isArray(after[k])
+            ? reposMoved(before?.[k], after[k])
+            : valueWords(k, after[k], named),
       }))
       .filter((c) => !whole || !NO_LIMIT.has(c.after))
   );
@@ -224,6 +289,9 @@ function sentenceOf(
   before: Audit.State | null,
   after: Audit.State | null,
   accepted: boolean,
+  named: (id: number) => string,
+  /** The account that did it. */
+  byId: number | null,
 ): string {
   const by = r.by ?? "githost";
   const who = r.who ?? r.on;
@@ -284,12 +352,35 @@ function sentenceOf(
         : gone
           ? `${by} took ${r.on}’s grant away`
           : `${by} changed what ${r.on} may do`;
-    case "agent":
+    case "stop":
+      return gone
+        ? `${by} lifted ${r.on}’s suspension`
+        : `${by} suspended ${r.on}`;
+    case "creator": {
+      const to = after?.["creator"];
+      if (r.why === null && to === byId) return `${by} adopted ${r.on}`;
+      return typeof to === "number"
+        ? `${by} moved ${r.on} under ${named(to)}`
+        : `${by} changed who ${r.on} works for`;
+    }
+    case "goal":
+      return made
+        ? `${by} gave ${r.on} a goal`
+        : `${by} changed ${r.on}’s goal`;
+    case "agent": {
+      const end = ENDINGS.find(
+        (e) => !made && !gone && before[e.field] !== after[e.field],
+      );
+      if (end !== undefined)
+        return typeof after?.[end.field] === "number"
+          ? `${by} ${end.ended} ${r.on}`
+          : `${by} restored ${r.on}`;
       return made
         ? `${by} made ${r.on}`
         : gone
           ? `${by} retired ${r.on}`
           : `${by} changed ${r.on}`;
+    }
     case "team-member":
       return made
         ? `${by} added ${who} to ${r.on}`
@@ -356,7 +447,14 @@ export function rowOf(
   };
   return {
     ...row,
-    sentence: sentenceOf(row, e.before, e.after, accepted),
+    sentence: sentenceOf(
+      row,
+      e.before,
+      e.after,
+      accepted,
+      named,
+      e.by === null ? null : Number(e.by.id),
+    ),
     changes: changesOf(e.what, e.before, e.after, named),
   };
 }

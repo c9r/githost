@@ -10,7 +10,6 @@ import type { AgentsOwner } from "./agents";
 import { goalsRead } from "./tree";
 import { causeWords } from "./cause-words";
 import type { ShownCompact } from "./people-index";
-import { UNHEARD } from "./agent-state";
 
 /** Agents the page reads of the tree: auth's most. */
 export const TEAM_READ = 100;
@@ -81,7 +80,7 @@ const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 
 /**
  * Which count an agent falls in, for the lede and the tree's header: one of each. "stopped" is a stop
- * nobody chose; one someone stopped is "chosen". One that hasn't heard you is running and wants
+ * nobody chose; one someone stopped is "chosen". One not getting messages is running and wants
  * attention; one out of budget wants funding. Neither is stopped.
  */
 export type Tally =
@@ -151,11 +150,8 @@ export function conditionOf(a: Listing.Listed): Condition {
     // An ended session is no live one.
     state: a.run.state === "ended" ? "none" : a.run.state,
     label: null,
-    // The shared word (agent-state.ts), as the agent page says it.
-    why:
-      a.run.state === "unheard"
-        ? UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1)
-        : null,
+    // After its name, as a sentence: "lead isn't getting messages" (agent-state.ts UNHEARD).
+    why: a.run.state === "unheard" ? "isn't getting messages" : null,
     chosen: false,
     since,
     session,
@@ -222,6 +218,7 @@ export async function readMembers(
         below: at.under,
         ready: false,
         creator: null,
+        repo: null,
         // A place in the tree is a path of hex digits (creator-path.ts): anything else reads from the top.
         after:
           at.after !== null && /^[0-9a-f]+$/.test(at.after) ? at.after : null,

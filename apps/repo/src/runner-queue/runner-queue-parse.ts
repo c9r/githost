@@ -2,13 +2,14 @@
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
-import { isEffortName, isModelName } from "@githost/lib/agent-model";
+import { isEffortName, isModelName, ranOnOf } from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import {
   jobDevcontainerOf,
   type JobDevcontainer,
 } from "@githost/lib/devcontainer";
 import { HttpError } from "@githost/lib/http-error";
+import { isIdleMinutes } from "@githost/lib/machine-state";
 import {
   contract,
   isInt,
@@ -33,6 +34,7 @@ import {
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type RenewedOld,
   type Ran,
   type Report,
   type StateBody,
@@ -228,6 +230,7 @@ function specOf(v: unknown): JobSpec {
     },
     session: v.session,
     ends: optStr(v, "ends"),
+    ends_asleep: v.ends_asleep === true ? true : undefined,
     resumes: optStr(v, "resumes"),
     native_id: optStr(v, "native_id"),
     goal: goalOf(v.goal),
@@ -389,7 +392,19 @@ function parseResult(body: Json): JobResult {
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
     saved: typeof body.saved === "boolean" ? body.saved : undefined,
+    ended: renewedOf(body.ended),
   };
+}
+
+/**
+ * A renewal's `ended`, as githostd's `fresh` sends it: its `end`'s answer when the old session was
+ * there (ok true: ended), null when it wasn't on this runner. Anything else says nothing was ended.
+ */
+function renewedOf(v: unknown): RenewedOld | undefined {
+  if (v === null) return { kind: "not-here" };
+  if (isObject(v) && v.ok === true)
+    return { kind: "ended", kept: keptOf(v.kept) };
+  return undefined;
 }
 
 function parseState(body: Json): StateBody {
@@ -446,6 +461,7 @@ function parseReport(body: Json): Report {
         agent: s.agent,
         native_id: optStr(s, "native_id", MAX_ID),
         remote_control_url: linkOf(s.remote_control_url),
+        ran: ranOnOf(s.ran),
         state: s.state,
         why: cutStr(s, "why", MAX_WHY),
       };
@@ -463,7 +479,26 @@ function parseReport(body: Json): Report {
         : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
+    machine: machineSaid(body.machine),
   };
+}
+
+/** A report's `machine`: what githostd can say from inside it. Its `since` isn't read: githost's clock is. */
+function machineSaid(machine: unknown): Report["machine"] {
+  if (machine === undefined) return undefined;
+  if (
+    !isObject(machine) ||
+    (machine.state !== "Starting" &&
+      machine.state !== "Available" &&
+      machine.state !== "ShuttingDown")
+  )
+    return contract(
+      "a machine's state must be Starting, Available or ShuttingDown",
+    );
+  const idle = machine.idle_timeout_minutes ?? null;
+  if (idle !== null && !isIdleMinutes(idle))
+    return contract("idle_timeout_minutes must be whole minutes, 0 for never");
+  return { state: machine.state, idle_timeout_minutes: idle };
 }
 
 /** `POST /ended`. */

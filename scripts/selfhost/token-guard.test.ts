@@ -5,7 +5,9 @@ import {
   checkSealed,
   checkSignedIn,
   guardSignIn,
+  witnessed,
   rollBack,
+  afterPartial,
   rollbackArgs,
   rolledBackWhy,
   wayBack,
@@ -14,7 +16,7 @@ import {
 const pass: Checked = {
   name: "GET /api/v3/user",
   ok: true,
-  detail: "200, a login",
+  detail: "200, signed in as githost/live-ops",
 };
 const fail: Checked = {
   name: "GET /api/v3/user",
@@ -43,6 +45,38 @@ async function guard(forMs: number, ...answers: Checked[]) {
   );
   return { failing: failing?.detail, asked };
 }
+
+void test("a spent request limit counts neither way, so it can't roll a deploy back", async () => {
+  const limited: Checked = {
+    name: "GET /api/v3/user",
+    ok: false,
+    detail: "HTTP 429: slow down",
+  };
+  assert.deepEqual(await guard(0, limited, fail, limited, pass), {
+    failing: undefined,
+    asked: 4,
+  });
+  assert.deepEqual(await guard(0, fail, limited, fail), {
+    failing: fail.detail,
+    asked: 3,
+  });
+  assert.deepEqual(
+    await guard(0, ...Array.from({ length: 20 }, () => limited)),
+    {
+      failing: undefined,
+      asked: 8,
+    },
+  );
+});
+
+void test("December 17's fault, every token answered 404, still fails it", async () => {
+  const gone: Checked = {
+    name: "GET /api/v3/user",
+    ok: false,
+    detail: 'HTTP 404: {"message":"Not Found"}',
+  };
+  assert.equal((await guard(0, gone, gone)).failing, gone.detail);
+});
 
 void test("a pass right after an upload is enough", async () => {
   assert.deepEqual(await guard(0, pass), { failing: undefined, asked: 1 });
@@ -115,6 +149,37 @@ void test("the way back is the whole earlier version, its objects at once", () =
   assert.equal(
     args[args.indexOf("--durable-objects-code-update-mode") + 1],
     "immediate",
+  );
+});
+
+void test("a Worker whose migrations the code before can't follow stays, and the others go back", async () => {
+  const ran: string[][] = [];
+  const back = await rollBack(
+    [
+      { worker: "gh-auth", version: "v1" },
+      { worker: "gh-repo", version: "v2" },
+    ],
+    (args) => {
+      ran.push(args);
+      return Promise.resolve({ code: 0, said: "" });
+    },
+    new Map([["gh-repo", ["apps/repo/migrations/x/0002-gone.sql"]]]),
+  );
+  assert.deepEqual(ran, [rollbackArgs("gh-auth", "v1")]);
+  assert.deepEqual(back.wentBack, ["gh-auth"]);
+  assert.deepEqual(back.stayed, ["gh-repo"]);
+  assert.match(back.lines[0]!, /^gh-repo: NOT rolled back.*x\/0002-gone\.sql/);
+  assert.match(
+    (await afterPartial(back, () => Promise.resolve(undefined))) ?? "",
+    /^Sign-in works again, with gh-repo still on this deploy/,
+  );
+  assert.match(
+    (await afterPartial(back, () => Promise.resolve(fail))) ?? "",
+    /SIGN-IN IS STILL BROKEN .*HTTP 401[\s\S]*Fix forward/,
+  );
+  assert.equal(
+    await afterPartial({ stayed: [] }, () => assert.fail("asked")),
+    undefined,
   );
 });
 
@@ -205,5 +270,57 @@ void describe("checkSignedIn", () => {
       sealed: () => bad("MCP whoami"),
     });
     assert.deepEqual([c.name, c.ok], ["MCP whoami", false]);
+  });
+});
+
+void describe("witnessed", () => {
+  const gone: Checked = {
+    name: "GET /api/v3/user",
+    ok: false,
+    detail: 'HTTP 404: {"message":"Not Found"}',
+  };
+  const asking = (answer: Checked) => {
+    const asked = { n: 0 };
+    return {
+      asked,
+      ask: () => {
+        asked.n += 1;
+        return Promise.resolve(answer);
+      },
+    };
+  };
+
+  void it("one account in trouble, the witness signing in, counts neither way", async () => {
+    const w = asking(pass);
+    const probe = witnessed(() => Promise.resolve(gone), w.ask);
+    assert.equal(
+      (await guard(0, ...(await Promise.all([probe(), probe()])))).failing,
+      undefined,
+    );
+    assert.equal(w.asked.n, 2);
+  });
+
+  void it("December 17, every account refused, the witness too, still fails it", async () => {
+    const probe = witnessed(
+      () => Promise.resolve(gone),
+      () => Promise.resolve(gone),
+    );
+    assert.equal(
+      (await guard(0, await probe(), await probe())).failing,
+      gone.detail,
+    );
+  });
+
+  void it("asks the witness only when the deploying account fails, and without one changes nothing", async () => {
+    const w = asking(pass);
+    assert.equal(
+      (await witnessed(() => Promise.resolve(pass), w.ask)()).ok,
+      true,
+    );
+    assert.equal(w.asked.n, 0);
+    assert.deepEqual(
+      await witnessed(() => Promise.resolve(gone), undefined)(),
+      gone,
+    );
   });
 });

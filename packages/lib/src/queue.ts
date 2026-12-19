@@ -39,13 +39,20 @@
 //
 // Versions (do-convention.md §2): a gradual deploy or a rollback runs old code on messages new code
 // enqueued. So a new type's receiver ships one deploy before anything produces it, and a type is
-// retired only after its producers have been gone a deploy. A type the running code doesn't know is
-// then a bug, and is bounded and dropped like any throw.
+// retired only after its producers have been gone a deploy.
+//
+// Unknown types: every receiver's dispatch over its union ends in `default: return
+// unknownMessage(message)`, so a type left out of a switch doesn't compile, and one stored that the
+// running code doesn't know (a rollback, or a type retired too soon) throws UnknownQueueMessage. The
+// drain keeps such a message, never drops it: it waits UNKNOWN_HOLD_MS at a time off its lane's
+// hold, logged NEVER RUNS each look, until code that knows it is deployed. A deliberately retired type
+// is not left to that: the change that removes it carries a migration deleting its queued rows.
 
 import type {
   DurableObjectStorage,
   SqlStorage,
 } from "@cloudflare/workers-types";
+import type { RowCeiling } from "./route-table.ts";
 
 /** Lower runs first. A closed set: the claim reads one head per priority. */
 const QUEUE_PRIORITY_FOREGROUND = 0;
@@ -118,6 +125,11 @@ interface QueueTypePolicy {
   readonly why: string;
   /** The most subrequests one receive may make: the drain runs it only when that much is left. */
   readonly cost: number;
+  /**
+   * The rows one receive reads and writes at most, its delete from the queue included (route-table's
+   * RowCeiling). Required of every type tests/system/rows.test.ts sees run.
+   */
+  readonly rows?: RowCeiling | undefined;
   /** Undefined: QUEUE_RETRY. A type that needs another says why in `why`. */
   readonly retry?: QueueRetry | undefined;
 }
@@ -142,6 +154,31 @@ interface QueueReceiveAccess<C extends QueueContext> {
   readonly context: C;
 }
 
+/** A message whose type its receiver doesn't know: the drain keeps it (never drops it), loudly. */
+class UnknownQueueMessage extends Error {
+  override readonly name = "UnknownQueueMessage";
+  readonly type: string;
+  constructor(type: string) {
+    super("Unknown queue message type " + type);
+    this.type = type;
+  }
+}
+
+/**
+ * The default of every receiver's dispatch: `message` is `never` there, so a type the switch leaves
+ * out is a compile error; a stored one this code doesn't know throws UnknownQueueMessage. A dispatch
+ * on something else that's exhaustive (a prefix) passes it, and the message's `type`.
+ */
+function unknownQueueMessage(message: never, type?: string): never {
+  const value: unknown = message;
+  throw new UnknownQueueMessage(
+    type ??
+      (typeof value === "object" && value !== null && "type" in value
+        ? String(value.type)
+        : String(value)),
+  );
+}
+
 export type {
   QueuePriority as Priority,
   QueueMessage as Message,
@@ -161,4 +198,6 @@ export {
   QUEUE_PRIORITY_IDLE as PRIORITY_IDLE,
   QUEUE_PRIORITIES as PRIORITIES,
   QUEUE_RETRY as RETRY,
+  UnknownQueueMessage,
+  unknownQueueMessage as unknownMessage,
 };

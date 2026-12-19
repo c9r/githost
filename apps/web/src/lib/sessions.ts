@@ -1,6 +1,8 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import * as Ending from "@githost/auth/ending";
+import { onMachine } from "@githost/auth/machine";
+import type { RunsOnFrom } from "@githost/lib/agent-model";
 import { ApiError, type Api } from "./api";
 import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
@@ -38,6 +40,16 @@ export type CompactState =
   | "stopping"
   | "none";
 
+/** The comment or review that woke a session: what it was, on which issue or pull request, and where. */
+export interface WokenFrom {
+  what: "comment" | "review" | "line comment";
+  title: string;
+  href: string;
+}
+
+/** Why an asleep session isn't between turns (@githost/auth/ending): a refused turn, a limit, no funds. */
+export type AsleepWhy = Pick<Ending.Ending, "why" | "until" | "next">;
+
 export interface AgentSession {
   id: string;
   agent: string;
@@ -63,10 +75,15 @@ export interface AgentSession {
   endedBy: string | null;
   /** Running, but nothing has taken its deliveries since then. */
   unheardSince: number | null;
+  /** Asleep with something against it: why, and what starts it again; null for a plain sleep. */
+  asleepWhy: AsleepWhy | null;
   /** Who last woke it from asleep (a comment's writer, whoever messaged it, or a wake by hand), and
    *  when; null when nobody has, or when it woke itself (githost on its behalf, its own watch answered). */
   wokenBy: string | null;
   wokenAt: number | null;
+  /** What they wrote that woke it, read by the viewer (lib/account/sessions.ts wokenFromOf); null when
+   *  it wasn't a comment or review, or is where the viewer can't read. */
+  wokenFrom: WokenFrom | null;
   /** The role it was started in, and the guide githost read for it, pinned to a commit. */
   role: Role | null;
   /** What its harness says it used, turn by turn (docs/api/runners.md "Usage"); null before a report. */
@@ -79,8 +96,20 @@ export interface AgentSession {
   kept: Kept[] | null;
   /** It runs under Remote Control: its runner has said its link. */
   remoteControl: boolean;
+  /** What it runs on, and where each came from; null for a session from before githost chose. */
+  model: string | null;
+  effort: string | null;
+  modelFrom: RunsOnFrom | null;
+  effortFrom: RunsOnFrom | null;
   /** Its claude.ai/code link, given only to the person whose Claude login it runs on; null otherwise. */
   remoteControlUrl: string | null;
+}
+
+/** Where a model or effort came from, off the API; null for anything else. */
+function runsOnFromOf(v: unknown): RunsOnFrom | null {
+  return v === "chosen" || v === "role" || v === "creator" || v === "default"
+    ? v
+    : null;
 }
 
 /** One repository's work at a session's end, as its runner kept it (or couldn't). */
@@ -358,16 +387,45 @@ export function sessionOf(s: Json): AgentSession {
     endedWhy: str(s.ended_why),
     endedBy: str(s.ended_by),
     unheardSince: time(s.unheard_since),
+    asleepWhy: s.state === "asleep" ? asleepWhyOf(s.ending) : null,
     wokenBy: str(s.woken_by),
     wokenAt: time(s.woken_at),
+    wokenFrom: null,
     role: roleOf(s.guide),
     usage: usageOf(s.reported_usage),
     resumes: str(s.resumes),
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
     kept: keptListOf(s.kept),
+    model: str(s.model),
+    effort: str(s.effort),
+    modelFrom: runsOnFromOf(s.model_from),
+    effortFrom: runsOnFromOf(s.effort_from),
     remoteControl: s.remote_control === true,
     remoteControlUrl: remoteControlUrlOf(s.remote_control_url),
+  };
+}
+
+/**
+ * Asleep on a person's own machine, which it runs on through githost's plugin: Claude Code isn't open
+ * there, and githost can't start it. Nothing wakes it, so no page offers to, and what's sent to it waits.
+ */
+export const closedThere = (
+  s: Pick<AgentSession, "state" | "runner"> | undefined,
+): boolean => s?.state === "asleep" && onMachine(s.runner);
+
+const NEXTS = ["restart", "fund", "wait", "none"] as const;
+
+/** An asleep session's `ending` as REST says it. */
+function asleepWhyOf(v: unknown): AsleepWhy | null {
+  if (typeof v !== "object" || v === null) return null;
+  const e = v as Json;
+  const why = str(e.why);
+  if (why === null) return null;
+  return {
+    why,
+    until: time(e.until),
+    next: NEXTS.find((n) => n === e.next) ?? "none",
   };
 }
 

@@ -65,7 +65,8 @@ const ABBREVIATED = /^[0-9a-f]{7,39}$/;
 /** Every name a ref under `prefix` can have sorts before `prefix + TOP` (refs-sql's bound). */
 /**
  * The most branch or tag tips one page sends the engine to order by date (about 0.5 MB of body).
- * Past it, the first by name are ordered and the answer says `truncated`, with the true total.
+ * Past it, the default branch and the latest pushed are ordered, and the answer says how many were
+ * `listed`, with the true total.
  */
 const MAX_TIPS = 5000;
 /**
@@ -290,6 +291,14 @@ function optBool(p: Params, k: string): boolean {
   const v = p[k];
   if (v === undefined || v === null) return false;
   return typeof v === "boolean" ? v : fail(400, `${k} must be a boolean`);
+}
+
+/**
+ * `ignoreWhitespace` for a diff the engine builds: sent only when asked for, so an ordinary diff's
+ * params (and its key in the code cache) are what they always were, and the two never share a key.
+ */
+function whitespace(p: Params): { ignoreWhitespace?: true } {
+  return optBool(p, "ignoreWhitespace") ? { ignoreWhitespace: true } : {};
 }
 
 /** An integer parameter in 0..max; absent and 0 both mean `def` (the gateway's intParam). */
@@ -521,6 +530,21 @@ async function readAction(
   try {
     return { ok: true, value: await answerOf(call, action, params) };
   } catch (error) {
+    // A pull whose fork was deleted, its head not kept here: what happened, never the engine's missing object.
+    const gone =
+      read.pull === null
+        ? null
+        : PullsSql.headGoneWhy(
+            read.context.sql,
+            read.context.entity.repoId,
+            read.pull,
+          );
+    if (gone !== null)
+      return {
+        ok: false,
+        status: 409,
+        value: { error: gone, type: "head-gone" },
+      };
     const id =
       error instanceof HttpError && error.status === 502
         ? namedAbsent(error.message, params)
@@ -892,7 +916,7 @@ async function commit(asked: CodeCall, p: Params): Answer<"commit"> {
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
-  >(call, "commit", { oid, hl: optBool(p, "hl") });
+  >(call, "commit", { oid, hl: optBool(p, "hl"), ...whitespace(p) });
   const [joined] = joinCommits(call, [c]);
   return joined === undefined
     ? fail(404, "unknown commit")
@@ -1015,6 +1039,7 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
       : {}),
     // path: that one file's diff, under the one-file budget (a page's "Load diff").
     ...(path !== undefined ? { path } : {}),
+    ...whitespace(p),
   });
   return {
     ...cmp,
@@ -1043,6 +1068,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
       perPage: keep === 0 ? 0 : perPage,
       stats: optBool(p, "stats"),
       hl: optBool(p, "hl"),
+      ...whitespace(p),
     });
     return {
       ...out,
@@ -1065,6 +1091,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
     perPage: p.perPage === 0 ? 0 : intParam(p, "perPage", 100, 100),
     stats: optBool(p, "stats"),
     hl: optBool(p, "hl"),
+    ...whitespace(p),
   });
 }
 
@@ -1257,10 +1284,20 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
           limit: MAX_TIPS + 1,
         });
   const cut = heads.length > MAX_TIPS;
+  // By name costs least; only past the cut does it matter which are kept.
+  const kept =
+    cut && needle === ""
+      ? RefsSql.selectRecent(
+          sql,
+          "refs/heads/",
+          head ?? "refs/heads/" + call.context.entity.defaultBranch,
+          MAX_TIPS,
+        )
+      : heads.slice(0, MAX_TIPS);
   const out = await engine<EngineBranches>(call, "branches", {
     base,
     default: head,
-    tips: heads.slice(0, MAX_TIPS).map((r) => [r.name, r.oid]),
+    tips: kept.map((r) => [r.name, r.oid]),
     page,
     perPage,
   });
@@ -1268,7 +1305,7 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   return {
     default: head,
     total: cut && needle === "" ? RefsSql.count(sql).branches : out.total,
-    ...(cut ? { truncated: true } : {}),
+    ...(cut ? { listed: MAX_TIPS } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({
@@ -1288,17 +1325,20 @@ async function tags(call: CodeCall, p: Params): Answer<"tags"> {
     limit: MAX_TIPS + 1,
   });
   const cut = all.length > MAX_TIPS;
+  const kept = cut
+    ? RefsSql.selectRecent(call.context.sql, "refs/tags/", "", MAX_TIPS)
+    : all;
   const out = await engine<EngineBranches>(call, "branches", {
     base: null,
     default: null,
-    tips: all.slice(0, MAX_TIPS).map((r) => [r.name, r.peeled ?? r.oid]),
+    tips: kept.map((r) => [r.name, r.peeled ?? r.oid]),
     page,
     perPage,
   });
   return {
     default: null,
     total: cut ? RefsSql.count(call.context.sql).tags : out.total,
-    ...(cut ? { truncated: true } : {}),
+    ...(cut ? { listed: MAX_TIPS } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({ ...x, protected: false })),

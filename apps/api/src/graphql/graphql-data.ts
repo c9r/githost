@@ -254,6 +254,7 @@ class GraphqlData {
   private readonly filePages = new Memo<
     Awaited<ReturnType<typeof RestCommits.listPullFiles>>
   >();
+  private readonly commitLists = new Memo<GraphqlPullCommits>();
   private readonly releasePages = new Memo<Releases.List>();
   private readonly releaseReads = new Memo<Releases.Val | null>();
   private readonly ownerRepoPages = new Memo<Directory.ListReposAnswer>();
@@ -438,6 +439,24 @@ class GraphqlData {
     );
   }
 
+  /**
+   * `pullCommits` source: a pull request's commits, oldest first, every one its Commits tab lists
+   * (at most RestCommits.PULL_COMMITS_MAX) in one page, with their authors' accounts (4).
+   */
+  pullCommits(r: GraphqlRepo, number: number): Promise<GraphqlPullCommits> {
+    return this.commitLists.once(
+      "commits " + r.dir.id + " " + number,
+      async () =>
+        await RestCommits.listPullCommits(
+          this.deps,
+          r.dir.owner,
+          r.dir.name,
+          number,
+          { page: 1, perPage: RestCommits.PULL_COMMITS_MAX },
+        ),
+    );
+  }
+
   /** `releaseList` source: a page of releases, newest first, before `before`'s id (1). */
   releases(r: GraphqlRepo, q: Releases.ListQuery): Promise<Releases.List> {
     return this.releasePages.once(
@@ -575,6 +594,27 @@ class GraphqlData {
     const change =
       how === "add" ? IssuesClient.addBlockedBy : IssuesClient.removeBlockedBy;
     const v = await failing(change(this.deps.collab, r.dir.id, number, by));
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `changeSubIssues`: one write on the parent (1), which answers it, and its names (1). */
+  async changeSubIssues(
+    r: GraphqlRepo,
+    parent: number,
+    change:
+      | { readonly how: "add"; readonly add: Issues.SubIssueAdd }
+      | { readonly how: "remove"; readonly subIssue: number }
+      | { readonly how: "move"; readonly move: Issues.SubIssueMove },
+  ): Promise<Named<Issues.Val>> {
+    const { collab } = this.deps;
+    const id = r.dir.id;
+    const v = await failing(
+      change.how === "add"
+        ? IssuesClient.addSubIssue(collab, id, parent, change.add)
+        : change.how === "remove"
+          ? IssuesClient.removeSubIssue(collab, id, parent, change.subIssue)
+          : IssuesClient.moveSubIssue(collab, id, parent, change.move),
+    );
     return await failing(this.named(v, [], issueIds(v)));
   }
 
@@ -1201,6 +1241,13 @@ class GraphqlData {
 }
 
 /** A repository read beside the opened ones: its Tenant entry as the caller reads it, and its names. */
+/** A pull request's commits as REST's list has them (rest listPullCommits), and how many it has. */
+type GraphqlPullCommits = Awaited<
+  ReturnType<typeof RestCommits.listPullCommits>
+>;
+/** One of them. */
+type GraphqlPullCommit = GraphqlPullCommits["items"][number];
+
 interface GraphqlOtherRepo {
   readonly entry: ReadableAnswer["found"][number]["repo"];
   readonly dir: DirectoryRepo;
@@ -1213,6 +1260,8 @@ function accountOf(names: Names, id: number): Account {
 
 export type {
   GraphqlFound,
+  GraphqlPullCommit,
+  GraphqlPullCommits,
   GraphqlSearchAsk,
   GraphqlSearchPage,
   GqlFailType,

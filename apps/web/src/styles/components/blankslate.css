@@ -2,6 +2,7 @@
    the page (not a canvas card). For a section that's empty for now; the centered Blankslate is
    for a page or a sheet with nothing in it. */
 .blankslate.inline {
+  box-shadow: none;
   display: block;
   margin: 0;
   padding: var(--space-4) var(--card-pad);
@@ -11,4 +12,8 @@
   text-align: start;
   color: var(--fg-muted);
   font-size: var(--text-sm);
+}
+/* Its own margin (0) would undo the stack's. */
+.stack > * + .blankslate.inline {
+  margin-top: var(--gap-rows);
 }

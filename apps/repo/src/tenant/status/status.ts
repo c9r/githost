@@ -7,6 +7,8 @@ import type * as Ingest from "../ingest/ingest.ts";
 
 /** The most characters a status may be: a few sentences, and the longest an older caller sends (wordsOf). */
 const MAX_TEXT = 3000;
+/** The most other repositories one is copied to. */
+const MAX_COPIES = 4;
 /** The most one page answers. */
 const MAX_PAGE = 100;
 /** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
@@ -31,13 +33,19 @@ interface StatusDef {
   readonly issue: StatusIssue | null;
 }
 
+/** `POST /statuses`'s body: what's said, and which other repositories are to have a copy. */
+interface StatusSaying extends StatusDef {
+  /** The repositories its words name besides its issue's, by id (said/said-about.ts): at most MAX_COPIES. */
+  readonly copies: readonly number[];
+}
+
 /** Who removed a status, and when. */
 interface StatusRemoved {
   readonly by: number;
   readonly at: number;
 }
 
-/** A removal judged by the repository whose issue the status named. */
+/** A removal judged by a repository that has a copy. */
 interface StatusRemovedFrom extends StatusRemoved {
   readonly repoId: number;
 }
@@ -208,30 +216,33 @@ interface StatusSince {
   readonly retainedSince: number;
 }
 
+/** An issue in a status's words: `repo` null for a `#12` alone. */
+type StatusMention =
+  | { readonly repo: string | null; readonly number: number }
+  | { readonly repo: string; readonly path: string };
+
 /**
- * The first issue or pull request a status's words name, as a comment names one: `owner/name#12`,
+ * The issues and pull requests a status's words name, in order, as a comment names one: `owner/name#12`,
  * or `#12` alone (`repo` null), which is the agent's goal's repository's; or an issue file, as
  * `owner/name:issues/x.md`, the way githost names one elsewhere (a goal, an issue's page), since a
  * board's cards are issue files. Not inside a word, a path, a URL or an HTML entity, as
- * issues/issues-xref.ts reads a comment. Undefined for none.
+ * issues/issues-xref.ts reads a comment.
  */
-function namedIn(
-  text: string,
-):
-  | { readonly repo: string | null; readonly number: number }
-  | { readonly repo: string; readonly path: string }
-  | undefined {
-  const m =
-    /(?<![\w./#&@:-])(?:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}?)(?::((?:[\w.-]+\/){0,20}[\w.-]{1,200}\.md)(?![\w/-])|#([1-9]\d{0,9})(?![\w#]))|#([1-9]\d{0,9})(?![\w#]))/.exec(
-      text,
-    );
-  if (m === null) return undefined;
-  const [, repo, path, number, alone] = m;
-  if (repo !== undefined && path !== undefined) return { repo, path };
-  if (repo !== undefined && number !== undefined)
-    return { repo, number: Number(number) };
-  return { repo: null, number: Number(alone) };
+function mentionsIn(text: string): readonly StatusMention[] {
+  const all = text.matchAll(
+    /(?<![\w./#&@:-])(?:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}?)(?::((?:[\w.-]+\/){0,20}[\w.-]{1,200}\.md)(?![\w/-])|#([1-9]\d{0,9})(?![\w#]))|#([1-9]\d{0,9})(?![\w#]))/g,
+  );
+  return [...all].map(([, repo, path, number, alone]) => {
+    if (repo !== undefined && path !== undefined) return { repo, path };
+    if (repo !== undefined && number !== undefined)
+      return { repo, number: Number(number) };
+    return { repo: null, number: Number(alone) };
+  });
 }
+
+/** The first of them, which indexes the status; undefined for none. */
+const namedIn = (text: string): StatusMention | undefined =>
+  mentionsIn(text)[0];
 
 /** The fields a status had before it was just text, as a caller that began before then may send them. */
 const OLDER_FIELDS = ["issue", "assuming", "answers"] as const;
@@ -268,6 +279,30 @@ function wordsOf(
   return words + (/[.!?]$/.test(words) ? "" : ".") + " " + beliefs.join(" ");
 }
 
+/**
+ * `GET /statuses/newest` looks through an agent's newest NEWEST_LOOKED statuses for the repositories
+ * they named, and gives the first NEWEST_REPOS of them, each with the newest status that named it: a
+ * front asks each, as its caller, for that status there.
+ */
+const NEWEST_LOOKED = 10;
+const NEWEST_REPOS = 4;
+
+/** A repository a status named, and the newest status that named it. */
+interface StatusNamedIn {
+  readonly repoId: number;
+  readonly statusId: number;
+}
+
+/**
+ * `GET /statuses/newest`, to a front only: for a caller who reads the agent's statuses, its newest
+ * (null where it said nothing or removed it); for anyone else, the repositories its newest statuses
+ * named, newest first, each with the status that last named it, ids only, never words, for the front
+ * to ask as the caller.
+ */
+type StatusNewest =
+  | { readonly reads: true; readonly status: StatusVal | null }
+  | { readonly reads: false; readonly named: readonly StatusNamedIn[] };
+
 /** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
@@ -281,6 +316,8 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
+  StatusSaying as Saying,
+  StatusMention as Mention,
   StatusRemoved as Removed,
   StatusRemovedFrom as RemovedFrom,
   StatusVal as Val,
@@ -295,14 +332,20 @@ export type {
   StatusBeside as Beside,
   StatusSinceEvent as SinceEvent,
   StatusSince as Since,
+  StatusNewest as Newest,
+  StatusNamedIn as NamedIn,
 };
 export {
   MAX_AROUND,
+  MAX_COPIES,
   MAX_COUNTED,
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,
+  NEWEST_LOOKED,
+  NEWEST_REPOS,
   formatIssue,
+  mentionsIn,
   namedIn,
   OLDER_FIELDS,
   wordsOf,

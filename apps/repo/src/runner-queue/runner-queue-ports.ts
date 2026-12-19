@@ -120,6 +120,7 @@ async function machine(
     "upgrade",
     "content-type",
     "content-length",
+    "content-digest",
     "if-none-match",
     // Who auth let in, for the container's own check (a machine holding a person's secrets).
     "x-githost-by",
@@ -146,6 +147,9 @@ function portsFromEnv(env: Env): Ctx.Ports {
       await env.SessionMovedQueue.sendBatch(messages.map((body) => ({ body })));
     },
     async sendDisk(message) {
+      await env.SessionMovedQueue.send(message);
+    },
+    async sendMachine(message) {
       await env.SessionMovedQueue.send(message);
     },
     async sendRemoved(message) {

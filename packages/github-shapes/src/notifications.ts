@@ -31,6 +31,7 @@ export type ChangeFacts =
       readonly repoId?: number | undefined;
     }
   | { readonly kind: "referenced"; readonly from: "private" }
+  | { readonly kind: "referenced"; readonly from: "unchecked" }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
@@ -124,6 +125,8 @@ export interface WatchMatchFacts {
 /** The parts of an Inbox thread its shape reads (Inbox.Thread's fields). */
 export interface ThreadFacts {
   readonly threadId: number;
+  /** Its repository couldn't be checked just now, so it says nothing of it (Inbox.Thread's `hidden`). */
+  readonly hidden?: "unchecked" | undefined;
   readonly subject: {
     readonly type: string;
     readonly title: string;
@@ -187,6 +190,17 @@ const BY_ID = /^\/repos\/\d+/;
  */
 const INBOX_PAGE = "/notifications";
 
+/**
+ * A by-id path's page, by the repository's name now: a commit's page is `/commit/<sha>` (the web's
+ * `/commits` lists them), and a pull request's GitHub's `/pull/N`.
+ */
+function pageByName(stored: string, fullName: string): string {
+  return stored
+    .replace(BY_ID, "/" + fullName)
+    .replace(/\/commits\/([0-9a-f]+)$/, "/commit/$1")
+    .replace(/\/pulls\/(\d+)$/, "/pull/$1");
+}
+
 /** What a stored subject path names that GitHub's API serves: its kind and the rest after it. */
 const API_KINDS =
   /^\/repos\/\d+\/(issues|pulls?|commits|compare|releases)\/([^?#]+)$/;
@@ -219,7 +233,7 @@ export function subjectLinks(
       url: null,
       html_url: origin + "/" + fullName + issuePage(decodeURIComponent(file)),
     };
-  const page = stored.replace(BY_ID, "/" + fullName);
+  const page = pageByName(stored, fullName);
   const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
   const kind = m?.[1];
   const rest = m?.[2];
@@ -228,8 +242,7 @@ export function subjectLinks(
   const api = kind === "pull" ? "pulls" : kind;
   return {
     url: origin + "/api/v3/repos/" + fullName + "/" + api + "/" + rest,
-    // The web's page for a pull request is GitHub's `/pull/N`.
-    html_url: origin + page.replace(/\/pulls\/(\d+)$/, "/pull/$1"),
+    html_url: origin + page,
   };
 }
 
@@ -283,8 +296,14 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
         };
   return {
     id: String(t.threadId),
-    /** null only on an account notice, never in GitHub's list. */
+    /** null on an account notice or a message, which GitHub's list leaves out, and when hidden. */
     repository: s.repository,
+    /**
+     * Ours: `unchecked` when whether you can read its repository couldn't be checked just now, so it
+     * shows no repository, title or words until it can. Absent otherwise. A thread in a repository you
+     * can't read now isn't listed at all.
+     */
+    ...(t.hidden === undefined ? {} : { repository_hidden: t.hidden }),
     subject: {
       title: t.subject.title,
       ...links,
@@ -391,9 +410,8 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
     return origin + "/" + repo + "/issues/" + String(s.number);
   if (s.type === "File" && s.path !== undefined)
     return origin + "/" + repo + issuePage(s.path);
-  // A build's or its commit's page, by the repository's name now in place of its id.
-  if (s.type === "CheckSuite" && repo !== "")
-    return origin + s.url.replace(/^\/repos\/\d+/, "/" + repo);
+  // Any other by-id path (a build, a commit): its page, by the repository's name now.
+  if (repo !== "" && BY_ID.test(s.url)) return origin + pageByName(s.url, repo);
   return s.url.startsWith("/") ? origin + s.url : s.url;
 }
 
@@ -809,20 +827,21 @@ export function threadSubscriptionShape(
 }
 
 /**
- * GitHub's repository subscription. githost has no repository-wide watching (it watches paths),
- * so `subscribed` is false; `ignored` is a mute of the repository.
+ * GitHub's repository subscription: `subscribed` is watching the repository, since `watchingSince`
+ * (the Repo's row); `ignored` is a mute of it (the Inbox's).
  */
 export function repoSubscriptionShape(
   origin: string,
   fullName: string,
   mute: Pick<MuteFacts, "createdAt"> | undefined,
+  watchingSince: number | null,
 ) {
   const url = origin + "/api/v3/repos/" + fullName;
   return {
-    subscribed: false,
+    subscribed: watchingSince !== null,
     ignored: mute !== undefined,
     reason: null,
-    created_at: iso(mute?.createdAt),
+    created_at: iso(mute?.createdAt ?? watchingSince ?? undefined),
     url: url + "/subscription",
     repository_url: url,
   };
@@ -1049,6 +1068,8 @@ export function referencedWords(
   repoName?: (repoId: number) => string | undefined,
 ): string {
   if (c.from === "private") return "mentioned in a private repository";
+  if (c.from === "unchecked")
+    return "mentioned in a repository that couldn't be checked just now";
   const name =
     c.from === "public" && c.repoId !== undefined
       ? repoName?.(c.repoId)

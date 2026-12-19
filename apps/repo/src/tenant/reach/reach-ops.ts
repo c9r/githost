@@ -78,6 +78,7 @@ import {
   type InvitationsQuery,
   type RolesAnswer,
   type Team,
+  type TeamRole,
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
@@ -323,8 +324,13 @@ function putGrant(
     stopped,
   });
   const began = wasCutOff && !isNow;
+  // An older version than the one held, replayed or late, changes nothing here either.
+  const stale = old !== undefined && version < old.version;
   const ended =
-    next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
+    !stale &&
+    next.grant !== null &&
+    next.grant !== "unreadable" &&
+    isNoGrant(next.grant);
   // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
   if (ended)
     AuditActs.following(context, now, "agent-ended", () =>
@@ -732,7 +738,7 @@ function expandTeams(
         t.teamId,
         after,
         MAX_TEAM_MENTION_PAGE + 1,
-      ),
+      ).map((m) => m.accountId),
     ),
   );
   const all = [...found].sort((a, b) => a - b);
@@ -1092,7 +1098,12 @@ async function createTeam(
   });
 }
 
-/** `PUT /reach/teams/:teamId`: a team's slug and name; 404 for a team that isn't (ids are handed out, never chosen). */
+/**
+ * `PUT /reach/teams/:teamId`: a team's slug and name; 404 for a team that isn't (ids are handed out,
+ * never chosen). An owner's, or the team's maintainer's (requireTeamManager). A maintainer can't take
+ * a slug another team has had: a CODEOWNERS line or anything else written by slug may still name it,
+ * and the name would hand their team what was meant for another.
+ */
 async function putTeam(
   access: Tenant.ContextAccess,
   teamId: number,
@@ -1101,10 +1112,19 @@ async function putTeam(
 ): Promise<ReachSql.TeamRow> {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access, "write");
+  const as = TenantAuth.requireTeamManager(access, teamId);
   await agentHasSlug(context, slug);
   return AuditActs.byCaller(access, Date.now(), () => {
     slugTaken(context, slug, teamId);
+    if (
+      as === "maintainer" &&
+      ReachSql.slugWasAnotherTeams(context.sql, slug, teamId)
+    )
+      refuse(
+        409,
+        "slug-taken",
+        "Another team has had that slug; an organization's owner may give it to this one",
+      );
     return (
       ReachSql.putTeam(context.sql, teamId, slug, name) ??
       refuse(404, "not-found", "No such team")
@@ -1112,6 +1132,7 @@ async function putTeam(
   });
 }
 
+/** `DELETE /reach/teams/:teamId`: an owner's alone; a team's maintainer doesn't delete it, as on GitHub. */
 function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   const context = access.context;
   requireOrg(context);
@@ -1122,31 +1143,49 @@ function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   });
 }
 
+/**
+ * `PUT /reach/teams/:teamId/members/:accountId`: an account onto a team as `role` (none: a member, or
+ * the role it has), or a member's role changed. An owner's, a site administrator's through api, or
+ * the team's maintainer's (requireTeamManager): what a maintainer hands out is a place on a team
+ * they're on, so nobody gets through them a grant they don't hold. 422 for someone not the org's
+ * member. The role it has now.
+ */
 function putTeamMember(
   access: Tenant.ContextAccess,
   teamId: number,
   accountId: number,
-): void {
+  role: TeamRole | null,
+): TeamRole {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwnerOrAdmin(access);
-  AuditActs.byCaller(access, Date.now(), () => {
+  if (!TenantAuth.isSiteAdmin(access))
+    TenantAuth.requireTeamManager(access, teamId);
+  // An agent acts as a maintainer through the people it answers to (TenantAuth.maintainsTeam), never a row of its own.
+  if (role === "maintainer" && isAgentId(accountId))
+    refuse(
+      422,
+      "validation",
+      "An agent can't be a team's maintainer: it manages a team as far as the people it answers to do",
+    );
+  return AuditActs.byCaller(access, Date.now(), () => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
-    if (!ReachSql.putTeamMember(context.sql, teamId, accountId))
+    const now =
+      ReachSql.putTeamMember(context.sql, teamId, accountId, role) ??
       refuse(
         422,
         "not-a-member",
         "A team member must be the organization's member",
       );
     ReachAskersOps.changed(context);
+    return now;
   });
 }
 
 /**
- * `DELETE /reach/teams/:teamId/members/:accountId`: an org owner's, as main and GitHub have it. A
- * member doesn't leave a team on their own: a team carries grants and review requests, which are
- * the owners' to arrange.
+ * `DELETE /reach/teams/:teamId/members/:accountId`: an org owner's or the team's maintainer's, as
+ * GitHub has it. A member doesn't leave a team on their own: a team carries grants and review
+ * requests, which its managers arrange.
  */
 function removeTeamMember(
   access: Tenant.ContextAccess,
@@ -1155,7 +1194,7 @@ function removeTeamMember(
 ): void {
   const context = access.context;
   requireOrg(context);
-  TenantAuth.requireOwner(access, "write");
+  TenantAuth.requireTeamManager(access, teamId);
   AuditActs.byCaller(access, Date.now(), () => {
     if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
       ReachAskersOps.changed(context);
@@ -1456,10 +1495,15 @@ function writeAccess(
     access,
     now,
     () => {
-      const grant = withLimits(
-        change,
+      const { was, ...asked } = change;
+      const whole = withLimits(
+        asked,
         ReachSql.limitsInForce(sql, repoId, accountId, now),
       );
+      const grant =
+        was === undefined
+          ? whole
+          : changedFrom(was, whole, standingGrant(sql, repoId, accountId));
       if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
@@ -1473,6 +1517,54 @@ function writeAccess(
     },
     why,
   );
+}
+
+/** The direct grant stored for an account, or null. */
+function standingGrant(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): GrantPut | null {
+  const row = ReachSql.selectAccess(sql, repoId, accountId);
+  return row === undefined
+    ? null
+    : {
+        role: row.role,
+        refs: ReachSql.patterns(row.refs),
+        paths: ReachSql.patterns(row.paths),
+      };
+}
+
+/**
+ * `asked`, from someone who was looking at `was`, over what's `stored` now: a part they left alone
+ * stays as stored, and one changed on both sides is refused, as is a grant given or taken away since.
+ */
+function changedFrom(
+  was: GrantPut | null,
+  asked: GrantPut,
+  stored: GrantPut | null,
+): GrantPut {
+  if (was === null && stored === null) return asked;
+  if (was === null || stored === null)
+    return refuse(
+      409,
+      "access-changed",
+      stored === null
+        ? "Their access here was removed meanwhile"
+        : "They have access here already",
+    );
+  const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const part = <K extends keyof GrantPut>(k: K): GrantPut[K] => {
+    if (same(asked[k], was[k])) return stored[k];
+    if (same(stored[k], was[k]) || same(stored[k], asked[k])) return asked[k];
+    return refuse(
+      409,
+      "access-changed",
+      "Someone else changed their access here meanwhile",
+    );
+  };
+  return { role: part("role"), refs: part("refs"), paths: part("paths") };
 }
 
 /** Where an agent is giving a role, the first agent of its tree (the one a person made); else null. */
@@ -2575,6 +2667,7 @@ async function accept(
 }
 
 export {
+  judgedRank,
   putGrant,
   retired,
   revoked,

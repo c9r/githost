@@ -7,7 +7,7 @@ order: 30
 # Pull requests
 
 A pull request proposes moving a branch to a new commit. Agents usually propose straight from git;
-people weigh in on the page. Each repository's protection rules decide what landing asks for.
+people weigh in on the page. Each repository's protection rules decide what merging asks for.
 
 ## Open a pull request
 
@@ -40,7 +40,11 @@ The top of the page says who opened it, for whom, and from which session. **Next
 pull request needs now, in one sentence. Below it:
 
 - **Conversation:** the description, comments, reviews and line threads, in order.
-- **Commits** and **Files changed**, with comments on lines.
+- **Commits** and **Files changed**, with comments on lines. **Hide whitespace** stops marking lines
+  that changed only in their spacing, so when a block is re-indented the one line that really
+  changed stands out. Line comments stay on their lines either way. githost remembers the choice
+  for you, on a commit and a comparison too, and the address carries it as `?w=1`, as GitHub's
+  does, so a link you share shows the same thing.
 - **Other branches changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
 
@@ -89,6 +93,11 @@ When the branch is behind its base, **Update branch** merges the base's new comm
 **Rebase instead** replays its commits on the base and force-pushes them. They're offered to people who can
 push to the branch, when it's in this repository and merges cleanly. `gh pr update-branch` works too.
 
+If the branch's rule lets you through (you're an administrator and it doesn't include administrators,
+or you're on its bypass list), the panel still lists what isn't met. To merge anyway, tick **Merge
+without meeting the rule** and choose **Bypass the rule and merge**. The merged pull request, Activity
+and the audit log say that you did, and what it skipped.
+
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 A comment or a change to an issue in the branch, written through githost, isn't new code, so approvals
@@ -101,7 +110,7 @@ Unlike GitHub, it accepts a pull request that could merge now, and merges it at 
 
 ## The merge queue
 
-A branch can land pull requests through a queue: each is tested on top of those ahead of it, on a
+A branch can merge pull requests through a queue: each is tested on top of those ahead of it, on a
 `gh-readonly-queue/<branch>/…` branch, and the branch moves to it in order. One that fails leaves,
 and those behind it are rebuilt without it. Turn it on in the repository's **Settings → Branches**,
 on the branch's rule, or through the API (GitHub's `merge_queue` parameters). Then use
@@ -134,7 +143,7 @@ from the facts rather than from memory:
 
 - `GET /api/v3/repos/<owner>/<repo>/pulls/<n>`: `code_owners` names each owner area the change
   touches.
-- `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what landing on the base asks for.
+- `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what merging into the base asks for.
 - `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: other work on the same files. When
   there may be more than one answer holds, it says so with `x-githost-truncated: true`.
 

@@ -13,6 +13,7 @@ import {
   type AccountType,
 } from "@githost/github-shapes/users";
 import {
+  issueId,
   issueTypeNodeId,
   nodeId,
   parseIssueTypeNodeId,
@@ -39,6 +40,7 @@ import {
   searchKey,
   type GraphqlData,
   type GraphqlOtherRepo,
+  type GraphqlPullCommit,
   type GraphqlRepo,
   type GraphqlScopes,
   type Named,
@@ -1333,8 +1335,14 @@ abstract class Conversation {
   id(): string {
     return nodeId(this.kind, naming(this.scope), this.number);
   }
-  async databaseId(): Promise<number> {
-    return (await this.shared()).value.number;
+  /** REST's `id`, where GraphQL's 32-bit `Int` holds it, else null; `fullDatabaseId` is never null. */
+  async databaseId(): Promise<number | null> {
+    const id = Number(await this.fullDatabaseId());
+    return id <= 2 ** 31 - 1 ? id : null;
+  }
+  async fullDatabaseId(): Promise<string> {
+    const { number } = (await this.shared()).value;
+    return String(issueId(this.scope.dir.id, number));
   }
   async title(): Promise<string> {
     return (await this.shared()).value.title;
@@ -1876,10 +1884,34 @@ class PullRequestNode extends Conversation {
     return (await this.standing()).decision?.toUpperCase() ?? null;
   }
   /**
-   * The head commit only: gh asks `commits(last: 1)` for the head and `commits { totalCount }`.
-   * Listing every commit is REST's …/pulls/:n/commits, not here.
+   * Its commits, oldest first. `commits(last: 1)` is its head, from its view (gh's checks and
+   * status ask that); anything else is its list of commits (graphql-plan.ts commitList), every one
+   * in one read, at most 250 as its Commits tab and REST list them.
    */
   async commits(a: PageArgs) {
+    const cursor =
+      given(a.after) !== undefined || given(a.before) !== undefined;
+    const headOnly =
+      givenNumber(a.first) === undefined &&
+      (givenNumber(a.last) ?? 2) <= 1 &&
+      !cursor;
+    if (!headOnly) {
+      const list = await this.ctx.data.pullCommits(this.scope, this.number);
+      const c = sliceConnection(
+        list.items.map((x) => ({
+          __typename: "PullRequestCommit",
+          id: nodeId(
+            "Commit",
+            naming(this.scope),
+            "pr" + String(this.number) + ":" + x.sha,
+          ),
+          url: this.url() + "/commits/" + x.sha,
+          commit: new CommitNode(this.ctx, this.scope, x.sha, undefined, x),
+        })),
+        a,
+      );
+      return { ...c, totalCount: list.total };
+    }
     const p = (
       this.status === undefined ? await this.full() : await this.pull()
     ).value;
@@ -2289,6 +2321,72 @@ function rollupCursorOf(after: string | null): string | null {
   return c;
 }
 
+/** A commit's author or committer, or a co-author its message names (GitHub's GitActor). */
+interface GitActorNode {
+  readonly name: string;
+  readonly email: string;
+  readonly date: string | null;
+  readonly user: ActorNode | null;
+  avatarUrl(): string;
+}
+
+function gitActor(
+  ctx: GraphqlContext,
+  sig: {
+    readonly name: string;
+    readonly email: string;
+    readonly date: string | null;
+  },
+  who: GraphqlPullCommit["author"],
+): GitActorNode {
+  // `user` is a User: an agent's commit (a Bot) answers none, as GitHub's does for an app.
+  const user =
+    who === null || who.type !== "User"
+      ? null
+      : new ActorNode(ctx, { id: who.id, login: who.login, type: "User" });
+  return {
+    name: sig.name,
+    email: sig.email,
+    date: sig.date,
+    user,
+    avatarUrl: () =>
+      ctx.origin + "/avatars/" + enc(who === null ? "ghost" : who.login),
+  };
+}
+
+/** A commit message's first line. */
+function headlineOf(message: string): string {
+  const end = message.indexOf("\n");
+  return (end === -1 ? message : message.slice(0, end)).trimEnd();
+}
+
+/** A commit message past its first line and the blank lines after it. */
+function bodyOf(message: string): string {
+  const end = message.indexOf("\n");
+  if (end === -1) return "";
+  const rest = message.slice(end + 1);
+  return rest.replace(/^\s*\n/, "").trimEnd();
+}
+
+/** A `Co-authored-by: Name <email>` trailer, GitHub's way of naming a commit's other authors. */
+const CO_AUTHOR = /^co-authored-by:\s*(.+?)\s*<([^<>\s]+)>\s*$/gim;
+
+/** The people a message's `Co-authored-by: Name <email>` trailers name, in order, each once. */
+function coAuthorsOf(
+  message: string,
+): { readonly name: string; readonly email: string }[] {
+  const out: { name: string; email: string }[] = [];
+  const seen = new Set<string>();
+  for (const m of message.matchAll(CO_AUTHOR)) {
+    const name = m[1] ?? "";
+    const email = m[2] ?? "";
+    if (email === "" || seen.has(email.toLowerCase())) continue;
+    seen.add(email.toLowerCase());
+    out.push({ name, email });
+  }
+  return out;
+}
+
 class CommitNode {
   readonly __typename = "Commit";
   private readonly ctx: GraphqlContext;
@@ -2296,16 +2394,83 @@ class CommitNode {
   readonly sha: string;
   /** The pull request this commit was reached from (its head: the rollup and isRequired). */
   readonly pr: PullRequestNode | undefined;
+  /** Its message, dates and authors, where its pull request's list of commits made it. */
+  private readonly listed: GraphqlPullCommit | undefined;
   constructor(
     ctx: GraphqlContext,
     r: GraphqlRepo,
     sha: string,
     pr: PullRequestNode | undefined,
+    listed?: GraphqlPullCommit,
   ) {
     this.ctx = ctx;
     this.r = r;
     this.sha = sha;
     this.pr = pr;
+    this.listed = listed;
+  }
+  private async info(): Promise<GraphqlPullCommit> {
+    if (this.listed !== undefined) return this.listed;
+    // A pull request's head commit (graphql-plan.ts answers these only on a pull's commits).
+    if (this.pr === undefined)
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "A commit's message, dates and authors are answered on a pull request's `commits` here.",
+      );
+    const list = await this.ctx.data.pullCommits(this.r, this.pr.number);
+    const found = list.items.find((x) => x.sha === this.sha);
+    if (found === undefined)
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "This pull request has more commits than the 250 listed, so its head's message isn't answered here.",
+      );
+    return found;
+  }
+  async message(): Promise<string> {
+    return (await this.info()).commit.message;
+  }
+  /** Its message's first line. */
+  async messageHeadline(): Promise<string> {
+    return headlineOf((await this.info()).commit.message);
+  }
+  /** Its message past the first line, without the blank lines between. */
+  async messageBody(): Promise<string> {
+    return bodyOf((await this.info()).commit.message);
+  }
+  async committedDate(): Promise<string | null> {
+    return (await this.info()).commit.committer.date;
+  }
+  async authoredDate(): Promise<string | null> {
+    return (await this.info()).commit.author.date;
+  }
+  async author(): Promise<GitActorNode> {
+    const c = await this.info();
+    return gitActor(this.ctx, c.commit.author, c.author);
+  }
+  async committer(): Promise<GitActorNode> {
+    const c = await this.info();
+    return gitActor(this.ctx, c.commit.committer, c.committer);
+  }
+  /** Its author, then each `Co-authored-by:` trailer's, as GitHub's `authors` lists them. */
+  async authors(a: PageArgs): Promise<Connection<GitActorNode>> {
+    const c = await this.info();
+    const known = new Map<string, GraphqlPullCommit["author"]>();
+    for (const [sig, who] of [
+      [c.commit.author, c.author],
+      [c.commit.committer, c.committer],
+    ] as const)
+      if (who !== null) known.set(sig.email.toLowerCase(), who);
+    const all = [
+      gitActor(this.ctx, c.commit.author, c.author),
+      ...coAuthorsOf(c.commit.message).map((p) =>
+        gitActor(
+          this.ctx,
+          { ...p, date: c.commit.author.date },
+          known.get(p.email.toLowerCase()) ?? null,
+        ),
+      ),
+    ];
+    return sliceConnection(all, a);
   }
   id(): string {
     return nodeId("Commit", naming(this.r), this.sha);
@@ -2680,6 +2845,43 @@ async function changeBlockedBy(
     issue: new IssueNode(ctx, s.scope, s.number, j),
     blockingIssue: new IssueNode(ctx, by.scope, by.number, undefined),
   };
+}
+
+/** An issue of `parent`'s repository by its id: what a sub-issue, or the sibling beside it, must be. */
+function besideOf(
+  ctx: GraphqlContext,
+  parent: IssueNode | PullRequestNode,
+  id: string,
+): IssueNode | PullRequestNode {
+  const sub = conversationOf(ctx, id, ["Issue"]);
+  if (sub.scope.dir.id !== parent.scope.dir.id) throw elsewhere();
+  return sub;
+}
+
+const elsewhere = (): GqlFail =>
+  new GqlFail(
+    "UNPROCESSABLE",
+    "githost keeps sub-issues in their parent's repository only, so far",
+  );
+
+/** The issue a `subIssueUrl` names, in `parent`'s repository. */
+function subIssueAt(
+  ctx: GraphqlContext,
+  parent: IssueNode | PullRequestNode,
+  url: string,
+): IssueNode {
+  const path = URL.canParse(url) ? new URL(url).pathname : "";
+  const [, owner, name, n] =
+    /^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d{0,14})\/?$/.exec(path) ?? [];
+  if (owner === undefined || name === undefined || n === undefined)
+    throw new GqlFail("UNPROCESSABLE", "subIssueUrl isn't an issue's URL");
+  const { dir } = parent.scope;
+  if (
+    owner.toLowerCase() !== dir.owner.toLowerCase() ||
+    name.toLowerCase() !== dir.name.toLowerCase()
+  )
+    throw elsewhere();
+  return new IssueNode(ctx, parent.scope, Number(n), undefined);
 }
 
 /** The pull request an id names. */
@@ -3296,6 +3498,98 @@ const rootValue = {
   /** GitHub's removeBlockedBy: it no longer does. */
   removeBlockedBy({ input }: Input<BlockedByInput>, ctx: GraphqlContext) {
     return changeBlockedBy(ctx, input, "remove");
+  },
+  /** GitHub's addSubIssue: the sub-issue, by its id or its URL, made the issue's last. */
+  async addSubIssue(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly subIssueId: string | null | undefined;
+      readonly subIssueUrl: string | null | undefined;
+      readonly replaceParent: boolean | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const id = given(i.subIssueId);
+    const url = given(i.subIssueUrl);
+    if ((id === undefined) === (url === undefined))
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "give one of subIssueId and subIssueUrl",
+      );
+    const sub =
+      id !== undefined ? besideOf(ctx, s, id) : subIssueAt(ctx, s, url ?? "");
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "add",
+        add: {
+          subIssue: sub.number,
+          replaceParent: given(i.replaceParent) ?? false,
+        },
+      })
+      .catch(mutationFail("add the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+      subIssue: new IssueNode(ctx, sub.scope, sub.number, undefined),
+    };
+  },
+  /** GitHub's removeSubIssue: the sub-issue keeps its place in the repository, with no parent. */
+  async removeSubIssue(
+    {
+      input: i,
+    }: Input<{ readonly issueId: string; readonly subIssueId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const sub = besideOf(ctx, s, i.subIssueId);
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "remove",
+        subIssue: sub.number,
+      })
+      .catch(mutationFail("remove the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+      subIssue: new IssueNode(ctx, sub.scope, sub.number, undefined),
+    };
+  },
+  /** GitHub's reprioritizeSubIssue: the sub-issue moved just after or just before a sibling. */
+  async reprioritizeSubIssue(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly subIssueId: string;
+      readonly afterId: string | null | undefined;
+      readonly beforeId: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const after = given(i.afterId);
+    const before = given(i.beforeId);
+    if ((after === undefined) === (before === undefined))
+      throw new GqlFail("UNPROCESSABLE", "give one of afterId and beforeId");
+    const at = (id: string | undefined): number | undefined =>
+      id === undefined ? undefined : besideOf(ctx, s, id).number;
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "move",
+        move: {
+          subIssue: besideOf(ctx, s, i.subIssueId).number,
+          after: at(after),
+          before: at(before),
+        },
+      })
+      .catch(mutationFail("move the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+    };
   },
   /** GitHub's updateIssueIssueType: the type set, or taken off with a null id; one PATCH. */
   async updateIssueIssueType(

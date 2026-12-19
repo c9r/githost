@@ -203,6 +203,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   watches: { account_id: "account" },
   watches_versions: { actor: "account" },
 
+  // Subscriptions: who watches the repository.
+  repo_subscriptions: { account_id: "account" },
+
   // Record: the state the record keeps that a rebuild from git doesn't recover.
   record_history: {},
   record_comment_ids: {},
@@ -228,12 +231,17 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // the repository's, and aren't in the export; the target's Projects add their items again.
   project_items:
     "memberships in this instance's Projects (project-items): the Projects aren't exported",
+  auto_add_projects:
+    "which of this instance's Projects add issues from here by themselves: the Projects aren't exported",
+  auto_add_waiting: "offers to those Projects in flight (project-items/offer)",
   folder_projects:
     "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
   // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through
   // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
   costs:
     "what each agent spent here, on each issue and for each rule that started it (githost#114): shown only to whoever may read that agent's budget, so never copied out",
+  cost_days:
+    "the same spend of a rule by day, for this week's: shown only to whoever may read that agent's budget, so never copied out",
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",
@@ -299,6 +307,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the fork heads this repository stored: a restore is a repository of its own, with every object its pulls reach in its own packs",
   fork_pull_copies:
     "the bytes those hold of pulls whose author can't write: derived, with fork_pull_heads",
+  fork_heads_told:
+    "what this repository's fork heads last told it: a restore is a repository of its own",
   fork_held:
     "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:
@@ -320,6 +330,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the last scan's reachable set, an R2 object under the source's prefix: derived; a restore has none until its first scan, and until then reads every listed pack whole",
   commit_removals:
     "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
+  push_bypasses:
+    "push protection's placeholders and bypasses, each its pusher's for 3 hours at most: work in flight, which a restore drops (a pusher pushes again and takes a new one)",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
 
@@ -333,6 +345,15 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   commits_fts_data: "FTS5's own table for commits_fts",
   commits_fts_docsize: "FTS5's own table for commits_fts",
   commits_fts_idx: "FTS5's own table for commits_fts",
+  wiki_pages:
+    "a wiki's pages for its search: read again from git by the first search",
+  wiki_indexed: "the commit wiki_pages is whole at: derived with it",
+  wiki_pages_fts:
+    "the wiki search's FTS index over wiki_pages: derived with it",
+  wiki_pages_fts_config: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_data: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_docsize: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_idx: "FTS5's own table for wiki_pages_fts",
 
   // Issues: marks, work in flight, derived counts.
   issues_sweep:
@@ -399,18 +420,16 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_secrets_key:
     "the sealed-box key pair for Actions secrets, its private half sealed to this instance and repository: the target makes its own on first use",
 
-  // Overlap: derived from pushes (its migration: nothing here is exported).
-  branch_paths: "derived: rebuilt from the next push of each branch",
-  overlap_pending: "derived: overlap folds in flight",
-  overlap_measured: "derived: rebuilt from the next push of each branch",
-  overlap_seen:
-    "derived: overlap notices already sent; at worst one is sent again",
-  overlap_marks: "the overlap aspect's marks: work in flight",
   // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
   overlap_branches:
     "derived: each open branch's paths, measured again by its pull request's next merge/compute",
   overlaps_backfill:
     "derived: whether this object queued its overlaps backfill",
+
+  // Whether the default branch passes: worked out from checks, which aren't carried.
+  default_checks: "derived: worked out again from the branch's next checks",
+  default_checks_links:
+    "derived: the issues that name a failure, while it lasts",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",
@@ -508,7 +527,10 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   protection: {
     rule: "{bypass: array of account ids, bypassTeams: [{id (team id), slug}], …}, or null",
   },
-  record_history: { author: "{accountId (account, or null), name}" },
+  record_history: {
+    author:
+      "{accountId (account, or null), name, ownerId (account, or null), claimed: {accountId (account, or null), name}}, the last two where there are any",
+  },
   record_comment_ids: {
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',

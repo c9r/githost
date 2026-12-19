@@ -126,6 +126,12 @@ function template(v: unknown): Projects.ProjectTemplate {
         optionId: strOrNull(w["optionId"], "optionId"),
       };
     }),
+    autoArchive:
+      v["autoArchive"] === undefined || v["autoArchive"] === null
+        ? null
+        : isObject(v["autoArchive"])
+          ? parseAutoArchive(v["autoArchive"])
+          : contract("template.autoArchive must be an object"),
     drafts: list(v["drafts"], "template.drafts")
       .slice(0, Projects.MAX_COPIED_DRAFTS)
       .map((d) => {
@@ -264,6 +270,26 @@ function parseTextItems(url: URL): number[] {
   return ids;
 }
 
+/** GET /items/contains: `repoId` and `numbers`, comma-separated, at most MAX_BATCH_ADD. */
+function parseContains(url: URL): {
+  readonly repoId: number;
+  readonly numbers: number[];
+} {
+  const repoId = Number(url.searchParams.get("repoId"));
+  const raw = url.searchParams.get("numbers") ?? "";
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (!Number.isSafeInteger(repoId) || repoId <= 0)
+    return contract("repoId is a repository's id");
+  if (
+    numbers.length > Projects.MAX_BATCH_ADD ||
+    !numbers.every((n) => Number.isSafeInteger(n) && n > 0)
+  )
+    return contract(
+      `numbers takes at most ${String(Projects.MAX_BATCH_ADD)} issue numbers`,
+    );
+  return { repoId, numbers: [...new Set(numbers)] };
+}
+
 /** The most words an archive's search holds, as many as a title of them could need. */
 const MAX_WORDS = 20;
 
@@ -293,6 +319,31 @@ function parseArchiveSet(b: Json): Projects.ArchiveSet {
   return {
     items: items.map((v: unknown) => id(v, "each item")),
     archived,
+  };
+}
+
+function parseItemsAdd(b: Json): Projects.ItemsAdd {
+  const ns = b["numbers"];
+  if (
+    !Array.isArray(ns) ||
+    ns.length === 0 ||
+    ns.length > Projects.MAX_BATCH_ADD
+  )
+    return contract(
+      "numbers must be a list of 1 to " + String(Projects.MAX_BATCH_ADD),
+    );
+  const vs = b["values"] ?? [];
+  if (!Array.isArray(vs) || vs.length > 50)
+    return contract("values must be a list of at most 50");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
+    numbers: ns.map((n: unknown) => id(n, "each number")),
+    values: vs.map((v: unknown) => {
+      if (!isObject(v)) return contract("each value must be an object");
+      return { fieldId: id(v["fieldId"], "fieldId"), value: value(v["value"]) };
+    }),
   };
 }
 
@@ -356,6 +407,30 @@ function parseFactsTold(b: Json): Projects.FactsTold {
     repo: str(b["repo"], "repo"),
     issue,
     extras: extrasOf(b["extras"]),
+  };
+}
+
+function parseAutoArchive(b: Json): Projects.AutoArchiveSave {
+  return {
+    enabled: boolOrNull(b["enabled"], "enabled") ?? false,
+    filter: str(b["filter"], "filter").trim(),
+  };
+}
+
+function parseAutoAdd(b: Json): Projects.AutoAddSave {
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
+    filter: (strOrNull(b["filter"], "filter") ?? "").trim(),
+    enabled: boolOrNull(b["enabled"], "enabled") ?? true,
+  };
+}
+
+function parseAutoAddPatch(b: Json): Projects.AutoAddPatch {
+  return {
+    filter: strOrNull(b["filter"], "filter")?.trim() ?? null,
+    enabled: boolOrNull(b["enabled"], "enabled"),
   };
 }
 
@@ -583,6 +658,14 @@ function parseViewCreate(b: Json): Projects.ViewCreate {
   };
 }
 
+/** PUT /base-role: {role: "none" | "read" | "write" | "admin"}. */
+function parseBaseRole(b: Json): Projects.ProjectRole | "none" {
+  const r = b["role"];
+  return r === "none" || r === "read" || r === "write" || r === "admin"
+    ? r
+    : contract("role is none, read, write or admin");
+}
+
 /**
  * PUT /collaborators: `{collaborators: [{id, login, type: "User" | "Bot", role: "read" | "write" |
  * "admin" | "none"}]}`, at most MAX_COLLABORATORS, the front having resolved each account.
@@ -794,9 +877,82 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
   };
 }
 
+function chartLayoutOf(v: unknown): Projects.ChartLayout {
+  return (
+    Projects.CHART_LAYOUTS.find((l) => l === v) ??
+    contract("layout must be " + Projects.CHART_LAYOUTS.join(", "))
+  );
+}
+
+function filterOf(v: unknown): string | null {
+  const f = strOrNull(v, "filter");
+  if (f !== null && f.length > Projects.MAX_FILTER)
+    return contract(
+      `filter is longer than ${String(Projects.MAX_FILTER)} characters`,
+    );
+  return f === "" ? null : f;
+}
+
+/** POST /charts: every part; groupField, sumField and filter may be null. */
+function parseChartSave(b: Json): Projects.ChartSave {
+  return {
+    name: str(b["name"], "name"),
+    layout: chartLayoutOf(b["layout"]),
+    xField: id(b["xField"], "xField"),
+    groupField: idOrNull(b["groupField"], "groupField"),
+    sumField: idOrNull(b["sumField"], "sumField"),
+    filter: filterOf(b["filter"]),
+  };
+}
+
+/** PATCH /charts/:n: what's present changes; groupField, sumField and filter present and null clear it. */
+function parseChartPatch(b: Json): Partial<Projects.ChartSave> {
+  const out: {
+    -readonly [K in keyof Projects.ChartSave]?: Projects.ChartSave[K];
+  } = {};
+  if (b["name"] !== undefined) out.name = str(b["name"], "name");
+  if (b["layout"] !== undefined) out.layout = chartLayoutOf(b["layout"]);
+  if (b["xField"] !== undefined) out.xField = id(b["xField"], "xField");
+  if (b["groupField"] !== undefined)
+    out.groupField = idOrNull(b["groupField"], "groupField");
+  if (b["sumField"] !== undefined)
+    out.sumField = idOrNull(b["sumField"], "sumField");
+  if (b["filter"] !== undefined) out.filter = filterOf(b["filter"]);
+  return out;
+}
+
+/**
+ * GET /insights's query: `chart` (a saved chart's number; absent, the first), and unsaved changes:
+ * `layout`, `xField`, `groupField`, `sumField` and `filter` (empty: none).
+ */
+function parseInsightsQuery(url: URL): Projects.InsightsQuery {
+  const p = url.searchParams;
+  const num = (name: string): number | null => {
+    const v = p.get(name);
+    return v === null ? null : id(Number(v), name);
+  };
+  const clearable = (name: string): { field: number | null } | null => {
+    const v = p.get(name);
+    if (v === null) return null;
+    return { field: v === "" ? null : id(Number(v), name) };
+  };
+  const layout = p.get("layout");
+  const chart = p.get("chart");
+  const filter = p.get("filter");
+  return {
+    chart: chart === null || chart === "0" ? null : id(Number(chart), "chart"),
+    layout: layout === null ? null : chartLayoutOf(layout),
+    xField: num("xField"),
+    groupField: clearable("groupField"),
+    sumField: clearable("sumField"),
+    filter: filter === null ? null : (filterOf(filter) ?? ""),
+  };
+}
+
 export {
   parseGridQuery,
   parseCollaborators,
+  parseBaseRole,
   parseRoadmapQuery,
   parseViewPageQuery,
   parseViewItemsQuery,
@@ -806,6 +962,12 @@ export {
   parseDraftAdd,
   parseItemConvert,
   parseWorkflowPatch,
+  parseAutoArchive,
+  parseAutoAdd,
+  parseAutoAddPatch,
+  parseChartSave,
+  parseChartPatch,
+  parseInsightsQuery,
   parseCopy,
   parseFieldCreate,
   parseFieldPatch,
@@ -814,9 +976,11 @@ export {
   parseFactsTold,
   parseFolder,
   parseItemAdd,
+  parseItemsAdd,
   parseItemPatch,
   parseItemsQuery,
   parseTextItems,
+  parseContains,
   parsePatch,
   parsePosition,
 };

@@ -134,15 +134,70 @@ const only = (process.env.WEB_ONLY ?? "")
   .split(",")
   .map((s) => s.trim())
   .filter((s) => s !== "");
+// WEB_FOR=page,page: the page files a change reaches (scripts/gate.ts), as apps/web/src/pages names them; run
+// the checks tests/web/pages.json says request them. A page the map doesn't have runs every check.
+const forPages = (process.env.WEB_FOR ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s !== "");
+const pageChecks = ((): Set<string> | undefined => {
+  if (forPages.length === 0) return undefined;
+  const map = JSON.parse(
+    readFileSync(join(root, "tests/web/pages.json"), "utf8"),
+  ) as Record<string, string[]>;
+  const unmapped = forPages.filter((p) => map[p] === undefined);
+  if (unmapped.length > 0) {
+    console.log(
+      `WEB_FOR: tests/web/pages.json has no checks for ${unmapped.join(", ")}: every check runs`,
+    );
+    return undefined;
+  }
+  const names = new Set(forPages.flatMap((p) => map[p] ?? []));
+  console.log(
+    `WEB_FOR: ${String(names.size)} checks request ${forPages.join(", ")}`,
+  );
+  return names;
+})();
+/** Whether only some checks run, so one may not have done what a later one counts on. */
+const filtered = only.length > 0 || pageChecks !== undefined;
+/**
+ * Setup some checks share, made by whichever of them runs first, so that each can run alone
+ * (WEB_ONLY, WEB_FOR) and a whole run makes it once. If it fails, every check that needs it fails
+ * with its error.
+ */
+function once(make: () => Promise<void>): () => Promise<void> {
+  let made: Promise<void> | undefined;
+  return () => (made ??= make());
+}
+/** Whether the check named `name` runs. */
+function selected(name: string): boolean {
+  if (only.length > 0 && !only.some((s) => name.includes(s))) return false;
+  return pageChecks === undefined || pageChecks.has(name);
+}
+/** Whether any check whose name starts with `prefix` (and goes on with what isn't known yet) runs. */
+function selectsSome(prefix: string): boolean {
+  if (
+    only.length > 0 &&
+    !only.some((s) => prefix.includes(s) || s.startsWith(prefix))
+  )
+    return false;
+  return (
+    pageChecks === undefined ||
+    [...pageChecks].some((n) => n.startsWith(prefix))
+  );
+}
 async function check(name: string, fn: () => void | Promise<void>) {
-  if (only.length > 0 && !only.some((s) => name.includes(s))) return;
+  if (!selected(name)) return;
   const t = Date.now();
+  budget.checking(name);
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
     console.log(`FAIL ${name}: ${(e as Error).message}`);
+  } finally {
+    budget.checking("");
   }
 }
 /** Whether a page shows `text`, in its markup or as read: a name set as code inside a sentence still reads as the sentence. */
@@ -277,9 +332,14 @@ interface Page {
   html: string;
 }
 
+/** How many browsers this run has made: each is a visitor at an address of its own. */
+let visitors = 0;
 /** A browser-ish client for the UI: keeps the session and bookmark cookies (and sends `also`, a
- * cookie of the caller's), posts forms with an Origin. */
+ * cookie of the caller's), posts forms with an Origin. Each is its own visitor, at an address of its
+ * own (a /64 of the documentation range, as Cloudflare would name it): one machine runs the whole suite,
+ * so one shared address would spend a stranger's 60 page views a minute for all of them. */
 function browser(session = "", also = "") {
+  const address = `2001:db8:${(0xa000 + ++visitors).toString(16)}::1`;
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
@@ -312,7 +372,10 @@ function browser(session = "", also = "") {
     },
     async get(path: string): Promise<Page> {
       const res = await fetch(BASE + path, {
-        headers: jar() !== "" ? { cookie: jar() } : {},
+        headers: {
+          "cf-connecting-ip": address,
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
         redirect: "manual",
       });
       budget.record("GET", path, res);
@@ -340,6 +403,7 @@ function browser(session = "", also = "") {
         body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
+          "cf-connecting-ip": address,
           // FormData's own names its boundary, so fetch sets it.
           ...(fields instanceof FormData
             ? {}
@@ -1058,28 +1122,40 @@ jobs:
     );
   });
 
-  await check(
-    "sign-in with a human's token sets a session and returns to `next`",
-    async () => {
-      const r = await b.post("/signin?next=%2Freviews", {
-        name: "ada",
-        token: ada.token,
-      });
-      expect(
-        r.status === 303 && r.location === "/reviews",
-        `got ${r.status} ${r.location}`,
-      );
-      expect(
-        b.cookie !== "" && !b.cookie.includes(ada.token),
-        "session cookie set, and it isn't the long-lived token",
-      );
-    },
-  );
+  // Every check from here on reads as ada in this browser, which that check signs in. Left out
+  // (WEB_ONLY, WEB_FOR), sign in here instead.
+  const signIn =
+    "sign-in with a human's token sets a session and returns to `next`";
+  if (!selected(signIn))
+    await b.post("/signin", { name: "ada", token: ada.token });
+  await check(signIn, async () => {
+    const r = await b.post("/signin?next=%2Freviews", {
+      name: "ada",
+      token: ada.token,
+    });
+    expect(
+      r.status === 303 && r.location === "/reviews",
+      `got ${r.status} ${r.location}`,
+    );
+    expect(
+      b.cookie !== "" && !b.cookie.includes(ada.token),
+      "session cookie set, and it isn't the long-lived token",
+    );
+  });
 
   await check(
     "signed in, the docs' header is the app's own (bell and avatar)",
     async () => {
-      const h = await b.get(docsIsland);
+      // The island the signed-out check found, or (that check left out) the one /docs asks for.
+      const island = docsIsland.includes("?")
+        ? docsIsland
+        : must(
+            /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+              (await b.get("/docs")).html,
+            )?.[1],
+            "the header island on /docs",
+          );
+      const h = await b.get(island);
       expect(
         h.status === 200 && /Account: ada/.test(h.html),
         `island: ${h.status}`,
@@ -1150,6 +1226,13 @@ jobs:
       `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}/queue`,
       { auth: asBuilder, body: {} },
     );
+    // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+    // Here and not in atlas, whose inbox the notifications check finds empty.
+    await api(
+      "POST",
+      `${MQV}/pulls/${must(mqPulls[1], "the second mq pull").number}/requested_reviewers`,
+      { auth: asBuilder, body: { reviewers: ["ada"] } },
+    );
   });
   // atlas's wiki (program#395): started in the browser, as a writer starts one (New page, which makes
   // the repository atlas.wiki on its first page), then cloned and pushed with git as an agent would:
@@ -1159,9 +1242,6 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
-  // The sign-in check above signed this browser in, unless WEB_ONLY left that check out.
-  if (only.length > 0)
-    await b.post("/signin", { name: "ada", token: ada.token });
   {
     const started = await b.post("/acceptance/atlas/wiki/_new", {
       action: "save",
@@ -1194,7 +1274,7 @@ jobs:
   await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
-    ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
+    ["/", ["hm-answer", "Queue: add b.txt", "Review<span"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -1252,7 +1332,7 @@ jobs:
         "History of main",
       ],
     ],
-    ["/acceptance/atlas/log", ["builder"]],
+    ["/acceptance/atlas/activity", ["builder"]],
     [
       "/acceptance/atlas/settings",
       ["General", "Default branch", "Repository settings"],
@@ -1523,6 +1603,53 @@ jobs:
           ) &&
           !c.html.includes("<script>alert(1)"),
         `the commit page's diff isn't highlighted as text: ${c.status}`,
+      );
+    },
+  );
+  await check(
+    "Hide whitespace: a reader's choice posts, is remembered and comes back in the address",
+    async () => {
+      const path = "/acceptance/atlas/compare?base=main&head=web-hl";
+      const shown = await b.get(path);
+      expect(
+        shown.status === 200 &&
+          /<form method="post" action="\/-\/diff-view"/.test(shown.html) &&
+          !/name="w" value="1" checked/.test(shown.html),
+        `a reader's compare offers the switch, not ticked: ${shown.status}`,
+      );
+      const on = await b.post("/-/diff-view", { back: path, w: "1" });
+      expect(
+        on.status === 303 && on.location === `${path}&w=1`,
+        `ticked: ${on.status} ${on.location}`,
+      );
+      expect(
+        (on.setCookie ?? "").includes("githost_diff_w=1"),
+        `the choice is remembered: ${on.setCookie}`,
+      );
+      const hidden = await b.get(`${path}&w=1`);
+      expect(
+        hidden.status === 200 &&
+          hidden.html.includes(
+            "Lines that changed only in whitespace aren't marked.",
+          ),
+        `with ?w=1 the page says so: ${hidden.status}`,
+      );
+      const off = await b.post("/-/diff-view", { back: `${path}&w=1` });
+      expect(
+        off.status === 303 &&
+          off.location === path &&
+          (off.setCookie ?? "").includes("githost_diff_w=0"),
+        `unticked: ${off.status} ${off.location} ${off.setCookie}`,
+      );
+      // Somewhere else to go back to is refused: it comes back to the front page.
+      const away = await b.post("/-/diff-view", {
+        back: "https://example.com/",
+        w: "1",
+      });
+      expect(
+        away.status === 303 &&
+          !(away.location ?? "").startsWith("https://example.com"),
+        `another site: ${away.location}`,
       );
     },
   );
@@ -1966,7 +2093,10 @@ jobs:
         (await b.get(`${at}/_edit`)).html,
       )?.[1];
       expect(base !== undefined, "the editor has no base");
-      const off = await b.post(settings, { action: "wiki" });
+      const off = await b.post(settings, {
+        action: "wiki",
+        has_wiki_was: "on",
+      });
       expect(
         done(off).startsWith("The wiki is off."),
         `turning it off: ${off.status} ${off.location ?? ""}`,
@@ -1990,7 +2120,11 @@ jobs:
           late.html.includes("Words nobody should lose."),
         `a save with the wiki off lost its text: ${late.status} ${late.location ?? ""}`,
       );
-      const on = await b.post(settings, { action: "wiki", has_wiki: "on" });
+      const on = await b.post(settings, {
+        action: "wiki",
+        has_wiki: "on",
+        has_wiki_was: "off",
+      });
       expect(done(on) === "The wiki is on.", "it didn't turn on");
       const back = await b.get(at);
       expect(
@@ -2009,10 +2143,11 @@ jobs:
       const empty = await b.get(
         "/notifications?view=participating&repo=acceptance%2Fatlas",
       );
+      // Narrowed to one repository, the empty list names it and leads back to all.
       expect(
-        (empty.status === 200 &&
-          empty.html.includes("No conversations you&#39;re in")) ||
-          empty.html.includes("No conversations you're in"),
+        empty.status === 200 &&
+          /Nothing in atlas you(?:&#39;|')re part of/.test(empty.html) &&
+          empty.html.includes("Show every repository"),
         `blankslate: ${empty.status}`,
       );
       await api(
@@ -2399,8 +2534,9 @@ jobs:
         "no Open an issue box",
       );
       // The default tab sends a message, and the page shows it among what was said to the agent.
+      // Everyone above it is named (the viewer left out), or said as "those above it" past three.
       expect(
-        before.html.includes("Only you, scribe and those above it"),
+        /Only you(?:,| and) scribe\b[^<]* can read this\./.test(before.html),
         "the Message tab doesn't say who can read it",
       );
       const sent = await b.post(page, {
@@ -2523,6 +2659,26 @@ jobs:
           afterEdit.html.includes("· edited"),
         `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
       );
+      // Edited from a copy opened before that: refused, both versions shown, and theirs kept.
+      const late = await b.post(pr, {
+        action: "edit-comment",
+        entry: String(id),
+        markdown: "No second pass needed.",
+        markdown_was: "The quoting notes need a second pass.",
+      });
+      expect(
+        late.status === 409 &&
+          /<textarea[^>]*name="markdown"[^>]*>\s*No second pass needed\./.test(
+            late.html,
+          ) &&
+          /name="markdown_was"[^>]*value="The quoting notes need a third pass\."/.test(
+            late.html,
+          ) &&
+          late.html.includes("Save my version"),
+        `an edit of a comment changed since: ${late.status} ${late.location}`,
+      );
+      const cv = await audit(`${pr} (edit conflict)`, late.html);
+      expect(cv.length === 0, cv.join("\n    "));
       const del = await b.get(`${pr}?delete-comment=${id}`);
       expect(del.html.includes("Delete this comment?"), "Delete asks first");
       const dv = await audit(`${pr}?delete-comment`, del.html);
@@ -2541,7 +2697,9 @@ jobs:
     },
   );
   const liveJob = { job: undefined as FakeJob | undefined };
-  await check("Actions: runs played a job at a time", async () => {
+  // The runs the Actions checks and the subrequests check read. A check that needs them awaits
+  // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
+  const seedCi = once(async () => {
     const main = must(commits[0], "atlas's first commit").oid;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
@@ -2633,6 +2791,7 @@ jobs:
     });
     Object.assign(ci, { done, live, main });
   });
+  await check("Actions: runs played a job at a time", seedCi);
 
   const ciPages = (): PageChecks => [
     [
@@ -2688,7 +2847,11 @@ jobs:
       "no Actions tab",
     );
   });
-  // `ci` is filled in (Object.assign) only once its seeding check passes: presence, read with `in`.
+  // These checks are named for the runs' ids, so they're known only once the runs are played; when
+  // some of them are picked to run alone, play the runs first. `ci` is filled in (Object.assign) only
+  // once its seeding passes: presence, read with `in`.
+  if (selectsSome("page /acceptance/atlas/actions"))
+    await seedCi().catch(() => undefined);
   for (const [path, texts] of "done" in ci ? ciPages() : []) {
     await check(`page ${path} renders CI and is axe-clean`, async () => {
       const r = await b.get(path);
@@ -2705,6 +2868,7 @@ jobs:
   await check(
     "Actions: a reader sees runs but no re-run or cancel",
     async () => {
+      await seedCi();
       const c = browser();
       await c.post("/signin", {
         name: AGENT_LOGIN("critic"),
@@ -2736,6 +2900,7 @@ jobs:
   await check(
     "Actions: re-run failed jobs and cancel through the run page's forms",
     async () => {
+      await seedCi();
       const before = runner.jobs.length;
       const p = await b.post(
         `/acceptance/atlas/actions/runs/${ci.done.runId}`,
@@ -2786,17 +2951,24 @@ jobs:
     },
   );
 
+  // critic's fork of atlas, which this Actions check and the code search checks use: made by the
+  // first of them that runs. An owned agent forks into its owner's account: read where it landed
+  // from the answer.
+  const forked = { name: "" };
+  const atlasFork = once(async () => {
+    forked.name = (
+      await api<{ full_name: string }>("POST", `${V3}/forks`, {
+        auth: `Bearer ${critic.token}`,
+        body: { name: "atlas-fork" },
+      })
+    ).full_name;
+  });
   await check(
     "Actions: a fork's run waits for approval; the PR and the run page offer Approve to writers only, and it's axe-clean",
     async () => {
       // critic reads atlas: her fork and her pull request from it are an outside contribution.
-      // An owned agent forks into its owner's account: read where it landed from the answer.
-      const fork = (
-        await api<{ full_name: string }>("POST", `${V3}/forks`, {
-          auth: `Bearer ${critic.token}`,
-          body: { name: "atlas-fork" },
-        })
-      ).full_name;
+      await atlasFork();
+      const fork = forked.name;
       const forkOwner = fork.split("/")[0] ?? "";
       const fremote = `${BASE.replace("://", `://critic:${encodeURIComponent(critic.token)}@`)}/${fork}.git`;
       const fw = join(tmp, "web-fork");
@@ -3068,53 +3240,59 @@ jobs:
     },
   );
 
+  // atlas and critic's fork both indexed, and ada invited to read the fork: what the code search
+  // checks search. Made by the first of them that runs.
+  const searchable = once(async () => {
+    await atlasFork();
+    const atlas = await api<{ default_branch: string }>(
+      "GET",
+      "/api/v3/repos/acceptance/atlas",
+    );
+    const head = (
+      await api<{ commit: { sha: string } }>(
+        "GET",
+        `/api/v3/repos/acceptance/atlas/branches/${atlas.default_branch}`,
+      )
+    ).commit.sha;
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if (
+        (
+          await api<{ indexed: string | null }>(
+            "GET",
+            "/api/v3/search/index/acceptance/atlas",
+          )
+        ).indexed === head
+      )
+        break;
+      expect(Date.now() - t < 60_000, "atlas never indexed");
+    }
+    // The fork is critic's home's, private as atlas is: ada reads it once invited.
+    await grant("acceptance-agents/atlas-fork", ada, "pull", critic);
+    // It holds the same README.md. Nothing has moved its branch since it was forked, so the first
+    // search of it is what asks for its index: ask, then wait. Named by repo:,
+    // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
+    // just the forks. Without repo:, code search answers with the hint to add one.
+    await b.get("/acceptance-agents/atlas-fork/search?q=toolkit&type=code");
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if (
+        (
+          await api<{ indexed: string | null }>(
+            "GET",
+            "/api/v3/search/index/acceptance-agents/atlas-fork",
+          )
+        ).indexed !== null
+      )
+        break;
+      expect(
+        Date.now() - t < 60_000,
+        "acceptance-agents/atlas-fork never indexed",
+      );
+    }
+  });
   await check(
     "search: Code results with highlighted matches once the default branch is indexed, axe-clean",
     async () => {
-      const atlas = await api<{ default_branch: string }>(
-        "GET",
-        "/api/v3/repos/acceptance/atlas",
-      );
-      const head = (
-        await api<{ commit: { sha: string } }>(
-          "GET",
-          `/api/v3/repos/acceptance/atlas/branches/${atlas.default_branch}`,
-        )
-      ).commit.sha;
-      for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
-        if (
-          (
-            await api<{ indexed: string | null }>(
-              "GET",
-              "/api/v3/search/index/acceptance/atlas",
-            )
-          ).indexed === head
-        )
-          break;
-        expect(Date.now() - t < 60_000, "atlas never indexed");
-      }
-      // The fork (an earlier check) is critic's home's, private as atlas is: ada reads it once invited.
-      await grant("acceptance-agents/atlas-fork", ada, "pull", critic);
-      // It holds the same README.md. Nothing has moved its branch since it was forked, so the first
-      // search of it is what asks for its index: ask, then wait. Named by repo:,
-      // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
-      // just the forks. Without repo:, code search answers with the hint to add one.
-      await b.get("/acceptance-agents/atlas-fork/search?q=toolkit&type=code");
-      for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
-        if (
-          (
-            await api<{ indexed: string | null }>(
-              "GET",
-              "/api/v3/search/index/acceptance-agents/atlas-fork",
-            )
-          ).indexed !== null
-        )
-          break;
-        expect(
-          Date.now() - t < 60_000,
-          "acceptance-agents/atlas-fork never indexed",
-        );
-      }
+      await searchable();
       // Code is searched on a repository's page (repo: implied).
       const one = "/acceptance/atlas/search?q=toolkit&type=code";
       const moved = "/search?q=toolkit&type=code";
@@ -3162,6 +3340,7 @@ jobs:
   await check(
     "search: code in two repositories, the second named with repo:, and fork:only",
     async () => {
+      await searchable();
       const both =
         "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork&type=code";
       const forks =
@@ -3289,6 +3468,11 @@ jobs:
           ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"],
         ],
         ["/search?type=issues", ["Involving you", "involve you"]],
+        // A repository as it's written everywhere, and an owner's name: theirs are a link away.
+        ["/search?q=acceptance%2Fatlas", ['href="/acceptance/atlas"']],
+        ["/search?q=ada", ["See ada's repositories"]],
+        // A later page is the one asked for, never the first again.
+        ["/search?q=atlas&cursor=r980", ["No results"]],
         [
           "/search?q=Initial&type=commits",
           ["Commits are searched per repository"],
@@ -3516,17 +3700,22 @@ jobs:
     },
   );
 
+  // acceptance/blank, a repository with no commits, which the empty-state check and the project
+  // starter's use: made by the first of them that runs.
+  const blankRepo = once(async () => {
+    await api("POST", "/acceptance/repos", {
+      body: { name: "blank", writers: ["builder"], readers: [] },
+    });
+  });
   await check(
     "an empty repository's pages show empty states, not errors, and are axe-clean",
     async () => {
-      await api("POST", "/acceptance/repos", {
-        body: { name: "blank", writers: ["builder"], readers: [] },
-      });
+      await blankRepo();
       const blanks: [path: string, text: string][] = [
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "No commits yet"],
-        ["/acceptance/blank/log", "No branch or tag updates"],
+        ["/acceptance/blank/activity", "No branch or tag updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         // Projects lists the linked Projects: none yet, and how one is linked.
@@ -3678,7 +3867,7 @@ jobs:
       const r = await b.get("/acceptance/atlas/settings/branches/main");
       expect(r.status === 200, `rule page: status ${r.status}`);
       for (const t of [
-        "How a change lands",
+        "How a change gets in",
         "A pull request with 1 approval",
         "Required checks",
         "githost runs it",
@@ -3704,6 +3893,7 @@ jobs:
       const on = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "3",
         "q-minMerge": "1",
@@ -3722,6 +3912,7 @@ jobs:
       const bad = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "0",
         "q-minMerge": "1",
@@ -3733,7 +3924,7 @@ jobs:
         bad.status === 200 && bad.html.includes("a whole number from 1 to 100"),
         `queue out of range: status ${bad.status}`,
       );
-      const off = await b.post(path, { action: "queue" });
+      const off = await b.post(path, { action: "queue", queue_was: "on" });
       expect(off.status === 303, `queue off: status ${off.status}`);
       const after = await b.get(path);
       expect(
@@ -3810,14 +4001,19 @@ jobs:
     },
   );
 
+  // ada's agent ada-bot, which the account, invitation, access and key checks use: made by the
+  // first of them that runs.
+  const adaBot = once(async () => {
+    await principal(adaClaimed.session, {
+      kind: "agent",
+      name: "ada-bot",
+      ownerToken: ada.token,
+    });
+  });
   await check(
     "accounts: a bot's profile shows its owner; /<login> serves orgs and users, and sends agents to their page",
     async () => {
-      await principal(adaClaimed.session, {
-        kind: "agent",
-        name: "ada-bot",
-        ownerToken: ada.token,
-      });
+      await adaBot();
       const r = await b.get("/agents/ada/ada-bot");
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
       // Its header's line of who started it says whose it is: ada, signed in, reads "started by
@@ -4025,13 +4221,18 @@ jobs:
     },
   );
 
+  // The organization guild, which the org checks and the subrequests check use: made by the first
+  // of them that runs. An administrator names only themselves an organization's owner; only people
+  // are members.
+  const guild = once(async () => {
+    await api("POST", "/api/orgs", {
+      body: { login: "guild", owners: ["ada"] },
+    });
+  });
   await check(
     "accounts: an org lists its members to members only; Your organizations is in the avatar menu",
     async () => {
-      // An administrator names only themselves an organization's owner; only people are members.
-      await api("POST", "/api/orgs", {
-        body: { login: "guild", owners: ["ada"] },
-      });
+      await guild();
       const people = await b.get("/orgs/guild/people");
       expect(people.status === 200, `/orgs/guild/people: ${people.status}`);
       expect(
@@ -4088,6 +4289,7 @@ jobs:
   await check(
     "invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean",
     async () => {
+      await adaBot();
       // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
       const rhea = await principal(adaClaimed.session, {
         kind: "user",
@@ -4420,7 +4622,7 @@ jobs:
         "gone's kept tip",
       );
 
-      const history = "/acceptance/keep/log?ref=refs%2Fheads%2Ftips";
+      const history = "/acceptance/keep/activity?ref=refs%2Fheads%2Ftips";
       const h = await b.get(history);
       expect(
         h.status === 200 &&
@@ -4493,7 +4695,10 @@ jobs:
       );
 
       // Remove a commit: asking only starts a look, so the repository is left as it was.
-      const removals = "/acceptance/keep/log/removals";
+      const removals = "/acceptance/keep/activity/removals";
+      // Where it used to be, which pushes' messages and comments link to: sent on.
+      const was = await b.get("/acceptance/keep/log/removals");
+      expect(was.status === 301, `the old address: ${was.status}`);
       const form = await b.get(removals);
       expect(
         form.status === 200 && form.html.includes("First, change the secret"),
@@ -4732,20 +4937,35 @@ jobs:
   await check(
     "mark as seen empties 'since you last looked', on every device: the marker is the person's, not a cookie",
     async () => {
+      // Home offers "I'm caught up" once an agent ada answers for has said something: one of her own
+      // says so here, so this doesn't rest on an earlier check having got that far.
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const noter = await api<{ token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          ...ada$,
+          body: { name: "noter" },
+        },
+      );
+      await api("POST", "/api/v3/user/statuses", {
+        auth: `Bearer ${noter.token}`,
+        body: { text: "Reading the notes." },
+      });
       const home = await b.get("/");
       const at = /name="at" value="(\d+)"/.exec(home.html)?.[1];
       expect(at !== undefined, "no mark-as-seen form");
       const r = await b.post("/seen", { at });
       expect(r.status === 303, `mark as seen: ${r.status}`);
       expect(
-        (await b.get("/")).html.includes("Nothing new since then."),
+        (await b.get("/")).html.includes("nothing is new."),
         "still shows old activity",
       );
       // A second session for the same person (another device) has caught up too.
       const other = browser();
       await other.post("/signin", { name: "ada", token: ada.token });
       expect(
-        (await other.get("/")).html.includes("Nothing new since then."),
+        (await other.get("/")).html.includes("nothing is new."),
         "another session still shows old activity",
       );
     },
@@ -4775,6 +4995,15 @@ jobs:
         )
       ).find((r) => r.title === "Add dialect notes");
       expect(r3 !== undefined, "third review not opened");
+      // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+      await api(
+        "POST",
+        `/api/v3/repos/acceptance/atlas/pulls/${r3.number}/requested_reviewers`,
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { reviewers: ["ada"] },
+        },
+      );
       const section = (html: string, id: string) =>
         html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
       // The Overview reads the review index, which events reach through a queue: poll until it shows
@@ -4842,6 +5071,19 @@ jobs:
           "title=Turn lint on",
         );
         const sha = (await git(w, "rev-parse", "HEAD")).trim();
+        const lintPull = (
+          await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
+        ).find((p) => p.title === "Turn lint on");
+        expect(lintPull !== undefined, "the lint pull request not opened");
+        // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+        await api(
+          "POST",
+          `/api/v3/repos/acceptance/atlas/pulls/${lintPull.number}/requested_reviewers`,
+          {
+            auth: `Bearer ${builder.token}`,
+            body: { reviewers: ["ada"] },
+          },
+        );
         const status = (state: string) =>
           api("POST", `${A}/statuses/${sha}`, {
             auth: `Bearer ${builder.token}`,
@@ -5557,7 +5799,11 @@ jobs:
       // The page is still open from before that commit: hello.md isn't what it showed.
       r = await b.post(here, form(opened(page.html), { "hello.md": "Old.\n" }));
       expect(
-        r.status === 200 && r.html.includes("Someone changed notes/hello.md"),
+        // Who changed it, linked to the file as it is now (ada's own commit, just before).
+        r.status === 200 &&
+          /> changed <a href="[^"]*notes%2Fhello\.md"[^>]*>notes\/hello\.md<\/a>\s*<time/.test(
+            r.html,
+          ),
         `stale: ${r.status} ${r.location}`,
       );
       expect((await now("notes/hello.md")) === "Hello again.", "written over");
@@ -5573,6 +5819,127 @@ jobs:
       expect(
         r.status === 200 && r.html.includes("more than 1 MiB"),
         `too large: ${r.status} ${r.location}`,
+      );
+    },
+  );
+
+  await check(
+    "Releases: drafted, edited, published and deleted from the pages; two people editing one lose neither's notes",
+    async () => {
+      const R = "/acceptance/atlas/releases";
+      const list = await b.get(R);
+      expect(
+        list.html.includes(`${R}/new`),
+        "the list doesn't offer a new release",
+      );
+      const fresh = await b.get(`${R}/new?tag=v9.0.0`);
+      expect(
+        fresh.status === 200 && fresh.html.includes('value="v9.0.0"'),
+        `new: ${fresh.status}`,
+      );
+      const unescaped = (v: string) =>
+        v.replace(
+          /&(?:#39|#x27|quot|#34|amp);/g,
+          (e) => ({ "&quot;": '"', "&#34;": '"', "&amp;": "&" })[e] ?? "'",
+        );
+      // What the form carries of the release it opened: hidden inputs, the body's included.
+      const held = (html: string) =>
+        Object.fromEntries(
+          [...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
+            .filter(([, k]) => /_was$|^id$|^draft$/.test(k ?? ""))
+            .map(([, k, v]) => [k ?? "", unescaped(v ?? "")]),
+        ) as Record<string, string>;
+      const typed = {
+        tag: "v9.0.0",
+        target: "main",
+        name: "Nine",
+        body: "First notes.",
+        latest: "on",
+      };
+      // Refused, the form comes back with what was typed.
+      let r = await b.post(`${R}/new`, { ...typed, tag: "v 9", do: "draft" });
+      expect(
+        r.status === 200 &&
+          unescaped(r.html).includes("can't be a tag") &&
+          r.html.includes("First notes."),
+        `a bad tag: ${r.status} ${r.location}`,
+      );
+      r = await b.post(`${R}/new`, { ...typed, do: "draft" });
+      expect(
+        said(r, "done").startsWith("Draft saved."),
+        `draft: ${r.status} ${r.location}`,
+      );
+      const at = `${R}/tag/v9.0.0`;
+      const anyone = await browser().get(at);
+      expect(anyone.status !== 200, "a draft is shown signed out");
+
+      const edit = `${R}/edit/v9.0.0`;
+      const ada = await b.get(edit);
+      const hale = await hb.get(edit);
+      expect(
+        ada.status === 200 && ada.html.includes("First notes."),
+        `edit: ${ada.status}`,
+      );
+      r = await hb.post(edit, {
+        ...typed,
+        ...held(hale.html),
+        body: "Hale's notes.",
+        do: "draft",
+      });
+      expect(r.status === 303, `hale's save: ${r.status}`);
+      r = await b.post(edit, {
+        ...typed,
+        ...held(ada.html),
+        body: "Ada's notes.",
+        do: "draft",
+      });
+      expect(
+        r.status === 409 &&
+          unescaped(r.html).includes("Someone changed this release") &&
+          unescaped(r.html).split("Hale's notes.").length === 3 &&
+          unescaped(r.html).includes("Ada's notes."),
+        `both edits: ${r.status} ${r.location}`,
+      );
+      r = await b.post(edit, {
+        ...typed,
+        ...held(r.html),
+        body: "Both notes.",
+        do: "publish",
+      });
+      expect(
+        said(r, "done") === "v9.0.0 is published.",
+        `publish: ${r.status} ${r.location}`,
+      );
+      const shown = await b.get(at);
+      expect(shown.html.includes("Both notes."), "the notes aren't shown");
+      await git(w, "fetch", "-q", remote, "refs/tags/v9.0.0");
+
+      const ask = await b.get(`${at}?confirm=delete`);
+      const { id = "" } = held(ask.html);
+      expect(
+        id !== "" && ask.html.includes("and its commit stay"),
+        "no confirmation",
+      );
+      r = await b.post(at, { action: "delete", id });
+      expect(
+        said(r, "done") === "Deleted the release v9.0.0.",
+        `delete: ${r.status} ${r.location}`,
+      );
+      expect((await b.get(at)).status === 404, "it's still there");
+      // Its tag stays.
+      await git(w, "fetch", "-q", remote, "refs/tags/v9.0.0");
+      // Deleted under an open editor, the text comes back, and saving makes the release again.
+      r = await b.post(edit, {
+        ...typed,
+        ...held(hale.html),
+        body: "Late notes.",
+        do: "draft",
+      });
+      expect(
+        r.status === 409 &&
+          r.html.includes("deleted this release") &&
+          r.html.includes("Late notes."),
+        `gone: ${r.status} ${r.location}`,
       );
     },
   );
@@ -5917,6 +6284,34 @@ jobs:
           i.reactions.eyes === 1,
         `issue ${JSON.stringify({ c: i.comments, l: i.labels, a: i.assignees, r: i.reactions })}`,
       );
+      // Pressed again, it's taken back: the issue's own, and a comment's.
+      const reacted = async (target: string, on: boolean) => {
+        const { html } = await b.get(page);
+        const of = html.split(`name="target" value="${target}"`)[1] ?? "";
+        const button =
+          /value="(?:off:)?eyes"[^>]*aria-pressed="(true|false)"/.exec(
+            of.split("</form>")[0] ?? "",
+          );
+        expect(
+          button?.[1] === String(on),
+          `${target}: eyes should read pressed=${String(on)}: ${button?.[0]}`,
+        );
+      };
+      const comment = /name="target" value="(comment:\d+)"/.exec(
+        (await b.get(page)).html,
+      )?.[1];
+      expect(comment !== undefined, "the comment takes no reactions");
+      await b.post(page, { action: "react", target: comment, content: "eyes" });
+      for (const target of [`issue:${issueN}`, comment]) {
+        await reacted(target, true);
+        r = await b.post(page, {
+          action: "react",
+          target,
+          content: "off:eyes",
+        });
+        expect(said(r, "done") === "Reaction removed.", `${r.location}`);
+        await reacted(target, false);
+      }
       r = await b.post(page, { action: "close-not-planned", body: "" });
       i = await api<Issue>(
         "GET",
@@ -6383,13 +6778,15 @@ jobs:
           !p.html.slice(row, msg).includes('<tr class="ctx"'),
         `annotation not under README.md:${line} (row ${row}, message ${msg})`,
       );
+      // A scoped style may give the component's tags an attribute (data-astro-cid-…): match the tag.
       expect(
-        !p.html.includes("<code>RFC 4180</code>"),
+        !/<code[^>]*>RFC 4180<\/code>/.test(p.html),
         "annotation text not escaped",
       );
       // Its `code` is set as code; its title (a rule id) is meta after the message, not a prefix.
       expect(
-        p.html.includes("<code>csv.ts</code>") && !p.html.includes("`csv.ts`"),
+        /<code[^>]*>csv\.ts<\/code>/.test(p.html) &&
+          !p.html.includes("`csv.ts`"),
         "the annotation's `code` isn't set as code",
       );
       expect(
@@ -6431,9 +6828,11 @@ jobs:
       // `notes` merges cleanly with what main gets next; `clash` changes the same line.
       await git(uw, "checkout", "-q", "-b", "notes");
       await commit("NOTES.md", "Notes.\n", "Add notes");
+      await git(uw, "checkout", "-q", "-b", "late", "main");
+      await commit("LATE.md", "Late.\n", "Add late");
       await git(uw, "checkout", "-q", "-b", "clash", "main");
       await commit("README.md", "# clash\n", "Rename it");
-      await git(uw, "push", "-q", uremote, "main", "notes", "clash");
+      await git(uw, "push", "-q", uremote, "main", "notes", "late", "clash");
       await git(uw, "checkout", "-q", "main");
       await commit("README.md", "# ahead\n", "Move main on");
       await git(uw, "push", "-q", uremote, "main");
@@ -6506,6 +6905,22 @@ jobs:
         (await settled(notes.number)).head.sha === notes.head.sha,
         "a refused update moved the branch",
       );
+      // Said in the merge box, where it was pressed, and nowhere else.
+      const saidInBox = async (at: string | null, words: string) => {
+        expect(
+          /[?&]at=merge#merge$/.test(at ?? ""),
+          `not back to the merge box: ${at}`,
+        );
+        const { html } = await b.get((at ?? "").replace(/#.*/, ""));
+        const [above = "", below = ""] = html.split('id="merge"');
+        expect(
+          below.includes(words) &&
+            below.includes("data-focus-on-load") &&
+            !above.includes(words),
+          `"${words}" isn't said in the merge box alone`,
+        );
+      };
+      await saidInBox(r.location, "someone pushed to it");
 
       r = await b.post(path, {
         action: "update-branch",
@@ -6516,6 +6931,7 @@ jobs:
         said(r, "done").startsWith("Branch updated"),
         `update: ${r.location}`,
       );
+      await saidInBox(r.location, "Branch updated");
       const after = await settled(notes.number);
       await git(uw, "fetch", "-q", uremote, "main", "notes");
       expect(after.head.sha !== notes.head.sha, "the branch didn't move");
@@ -6550,6 +6966,97 @@ jobs:
       expect(
         (await settled(clash.number)).head.sha === clash.head.sha,
         "a refused update moved the conflicting branch",
+      );
+
+      // Asking its author to rebase says so in the button's place, until they push again.
+      const asks = /name="body" value="([^"]*Please rebase[^"]*)"/;
+      const ask = asks.exec(box((await b.get(clashPath)).html))?.[1];
+      expect(ask !== undefined, "a conflict doesn't offer to ask its author");
+      r = await b.post(clashPath, {
+        action: "comment",
+        at: "merge",
+        body: ask.replaceAll("&#96;", "`"),
+      });
+      await saidInBox(r.location, "You asked");
+      expect(
+        !(await b.get((r.location ?? "").replace(/#.*/, ""))).html.includes(
+          "Comment posted",
+        ),
+        "asking for a rebase is said twice: Comment posted, then You asked",
+      );
+      page = await b.get(clashPath);
+      expect(
+        /You asked [^<]* to rebase/.test(box(page.html)) &&
+          /href="#issuecomment-\d+"/.test(box(page.html)) &&
+          !asks.test(box(page.html)),
+        "someone who asked for a rebase isn't told they have",
+      );
+      await git(uw, "checkout", "-q", "clash");
+      await commit("README.md", "# clash again\n", "Rename it again");
+      await git(uw, "push", "-q", uremote, "clash");
+      await git(uw, "checkout", "-q", "main");
+      await settled(clash.number);
+      expect(
+        asks.test(box((await b.get(clashPath)).html)),
+        "after a push that still conflicts, they can't ask again",
+      );
+
+      // Its author, held to a rule that asks for no approval, isn't told that someone else approves.
+      const late = await api<Pull>("POST", `${U}/pulls`, {
+        body: { title: "Take late", head: "late", base: "main" },
+      });
+      const latePath = `/acceptance/behind/pull/${late.number}`;
+      await settled(late.number);
+      const held = box((await b.get(latePath)).html);
+      expect(
+        held.includes('data-blocker="strict"') &&
+          !held.includes("someone other than") &&
+          !held.includes('name="bypass"'),
+        `held to the rule: ${held.replace(/<[^>]+>/g, " ").slice(0, 400)}`,
+      );
+      // An administrator the rule leaves out reads the same, and may merge past it only on purpose.
+      await api("PUT", `${U}/branches/main/protection`, {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: false,
+          restrictions: null,
+        },
+      });
+      page = await b.get(latePath);
+      const may = box(page.html);
+      expect(
+        may.includes('data-blocker="strict"') &&
+          may.includes('data-blocker="required_status_checks"') &&
+          may.includes(offers) &&
+          !may.includes("Ready to merge") &&
+          !may.includes("All requirements are met") &&
+          may.includes('name="bypass"') &&
+          may.includes("Bypass the rule and merge") &&
+          !may.includes("Merge into "),
+        `let past the rule: ${may.replace(/<[^>]+>/g, " ").slice(0, 600)}`,
+      );
+      const skips = await audit(latePath, page.html);
+      expect(skips.length === 0, skips.join("\n    "));
+      const merge = { action: "merge", method: "merge", head: late.head.sha };
+      r = await b.post(latePath, merge);
+      expect(
+        said(r, "failed") !== "" &&
+          (await settled(late.number)).merged === false,
+        `a plain merge skipped the rule: ${r.location}`,
+      );
+      r = await b.post(latePath, { ...merge, bypass: "1" });
+      expect(said(r, "done").startsWith("Merged"), `bypass: ${r.location}`);
+      const words =
+        /bypassing the rule[\s\S]{0,200}pending check[\s\S]{0,60}ci/;
+      expect(
+        words.test(box((await b.get(latePath)).html)),
+        "the merged box doesn't say the rule was bypassed",
+      );
+      await until(
+        () => b.get("/activity"),
+        (p) => /bypassing its rule[\s\S]{0,80}pending check ci/.test(p.html),
+        "Activity to say the rule was bypassed",
       );
     },
   );
@@ -6616,7 +7123,8 @@ jobs:
       expect(
         box.includes('data-blocker="required_status_checks"') &&
           box.includes("Required check failing") &&
-          box.includes('href="https://ci.example/gate/1"'),
+          // A check that wrote a summary links to its own page here (lib/format.ts checkHref).
+          /href="\/acceptance\/gated\/runs\/\d+"/.test(box),
         "the failing required check isn't listed with a link to its run",
       );
       expect(
@@ -6652,6 +7160,7 @@ jobs:
   await check(
     "a writer starts a project from the Projects page: one commit, said so; again is refused; an empty repository offers no form",
     async () => {
+      await blankRepo();
       const { url: surl } = await api<{ url: string }>(
         "POST",
         "/acceptance/repos",
@@ -7265,25 +7774,16 @@ jobs:
         },
       );
 
-      // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
-      // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
-      // once it's been read.
+      // Agents: guide's words are on /agents, newest first, and builder, an agent of someone else's,
+      // isn't. What's ready for her review is Home's to say, not this page's.
       const agents = await until(
         () => b.get("/agents"),
-        (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
-        "the pull request ready for ada on /agents",
+        (x) => x.html.includes("Reading the ferry"),
+        "guide's status on /agents",
       );
-      const readyGroup = agents.html.slice(
-        agents.html.indexOf('id="needs-h"'),
-        agents.html.indexOf('id="wrong-h"'),
-      );
-      const teamPart = agents.html.slice(agents.html.indexOf('id="team-h"'));
       expect(
-        readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">Add the ferry times</a>") &&
-          teamPart.includes("Reading the ferry") &&
-          !teamPart.includes("Drawing the"),
-        `guide, ready for her: ${readyGroup.slice(0, 600)}`,
+        !agents.html.includes("Drawing the"),
+        "builder, someone else's agent, is on ada's /agents",
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));
@@ -7467,9 +7967,7 @@ jobs:
         worked > rec.html.indexOf(">Status<") &&
           rec.html.indexOf("Fix the nav", worked) > worked &&
           />Next</.test(rec.html.slice(worked)) &&
-          rec.html.includes(
-            'aria-label="Move or archive “Write the launch copy”"',
-          ),
+          rec.html.includes('aria-label="Move “Write the launch copy”"'),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
       const none = await b.get("/acceptance/brd/projects/nowhere");
@@ -7478,21 +7976,19 @@ jobs:
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
       // commits the card's rank (and column) as them, and the page drawn after shows it there.
       expect(
-        /aria-label="Move or archive “Write the launch copy”"/.test(r.html) &&
+        /aria-label="Move “Write the launch copy”"/.test(r.html) &&
           /name="to" value="top"(?![^>]*disabled)[^>]*>Move to top/.test(
-            r.html.slice(
-              r.html.indexOf("Move or archive “Write the launch copy”"),
-            ),
+            r.html.slice(r.html.indexOf("Move “Write the launch copy”")),
           ) &&
           /name="to" value="up" disabled[^>]*>Move up/.test(
-            r.html.slice(r.html.indexOf("Move or archive “Fix the nav”")),
+            r.html.slice(r.html.indexOf("Move “Fix the nav”")),
           ) &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
       const outsider = await browser().get(page);
       expect(
-        !outsider.html.includes('aria-label="Move or archive “'),
+        !outsider.html.includes('aria-label="Move “'),
         "someone signed out gets no Move menu",
       );
       const moved = await b.post(page, {
@@ -7622,7 +8118,7 @@ jobs:
         `lanes by name, nobody's last, done folded, said in the summary: ${lanes.status}`,
       );
       const menu = lanes.html.slice(
-        lanes.html.indexOf("Move or archive “Write the launch copy”"),
+        lanes.html.indexOf("Move “Write the launch copy”"),
       );
       expect(
         !/name="to" value="top"/.test(menu.slice(0, menu.indexOf("</form>"))) &&
@@ -8268,9 +8764,7 @@ jobs:
         "a file's labels and assignees show",
       );
       expect(
-        /#\d+<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
-          r.html,
-        ),
+        /<span[^>]*>#\d+ · Doing\b/.test(r.html.replace(/\s+/g, " ")),
         `an open issue file says its board column after its number: ${/Underline the current tab[\s\S]{0,400}/.exec(r.html)?.[0] ?? "no row"}`,
       );
       const v = await audit(page, r.html);
@@ -9039,6 +9533,7 @@ jobs:
         action: "policy",
         join: "domains",
         domains: "example.com",
+        verifiedEmail_was: "off",
       });
       expect(
         saved.status === 303 && saved.location!.includes("done="),
@@ -9771,6 +10266,17 @@ jobs:
     },
   );
 
+  // ada/e2e-new, made on the New repository form, which the access and key checks use too: made by
+  // the first of them that runs.
+  const newRepo: { made?: Awaited<ReturnType<typeof b.post>> } = {};
+  const e2eNew = once(async () => {
+    newRepo.made = await b.post("/new", {
+      owner: "ada",
+      name: "e2e-new",
+      visibility: "private",
+      description: "A new one",
+    });
+  });
   await check(
     "new repository: + menu → /new, create ada/e2e-new, land on it; a taken name is refused on the form; axe-clean",
     async () => {
@@ -9788,12 +10294,8 @@ jobs:
       );
       const v = await audit("/new", r.html);
       expect(v.length === 0, `/new: ${v.join("\n    ")}`);
-      const made = await b.post("/new", {
-        owner: "ada",
-        name: "e2e-new",
-        visibility: "private",
-        description: "A new one",
-      });
+      await e2eNew();
+      const made = must(newRepo.made, "the form's answer");
       expect(
         made.status === 303 && made.location === "/ada/e2e-new",
         `create: ${made.status} ${made.location ?? /Not yet\.[\s\S]{0,300}/.exec(made.html.replace(/<[^>]+>/g, " "))?.[0]}`,
@@ -9828,6 +10330,7 @@ jobs:
   await check(
     "repository General: change visibility through the Danger zone's Confirm; acceptance's can't; axe-clean",
     async () => {
+      await e2eNew();
       const page = "/ada/e2e-new/settings";
       const g = await b.get(page);
       expect(
@@ -9893,6 +10396,8 @@ jobs:
   await check(
     "repository access: add an agent limited to refs and folders, change its role without lifting either, remove it through Confirm; axe-clean",
     async () => {
+      await adaBot();
+      await e2eNew();
       const page = "/ada/e2e-new/settings/access";
       const r = await b.get(`${page}?add=1`);
       expect(
@@ -9941,12 +10446,22 @@ jobs:
         new RegExp(`name="${name}"[^>]*>([^<]*)</textarea>`).exec(
           edit.html,
         )?.[1] ?? "";
+      const was = {
+        permission_was: "push",
+        patterns_was: field("patterns"),
+        paths_was: field("paths"),
+      };
+      expect(
+        edit.html.includes('name="permission_was" value="push"'),
+        "the change form doesn't say what it started from",
+      );
       await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "maintain",
         patterns: field("patterns"),
         paths: field("paths"),
+        ...was,
       });
       const kept = rowOf((await b.get(page)).html);
       expect(
@@ -9957,12 +10472,30 @@ jobs:
       );
       v = await audit(`${page}?edit=ada%2Fada-bot`, edit.html);
       expect(v.length === 0, v.join("\n    "));
+      // A tab still open from before that: its own new role is refused, and comes back beside the one there is.
+      const old = await b.post(page, {
+        action: "change",
+        login: "ada/ada-bot",
+        permission: "pull",
+        patterns: field("patterns"),
+        paths: field("paths"),
+        ...was,
+      });
+      expect(
+        old.status === 409 &&
+          old.html.includes("Maintain now") &&
+          old.html.includes('name="permission_was" value="maintain"') &&
+          /value="pull" checked/.test(old.html),
+        `an old tab's change: ${old.status}`,
+      );
       const ch = await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
         paths: "",
+        ...was,
+        permission_was: "maintain",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -10098,6 +10631,8 @@ jobs:
   await check(
     "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a session on its person's own token gives, and no page ever has a key; axe-clean",
     async () => {
+      await adaBot();
+      await e2eNew();
       const list = "/ada/e2e-new/settings/keys";
       const secret = "made-up-" + randomBytes(12).toString("hex");
       const me = browser(adaClaimed.session);
@@ -10462,8 +10997,12 @@ jobs:
       );
       await audited(page, one.html);
 
-      // Someone who can open the repository (it's public by now) but not manage it: told so, and
-      // shown nothing of its keys. A stranger signs in first, as for any of its settings.
+      // Someone who can open the repository but not manage it: told so, and shown nothing of its
+      // keys. A stranger signs in first, as for any of its settings. The General check made it
+      // public; run without that check, it's made public here.
+      const general = "/ada/e2e-new/settings";
+      if (!(await b.get(general)).html.includes("This repository is public."))
+        await b.post(general, { action: "visibility" });
       const out = browser();
       await out.post("/signin", {
         name: AGENT_LOGIN("builder"),
@@ -10595,6 +11134,7 @@ jobs:
   await check(
     "an org, as on GitHub (owners): Settings' Member privileges sets base permissions; People invites, makes owner, removes via Confirm; Teams makes a team, whose page adds a member and a repository and deletes it; axe-clean",
     async () => {
+      await guild();
       const page = "/orgs/guild/settings";
       const privileges = `${page}/member-privileges`;
       const peoplePage = "/orgs/guild/people";
@@ -10780,12 +11320,14 @@ jobs:
         row((await b.get(page)).html).includes("Helper"),
         "ada-helper isn't listed",
       );
-      // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at), as settings-ink's rows name them: Reaches, Last active.
+      // Added to no repository: no count, which would read as reaching none (what its grant or its maker gives isn't counted). When it was last active is said.
       expect(
-        /0 repositories[\s\S]*Last active<\/dt>\s*<dd[^>]*>Never</.test(
+        ((html: string) =>
+          !html.includes("0 repositories") &&
+          /Last active<\/dt>\s*<dd[^>]*>Never</.test(html))(
           row((await b.get(page)).html),
         ),
-        "ada-helper's row doesn't say it reaches 0 repositories and was never active",
+        "ada-helper's row counts 0 repositories, or doesn't say it was never active",
       );
       // Granted a repository and pushed to it: "1 repository · active … ago" (the push is its latest activity), linked to its repositories.
       const { url: hurl } = await api<{ url: string }>(
@@ -10834,7 +11376,7 @@ jobs:
         "ada-helper's activity",
       );
       expect(
-        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
+        /Added to<\/dt>[\s\S]*>1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
           row(reach.html),
         ),
         `ada-helper's row doesn't say 1 repository, active: ${row(reach.html)
@@ -10846,7 +11388,7 @@ jobs:
         row(reach.html).includes(
           `href="/agents/ada/ada-helper?tab=repositories"`,
         ),
-        "the reach isn't linked to ada-helper's repositories",
+        "the count isn't linked to ada-helper's repositories",
       );
       // An owned agent's page is /agents/<owner>/<name>, and its tabs stay there.
       const own = await b.get("/agents/ada/ada-helper?tab=repositories");
@@ -10927,14 +11469,17 @@ jobs:
   );
 
   await check(
-    "an org's agents: its owner creates, revokes and restores one; a member only reads; an outsider gets 404; axe-clean",
+    "an org's agents: everyone in it reads what they said on its Agents tab; its owner creates, revokes and restores one in its settings; a member can't; an outsider is told the tab is its members'; axe-clean",
     async () => {
+      await guild();
       const page = "/orgs/guild/agents";
-      // The Agents tab, beside People and Teams, for members.
+      const manage = "/orgs/guild/settings/agents";
+      // The Agents tab, beside People and Teams, for members: what guild's agents said, and for its
+      // owner, where to manage them.
       const r = await b.get(page);
       expect(
-        r.status === 200 && /guild(&#39;|')s agents/.test(r.html),
-        `${page}: ${r.status}`,
+        r.status === 200 && r.html.includes(`href="${manage}"`),
+        `${page}: ${r.status}, or no way to manage them`,
       );
       expect(
         (await b.get("/orgs/guild/people")).html.includes(`href="${page}"`),
@@ -10948,14 +11493,16 @@ jobs:
       );
       let v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
-      const form = await b.get(`${page}?new=1`);
+      v = await audit(manage, (await b.get(manage)).html);
+      expect(v.length === 0, v.join("\n    "));
+      const form = await b.get(`${manage}?new=1`);
       expect(
         form.html.includes('name="login"'),
         "the owner has no new-agent form",
       );
-      v = await audit(`${page}?new=1`, form.html);
+      v = await audit(`${manage}?new=1`, form.html);
       expect(v.length === 0, v.join("\n    "));
-      const made = await b.post(page, {
+      const made = await b.post(manage, {
         action: "create",
         login: "guild-triage",
         name: "Triage",
@@ -10980,21 +11527,25 @@ jobs:
       const row = (html: string) =>
         html.split("<li").find((l) => l.includes(">guild/guild-triage<")) ?? "";
       expect(
-        row((await b.get(page)).html).includes("Triage"),
+        row((await b.get(manage)).html).includes("Triage"),
         "guild-triage isn't listed",
       );
-      const bad = await b.post(page, { action: "create", login: "", name: "" });
+      const bad = await b.post(manage, {
+        action: "create",
+        login: "",
+        name: "",
+      });
       expect(
         bad.status === 200 && bad.html.includes("Give the agent a login"),
         `an empty login: ${bad.status}`,
       );
       expect(
         (
-          await b.get(`${page}?confirm=revoke&login=guild%2Fguild-triage`)
+          await b.get(`${manage}?confirm=revoke&login=guild%2Fguild-triage`)
         ).html.includes("Yes, revoke it"),
         "no revoke confirmation",
       );
-      const rv = await b.post(page, {
+      const rv = await b.post(manage, {
         action: "revoke",
         login: "guild/guild-triage",
       });
@@ -11002,14 +11553,14 @@ jobs:
         rv.status === 303 && rv.location!.includes("done="),
         `revoke: ${rv.status} ${rv.location}`,
       );
-      const revoked = row((await b.get(page)).html);
+      const revoked = row((await b.get(manage)).html);
       expect(
         revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
       );
-      const rs = await b.post(page, {
+      const rs = await b.post(manage, {
         action: "restore",
         login: "guild/guild-triage",
       });
@@ -11018,10 +11569,10 @@ jobs:
         `restore shows no new token: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">Revoked<"),
+        !row((await b.get(manage)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
-      // A member sees the list, read-only, and can't change it.
+      // A member reads what guild's agents said, guild-triage among them, and manages none of them.
       // An administrator's restore of a member: at once, with no invitation.
       await api("PUT", "/api/admin/orgs/guild/members/hale", {
         body: { role: "member" },
@@ -11029,24 +11580,20 @@ jobs:
       const mb = hb;
       const seen = await mb.get(page);
       expect(
-        seen.status === 200 && seen.html.includes(">guild/guild-triage<"),
+        seen.status === 200 && seen.html.includes("guild-triage"),
         `a member can't see guild's agents: ${seen.status}`,
       );
       // The page itself, not the header (whose create menu offers "New agent" to everyone).
       const main = seen.html.split("<main")[1] ?? "";
       expect(
-        main !== "" &&
-          !main.includes("New agent") &&
-          !main.includes("Revoke…") &&
-          !main.includes("Restore…") &&
-          !main.includes("for=guild%2Fguild-triage"),
-        `a member is offered to manage guild's agents: ${["New agent", "Revoke…", "Restore…", "for=guild%2Fguild-triage"].filter((x) => main.includes(x)).join(", ")}`,
+        main !== "" && !main.includes(`href="${manage}`),
+        "a member is offered to manage guild's agents",
       );
       expect(
-        !(await mb.get(`${page}?new=1`)).html.includes('name="login"'),
-        "a member gets the new-agent form",
+        (await mb.get(manage)).status === 404,
+        "a member opens guild's agents' settings",
       );
-      const tried = await mb.post(page, {
+      const tried = await mb.post(manage, {
         action: "revoke",
         login: "guild/guild-triage",
       });
@@ -11054,7 +11601,7 @@ jobs:
         tried.status === 404,
         `a member's revoke: ${tried.status} ${tried.location ?? ""}`,
       );
-      const tried2 = await mb.post(page, {
+      const tried2 = await mb.post(manage, {
         action: "create",
         login: "critic-made",
         name: "",
@@ -11077,15 +11624,18 @@ jobs:
       v = await audit(page, seen.html);
       expect(v.length === 0, v.join("\n    "));
       await api("DELETE", "/api/v3/orgs/guild/members/hale");
-      // An outsider: no tab, and a 404.
+      // An outsider: no tab, and told plainly whose page it is.
       const ob = browser();
       await ob.post("/signin", {
         name: AGENT_LOGIN("builder"),
         token: builder.token,
       });
+      const out = await ob.get(page);
       expect(
-        (await ob.get(page)).status === 404,
-        "an outsider opens guild's agents",
+        out.status === 403 &&
+          /Only guild(&#39;|')s members see its agents/.test(out.html) &&
+          !out.html.includes("guild-triage"),
+        `an outsider opens guild's agents: ${out.status}`,
       );
       expect(
         !(await ob.get("/orgs/guild/people")).html.includes(`href="${page}"`),
@@ -11100,7 +11650,7 @@ jobs:
       for (const path of [
         "/activity",
         "/repos",
-        "/acceptance/atlas/log",
+        "/acceptance/atlas/activity",
         "/agents/acceptance-agents/builder",
       ]) {
         const r = await b.get(path);
@@ -11112,6 +11662,115 @@ jobs:
           `${path} shows a zero oid: ${/.{0,40}\b0{7,}\b.{0,20}/.exec(text)?.[0]}`,
         );
       }
+    },
+  );
+
+  await check(
+    "a public repository's Agents page, at its worst: shown to everyone, several agents whose words name this repository's issues and another's, and a pull request an agent got merged; a stranger reads what a member does",
+    async () => {
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const repo = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...ada$, body: { name: "lookout", private: false } },
+      );
+      const R = `/${repo.full_name}`;
+      const A = `/api/v3/repos/${repo.full_name}`;
+      const agents = [];
+      for (const name of ["lookout-a", "lookout-b", "lookout-c"]) {
+        const agent = await api<{ login: string; token: string }>(
+          "POST",
+          "/api/v3/user/agents",
+          { ...ada$, body: { name } },
+        );
+        await api(
+          "PUT",
+          `${A}/collaborators/${encodeURIComponent(agent.login)}`,
+          { ...ada$, body: { permission: "push" } },
+        );
+        agents.push(agent);
+      }
+      const [first, second, third] = agents;
+      if (first === undefined || second === undefined || third === undefined)
+        throw new Error("three agents");
+      // A pull request the first agent got merged: "Done today" names who brought it.
+      const lw = join(tmp, "lookout");
+      const url = `${BASE}/${repo.full_name}.git`.replace(
+        "://",
+        `://ada:${encodeURIComponent(ada.token)}@`,
+      );
+      await git(tmp, "init", "-q", "-b", "main", lw);
+      writeFileSync(join(lw, "README.md"), "# lookout\n");
+      await git(lw, "add", ".");
+      await git(lw, "commit", "-qm", "Lookout begins");
+      await git(lw, "push", "-q", url, "main");
+      await git(lw, "checkout", "-q", "-b", "watch");
+      writeFileSync(join(lw, "watch.txt"), "on watch\n");
+      await git(lw, "add", ".");
+      await git(lw, "commit", "-qm", "Keep watch");
+      await git(lw, "push", "-q", url, "watch");
+      const pr = await api<{ number: number }>("POST", `${A}/pulls`, {
+        auth: `Bearer ${first.token}`,
+        body: { title: "Keep watch", head: "watch", base: "main" },
+      });
+      await api("PUT", `${A}/pulls/${pr.number}/merge`, {
+        ...ada$,
+        body: {},
+      });
+      const issue = await api<{ number: number }>("POST", `${A}/issues`, {
+        ...ada$,
+        body: { title: "Who keeps watch at night" },
+      });
+      // Another public repository showing what agents say, named in the words too: a status
+      // naming one where it's off would be shown to nobody outside.
+      const other = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        {
+          ...ada$,
+          body: { name: "lookout-log", private: false, auto_init: true },
+        },
+      );
+      const note = await api<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${other.full_name}/issues`,
+        { ...ada$, body: { title: "The night's log" } },
+      );
+      for (const r of [A, `/api/v3/repos/${other.full_name}`])
+        await api("PATCH", r, {
+          ...ada$,
+          body: { public_agent_statuses: true },
+        });
+      // Each names this repository's issue and pull request, and another repository's, so the
+      // names and the words' lookups are all asked for.
+      for (const [i, agent] of agents.entries())
+        await api("POST", "/api/v3/user/statuses", {
+          auth: `Bearer ${agent.token}`,
+          body: {
+            text: `Watch ${String(i + 1)} is kept. ${repo.full_name}#${String(pr.number)} is merged; next is ${repo.full_name}#${String(issue.number)}, as ${other.full_name}#${String(note.number)} says.`,
+            issue: `${repo.full_name}#${String(issue.number)}`,
+          },
+        });
+      const page = `${R}/agents`;
+      const member = await b.get(page);
+      expect(member.status === 200, `member: ${member.status}`);
+      for (const agent of agents)
+        expect(
+          member.html.includes(`data-agent="${agent.login}"`),
+          `${agent.login}'s words aren't on the page`,
+        );
+      expect(
+        member.html.includes("Done today") &&
+          member.html.includes("Keep watch"),
+        "what an agent got merged isn't on it",
+      );
+      const stranger = await browser().get(page);
+      expect(stranger.status === 200, `stranger: ${stranger.status}`);
+      expect(
+        stranger.html.includes(`data-agent="${third.login}"`) &&
+          stranger.html.includes("Agents can work in your repository too"),
+        "a stranger doesn't read the same page",
+      );
     },
   );
 
@@ -11166,10 +11825,10 @@ jobs:
         [`${R}/tree?ref=feature`, ["notes.txt"]],
         [`${R}/blob?ref=main&path=README.md`, ["Open to all."]],
         [`${R}/commits?ref=feature`, ["Add a note"]],
-        [`${R}/commit/${oid}`, ["Add a note"]],
+        [`${R}/commit/${oid}`, ["Add a note", "Hide whitespace</a>"]],
         [`${R}/branches`, ["feature"]],
         [`${R}/tags`, []],
-        [`${R}/log`, ["ada"]],
+        [`${R}/activity`, ["ada"]],
         [`${R}/issues`, ["A public question"]],
         [
           `${R}/issues/${issue.number}`,
@@ -11177,9 +11836,15 @@ jobs:
         ],
         [`${R}/pulls`, ["Add a note"]],
         [`${R}/pull/${pull.number}`, ["Add a note", "</a> to comment."]],
-        [`${R}/pull/${pull.number}/files`, ["notes.txt"]],
+        [
+          `${R}/pull/${pull.number}/files`,
+          ["notes.txt", "Hide whitespace</a>"],
+        ],
         [`${R}/pull/${pull.number}/commits`, ["Add a note"]],
-        [`${R}/compare?base=main&head=feature`, ["notes.txt"]],
+        [
+          `${R}/compare?base=main&head=feature`,
+          ["notes.txt", "Hide whitespace</a>"],
+        ],
         [`${R}/releases`, []],
         [`${R}/actions`, []],
       ];
@@ -11352,21 +12017,34 @@ jobs:
         `a stranger's post: ${post.status} ${post.location ?? ""}`,
       );
 
-      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429. The
-      // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
-      // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
+      // 600 page views a minute per client address (PageLimiter; an IPv6 /64 is one client), then
+      // 429. The limiter counts in fixed one-minute windows, so 1,200 views can straddle a boundary
+      // unlimited (600 and 600); 1,300 put at least 650 in one window, as long as they take under a
+      // minute. A repository that isn't there is charged as any repository's page, and is quick.
       let limited: Response | null = null;
-      for (let i = 0; i < 130 && limited === null; i++) {
-        const res = await fetch(BASE + R, {
-          headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
+      const began = Date.now();
+      let views = 0;
+      let refusal = "";
+      for (; views < 1300 && limited === null; views++) {
+        const res = await fetch(`${BASE}/nobody-here/nothing-here`, {
+          headers: {
+            "cf-connecting-ip": `2001:db8:1:2::${views.toString(16)}`,
+          },
           redirect: "manual",
         });
-        await res.text();
-        if (res.status === 429) limited = res;
+        const body = await res.text();
+        if (res.status === 429) {
+          limited = res;
+          refusal = body;
+        }
       }
       expect(
         limited !== null,
-        "130 views from one /64 in a minute weren't limited",
+        `${views} views from one /64 in ${Math.round((Date.now() - began) / 1000)} s weren't limited`,
+      );
+      expect(
+        refusal.includes("Signed in, you have a limit of your own"),
+        "the 429 page doesn't say signing in gives a limit of one's own",
       );
       expect(
         limited.headers.get("retry-after") === "60",
@@ -11378,6 +12056,7 @@ jobs:
   await check(
     "runners and sessions: register a runner (credential once), start an agent on it, its Sessions tab and session page (transcript, acts), stop it, the runner's page, remove it; an org's runners; axe-clean",
     async () => {
+      await guild();
       const list = "/settings/runners";
       for (const path of [list, `${list}?new=1`]) {
         const r = await b.get(path);
@@ -11446,6 +12125,9 @@ jobs:
       const agent = await b.post("/settings/agents", {
         action: "create",
         login: "ada-runs",
+        // Chosen as it is made; the effort is left as it is.
+        model: "claude-sonnet-5-5",
+        effort: "",
       });
       expect(agent.status === 200, `create ada-runs: ${agent.status}`);
       const tab = "/agents/ada/ada-runs?tab=sessions";
@@ -11463,6 +12145,16 @@ jobs:
       expect(
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
+      );
+      // The line's words are in a span the form's script rewrites as a choice is made.
+      const modelLine = (
+        /Model:[\s\S]{0,160}?<\/summary>/.exec(
+          (await b.get(`${tab}&start=1`)).html,
+        )?.[0] ?? "no model line"
+      ).replace(/<[^>]+>/g, "");
+      expect(
+        modelLine.startsWith("Model: Sonnet 5.5, medium effort"),
+        `the Start form doesn't say the model chosen for it: ${modelLine}`,
       );
       // A refusal is said beside its field, with what was written kept. Words are a goal; one word with
       // a # is an issue mistyped.
@@ -11597,8 +12289,8 @@ jobs:
           `${path}: ${c.status} ${v.join("\n    ")}`,
         );
       }
-      const agents = await b.get("/agents");
-      // On the team (AgentTreeList), running: no state word, only "working" for a screen reader (or,
+      const agents = await b.get("/agents/tree");
+      // Who started whom (AgentTreeList), running: no state word, only "working" for a screen reader (or,
       // still coming up, "starting"); any other state is said in words.
       const runsRow =
         /<a class="at-name[^"]*" href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(
@@ -12026,6 +12718,17 @@ jobs:
       );
       inBudget(`${base}/views/1`, table);
       let v = await audit(`${base}/views/1`, table.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Add item from repository: a repository's issues to check, at its most (the repository and them).
+      const adding = await b.get(
+        `${base}/views/1/add?repo=pj-org%2Fsite&state=all`,
+      );
+      expect(
+        adding.status === 200 && shows(adding.html, "Add selected items"),
+        `${base}/views/1/add: ${adding.status}`,
+      );
+      inBudget(`${base}/views/1/add`, adding);
+      v = await audit(`${base}/views/1/add`, adding.html);
       expect(v.length === 0, v.join("\n    "));
       const boardPath = `${base}/views/${board.number}`;
       const shown = await b.get(boardPath);
@@ -12662,6 +13365,10 @@ jobs:
       inBudget(`${home}/views/1`, empty);
       v = await audit(`${home}/views/1`, empty.html);
       expect(v.length === 0, v.join("\n    "));
+      // With no repository named, the page offers the viewer's recent ones.
+      const choose = await b.get(`${home}/views/1/add`);
+      expect(choose.status === 200, `${home}/views/1/add: ${choose.status}`);
+      inBudget(`${home}/views/1/add`, choose);
     },
   );
 
@@ -12717,14 +13424,16 @@ jobs:
       );
       const n = made.createProjectV2.projectV2.number;
       const rest = `/api/v3/orgs/pt-tools/projectsV2/${n}`;
-      await api("POST", `${rest}/items`, {
-        body: {
-          type: "Issue",
-          owner: "pt-tools",
-          repo: "work",
-          number: issue.number,
-        },
-      });
+      const issueItem = (
+        await api<{ id: number }>("POST", `${rest}/items`, {
+          body: {
+            type: "Issue",
+            owner: "pt-tools",
+            repo: "work",
+            number: issue.number,
+          },
+        })
+      ).id;
       const draft = (
         await api<{ id: number }>("POST", `${rest}/drafts`, {
           body: { title: "Sketch the panel", body: "First notes." },
@@ -12779,6 +13488,20 @@ jobs:
         `a refused name lost the description: ${kept.status}`,
       );
       inBudget(here, kept);
+      // An old tab sends what it was given and this person left alone: it puts back nobody's change.
+      to = await post({
+        action: "about",
+        title: "Tools",
+        title_was: "Tools",
+        short_description: "What we build next. And why.",
+        short_description_was: "As it was then.",
+      });
+      landed = await b.get(to);
+      expect(
+        landed.html.includes('value="Tools 2027"') &&
+          landed.html.includes('value="What we build next. And why."'),
+        "an old tab's save put back a name since changed, or lost its own change",
+      );
       const over = await b.post(here, {
         action: "readme",
         readme: "# Mine, long in the writing",
@@ -12816,14 +13539,71 @@ jobs:
       to = await post({ action: "template", template: "true" });
       landed = await b.get(to);
       expect(
-        shows(landed.html, "Tools 2027 is a template") &&
-          shows(landed.html, "Stop offering it"),
+        shows(landed.html, "Tools 2027 is marked as a template") &&
+          shows(landed.html, "Stop using as a template"),
         "not made a template",
       );
       const view = await b.get(`${base}/views/1`);
       expect(
         shows(view.html, "What we build next."),
         "the description isn't under the title",
+      );
+      expect(
+        view.html.includes("<h2>Tools</h2>") && shows(view.html, "Ask ada."),
+        "the README isn't on the Project's page",
+      );
+
+      // Manage access: what members get, someone given a role, changed and removed.
+      const accessAt = `${here}/access`;
+      const give = async (fields: Record<string, string>): Promise<string> => {
+        const r = await b.post(accessAt, fields);
+        expect(r.status === 303, `${fields.action}: ${r.status}`);
+        inBudget(accessAt, r);
+        return (
+          await b.get(must(r.location ?? undefined, "the access redirect"))
+        ).html;
+      };
+      const ac = await b.get(accessAt);
+      expect(
+        ac.status === 200 &&
+          shows(ac.html, "Base role") &&
+          shows(ac.html, "ada"),
+        `${accessAt}: ${ac.status}`,
+      );
+      inBudget(accessAt, ac);
+      v = await audit(accessAt, ac.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        shows(await give({ action: "base", role: "read" }), "can read it"),
+        "the base role wasn't set",
+      );
+      expect(
+        shows(
+          await give({
+            action: "add",
+            login: "no-such-login-pt",
+            role: "write",
+          }),
+          "no user or agent no-such-login-pt",
+        ),
+        "an unknown login wasn't named",
+      );
+      expect(
+        shows(
+          await give({ action: "add", login: "ada", role: "write" }),
+          "ada has the Write role here.",
+        ),
+        "a role wasn't changed",
+      );
+      const asks = `${accessAt}?confirm=remove&login=ada`;
+      v = await audit(asks, (await b.get(asks)).html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        shows(
+          await give({ action: "remove", login: "ada" }),
+          "No user or agent has a role of their own here.",
+        ),
+        "a role wasn't taken away",
       );
 
       // The item panel: a draft's title opens it.
@@ -12842,6 +13622,22 @@ jobs:
       inBudget(paneAt, pane);
       v = await audit(paneAt, pane.html);
       expect(v.length === 0, v.join("\n    "));
+      // An issue's title opens it in the panel too, as on GitHub, and the panel links out to its page.
+      const issuePage = `/pt-tools/work/issues/${String(issue.number)}`;
+      expect(
+        view.html.includes(`pane=issue&amp;itemId=${String(issueItem)}`) &&
+          !view.html.includes(`href="${issuePage}"`),
+        "an issue's title doesn't open the panel",
+      );
+      const issuePaneAt = `${base}/views/1?pane=issue&itemId=${String(issueItem)}`;
+      const issuePane = await b.get(issuePaneAt);
+      expect(
+        issuePane.status === 200 &&
+          shows(issuePane.html, "Wire the importer") &&
+          issuePane.html.includes(`href="${issuePage}"`),
+        `the issue's panel: ${issuePane.status}`,
+      );
+      inBudget(issuePaneAt, issuePane);
       const itemAt = `${base}/items/${draft}`;
       const edit = await b.post(itemAt, {
         op: "draft",
@@ -12973,6 +13769,196 @@ jobs:
         `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`,
       );
 
+      // Auto-archive, and auto-add from a repository: set, refused, changed, deleted.
+      const flow = async (fields: Record<string, string>): Promise<string> => {
+        const r = await b.post(flows, fields);
+        expect(r.status === 303, `${fields.op}: ${r.status}`);
+        inBudget(flows, r);
+        return (
+          await b.get(must(r.location ?? undefined, "the workflow's redirect"))
+        ).html;
+      };
+      let flowPage = await flow({
+        op: "archive",
+        filter: "nosuch:thing",
+        enabled: "on",
+      });
+      expect(
+        shows(flowPage, "Not done.") &&
+          flowPage.includes('value="nosuch:thing"'),
+        "a filter that doesn't apply was taken, or lost",
+      );
+      flowPage = await flow({
+        op: "archive",
+        filter: "is:closed updated:<@today-4w",
+        enabled: "on",
+      });
+      expect(
+        shows(flowPage, "Auto-archive items is on.") &&
+          flowPage.includes("@today-4w"),
+        "auto-archive wasn't turned on",
+      );
+      flowPage = await flow({
+        op: "add-new",
+        repo: "pt-tools/nowhere",
+        filter: "is:pr draft",
+      });
+      expect(
+        shows(flowPage, "no repository pt-tools/nowhere") &&
+          flowPage.includes('value="pt-tools/nowhere"') &&
+          flowPage.includes('value="is:pr draft"'),
+        "an unknown repository wasn't named, or what was typed is lost",
+      );
+      flowPage = await flow({
+        op: "add-new",
+        repo: "pt-tools/work",
+        filter: "is:issue auto",
+      });
+      expect(shows(flowPage, "are added from now on."), "auto-add wasn't made");
+      v = await audit(flows, flowPage);
+      expect(v.length === 0, v.join("\n    "));
+      await api("POST", "/api/v3/repos/pt-tools/work/issues", {
+        body: { title: "Auto-added one" },
+      });
+      let arrived = false;
+      for (let i = 0; i < 60 && !arrived; i++) {
+        arrived = JSON.stringify(
+          await api("GET", `${rest}/items?per_page=100`),
+        ).includes("Auto-added one");
+        if (!arrived) await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(arrived, "the issue wasn't added by itself");
+      flowPage = await flow({
+        op: "add-save",
+        number: "1",
+        filter: "is:issue",
+      });
+      expect(
+        shows(flowPage, "Auto-add from pt-tools/work is off."),
+        "auto-add wasn't turned off",
+      );
+      flowPage = await flow({ op: "add-delete", number: "1" });
+      expect(
+        shows(flowPage, "Deleted the workflow.") &&
+          !flowPage.includes('id="auto-add-1"'),
+        "auto-add wasn't deleted",
+      );
+
+      // Insights: the default chart by Status; grouped and filtered from the query; saved, renamed, deleted.
+      const charts = `${base}/insights`;
+      const ip = await b.get(charts);
+      expect(
+        ip.status === 200 &&
+          shows(ip.html, "Items by Status") &&
+          shows(ip.html, "saved yet."),
+        `${charts}: ${ip.status}`,
+      );
+      inBudget(charts, ip);
+      v = await audit(charts, ip.html);
+      expect(v.length === 0, v.join("\n    "));
+      const statusId = must(
+        /<option value="(\d+)"[^>]*>Status</.exec(ip.html)?.[1],
+        "the Status field",
+      );
+      const repoField = must(
+        /<option value="(\d+)"[^>]*>Repository</.exec(ip.html)?.[1],
+        "the Repository field",
+      );
+      for (const layout of [
+        "column",
+        "bar",
+        "stacked_column",
+        "stacked_bar",
+        "line",
+      ]) {
+        const at = `${charts}?layout=${layout}&xField=${statusId}&groupField=${repoField}&sumField=none&filter=`;
+        const drawn = await b.get(at);
+        expect(
+          drawn.status === 200 &&
+            shows(drawn.html, "grouped by Repository") &&
+            shows(drawn.html, "pt-tools/work"),
+          `${at}: ${drawn.status}`,
+        );
+        inBudget(at, drawn);
+        v = await audit(at, drawn.html);
+        expect(v.length === 0, v.join("\n    "));
+      }
+      const undrawable = `${charts}?xField=999999`;
+      const fell = await b.get(undrawable);
+      expect(
+        fell.status === 200 && shows(fell.html, "Items by Status"),
+        `${undrawable}: ${fell.status}`,
+      );
+      inBudget(undrawable, fell);
+      const none = await b.get(
+        `${charts}?filter=${encodeURIComponent("no-such-words-here")}`,
+      );
+      expect(
+        shows(none.html, "No item matches the filter."),
+        "an empty chart doesn't say why",
+      );
+      const chartPost = async (
+        fields: Record<string, string>,
+      ): Promise<Page> => {
+        const r = await b.post(charts, fields);
+        expect(r.status === 303, `${fields.action}: ${r.status}`);
+        inBudget(charts, r);
+        return b.get(must(r.location ?? undefined, "the chart's redirect"));
+      };
+      landed = await chartPost({
+        action: "new",
+        name: "By repository",
+        layout: "bar",
+        xField: repoField,
+      });
+      expect(
+        shows(landed.html, "Saved By repository.") &&
+          !shows(landed.html, "This chart has changes"),
+        "the chart wasn't saved",
+      );
+      landed = await chartPost({
+        action: "save",
+        chart: "1",
+        layout: "stacked_bar",
+        xField: statusId,
+        groupField: repoField,
+      });
+      expect(
+        shows(landed.html, "Items by Status, grouped by Repository"),
+        "the chart's changes weren't saved",
+      );
+      const emptied = await b.get(
+        `${charts}?chart=1&layout=stacked_bar&xField=${statusId}&groupField=${repoField}&sumField=none&filter=`,
+      );
+      expect(
+        !shows(emptied.html, "This chart has changes"),
+        "an unchanged chart with no filter reads as changed",
+      );
+      const narrowed = await b.get(
+        `${charts}?chart=1&filter=${encodeURIComponent("is:open")}`,
+      );
+      expect(
+        shows(narrowed.html, "This chart has changes"),
+        "a saved chart's new filter doesn't read as a change",
+      );
+      landed = await chartPost({
+        action: "rename",
+        chart: "1",
+        name: "Where it stands",
+      });
+      expect(shows(landed.html, "Where it stands"), "the chart wasn't renamed");
+      for (const q of ["rename=1", "confirm=delete"]) {
+        const at = `${charts}?chart=1&${q}`;
+        v = await audit(at, (await b.get(at)).html);
+        expect(v.length === 0, v.join("\n    "));
+      }
+      landed = await chartPost({ action: "delete", chart: "1" });
+      expect(
+        shows(landed.html, "Deleted the chart.") &&
+          !shows(landed.html, "Where it stands"),
+        "the chart wasn't deleted",
+      );
+
       // Make a copy: the copy's name, owner and drafts; it lands on the copy, with the views.
       const copyAt = `${base}/copy`;
       const cp = await b.get(copyAt);
@@ -13056,9 +14042,18 @@ jobs:
       const hw = await b.get(`${home}/workflows`);
       expect(hw.status === 200, `${home}/workflows: ${hw.status}`);
       inBudget(`${home}/workflows`, hw);
+      const hi = await b.get(`${home}/insights`);
+      expect(hi.status === 200, `${home}/insights: ${hi.status}`);
+      inBudget(`${home}/insights`, hi);
       const hc = await b.get(`${home}/copy`);
       expect(hc.status === 200, `${home}/copy: ${hc.status}`);
       inBudget(`${home}/copy`, hc);
+      const ha = await b.get(`${home}/settings/access`);
+      expect(
+        ha.status === 200 && !shows(ha.html, "Base role"),
+        `${home}/settings/access: ${ha.status}`,
+      );
+      inBudget(`${home}/settings/access`, ha);
       const hs = await b.get(`${home}/settings`);
       expect(
         hs.status === 200 && shows(hs.html, "Desk"),
@@ -13577,9 +14572,12 @@ jobs:
       expect(
         signedOut.status === 200 &&
           titles(signedOut.html).join() === "Zebra roadmap,alpha tasks" &&
-          />Open<[\s\S]*?>2<[\s\S]*?>Closed<[\s\S]*?>0</.test(signedOut.html) &&
+          // Closed has none to a visitor, and a list says no count at 0 (ListState).
+          />Open<\/span>(?:(?!<\/a>)[\s\S])*>2<[\s\S]*?>Closed<\/span>\s*<\/a>/.test(
+            signedOut.html,
+          ) &&
           !shows(signedOut.html, "New project"),
-        `a visitor's list: ${signedOut.status} ${titles(signedOut.html).join(", ")}`,
+        `a visitor's list: ${signedOut.status} ${titles(signedOut.html).join(", ")}; counts ${JSON.stringify(/>Open<[\s\S]{0,200}?>Closed<[\s\S]{0,200}?</.exec(signedOut.html)?.[0] ?? "missing")}; New project ${shows(signedOut.html, "New project") ? "shown" : "not shown"}`,
       );
       inBudget(list, signedOut);
       v = await audit(list, signedOut.html);
@@ -13607,8 +14605,19 @@ jobs:
       inBudget(`${list}/${zebra}/views/1`, first1);
       v = await audit(`${list}/${zebra}/views/1`, first1.html);
       expect(v.length === 0, v.join("\n    "));
+      // Its Insights too, as GitHub's: the chart, with nothing to change.
+      const charts = await visitor.get(`${list}/${zebra}/insights`);
+      expect(
+        charts.status === 200 &&
+          shows(charts.html, "Items by Status") &&
+          !shows(charts.html, "New chart"),
+        `a public Project's Insights for a visitor: ${charts.status}`,
+      );
+      inBudget(`${list}/${zebra}/insights`, charts);
+      v = await audit(`${list}/${zebra}/insights`, charts.html);
+      expect(v.length === 0, v.join("\n    "));
       // The Project made just before "alpha tasks" is a private one; 9999 is none.
-      for (const end of ["", "/views/1"]) {
+      for (const end of ["", "/views/1", "/insights"]) {
         const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
         const missing = await visitor.get(`${list}/9999${end}`);
         // Only the address asked for may differ: never a number replaced wherever it's written.
@@ -13763,6 +14772,85 @@ jobs:
   );
 
   await check(
+    "push protection: a refused push's link opens the secret's page for whoever pushed, and nobody else; no reason is asked for again; allowing it says until when; Code security turns it off and on; axe-clean",
+    async () => {
+      // Made up: a githost token's shape (crates/engine leaked.rs), nobody's. The push is refused, so atlas keeps
+      // nothing of it.
+      const sealed = join(tmp, "sealed");
+      await git(tmp, "init", "-q", "-b", "main", sealed);
+      writeFileSync(
+        join(sealed, "config.env"),
+        `HOST=example\nTOKEN=ghp_${"Q".repeat(43)}.1.424242\n`,
+      );
+      await git(sealed, "add", ".");
+      await git(sealed, "commit", "-qm", "Add config");
+      const token = adminBearer?.replace(/^Bearer /, "") ?? "";
+      const pushed = await sh(
+        "git",
+        [
+          "push",
+          `${BASE.replace("://", `://ada:${encodeURIComponent(token)}@`)}/acceptance/atlas.git`,
+          "main:refs/heads/web-sealed",
+        ],
+        sealed,
+      );
+      const page =
+        /http\S+(\/acceptance\/atlas\/security\/secret-scanning\/unblock-secret\/[0-9A-Za-z]{27})/.exec(
+          pushed.stderr,
+        )?.[1];
+      expect(
+        pushed.code !== 0 && page !== undefined,
+        "the push wasn't refused with a link",
+      );
+      const at = page;
+      const me = browser(adaClaimed.session);
+      const asked = await me.get(at);
+      expect(
+        asked.status === 200 && asked.html.includes("config.env:2"),
+        `${at}: ${asked.status}`,
+      );
+      const v = await audit(at, asked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const stranger = await fetch(BASE + at, { redirect: "manual" });
+      await stranger.body?.cancel();
+      expect(stranger.status === 404, `signed out: ${stranger.status}`);
+      // The page at its most: a write the Repo refuses, then the placeholder read again.
+      const unsaid = await me.post(at, {});
+      expect(
+        unsaid.html.includes("Choose why you&#39;re allowing it.") ||
+          unsaid.html.includes("Choose why you're allowing it."),
+        `no reason given: ${unsaid.status}`,
+      );
+      const allowed = await me.post(at, { reason: "used_in_tests" });
+      expect(allowed.status === 303, `allow: ${allowed.status}`);
+      const after = await me.get(at);
+      expect(
+        after.html.includes("Allowed.") &&
+          !after.html.includes("Allow me to push this secret"),
+        "the page doesn't say it's allowed",
+      );
+
+      const settings = "/acceptance/atlas/settings/security_analysis";
+      const form = await me.get(settings);
+      expect(form.status === 200, `${settings}: ${form.status}`);
+      const w2 = await audit(settings, form.html);
+      expect(w2.length === 0, w2.join("\n    "));
+      const status = async () =>
+        (
+          await api<{
+            security_and_analysis: {
+              secret_scanning_push_protection: { status: string };
+            };
+          }>("GET", "/api/v3/repos/acceptance/atlas")
+        ).security_and_analysis.secret_scanning_push_protection.status;
+      await me.post(settings, {});
+      expect((await status()) === "disabled", "it wasn't turned off");
+      await me.post(settings, { push_protection: "on" });
+      expect((await status()) === "enabled", "it wasn't turned on again");
+    },
+  );
+
+  await check(
     "subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data",
     async () => {
       // The worst case: more repositories than a page lists, many issues, a long pull request
@@ -13803,98 +14891,122 @@ jobs:
       );
       // The routes no other check requests: the check-run redirect, "mark all as seen", your
       // agents (a 404 while its flag is off), and sign-out (in a second session).
-      await b.get("/acceptance/atlas/runs/1");
-      await b.post("/seen", { at: "1" });
-      await b.get("/settings/agents");
-      await b.get("/-/front");
-      // Who started whom, at its worst case: a cursor auth refuses (read again from the top), and
-      // the part of the tree below one agent (its name read first).
-      await b.get("/agents/tree?after=stale");
-      await b.get(
-        `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
-      );
-      // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
-      // a rewrite counts as the page asked for, so it is asked for by its own path).
-      await b.get("/agents/everyone?everyone=1");
-      // The agents that aren't running, at a refused cursor; a new message, its form and its send.
-      await b.get("/agents/stopped?after=stale");
-      await b.get("/notifications/new");
-      // With the agent named, it goes to the box on that agent's own page.
-      const named = await b.get("/notifications/new?to=ada/ada-bot");
-      expect(
-        named.status === 303 && named.location === "/agents/ada/ada-bot#write",
-        `a message to a named agent: ${named.status} ${String(named.location)}`,
-      );
-      await b.post("/notifications/new", {
-        to: "ada/ada-bot",
-        text: "From the Inbox's New message.",
-      });
-      // The routes a page's links, forms and islands ask for, which no page visit does.
-      const atlas = "/acceptance/atlas";
-      const asked = async (path: string, status: number): Promise<void> => {
-        const got = (await b.get(path)).status;
-        expect(got === status, `${path}: ${got}, not ${status}`);
-      };
-      await asked(`${atlas}/archive/main.zip`, 200);
-      await asked(`${atlas}/compare/main...main`, 301);
-      await asked(`${atlas}/raw?path=README.md`, 200);
-      // A variable repo refuses: the page's reads, the write, and the page again.
-      await b.post(`${atlas}/settings/actions`, {
-        action: "save",
-        kind: "variable",
-        name: "1BAD",
-        value: "x",
-      });
-      await asked(`${atlas}/similar?similar=retry`, 200);
-      await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
-      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
-      // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
-      // run's latest attempt still going has no logs ZIP (404), as the run page offers none.
-      await asked(`${atlas}/actions/runs/${ci.done.runId}/logs?attempt=1`, 200);
-      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/live`, 200);
-      // Neither was made by the seeded job: refused after the same calls.
-      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/summary`, 404);
-      await asked(`${atlas}/actions/runs/${ci.done.runId}/artifacts/1`, 404);
-      await asked(`${atlas}/blob/main/README.md`, 302);
-      await asked(`${atlas}/tree/main`, 302);
-      await asked("/organizations/new", 200);
-      await asked("/orgs/guild/teams", 200);
-      await asked("/settings/repositories", 200);
-      await asked("/orgs/guild/settings/repositories", 200);
-      await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
-      await asked("/orgs/guild/settings/issue-types", 200);
-      // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
-      // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
-      await asked("/orgs/guild/settings/billing", 404);
-      await asked("/join", 303);
-      // Their tails aren't ones these reads gave: refused, which costs the most.
-      await asked("/-/read/events?after=none&wait=0", 410);
-      await asked("/-/read/activity/ada?after=&wait=0", 410);
-      const sid = "agent=ada%2Fada-runs&session=none";
-      await asked(`/-/read/session?${sid}`, 404);
-      // A comment box's read of an agent its draft mentions, with the page's cookie.
-      await asked(
-        "/-/read/reach?agent=ada%2Fada-runs&repo=acceptance%2Fatlas",
-        200,
-      );
-      await asked(`/-/read/transcript?${sid}&from=0`, 404);
-      // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
-      await asked("/agents/ada/ada-runs/codespace", 200);
-      // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
-      // person's) after the same two calls as an open one.
-      const machine = (await b.get("/-/machine/ls?agent=ada%2Fada-runs&path="))
-        .status;
-      expect(
-        machine === 404 || machine === 409,
-        `/-/machine/ls: ${String(machine)}, not 404 or 409`,
-      );
-      await browser().get("/-/profile/ada");
-      const b2 = browser();
-      await b2.post("/signin", { name: "ada", token: ada.token });
-      await b2.post("/signin/out", { next: "/signin" });
+      // The routes no page visit asks for, each fixed here: they read what checks all over the suite
+      // made (the runner's agent, ada-bot, a release, the CI runs, guild), so they're asked in a whole
+      // run only. Run alone (WEB_ONLY, WEB_FOR), this check holds the pages that run asked for to their
+      // ceilings with the data above, which is what a change to those pages can move.
+      if (filtered)
+        console.log(
+          "  subrequests: filtered, so the fixed routes are left to a whole run",
+        );
+      else {
+        await b.get("/acceptance/atlas/runs/1");
+        await b.post("/seen", { at: "1" });
+        await b.get("/settings/agents");
+        await b.get("/-/front");
+        // Who started whom, at its worst case: a cursor auth refuses (read again from the top), and
+        // the part of the tree below one agent (its name read first).
+        await b.get("/agents/tree?after=stale");
+        await b.get(
+          `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
+        );
+        // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
+        // a rewrite counts as the page asked for, so it is asked for by its own path).
+        await b.get("/agents/everyone?everyone=1");
+        // The agents that aren't running, at a refused cursor; a new message, its form and its send.
+        await b.get("/agents/stopped?after=stale");
+        await b.get("/notifications/new");
+        // With the agent named, it goes to the box on that agent's own page.
+        const named = await b.get("/notifications/new?to=ada/ada-bot");
+        expect(
+          named.status === 303 &&
+            named.location === "/agents/ada/ada-bot#write",
+          `a message to a named agent: ${named.status} ${String(named.location)}`,
+        );
+        await b.post("/notifications/new", {
+          to: "ada/ada-bot",
+          text: "From the Inbox's New message.",
+        });
+        // The routes a page's links, forms and islands ask for, which no page visit does.
+        const atlas = "/acceptance/atlas";
+        const asked = async (path: string, status: number): Promise<void> => {
+          const got = (await b.get(path)).status;
+          expect(got === status, `${path}: ${got}, not ${status}`);
+        };
+        await asked(`${atlas}/archive/main.zip`, 200);
+        await asked(`${atlas}/compare/main...main`, 301);
+        await asked(`${atlas}/raw?path=README.md`, 200);
+        // A variable repo refuses: the page's reads, the write, and the page again.
+        await b.post(`${atlas}/settings/actions`, {
+          action: "save",
+          kind: "variable",
+          name: "1BAD",
+          value: "x",
+        });
+        await asked(`${atlas}/similar?similar=retry`, 200);
+        await asked(`${atlas}/branches.json?q=ma`, 200);
+        await asked(
+          `${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`,
+          200,
+        );
+        await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
+        // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
+        // run's latest attempt still going has no logs ZIP (404), as the run page offers none.
+        await asked(
+          `${atlas}/actions/runs/${ci.done.runId}/logs?attempt=1`,
+          200,
+        );
+        await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/live`, 200);
+        // Neither was made by the seeded job: refused after the same calls.
+        await asked(
+          `${atlas}/actions/jobs/${ci.done.jobIds.test}/summary`,
+          404,
+        );
+        await asked(`${atlas}/actions/runs/${ci.done.runId}/artifacts/1`, 404);
+        await asked(`${atlas}/blob/main/README.md`, 302);
+        await asked(`${atlas}/tree/main`, 302);
+        await asked("/organizations/new", 200);
+        await asked("/orgs/guild/teams", 200);
+        await asked("/settings/repositories", 200);
+        await asked("/orgs/guild/settings/repositories", 200);
+        await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
+        await asked("/orgs/guild/settings/issue-types", 200);
+        // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
+        // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
+        await asked("/orgs/guild/settings/billing", 404);
+        await asked("/join", 303);
+        // Their tails aren't ones these reads gave: refused, which costs the most.
+        await asked("/-/read/events?after=none&wait=0", 410);
+        await asked("/-/read/activity/ada?after=&wait=0", 410);
+        const sid = "agent=ada%2Fada-runs&session=none";
+        await asked(`/-/read/session?${sid}`, 404);
+        // A comment box's read of an agent its draft mentions, with the page's cookie.
+        await asked(
+          "/-/read/reach?agent=ada%2Fada-runs&repo=acceptance%2Fatlas",
+          200,
+        );
+        await asked(`/-/read/transcript?${sid}&from=0`, 404);
+        // Add item's # picker at its most: a repository's issues by words (the repository, then them).
+        await asked("/-/read/pick?text=acceptance%2Fatlas%23fix", 200);
+        // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
+        await asked("/agents/ada/ada-runs/codespace", 200);
+        // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
+        // person's) after the same two calls as an open one.
+        const machine = (
+          await b.get("/-/machine/ls?agent=ada%2Fada-runs&path=")
+        ).status;
+        expect(
+          machine === 404 || machine === 409,
+          `/-/machine/ls: ${String(machine)}, not 404 or 409`,
+        );
+        await browser().get("/-/profile/ada");
+        const b2 = browser();
+        await b2.post("/signin", { name: "ada", token: ada.token });
+        await b2.post("/signin/out", { next: "/signin" });
+      }
       budget.worstCase();
       for (const url of budget.urls()) await b.get(url);
-      const { problems, table } = budget.report();
+      const { problems, table } = budget.report(!filtered);
       console.log(
         `  web subrequests, most seen / ceiling, per page:\n${table.replace(/^/gm, "    ")}`,
       );
@@ -13988,8 +15100,8 @@ jobs:
         (await b.get(issue)).html.includes("nowhere else."),
         "sent again: the comment isn't there",
       );
-      // An issue that isn't there.
-      shows(await b.post(`${issues}/999999`, form, true), 404, "not found");
+      // An issue that isn't there: the comment is refused, and kept.
+      shows(await b.post(`${issues}/999999`, form, true), 422, "not found");
       // A script's own post is answered as ever.
       const script = await browser().post(issue, form);
       expect(
@@ -14000,6 +15112,142 @@ jobs:
       expect(
         !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
         "the words are in the server's log",
+      );
+    },
+  );
+
+  await check(
+    "issue dependencies: marked on one issue, shown on both, gone from the list when the blocker closes",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const open = async (title: string) => {
+        const r = await b.post(`${issues}/new`, { title, body: "" });
+        const n = /\/issues\/(\d+)/.exec(r.location ?? "")?.[1];
+        expect(n !== undefined, `opening ${title}: ${r.status} ${r.location}`);
+        return n;
+      };
+      const first = await open("Choose the index's format");
+      const then = await open("Publish the index");
+      const at = (n: string) => `${issues}/${n}`;
+      const side = async (n: string, as = b) =>
+        (await as.get(at(n))).html
+          .split('id="side-parent"')[1]
+          ?.split("</section>")[0] ?? "";
+      const row = async () =>
+        (await b.get(issues)).html
+          .split('class="lr ')
+          .find((x) => x.includes("Publish the index")) ?? "";
+      const mark = (n: string, fields: Record<string, string>) =>
+        b.post(at(n), { action: "dependency", ...fields });
+      const r = await mark(then, { side: "blocked_by", issue: `#${first}` });
+      expect(
+        r.status === 303 && (r.location ?? "").includes("done="),
+        `marking it: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await side(then)).includes("Choose the index") &&
+          (await side(first)).includes("Publish the index"),
+        "both issues say so",
+      );
+      const page = await b.get(at(then));
+      expect(
+        page.html.includes("marked this as blocked by"),
+        "its conversation says who marked it",
+      );
+      const v = await audit(at(then), page.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect((await row()).includes(">Blocked<"), "the list says Blocked");
+      // Refused: itself, no such number, not a number. Said beside the field, with what was typed
+      // still in it (the page answers the post itself), and a missing one named.
+      for (const [bad, why] of [
+        [then, ""],
+        ["#999999", "There&#39;s no issue #999999 here that you can see."],
+        ["0", ""],
+      ] as const) {
+        const no = await mark(then, { side: "blocked_by", issue: bad });
+        const form =
+          no.html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
+        expect(
+          no.status === 422 &&
+            no.html.includes(`value="${bad}"`) &&
+            form.includes('class="side-err') &&
+            (why === "" ||
+              form.includes(why) ||
+              form.includes(why.replace("&#39;", "'"))),
+          `blocked by ${bad}: ${no.status} ${form.slice(0, 300)}`,
+        );
+      }
+      // By its title: words that fit one issue mark it; several are offered to choose from, and
+      // choosing marks that one; none is said, beside the field, with the words kept.
+      const third = await open("Index the archive");
+      // Titles are found through the cross-repository index, fed after the write: until it has them.
+      const one = await until(
+        () => mark(third, { side: "blocked_by", issue: "Choose the ind" }),
+        (r) => (r.location ?? "").includes("done="),
+        "the first issue found by its title",
+      );
+      expect(
+        (one.location ?? "").includes("done=") &&
+          (await side(third)).includes("Choose the index"),
+        `by title: ${one.status} ${one.location}`,
+      );
+      const choices = (html: string) =>
+        html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
+      const several = await until(
+        () => mark(then, { side: "blocked_by", issue: "index" }),
+        (r) => choices(r.html).includes(`name="pick" value="${third}"`),
+        "the new issue found by its title",
+      );
+      const offered = choices(several.html);
+      expect(
+        several.status === 422 &&
+          offered.includes(`name="pick" value="${third}"`) &&
+          offered.includes(`name="pick" value="${first}"`) &&
+          !offered.includes(`name="pick" value="${then}"`),
+        `several titles: ${several.status} ${offered.slice(0, 400)}`,
+      );
+      const chosen = await mark(then, {
+        side: "blocked_by",
+        issue: "index",
+        pick: third,
+      });
+      expect(
+        (chosen.location ?? "").includes("done=") &&
+          (await side(then)).includes("Index the archive"),
+        `choosing one: ${chosen.status} ${chosen.location}`,
+      );
+      await mark(then, { side: "blocked_by", issue: third, off: "1" });
+      const none = await mark(then, { side: "blocked_by", issue: "zzqx" });
+      expect(
+        none.status === 422 &&
+          none.html.includes('value="zzqx"') &&
+          /No other issue here has .zzqx. in its title/.test(none.html),
+        `no title: ${none.status}`,
+      );
+      const reader = browser();
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const read = await side(then, reader);
+      expect(
+        read.includes("Choose the index") && !read.includes("Mark as blocked"),
+        "a reader sees it and can't change it",
+      );
+      // The blocker closes: still linked, and no longer Blocked.
+      await b.post(at(first), { action: "close" });
+      expect(!(await row()).includes(">Blocked<"), "closed: still Blocked");
+      expect((await side(then)).includes("Closed:"), "closed: still linked");
+      // Taken off from the other end.
+      const off = await mark(first, {
+        side: "blocking",
+        issue: then,
+        off: "1",
+      });
+      expect(
+        (off.location ?? "").includes("done=") &&
+          !(await side(then)).includes("Choose the index"),
+        `taken off: ${off.status} ${off.location}`,
       );
     },
   );
@@ -14027,6 +15275,14 @@ jobs:
   } catch {}
 } finally {
   stop();
+}
+// WEB_PAGES=<file>: a whole run writes which checks request each page there (tests/web/pages.json, what
+// a change's check runs for the pages it reaches); WEB_PAGES=- prints it between markers, for a run elsewhere.
+const pagesOut = process.env.WEB_PAGES ?? "";
+if (pagesOut !== "" && !filtered) {
+  const json = `${JSON.stringify(budget.pages(), null, 2)}\n`;
+  if (pagesOut === "-") console.log(`--- tests/web/pages.json\n${json}--- end`);
+  else writeFileSync(pagesOut, json);
 }
 console.log(failures > 0 ? `\n${failures} failed` : "\nall passed");
 process.exit(failures > 0 ? 1 : 0);

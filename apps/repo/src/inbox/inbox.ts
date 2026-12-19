@@ -134,7 +134,9 @@ type Referenced =
       /** The other repository's id, for a public one: its name is said with the number. */
       readonly repoId?: number | undefined;
     }
-  | { readonly from: "private" };
+  | { readonly from: "private" }
+  /** Or one that couldn't be checked as the thread was read; never stored. */
+  | { readonly from: "unchecked" };
 
 /** Which of a subject's texts was written: its kind on the wire (a delivery's `said`). */
 type WroteWhat = "comment" | "review_comment" | "review";
@@ -279,9 +281,18 @@ interface Chain {
   readonly version: number;
 }
 
+/** Why a repository isn't named: its reader can't read it now, or that couldn't be checked. */
+type Hidden = "unreadable" | "unchecked";
+
 interface Thread {
   readonly threadId: number;
   readonly repo: RepoRef | null;
+  /**
+   * A thread in a repository whose Tenant couldn't be asked just now: it shows its type and times
+   * alone (`repo`, its title, words and actor are left out) until a later read can ask. One its reader
+   * can't read now isn't shown at all. Absent on every other thread.
+   */
+  readonly hidden?: "unchecked" | undefined;
   readonly subject: Subject;
   readonly reason: string;
   readonly unread: boolean;
@@ -605,7 +616,12 @@ type WakeMessage =
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number }
+  | {
+      /** It listens again after a wake or a gone; or nothing has listened for a while. */
+      readonly kind: "took" | "gone";
+      readonly agentId: number;
+      readonly at: number;
+    }
   /** Lines only others asked for wait: let in if a budget covers the agent. */
   | { readonly kind: "cover"; readonly agentId: number; readonly at: number };
 
@@ -628,6 +644,17 @@ interface PageQuery {
 interface DecisionsQuery extends PageQuery {
   /** Only these repositories; empty: all. */
   readonly repoIds: readonly number[];
+}
+
+/** A repository the principal watches, and since when: its copy of the Repo's row. */
+interface RepoSubscription {
+  readonly repoId: number;
+  readonly at: number;
+}
+
+interface SubscriptionsAnswer {
+  readonly subscriptions: readonly RepoSubscription[];
+  readonly next: string | null;
 }
 
 interface WatchesAnswer {
@@ -735,6 +762,8 @@ export type {
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,
+  RepoSubscription,
+  SubscriptionsAnswer,
   WatchesAnswer,
   MutesAnswer,
   MutePut,
@@ -758,6 +787,7 @@ export type {
   NetChange,
   Involved,
   Delivery,
+  Hidden,
   Thread,
   ThreadsQuery,
   ThreadsAnswer,

@@ -16,6 +16,7 @@ import {
   orgPath,
   orgPeoplePath,
   orgAgentsPath,
+  orgAgentsSettingsPath,
   orgSettingsPath,
   ownerProjectsPath,
   runnersPath,
@@ -141,6 +142,8 @@ export interface RepoTabContext {
   openIssues?: number | null | undefined;
   /** The repository's wiki is on (GitHub's `has_wiki`, on by default). Unknown shows the tab. */
   hasWiki?: boolean | undefined;
+  /** The viewer may open its Agents page. Unknown hides the tab. */
+  agentsPage?: boolean | undefined;
 }
 
 export type RepoTabKey =
@@ -149,6 +152,7 @@ export type RepoTabKey =
   | "issues"
   | "pulls"
   | "projects"
+  | "agents"
   | "actions"
   | "wiki"
   | "settings";
@@ -163,7 +167,7 @@ export interface RepoTab {
 }
 
 /**
- * The repository tabs, in order. Code: files (with the README), branches, commits, compare and the ref log. Pull requests:
+ * The repository tabs, in order. Code: files (with the README), branches, commits, compare and Activity. Pull requests:
  * today's reviews. Issues and Actions: registered for collab and ci, who enable them when their
  * pages land. Settings: the read-only settings page, for administrators.
  */
@@ -201,6 +205,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     icon: "table",
     href: (r) => `${repoPath(r)}/projects`,
     enabled: true,
+  },
+  /** What agents say they're doing here, and what they got done (githost#257). */
+  {
+    key: "agents",
+    label: "Agents",
+    icon: "cpu",
+    href: (r) => `${repoPath(r)}/agents`,
+    enabled: (c) => c.agentsPage === true,
   },
   {
     key: "actions",
@@ -252,7 +264,7 @@ export type CodeViewKey =
   | "releases"
   | "commits"
   | "compare"
-  | "log";
+  | "activity";
 /** `enabled: false` hides a view until its page exists. */
 export const CODE_VIEWS: readonly {
   key: CodeViewKey;
@@ -298,10 +310,10 @@ export const CODE_VIEWS: readonly {
     enabled: true,
   },
   {
-    key: "log",
-    label: "Ref log",
-    icon: "history",
-    href: (r) => `${repoPath(r)}/log`,
+    key: "activity",
+    label: "Activity",
+    icon: "pulse",
+    href: (r) => `${repoPath(r)}/activity`,
     enabled: true,
   },
 ];
@@ -511,7 +523,8 @@ export type RepoSettingsKey =
   | "branches"
   | "actions"
   | "keys"
-  | "mirror";
+  | "mirror"
+  | "security_analysis";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
  */
 export function repoSettingsNav(
@@ -564,6 +577,13 @@ export function repoSettingsNav(
       href: repoSettingsPath(repo, "mirror"),
       enabled: detail !== undefined && viewerCan(detail, "members:admin"),
     },
+    {
+      key: "security_analysis",
+      label: "Code security",
+      icon: "shield-lock",
+      href: repoSettingsPath(repo, "security_analysis"),
+      enabled: detail === undefined || viewerCan(detail, "members:admin"),
+    },
   ];
   return all.filter((l) => l.enabled);
 }
@@ -571,6 +591,7 @@ export function repoSettingsNav(
 export type OrgSettingsKey =
   | "general"
   | "member-privileges"
+  | "agents"
   | "issue-types"
   | "runners"
   | "audit-log"
@@ -599,6 +620,14 @@ export function orgSettingsNav(
       label: "Member privileges",
       icon: "people",
       href: at("/member-privileges"),
+      enabled: true,
+      group: "Access",
+    },
+    {
+      key: "agents",
+      label: "Agents",
+      icon: "cpu",
+      href: orgAgentsSettingsPath(org),
       enabled: true,
       group: "Access",
     },

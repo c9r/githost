@@ -261,17 +261,12 @@ const CALLS = {
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
   "POST /tokens/:tokenId/exported": (
-    f: Fixture<{ readonly repository: number | null }, unknown>,
+    f: Fixture<Credential.ExportedByToken, unknown>,
     sent: Sent[],
   ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return CredentialClient.recordTokenExport(
-      access,
-      ref,
-      arg(f, 0),
-      f.body.repository,
-    );
+    return CredentialClient.recordTokenExport(access, ref, arg(f, 0), f.body);
   },
   "POST /credential/leaked": (
     f: Fixture<Credential.LeakedBody, unknown>,
@@ -325,6 +320,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return ConnectorClient.exchangeConnectorToken(access, ref, f.body);
+  },
+  "POST /connector/revoke": (
+    f: Fixture<Connector.RevokeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.revokeConnectorToken(access, ref, f.body);
   },
   "GET /connector/grants": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -660,6 +663,8 @@ const CALLS = {
     f: Fixture<Session.ModelBody, unknown>,
     sent: Sent[],
   ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/model": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getSessionModel(account(f, sent), refOf(f)),
   "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (
@@ -687,6 +692,16 @@ const CALLS = {
     ),
   "POST /machine/wake": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.wakeMachine(account(f, sent), refOf(f)),
+  "GET /codespace": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getCodespace(account(f, sent), refOf(f)),
+  "GET /codespace/relay": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceRelay(machineAccount(f, sent), refOf(f), "ght1.x.y"),
+  "POST /codespace/tunnel": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceTunnel(account(f, sent), refOf(f), "ght1.x.y"),
+  "POST /codespace/start": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceAct(account(f, sent), refOf(f), "start"),
+  "POST /codespace/stop": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceAct(account(f, sent), refOf(f), "stop"),
   "POST /session/wake": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -782,6 +797,10 @@ const CALLS = {
     f: Fixture<Inbound.RunnerDiskMessage, unknown>,
     sent: Sent[],
   ) => SessionClient.runnerDisk(account(f, sent), refOf(f), f.body),
+  "POST /session/codespace": (
+    f: Fixture<Inbound.RunnerMachineMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerMachine(account(f, sent), refOf(f), f.body),
   "POST /session/wake-check": (
     f: Fixture<Session.WakeCheckBody, unknown>,
     sent: Sent[],

@@ -13,6 +13,8 @@
 //   and the alarm may run. After: initContext re-reads the row.
 // - await the route: each route's own account (see its ops).
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
+import { routeSecretScanning } from "../secret-scanning/secret-scanning-http.ts";
+import * as SecretScanningSql from "../secret-scanning/secret-scanning-sql.ts";
 import { DurableObject } from "cloudflare:workers";
 import type {
   AlarmInvocationInfo,
@@ -37,11 +39,14 @@ import { routeDeployments } from "../deployments/deployments-http.ts";
 import * as DeploymentsSql from "../deployments/deployments-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
+import { routeSubscriptions } from "../subscriptions/subscriptions-http.ts";
+import * as SubscriptionsSql from "../subscriptions/subscriptions-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import { routeWiki } from "../wiki/wiki-http.ts";
 import * as WikiOps from "../wiki/wiki-ops.ts";
 import * as WikiSql from "../wiki/wiki-sql.ts";
+import * as WikiIndexSql from "../wiki/wiki-index-sql.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
 import { routeRestore } from "../export/restore-http.ts";
@@ -50,7 +55,8 @@ import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlaps } from "../overlaps/overlaps-http.ts";
-import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
+import * as DefaultChecksSql from "../default-checks/default-checks-sql.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -122,6 +128,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -131,6 +138,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RepoSql.migrations,
   // On the repository's row: after the repo aspect's.
   ...WikiSql.migrations,
+  ...WikiIndexSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,
   ...RefsSql.migrations,
@@ -152,8 +160,9 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReleasesSql.migrations,
   ...DeploymentsSql.migrations,
   ...WatchesSql.migrations,
-  ...OverlapSql.migrations,
+  ...SubscriptionsSql.migrations,
   ...OverlapsSql.migrations,
+  ...DefaultChecksSql.migrations,
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
   ...ExportSql.migrations,
@@ -164,6 +173,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
   ...MirrorSql.migrations,
+  ...SecretScanningSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -216,10 +226,13 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,
+  "secret-scanning": routeSecretScanning,
   releases: routeReleases,
   deployments: routeDeployments,
   environments: routeDeployments,
   watches: routeWatches,
+  subscription: routeSubscriptions,
+  subscribers: routeSubscriptions,
   overlaps: routeOverlaps,
   forks: routeForks,
   wiki: routeWiki,
@@ -277,6 +290,7 @@ class RepoDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Repo", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS, {
@@ -369,11 +383,6 @@ class RepoDomain extends DurableObject<Env> {
     return this.ports;
   }
 
-  /** This object's audience name. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
-  }
-
   async route(routing: Routing<Env>): Promise<Response> {
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
@@ -442,6 +451,31 @@ class RepoDomain extends DurableObject<Env> {
         : {}),
     };
     const next: Routing<Env> = { ...routing, path: rest };
+    try {
+      return await this.routeLive(segment, access, next, routing, opened);
+    } catch (error) {
+      // A signed-out caller a route doesn't take learns nothing a missing repository wouldn't tell:
+      // a public one's route asks for credentials (401, as GitHub's), any other is 404.
+      if (
+        opened === undefined &&
+        error instanceof HttpError &&
+        error.status === 401 &&
+        context.entity.visibility !== "public"
+      )
+        notFound();
+      throw error;
+    }
+  }
+
+  /** A live repository's routes, after its state is read. */
+  private async routeLive(
+    segment: string,
+    access: Repo.ContextAccess,
+    next: Routing<Env>,
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+  ): Promise<Response> {
+    const { context } = access;
     switch (segment) {
       case "roles":
         requireAccepted(
@@ -457,8 +491,12 @@ class RepoDomain extends DurableObject<Env> {
             .route,
           opened,
         );
-        if (context.entity.settings.archived)
-          ReplicationOps.recordFacts(context, Date.now());
+        context.storage.transactionSync(() => {
+          const now = Date.now();
+          if (context.entity.settings.archived)
+            ReplicationOps.recordFacts(context, now);
+          DefaultChecksOps.begin(context, now);
+        });
         return new Response(null, { status: 204 });
       case "agent-work": {
         const { route, params } = matchRoute(

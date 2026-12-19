@@ -847,7 +847,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.Lent>();
     },
-    async headGone(baseRepoId, headRepoId, packs, lent, by) {
+    async headGone(baseRepoId, told) {
       const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
         "https://repo/forks/head-gone",
         {
@@ -856,7 +856,7 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ head: headRepoId, packs, lent, by }),
+          body: JSON.stringify(told),
         },
       );
       if (res.status === 404) {
@@ -980,29 +980,38 @@ function crossRefsPort(env: Env): CrossRefsPort.Port {
  * project-facts). 404, the Project or its item gone, is the end of that membership.
  */
 function projectFactsPort(env: Env): ProjectFactsPort.Port {
-  return {
-    async tell(projectId, told) {
-      const token = await mintRepoSeal(env.SERVICE_KEYS, {
-        sub: { kind: "service", purpose: "project-facts", anonymous: true },
-        rid: crypto.randomUUID(),
-      });
-      const res = await env.ProjectDomain.getByName(
-        projectName(projectId),
-      ).fetch("https://project/items/facts", {
+  const put = async <T>(
+    projectId: number,
+    path: string,
+    told: ProjectFactsPort.Told,
+  ): Promise<T | "gone"> => {
+    const token = await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "project-facts", anonymous: true },
+      rid: crypto.randomUUID(),
+    });
+    const res = await env.ProjectDomain.getByName(projectName(projectId)).fetch(
+      "https://project" + path,
+      {
         method: "PUT",
         headers: {
           Authorization: "Bearer " + token,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(told),
-      });
-      if (res.status === 404) {
-        await res.body?.cancel();
-        return "gone";
-      }
-      if (!res.ok) throw await fromHttpErrorResponse(res);
-      return res.json<Projects.FactsAnswer>();
-    },
+      },
+    );
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return "gone";
+    }
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    return res.json<T>();
+  };
+  return {
+    tell: (projectId, told) =>
+      put<Projects.FactsAnswer>(projectId, "/items/facts", told),
+    offer: (projectId, told) =>
+      put<Projects.OfferAnswer>(projectId, "/items/offer", told),
   };
 }
 

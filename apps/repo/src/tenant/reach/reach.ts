@@ -15,6 +15,18 @@ function isRole(v: unknown): v is Role {
 
 type MemberRole = "owner" | "member";
 
+/**
+ * A member's role on a team, GitHub's: a maintainer adds and removes the team's members, sets their
+ * roles and renames it; deleting it and its repository grants stay the org's owners'.
+ */
+type TeamRole = "member" | "maintainer";
+
+const TEAM_ROLES: readonly TeamRole[] = ["member", "maintainer"];
+
+function isTeamRole(v: unknown): v is TeamRole {
+  return typeof v === "string" && (TEAM_ROLES as readonly string[]).includes(v);
+}
+
 /** `GET /reach/role`: a principal's role on a repository, capped by every link of an agent's chain. */
 interface RoleQuery {
   readonly repoId: number;
@@ -448,6 +460,12 @@ interface GrantChange {
   readonly role: Role;
   readonly refs?: readonly string[] | null | undefined;
   readonly paths?: readonly string[] | null | undefined;
+  /**
+   * The grant whoever is changing it was looking at, null for none. With it, what they left alone
+   * stays as it's stored, and what someone else has changed since is refused (409
+   * `access-changed`), so an old page can't undo a limit set after it opened.
+   */
+  readonly was?: GrantPut | null | undefined;
 }
 
 type InvitationKind = "org" | "repo";
@@ -705,16 +723,32 @@ interface TeamCreate {
   readonly name: string;
 }
 
-/** `GET /reach/teams/:teamId/members`. */
+/** One of a team's members and its role there (a type, so a SQL row can be one). */
+type TeamMember = {
+  readonly accountId: number;
+  readonly role: TeamRole;
+};
+
+/** `PUT /reach/teams/:teamId/members/:accountId`: the role to set; none adds a member, or keeps the role it has. */
+interface TeamMemberPut {
+  readonly role?: TeamRole;
+}
+
+/** `GET /reach/teams/:teamId/members` (`?role=` keeps those with it): the page's ids, and each with its role. */
 interface TeamMembersAnswer {
   readonly accountIds: readonly number[];
+  readonly members: readonly TeamMember[];
   readonly next: number | null;
 }
 
-/** `GET /reach/teams/by-slug/:slug`: the team, and whether `?account=` is on it (null when not asked). */
+/**
+ * `GET /reach/teams/by-slug/:slug`: the team, and whether `?account=` is on it and as what (null
+ * when not asked; `role` null too when it isn't on it).
+ */
 interface TeamNamedAnswer {
   readonly team: Team;
   readonly onTeam: boolean | null;
+  readonly role: TeamRole | null;
 }
 
 /** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
@@ -794,8 +828,11 @@ export type {
   TeamReposAnswer,
   MembersQuery,
   TeamCreate,
+  TeamMember,
+  TeamMemberPut,
   TeamMembersAnswer,
   TeamNamedAnswer,
+  TeamRole,
   RepoTeamsAnswer,
   PageQuery,
   MembersAnswer,
@@ -866,4 +903,6 @@ export {
   MAX_OWNING_ORGS_ASKED,
   ROLES,
   isRole,
+  TEAM_ROLES,
+  isTeamRole,
 };

@@ -1,7 +1,7 @@
 // The budget aspect's queued work: money on its way to another budget, what a budget that couldn't be
 // reached is owed, who's told that one is running low, spent, changed or raised, and closing the days
 // gone by.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Budget from "./budget.ts";
 import * as BudgetLowOps from "./budget-low-ops.ts";
@@ -55,6 +55,7 @@ const budgetPolicies: Queue.Policies<BudgetMessage> = {
     kind: "must-not-be-lost",
     why: "The only way the owner's listing hears what an agent at rest spent last, or that its budget ran out: lost, the mark that one is queued keeps the next from being. The receiver never throws: a budget that can't be read is asked again in five minutes.",
     cost: BudgetSpendOps.MAX_USED_BUDGETS,
+    rows: { read: 40, written: 14 },
   },
   "budget/close": {
     kind: "may-be-dropped",
@@ -85,6 +86,8 @@ async function receiveBudgetMessage(
       return await BudgetToldOps.tell(context);
     case "budget/close":
       return BudgetSpendOps.receiveClose(context);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

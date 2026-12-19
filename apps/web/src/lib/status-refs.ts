@@ -122,6 +122,7 @@ export function statusParts(
   text: string,
   home: string | null = null,
   now: RefsNow = new Map(),
+  agentHref: (login: string) => string = (login) => accountPath(login, "agent"),
 ): StatusPart[] {
   const parts: StatusPart[] = [];
   let at = 0;
@@ -129,7 +130,9 @@ export function statusParts(
     const to = f.ref === null ? undefined : now.get(refKey(f.ref));
     const href =
       f.login !== undefined
-        ? accountPath(f.login, f.login.includes("/") ? "agent" : "user")
+        ? f.login.includes("/")
+          ? agentHref(f.login)
+          : accountPath(f.login, "user")
         : f.ref === null || to === null
           ? undefined
           : refHref({ ...f.ref, repo: to?.repo ?? f.ref.repo });

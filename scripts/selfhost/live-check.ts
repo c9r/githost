@@ -23,6 +23,8 @@ export interface Checked {
   readonly name: string;
   readonly ok: boolean;
   readonly detail: string;
+  /** A failure that says nothing about sign-in for everyone: only this account fails (token-guard.ts witnessed). */
+  readonly alone?: boolean;
 }
 
 /** The branch the probe forces in the scratch repository. */

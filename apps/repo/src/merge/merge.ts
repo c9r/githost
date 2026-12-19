@@ -89,7 +89,8 @@ type BlockerRule =
   | "required_status_checks"
   | "required_check_source"
   | "strict"
-  | "merge_queue";
+  | "merge_queue"
+  | "head_gone";
 
 interface Blocker {
   readonly rule: BlockerRule;
@@ -193,6 +194,11 @@ interface MergeRequest {
   readonly commitTitle?: string | undefined;
   readonly commitMessage?: string | undefined;
   readonly sha?: Repo.Oid | undefined;
+  /**
+   * `false`: refuse rather than skip any of the base's rule, for a page where skipping it is a
+   * choice of its own. Absent or `true`: skip what can() lets the caller skip, as GitHub's API does.
+   */
+  readonly bypass?: boolean | undefined;
 }
 
 /** PUT /pulls/:n/update-branch: how, and the head the caller saw, refused when it moved. */

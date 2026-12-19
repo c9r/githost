@@ -413,6 +413,42 @@ interface JoinAnswer {
   readonly extras: ContentExtras;
 }
 
+/** POST /items/batch: up to MAX_BATCH_ADD of one repository's issues and pull requests at once. */
+interface ItemsAdd {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly numbers: readonly number[];
+  /** What each item added takes, as Add item in a view's column or group gives it. */
+  readonly values: readonly ValueSet[];
+}
+
+/**
+ * POST /items/batch's answer: the items added, the numbers already items here, and those that
+ * don't exist or the caller can't read, together, so it never says which of those exist.
+ */
+type FramedItemsAdded = Framed & {
+  readonly added: readonly ItemVal[];
+  readonly already: readonly number[];
+  readonly unreadable: readonly number[];
+};
+
+/** The Repo's POST /project-items/batch: each issue with the item it is and the Status it has. */
+interface BatchJoin {
+  readonly projectId: number;
+  readonly items: readonly {
+    readonly number: number;
+    readonly itemId: number;
+    readonly status: ItemStatus;
+  }[];
+}
+
+/** Its answer: those joined, read as the person reads them; the rest, unread. */
+interface BatchJoinAnswer {
+  readonly joined: readonly (JoinAnswer & { readonly itemId: number })[];
+  readonly unreadable: readonly number[];
+}
+
 /** An item's Status option, as its issue's Repo keeps it (project-items); null for none. */
 type ItemStatus = { readonly optionId: string; readonly name: string } | null;
 
@@ -497,10 +533,145 @@ interface WorkflowPatch {
   readonly optionId: string | null;
 }
 
+/** GitHub's auto-archive: items its filter matches are archived, checked every ARCHIVE_EVERY. */
+interface AutoArchiveVal {
+  readonly enabled: boolean;
+  readonly filter: string;
+  readonly updatedAt: number | null;
+}
+
+/** PUT /workflows/auto-archive. */
+interface AutoArchiveSave {
+  readonly enabled: boolean;
+  readonly filter: string;
+}
+
+/** Auto-archive before anyone sets it: GitHub's filter, off. */
+const AUTO_ARCHIVE_DEFAULT: AutoArchiveVal = {
+  enabled: false,
+  filter: "is:closed updated:<@today-2w",
+  updatedAt: null,
+};
+
+/** How often auto-archive looks, and the most it archives at a time (the rest at once after). */
+const ARCHIVE_EVERY = 6 * 60 * 60 * 1000;
+/**
+ * How soon after a change auto-archive looks again: an issue closed, or an item set, comes to match
+ * its filter then, and goes within a minute rather than at the next ARCHIVE_EVERY. Changes close
+ * together share the one look.
+ */
+const ARCHIVE_SOON = 60 * 1000;
+const MAX_ARCHIVE_PASS = 500;
+
+/**
+ * GitHub's auto-add: a repository's issues and pull requests its filter matches are added as they
+ * open or change (an empty filter takes them all). What's there already isn't added.
+ */
+interface AutoAddVal {
+  readonly number: number;
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly filter: string;
+  readonly enabled: boolean;
+  /** Who last set it: the creator of what it adds. */
+  readonly by: ProjectPerson;
+  readonly updatedAt: number;
+}
+
+/** POST /workflows/auto-add: the repository as the front resolved it. */
+interface AutoAddSave {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly filter: string;
+  readonly enabled: boolean;
+}
+
+/** PATCH /workflows/auto-add/:n; null leaves either as it is. */
+interface AutoAddPatch {
+  readonly filter: string | null;
+  readonly enabled: boolean | null;
+}
+
+/** The most auto-adds a Project keeps (GitHub's Enterprise limit). */
+const MAX_AUTO_ADDS = 20;
+
+/** PUT /items/offer's answer: the item added (or already here), or null where no filter takes it. */
+interface OfferAnswer {
+  readonly itemId: number | null;
+  readonly status: ItemStatus;
+}
+
 /** GET /workflows: every workflow in order, with the Project, its fields and the caller's role. */
 type FramedWorkflows = Framed & {
   readonly role: ProjectRole;
   readonly workflows: readonly WorkflowVal[];
+  readonly autoArchive: AutoArchiveVal;
+  /** Only those whose repository the caller reads. */
+  readonly autoAdds: readonly AutoAddVal[];
+};
+
+/** GitHub's Insights chart layouts (current charts). */
+type ChartLayout = "bar" | "column" | "stacked_bar" | "stacked_column" | "line";
+
+const CHART_LAYOUTS: readonly ChartLayout[] = [
+  "column",
+  "bar",
+  "stacked_column",
+  "stacked_bar",
+  "line",
+];
+
+/** A chart: a field across X, optionally one it's grouped by, items counted or a number field summed. */
+interface ChartVal {
+  /** Its number in the Project, from 1; 0 for the chart a Project shows before any is saved. */
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ChartLayout;
+  readonly xField: number;
+  readonly groupField: number | null;
+  /** The number field summed; null counts items. */
+  readonly sumField: number | null;
+  readonly filter: string | null;
+}
+
+/** POST /charts, PATCH /charts/:n: a chart as saved. */
+type ChartSave = Omit<ChartVal, "number">;
+
+/** GET /insights: one chart's read, the saved one (`chart`) or the query's unsaved changes. */
+interface InsightsQuery {
+  readonly chart: number | null;
+  readonly layout: ChartLayout | null;
+  readonly xField: number | null;
+  /** `{field: null}` drops the grouping; null leaves the chart's. */
+  readonly groupField: { readonly field: number | null } | null;
+  readonly sumField: { readonly field: number | null } | null;
+  /** Empty drops the filter; null leaves the chart's. */
+  readonly filter: string | null;
+}
+
+/** The most charts a Project keeps, and the most X values or groups a chart draws (the rest are "and more"). */
+const MAX_CHARTS = 20;
+const MAX_CHART_KEYS = 50;
+
+/** A chart's read: its X values and groups in order, each cell's count or sum, and the charts' list. */
+type Insights = Framed & {
+  readonly role: ProjectRole;
+  readonly charts: readonly ChartVal[];
+  /** The chart as drawn, the query's changes applied. */
+  readonly chart: ChartVal;
+  readonly x: readonly Heading[];
+  /** One heading for an ungrouped chart: everything. */
+  readonly groups: readonly Heading[];
+  /** values[x][group]. */
+  readonly values: readonly (readonly number[])[];
+  /** X values or groups past MAX_CHART_KEYS, left out. */
+  readonly more: { readonly x: number; readonly groups: number };
+  readonly total: number;
+  /** Items in repositories the caller doesn't read: in no count, and said beside the chart. */
+  readonly unread: number;
+  readonly filterErrors: readonly FilterError[];
 };
 
 /** POST /drafts. */
@@ -596,6 +767,8 @@ interface ProjectTemplate {
     readonly enabled: boolean;
     readonly optionId: string | null;
   }[];
+  /** Null where nobody has set it. Auto-adds aren't copied, as GitHub doesn't copy them. */
+  readonly autoArchive: AutoArchiveSave | null;
   readonly drafts: readonly TemplateDraft[];
 }
 
@@ -771,6 +944,9 @@ type FramedViews = Framed & { readonly views: readonly ViewVal[] };
 type FramedCollaborators = Framed & {
   readonly collaborators: readonly Collaborator[];
 };
+
+/** GET /access: who has a role here, and what the organization's members get (project.baseRole). */
+type FramedAccess = FramedCollaborators & { readonly role: ProjectRole };
 
 /** The most views a Project has (GitHub's 50). */
 const MAX_VIEWS = 50;
@@ -952,6 +1128,11 @@ interface Grid {
   readonly groupsBefore: number;
   /** Groups past this page. */
   readonly groupsMore: number;
+  /** The page of groups before this one: its cursor (null: the first page) and how many it holds; null on the first. */
+  readonly groupsPrevious: {
+    readonly after: string | null;
+    readonly count: number;
+  } | null;
   /** Items the filter (and the slice) match, each once. */
   readonly total: number;
   /** The view's slice panel; null when it slices by nothing. */
@@ -1064,6 +1245,14 @@ interface ItemTexts {
   readonly texts: readonly { readonly itemId: number; readonly body: string }[];
 }
 
+/**
+ * GET /items/contains: which of one repository's issue and pull request numbers are items here, the
+ * archived ones included, in ascending order. None for a repository the caller doesn't read.
+ */
+interface Contains {
+  readonly numbers: readonly number[];
+}
+
 /** As many of `items`, in order, as come from at most MAX_TEXT_REPOS repositories. */
 function withinTextRepos(items: readonly ItemVal[]): readonly ItemVal[] {
   const repos = new Set<number>();
@@ -1134,6 +1323,8 @@ const MAX_FIELDS = 50;
 const MAX_OPTIONS = 50;
 /** The most items a Project holds, archived included (GitHub's 50,000). */
 const MAX_ITEMS = 50_000;
+/** The most issues one POST /items/batch adds (GitHub's Add item from repository). */
+const MAX_BATCH_ADD = 50;
 /** The longest title and body, GitHub's: an issue's. */
 const MAX_TITLE = 256;
 const MAX_BODY = 65_536;
@@ -1148,6 +1339,12 @@ interface ProjectAccess {
 }
 
 export type {
+  AutoAddPatch,
+  AutoAddSave,
+  AutoAddVal,
+  AutoArchiveSave,
+  AutoArchiveVal,
+  OfferAnswer,
   CellKey,
   RepoPermission,
   FilterError,
@@ -1171,11 +1368,16 @@ export type {
   ViewItemsQuery,
   ContentExtras,
   JoinAnswer,
+  ItemsAdd,
+  FramedItemsAdded,
+  BatchJoin,
+  BatchJoinAnswer,
   ColumnSettings,
   FieldSums,
   FramedView,
   FramedViews,
   FramedCollaborators,
+  FramedAccess,
   RoadmapMarker,
   RoadmapSettings,
   RoadmapZoom,
@@ -1193,7 +1395,13 @@ export type {
   CustomFieldType,
   ItemsQuery,
   ItemTexts,
+  Contains,
   DraftAdd,
+  ChartLayout,
+  ChartSave,
+  ChartVal,
+  Insights,
+  InsightsQuery,
   ProjectCopy,
   ProjectTemplate,
   TemplateDraft,
@@ -1250,6 +1458,14 @@ export type {
 };
 export {
   WORKFLOWS,
+  ARCHIVE_EVERY,
+  ARCHIVE_SOON,
+  AUTO_ARCHIVE_DEFAULT,
+  MAX_ARCHIVE_PASS,
+  MAX_AUTO_ADDS,
+  CHART_LAYOUTS,
+  MAX_CHARTS,
+  MAX_CHART_KEYS,
   MAX_COPIED_DRAFTS,
   MAX_GROUPS,
   MAX_GROUP_ROWS,
@@ -1268,6 +1484,7 @@ export {
   MAX_BODY,
   MAX_FIELDS,
   MAX_ITEMS,
+  MAX_BATCH_ADD,
   MAX_OPTIONS,
   MAX_PAGE,
   MAX_TITLE,

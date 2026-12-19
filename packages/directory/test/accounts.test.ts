@@ -21,6 +21,7 @@ import {
   AGENT_IDS,
   GITHOST_ID,
   JOB_ID,
+  MODS_ID,
   BLOCK_SIZE,
   LEGACY_AGENT_IDS,
   MAX_ID_BLOCKS,
@@ -286,10 +287,15 @@ void describe("accounts' writes", () => {
 
   void it("names the built-in bots, which have no row, and knows their logins", async () => {
     const { w } = fresh();
-    const { accounts } = await namedByIds(w.reads, [JOB_ID, GITHOST_ID]);
+    const { accounts } = await namedByIds(w.reads, [
+      JOB_ID,
+      GITHOST_ID,
+      MODS_ID,
+    ]);
     for (const [id, login] of [
       [JOB_ID, "github-actions[bot]"],
       [GITHOST_ID, "githost[bot]"],
+      [MODS_ID, "githost-mods[bot]"],
     ] as const) {
       assert.equal(accounts.get(id)?.login, login);
       assert.equal(builtinBot(id)?.login, login);

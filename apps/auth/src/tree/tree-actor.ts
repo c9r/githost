@@ -1,6 +1,6 @@
 // The tree aspect's queued work: a revocation's saga (tree/step), which tells the listing this
 // account's mark and revokes its children a page at a time, under TreeState's queued mark.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import * as TreeOps from "./tree-ops.ts";
 
@@ -9,8 +9,8 @@ interface TreeStepMessage {
   readonly type: "tree/step";
 }
 
-/** A retirement's notice to the agent's creator, once its hand-back is done. */
-interface TreeNoticeMessage extends TreeOps.RetiredNotice {
+/** A notice to whoever the agent answered to: its retirement, once its hand-back is done, or its adoption. */
+interface TreeNoticeMessage extends TreeOps.TreeNotice {
   readonly type: "tree/notice";
 }
 
@@ -24,7 +24,7 @@ const treePolicies: Queue.Policies<TreeMessage> = {
   },
   "tree/notice": {
     kind: "must-not-be-lost",
-    why: "The one line that says what a retirement left its creator, and what it couldn't: nothing else counts the items left unassigned. Queued with the hand-back's last page. The receiver never throws: a failure queues its own successor with backoff, and one refused for good is let go.",
+    why: "The one line that says what a retirement left its creator, and what it couldn't (nothing else counts the items left unassigned), or that someone adopted their agent. Queued with the hand-back's last page, or with the adoption. The receiver never throws: a failure queues its own successor with backoff, and one refused for good is let go.",
     cost: 1,
   },
 };
@@ -38,6 +38,8 @@ async function receiveTreeMessage(
       return await TreeOps.step(access.context);
     case "tree/notice":
       return await TreeOps.tellNotice(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

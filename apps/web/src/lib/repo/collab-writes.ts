@@ -12,11 +12,20 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
-import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
+import type {
+  IssueUpdate,
+  IssueWrites,
+  ReactTarget,
+  TitledIssue,
+} from "../collab-forms";
+import * as ReadsClient from "@githost/repo/reads";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
 import { namedIn } from "../mentions";
 import { mentionIds } from "../reach";
+
+/** Issues read to find those titled with some words: a body's matches come too, and are dropped. */
+const TITLED_READ = 30;
 
 /** Repo's cap on one issue's assignees (GitHub's). */
 const MAX_ASSIGNEES = 10;
@@ -107,10 +116,17 @@ export function repoIssueWrites(
       if (missing.length > 0) throw refused(noOne(missing));
       const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
-        ...(u.title === undefined ? {} : { title: u.title }),
+        ...(u.title === undefined
+          ? {}
+          : { title: u.title, titleWas: u.title_was }),
         ...(u.body === undefined
           ? {}
-          : { body: u.body, mentions: mentioned, mentionedTeams: teams }),
+          : {
+              body: u.body,
+              bodyWas: u.body_was,
+              mentions: mentioned,
+              mentionedTeams: teams,
+            }),
         ...(u.state === undefined ? {} : { state: u.state }),
         ...(u.state_reason === undefined
           ? {}
@@ -141,7 +157,53 @@ export function repoIssueWrites(
           IssuesClient.removeSubIssue(a, repo.repoId, from, number),
         );
     },
-    async changeComment(entry, markdown) {
+    async changeDependency(side, other, on) {
+      // One link has one write, on the blocked issue, whichever end's page asks.
+      const [blocked, by] =
+        side === "blocked_by" ? [number, other] : [other, number];
+      await onRepo(s, "repo issue dependency", (a) =>
+        IssuesClient.changeBlockedBy(a, repo.repoId, blocked, {
+          add: on ? [by] : [],
+          remove: on ? [] : [by],
+        }),
+      );
+    },
+    async issuesTitled(words, limit) {
+      // The # picker's read (lib/projects/pick.ts), the last word as typed so far. It matches a
+      // body's words too, so only those whose titles hold every word are kept; a page of
+      // TITLED_READ leaves room for that, and for this issue, in the one read.
+      const answer = await s.withSeal(async (on) => {
+        const { reads } = await s.rest(on);
+        s.budget.spend("repo reads reviews");
+        return ReadsClient.reviews(reads, {
+          filter: "all",
+          state: "all",
+          kind: "issue",
+          repoId: repo.repoId,
+          q: words,
+          narrow: { prefix: true },
+          cursor: null,
+          limit: TITLED_READ,
+        });
+      });
+      const want = words
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w !== "");
+      return answer.reviews
+        .filter((e) => e.number !== number)
+        .filter((e) => {
+          const t = e.title.toLowerCase();
+          return want.every((w) => t.includes(w));
+        })
+        .slice(0, limit)
+        .map((e): TitledIssue => ({
+          number: e.number,
+          title: e.title,
+          state: e.state === "open" ? "open" : "closed",
+        }));
+    },
+    async changeComment(entry, markdown, was) {
       const id = idOf(entry, "comment");
       if (markdown === null) {
         await onRepo(s, "repo comment delete", (a) =>
@@ -153,20 +215,42 @@ export function repoIssueWrites(
       await onRepo(s, "repo comment edit", (a) =>
         IssuesClient.editComment(a, repo.repoId, id, {
           body: markdown,
+          bodyWas: was,
           ...told,
         }),
       );
     },
-    async react(target: ReactTarget, content) {
-      if ("reviewComment" in target)
-        throw refused("Reactions on line comments are the pull request page's");
+    async react(target: ReactTarget, content, on) {
+      // Taking back what's already gone (pressed twice, or in another tab) is done.
+      const gone = (e: unknown) => {
+        if (!(e instanceof HttpError && e.status === 404)) throw e;
+      };
+      if ("reviewComment" in target) {
+        const id = idOf(target.reviewComment, "comment");
+        await onRepo(s, "repo react", async (a) => {
+          if (on) await PullsClient.reactOnLine(a, repo.repoId, id, content);
+          else
+            await PullsClient.unreactOnLine(a, repo.repoId, id, content).catch(
+              gone,
+            );
+        });
+        return;
+      }
       const [subject, id] =
         "comment" in target
           ? (["issue-comment", idOf(target.comment, "comment")] as const)
           : (["issue", idOf(target.issue, "issue")] as const);
-      await onRepo(s, "repo react", (a) =>
-        IssuesClient.react(a, repo.repoId, subject, id, content),
-      );
+      await onRepo(s, "repo react", async (a) => {
+        if (on) await IssuesClient.react(a, repo.repoId, subject, id, content);
+        else
+          await IssuesClient.unreact(
+            a,
+            repo.repoId,
+            subject,
+            id,
+            content,
+          ).catch(gone);
+      });
     },
     async subscribe(on) {
       await onRepo(s, "repo subscribe", (a) =>

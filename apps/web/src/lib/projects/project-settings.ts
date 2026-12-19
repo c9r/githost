@@ -124,14 +124,19 @@ export async function settingsWrite(
   const form = await request.formData();
   const action = formText(form, "action");
   if (!ACTIONS.has(action)) return said(here, "failed", "Nothing was changed.");
-  const title = formText(form, "title").trim();
+  // What this person changed, null where they left it: an old tab puts back nobody else's change.
+  const changed = (key: string): string | null =>
+    form.has(`${key}_was`) && text(form, key) === text(form, `${key}_was`)
+      ? null
+      : text(form, key);
+  const title = action === "about" ? changed("title") : null;
+  const description = action === "about" ? changed("short_description") : null;
   const typed = action === "about" || action === "readme";
   const refuse = (status: 409 | 422, why: string): RefusedSave => ({
     status,
     text: why,
-    title: action === "about" ? formText(form, "title") : undefined,
-    description:
-      action === "about" ? text(form, "short_description") : undefined,
+    title: title ?? undefined,
+    description: description ?? undefined,
     readme: action === "readme" ? text(form, "readme") : undefined,
     project: found,
   });
@@ -160,8 +165,8 @@ export async function settingsWrite(
       action === "about"
         ? {
             ...NO_CHANGE,
-            title,
-            shortDescription: text(form, "short_description").trim(),
+            title: title?.trim() ?? null,
+            shortDescription: description?.trim() ?? null,
           }
         : action === "readme"
           ? {
@@ -176,8 +181,12 @@ export async function settingsWrite(
             : action === "template"
               ? { ...NO_CHANGE, template: form.get("template") === "true" }
               : { ...NO_CHANGE, closed: form.get("closed") === "true" };
-    if (action === "about" && title === "")
-      return refuse(422, "A Project needs a name. Nothing was saved.");
+    if (action === "about") {
+      if (title?.trim() === "")
+        return refuse(422, "A Project needs a name. Nothing was saved.");
+      if (title === null && description === null)
+        return said(here, "done", "Nothing had changed.");
+    }
     const now = await onProject(s, "project patch", (a) =>
       ProjectsClient.patch(a, found.id, patch),
     );
@@ -190,7 +199,7 @@ export async function settingsWrite(
             : `${now.title} is closed.`
           : action === "template"
             ? now.template
-              ? `${now.title} is a template: it's offered when someone makes a Project here.`
+              ? `${now.title} is marked as a template.`
               : `${now.title} is no longer a template.`
             : "Saved.";
     return said(

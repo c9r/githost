@@ -24,6 +24,8 @@ const RESERVED = new Set(
     "api acceptance-admin acceptance-agents settings notifications orgs login logout signin signout new explore search admin internal healthz",
     // githost's MCP server and, with the owner's connector, its OAuth endpoints (src/mcp/mcp.ts).
     "mcp oauth",
+    // gh's Dev Tunnels calls for a codespace, served by api at the origin's root.
+    "tunnels",
     // The documentation and the changelog, served on every instance (apps/web/src/pages/docs, changelog).
     "docs changelog",
     "assets _astro r repos agents activity reviews pulls issues seen 404 429 500 favicon.svg favicon.ico robots.txt manifest.webmanifest",
@@ -37,8 +39,9 @@ const RESERVED = new Set(
     "billing",
     // web's OAuth consent page, where auth's /oauth/authorize sends the browser.
     "connect",
-    // Identities the host acts as itself, so no account can pass for them: CI's job-token bot (ci JOB_ACTOR).
-    "github-actions",
+    // Identities the host acts as itself, so no account can pass for them: CI's job-token bot, and a
+    // repository's mods (ci JOB_ACTOR).
+    "github-actions githost-mods",
     // The username gh's git credential helper sends with a token (auth/credentials.ts).
     "x-access-token",
   ]

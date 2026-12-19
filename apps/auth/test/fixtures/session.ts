@@ -51,6 +51,7 @@ const start = {
     effort: null,
     modelFrom: null,
     effortFrom: null,
+    ran: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -59,6 +60,7 @@ const start = {
     cause: null,
     wokenBy: null,
     wokenAt: null,
+    wokenFrom: null,
     kept: null,
     guide: null,
   },
@@ -144,6 +146,7 @@ const sessionById = {
     effort: null,
     modelFrom: null,
     effortFrom: null,
+    ran: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -152,6 +155,7 @@ const sessionById = {
     cause: null,
     wokenBy: null,
     wokenAt: null,
+    wokenFrom: null,
     kept: null,
     guide: null,
     usage: null,
@@ -233,6 +237,31 @@ const disk = {
   answer: null,
   match: [],
 } satisfies Fixture<Inbound.RunnerDiskMessage, null>;
+
+const machine = {
+  name: "the session-moved consumer tells an agent's machine's state",
+  method: "POST",
+  route: "/session/codespace",
+  path: "/session/codespace",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "runner-queue/moved",
+    for: "agent",
+  },
+  body: {
+    kind: "runner/machine",
+    agentId: ACCOUNTS.agent,
+    runner: "r1",
+    state: "Available",
+    idleMinutes: 10,
+    at: 1,
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Inbound.RunnerMachineMessage, null>;
 
 const removed = {
   name: "the session-moved consumer tells a remove's answer",
@@ -960,6 +989,7 @@ const SESSION_FIXTURES = {
   liftStop,
   moved,
   disk,
+  machine,
   removed,
   removeStranger,
   wakeCheck,

@@ -84,7 +84,7 @@ Where GitHub has an event, `type` and `payload` are GitHub's, the same as in
 | `issues.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.comment_edited`, `.comment_deleted`, `.comment_restored` | `number`, `issue` (or `pull_request`) |
 | `pulls.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.converted_to_draft`, `.base_changed`, `.review_dismissed`, `.review_comment_edited`, `.review_comment_deleted`, `.thread_resolved`, `.thread_unresolved` | `number`, `pull_request` |
 | `merge.auto_merge_enabled`, `.auto_merge_disabled`, `.auto_merge_refused`, `merge_queue.added`, `.removed` | `number`, `pull_request`, `reason` when there is one |
-| `overlap.found` | `ref`, `other_ref`, `paths`, `paths_total`, `pull`, `other_pull` |
+| `overlap.found` | `ref`, `other_ref`, `paths`, `paths_total`, `pull`, `other_pull`, `more`: a push made `ref` newly share files with others' open work, `other_ref` the newest of them and `more` how many others; once per push (before 2026-12-19, once per pair, without `more`) |
 | `record.file_changed` | `path`, `number`, `title`: an issue file changed |
 | `provenance.session_attached` | `session`, `commits` (≤ 100): a session attached to commits by API ([Provenance](provenance.md)) |
 
@@ -107,4 +107,4 @@ its tags only when it carries 3 or fewer: GitHub's limits. Workflow runs start f
 a push (the default branch always among them), so one push never queues thousands of runs. Every ref
 still updates and is in the ref log. A push past any of these limits says so on its `remote:` lines,
 with how many refs, as it does when a branch changed more paths than githost reads for one push (200
-a branch, 21 branches a push), which overlap notices and path watches may then miss.
+a branch, 21 branches a push), which path watches may then miss.

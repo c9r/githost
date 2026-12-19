@@ -49,14 +49,15 @@ export async function listPushHooks(
               githost_tree: reg.tree,
               register_sha: reg.bundle,
               hooks: reg.hooks,
-              // Who its hooks act for: whoever landed register.ts.
+              // What its mods may do, as the repository's own bot: what it declares, or the default.
+              permissions: got.permissions,
+              // Who answers for them: whoever landed register.ts.
               landed:
                 got.landed === null
                   ? null
                   : {
                       by: named(got.landed.by),
                       pull_request: got.landed.pull,
-                      problem: got.landed.problem,
                       start_problem: got.landed.startProblem,
                     },
             },

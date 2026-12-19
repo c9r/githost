@@ -31,10 +31,19 @@ interface Props {
   tab?: "message" | "comment";
   /** Words to start with, from a page that links here having written them (the codespace page's "Tell it…"). */
   draft?: string;
+  /**
+   * Who else is above it, the viewer left out, by the names a reader knows them by; null where the
+   * page doesn't know, which says "those above it". More than three are said that way too.
+   */
+  above?: readonly string[] | null;
+  /** The one writing is an agent, whose own chain reads what it sends too. */
+  writerAgent?: boolean;
+  /** Why what's written waits, a sentence, where nothing would read it now. */
+  waits?: string | null;
   /** Inside the "On" card: no sheet of its own. */
   inCard?: boolean;
 }
-const { to, title, login, short, action, tab = "message", draft = "", inCard = false } = Astro.props;
+const { to, title, login, short, action, tab = "message", draft = "", above = null, writerAgent = false, waits = null, inCard = false } = Astro.props;
 const thread = to?.kind === "thread" ? to : null;
 const repos = to?.kind === "open" ? to.repos : [];
 const canComment = to !== null && (thread !== null || repos.length > 0);
@@ -45,6 +54,13 @@ const cut = named.length > 48 ? `${named.slice(0, 47).trimEnd()}…` : named;
 const where = thread?.repo ?? repos[0]?.name ?? "";
 const tabHref = (t: "message" | "comment") => `${action}?write=${t}#write`;
 const isMessage = shown === "message";
+const others = above === null || above.length > 3 ? null : above;
+// An agent writing is read by its own chain too, which the page doesn't list: said, not named.
+const readers =
+  others === null || (writerAgent && others.length > 2) ? (writerAgent ? `Only you, ${short} and those above each of you can read this.` : `Only you, ${short} and those above it can read this.`)
+  : writerAgent ? `Only you, ${[short, ...others].join(", ")} and those above you can read this.`
+  : others.length === 0 ? `Only you and ${short} can read this.`
+  : `Only you, ${short}, ${others.length === 1 ? others[0] : `${others.slice(0, -1).join(", ")} and ${others.at(-1)}`} can read this.`;
 ---
 <section class:list={["write-box", { "is-in-card": inCard }]} aria-labelledby="write-h" id="write" data-write-box>
   <h2 id="write-h" class="sr-only">Write to {short}</h2>
@@ -85,7 +101,7 @@ const isMessage = shown === "message";
       <textarea id="write-text" name="text" rows={2} required maxlength="16384" placeholder={isMessage ? `Write to ${short}…` : thread !== null ? `Comment on ${cut}` : "What it's to do…"} aria-describedby="write-who" data-write data-placeholder-message={`Write to ${short}…`} data-placeholder-comment={thread !== null ? `Comment on ${cut}` : "What it's to do…"}>{draft}</textarea>
       {/* The one line that tells the two apart: who can read it. */}
       <span class="hint" id="write-who">
-        <span data-for="message" hidden={!isMessage}>Only you, {short} and those above it can read this.</span>
+        <span data-for="message" hidden={!isMessage}>{readers}</span>
         {canComment && (
           <span data-for="comment" hidden={isMessage}>
             Anyone who can see {where} can read this.{" "}
@@ -94,6 +110,7 @@ const isMessage = shown === "message";
             ) : <>Assigned to {short}.</>}
           </span>
         )}
+        {waits !== null && <> {waits}</>}
         <span class="write-keys"> ⌘ or Ctrl + Enter sends.</span>
       </span>
     </div>

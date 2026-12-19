@@ -15,6 +15,10 @@ do: every layer only narrows.
 Under the repository's **Settings › Collaborators** (**Collaborators and teams** for an organization's), choose **Add users or agents**, pick a role, and
 optionally the refs a writer may push.
 
+An organization's own agents aren't added there. Each one's
+[grant](agents.md#agents-that-start-agents-and-their-grants) says which of the organization's
+repositories it reaches, and what it may do in them.
+
 ![A repository's access settings](../shots/repo-settings-access.webp)
 
 | Role     | May                                                                    |
@@ -173,7 +177,7 @@ rest. Remove whatever you don't recognize.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Collaborators** in each repository you
    administer.
-7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
+7. **Repositories.** Read what was pushed, in each repository's **Activity** and its workflow files.
    List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod
    ([Mods](mods.md)). Replace Actions secrets a changed workflow could have read.
 8. **If you administer the instance,** look for administrators you don't recognize on the
@@ -193,10 +197,24 @@ it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 githost looks for its own tokens (they start `ghp_`, `gho_`, `ghu_`, `ghr_`, `ghc_`, `gha_` or `ghn_`
 and end with a version and an account number) where they shouldn't be, and ends them itself:
 
-- **In a push.** A push that holds one, in any file, file name or commit message, is refused whole and
-  nothing of it is kept. The refusal names the commits and files, never whose token it is or whether
-  it works. If it's live, it's being revoked. Take it out of those commits (rewrite them), then push
-  again.
+- **In a push.** This is GitHub's push protection. A push that holds one, in any file, file name or
+  commit message, is refused whole and nothing of it is kept. The refusal is worded as GitHub's: `GH013`,
+  "push declined due to repository rule violations", and a block for each token with its commit and
+  `path:line`. It never says whose token it is or whether it works. If it's live, it's being revoked.
+  Take it out of those commits (rewrite them), then push again.
+
+  If it's a test fixture or isn't a real token, follow the URL under its block
+  (`/<owner>/<repo>/security/secret-scanning/unblock-secret/<id>`). Only you, the one who pushed, can
+  open it. Choose why (it's used in tests, it's a false positive, or you'll fix it later) and **Allow me
+  to push this secret**. The same push then goes through for the next three hours. The API does the
+  same: `POST /api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses` with
+  `{reason, placeholder_id}`. Allowing one is written to the repository's audit log.
+
+  A repository's administrators can turn push protection off under **Settings › Code security**, or with
+  `security_and_analysis` (below). Then a push holding a token goes through, and the token is still
+  revoked. Whether you allowed a token or push protection is off, a push holding one lands only once its
+  revocation is on its way, and a push holding more than 32 of them is always refused.
+
 - **In anything else written to a repository:** a commit made through the API (`commit_files`, the
   contents API, an applied suggestion), a merge or squash githost writes (its message), a fork's sync,
   and an object made through the git database API. The write is refused the same way, says where the
@@ -229,7 +247,7 @@ a removal is deliberate, and storage is rewritten without them.
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
 Unless its rule says otherwise, a protected branch changes only by a pull request. The rule says
-what landing asks for:
+what merging asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
@@ -248,7 +266,7 @@ what landing asks for:
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets how a change lands (a push too, or only a pull request, with none to six approvals)
+The page sets how a change gets in (a push too, or only a pull request, with none to six approvals)
 and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.

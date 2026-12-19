@@ -8,11 +8,11 @@
 // organization's agent must still be a member, and a person's token narrowed to some repositories
 // reads none.
 //
-// A status that names an issue is also read by whoever reads that repository, from the copy the
-// front delivers there (said/). Removing one empties the words in both places.
+// A status that names an issue is also read in that repository and in each other one its words name,
+// from the copies the front delivers there (said/). Removing one empties the words everywhere.
 //
-// Only remove() makes a call (1). It can be asked again: the second time does what the first
-// didn't.
+// Only a removal makes calls: one for each copy, 1 + MAX_COPIES at most. It can be asked again: the
+// second time does what the first didn't.
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as SaidClient from "../../said/said-client.ts";
@@ -66,8 +66,27 @@ function parseIssueBody(value: unknown): Status.Issue | null {
   );
 }
 
+/** The other repositories to have a copy: none without an issue. */
+function parseCopies(value: unknown, issue: Status.Issue | null): number[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > Status.MAX_COPIES ||
+    (issue === null && value.length > 0)
+  )
+    throw invalid(
+      "copies: at most " +
+        String(Status.MAX_COPIES) +
+        " repositories' ids, and only beside an issue",
+    );
+  return value.map((id: unknown) => {
+    if (!isInt(id)) throw invalid("copies: repositories' ids");
+    return id;
+  });
+}
+
 /** `POST /statuses`'s body: 422 saying what's too long, so the agent can say it shorter. */
-function parseBody(body: Json): Status.Def {
+function parseBody(body: Json): Status.Saying {
   if (!isStr(body.text) || line(body.text) === "")
     throw invalid("text: what you're on, in a sentence");
   const text = line(body.text);
@@ -78,10 +97,8 @@ function parseBody(body: Json): Status.Def {
         " characters; this is " +
         String(text.length),
     );
-  return {
-    text,
-    issue: parseIssueBody(body.issue),
-  };
+  const issue = parseIssueBody(body.issue);
+  return { text, issue, copies: parseCopies(body.copies, issue) };
 }
 
 /** A status as the owner's listing row shows it: its words, the issue they name, when. */
@@ -118,7 +135,7 @@ function unlist(
 /** `POST /statuses`: the agent acting says what it's on, at its own home. */
 function say(
   access: Tenant.ContextAccess,
-  def: Status.Def,
+  def: Status.Saying,
   now: number,
 ): Status.Val {
   const p = TenantAuth.principalOf(access);
@@ -208,6 +225,36 @@ function get(access: Tenant.ContextAccess, id: number): Status.Val {
   return status;
 }
 
+/**
+ * `GET /statuses/newest`, for a front: the agent's newest status to a caller who reads its statuses
+ * (requireAgent), judged here from the caller's own seal, never from the front's word; to anyone
+ * else, a stranger included, only the repositories its newest statuses named, each with the status
+ * that last named it, for the front to ask as that caller: so no repository answers with an older
+ * one than the newest that named it. Ids, never words: the front sees nothing the caller doesn't.
+ */
+function newest(access: Tenant.ContextAccess, agentId: number): Status.Newest {
+  const { sql } = access.context;
+  try {
+    requireAgent(access, agentId);
+    return { reads: true, status: StatusSql.selectNow(sql, agentId) };
+  } catch (error) {
+    if (
+      !(error instanceof HttpError) ||
+      (error.status !== 401 && error.status !== 403 && error.status !== 404)
+    )
+      throw error;
+  }
+  return {
+    reads: false,
+    named: StatusSql.selectNamedIn(
+      sql,
+      agentId,
+      Status.NEWEST_LOOKED,
+      Status.NEWEST_REPOS,
+    ),
+  };
+}
+
 /** `GET /statuses`: newest first. */
 function list(access: Tenant.ContextAccess, q: Status.ListQuery): Status.List {
   if (q.of.kind === "agent") requireAgent(access, q.of.accountId);
@@ -274,9 +321,45 @@ function latest(
 }
 
 /**
+ * Empty the copies of one in every repository given it but `except` (a call each, at most
+ * 1 + MAX_COPIES). Each is asked whatever the others answer, then a failure is thrown. A repository
+ * that's gone holds nothing.
+ */
+async function emptyCopies(
+  context: Tenant.Context,
+  status: Status.Val,
+  by: number,
+  except?: number,
+): Promise<void> {
+  const repos = StatusSql.selectCopies(context.sql, status.id).filter(
+    (id) => id !== except,
+  );
+  if (repos.length === 0) return;
+  const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "status", anonymous: true },
+    rid: crypto.randomUUID(),
+  });
+  const done = await Promise.allSettled(
+    repos.map((repoId) =>
+      SaidClient.removeFromHome(
+        { RepoDomain: context.env.RepoDomain, token },
+        repoId,
+        { homeId: context.entity.tenantId, statusId: status.id },
+        { by, agentId: status.agentId },
+      ),
+    ),
+  );
+  for (const r of done)
+    if (
+      r.status === "rejected" &&
+      !(r.reason instanceof HttpError && r.reason.status === 404)
+    )
+      throw r.reason;
+}
+
+/**
  * `DELETE /statuses/:id`: the agent itself, on any of its tokens (as it says one), or the Tenant's
- * owners. The repository it named goes first (1), so a failure leaves it listed here and asking again
- * finishes. A repository that's gone holds nothing.
+ * owners. The copies go first, so a failure leaves it listed here and asking again finishes.
  */
 async function remove(
   access: Tenant.ContextAccess,
@@ -297,37 +380,29 @@ async function remove(
       });
   }
   if (status.removed !== null) return;
-  if (status.issue !== null) {
-    const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
-      sub: { kind: "service", purpose: "status", anonymous: true },
-      rid: crypto.randomUUID(),
-    });
-    try {
-      await SaidClient.removeFromHome(
-        { RepoDomain: context.env.RepoDomain, token },
-        status.issue.repoId,
-        { homeId: context.entity.tenantId, statusId: id },
-        { by: p.id, agentId: status.agentId },
-      );
-    } catch (error) {
-      if (!(error instanceof HttpError && error.status === 404)) throw error;
-    }
-  }
+  await emptyCopies(context, status, p.id);
   StatusSql.remove(context.sql, id, { by: p.id, at: now });
   unlist(context.sql, status.agentId, id, now);
 }
 
 /**
- * The same from the repository whose issue it named, which has judged who asks: 404 for a status that
- * named no issue there, so a repository removes only what was said about it.
+ * The same from a repository that has a copy, which has judged who asks: 404 for a status it wasn't
+ * given, so a repository removes only what was said about it. The other copies go too: what's removed
+ * is a secret or a person's details, wherever it's read. The one that asks empties its own after this.
  */
-function removeFrom(
+async function removeFrom(
   context: Tenant.Context,
   id: number,
   from: Status.RemovedFrom,
-): void {
+): Promise<void> {
   const status = StatusSql.select(context.sql, id);
-  if (status?.issue?.repoId !== from.repoId) throw notFound();
+  if (
+    status === undefined ||
+    !StatusSql.selectCopies(context.sql, id).includes(from.repoId)
+  )
+    throw notFound();
+  if (status.removed !== null) return;
+  await emptyCopies(context, status, from.by, from.repoId);
   StatusSql.remove(context.sql, id, from);
   unlist(context.sql, status.agentId, id, from.at);
 }
@@ -336,6 +411,7 @@ export {
   get,
   latest,
   list,
+  newest,
   parseBody,
   remove,
   removeFrom,
