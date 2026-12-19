@@ -34,7 +34,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:147",
     check:
       "ACCEPTANCE_TOKEN, compared in constant time, is an administrator's credential on every /api/admin route.",
-    system: "apps/api/src/acceptance/acceptance.ts:7",
+    system: "apps/api/src/acceptance/acceptance.ts:9",
     anchor:
       "// Each takes `Authorization: Bearer <ACCEPTANCE_TOKEN>`, compared in constant time; anything else is",
     status: "different",
@@ -59,7 +59,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/index.ts:424",
     check:
       "Every /api request is metered, 1 per request, writes toward the secondary limit; 429 past it.",
-    system: "apps/api/src/admin/admin-ops.ts:110",
+    system: "apps/api/src/admin/admin-ops.ts:111",
     anchor: "? ADMIN_READ_METER",
     status: "same",
     how: "",
@@ -70,7 +70,7 @@ const ADMIN: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/api.ts:1163",
     check: "A cookie-authenticated write must be JSON and same-origin (CSRF).",
-    system: "apps/api/src/admin/admin-ops.ts:93",
+    system: "apps/api/src/admin/admin-ops.ts:94",
     anchor:
       'const credential = bearerOf(request.headers.get("authorization"));',
     status: "different",
@@ -193,7 +193,7 @@ const ADMIN: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:8562",
     check: "Reclaim's state lists at most RECLAIM_STATE_LIST packs.",
-    system: "apps/repo/src/packs/reclaim-ops.ts:887",
+    system: "apps/repo/src/packs/reclaim-ops.ts:889",
     anchor:
       "const listed = PacksSql.selectReclaimPacks(sql, RECLAIM_STATE_LIST);",
     status: "same",
@@ -207,7 +207,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1770",
     check:
       "The connectivity check is for administrators only (403), behind E-10.",
-    system: "apps/api/src/admin/admin-repos.ts:154",
+    system: "apps/api/src/admin/admin-repos.ts:155",
     anchor: "const who = await siteAdmin(call);",
     status: "different",
     how: "Stronger: a person on their own full credential whom auth says is a site administrator (agents, connectors and every token 403), before the id is read; repo's POST /packs/check and GET /packs/check/:id take only api's check seal. A GET, as main's: the api Worker reads no cookie (E-5), so no page can start one. apps/api/test/admin.test.ts, apps/repo/test/check.test.ts",
@@ -231,7 +231,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8511",
     check:
       "A check sends the repository's object and byte counts, so it runs on an engine class that holds the repository.",
-    system: "apps/repo/src/packs/check-ops.ts:139",
+    system: "apps/repo/src/packs/check-ops.ts:138",
     anchor: "objects: objectsOf(packs),",
     status: "same",
     how: "startJob carries the listed packs' objects and bytes, as every pack job's start does, and EngineDomain sizes its class from them. apps/repo/test/check.test.ts",
@@ -269,7 +269,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1820",
     check:
       "Point-in-time recovery of a repository's or account's object is for administrators only (403), on a full credential.",
-    system: "apps/api/src/admin/admin-pitr.ts:114",
+    system: "apps/api/src/admin/admin-pitr.ts:115",
     anchor: "const { caller, req } = await siteAdmin(call);",
     status: "different",
     how: "Stronger: a person on their own full credential (agents, connectors and tokens 403 first), whom auth's GET /service/site-admin says is one (403); and only api's S(api, admin) opens RepoDomain's and AccountDomain's POST /pitr and /pitr/restart (packages/lib/src/pitr.ts), served before either reads its own state. apps/api/test/admin.test.ts, apps/repo/test/repo-domain.test.ts, apps/auth/test/fixtures/account.ts",
@@ -281,7 +281,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1822",
     check:
       "Recovery's object is repo or account (400); the old registry is refused with a pointer to D1 time travel.",
-    system: "apps/api/src/admin/admin-pitr.ts:68",
+    system: "apps/api/src/admin/admin-pitr.ts:69",
     anchor: 'return badRequest("object must be repo or account");',
     status: "same",
     how: "",
@@ -293,7 +293,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1831",
     check:
       "Recovery names a non-empty bookmark or a parseable ISO 8601 time (400).",
-    system: "apps/api/src/admin/admin-pitr.ts:71",
+    system: "apps/api/src/admin/admin-pitr.ts:72",
     anchor: "const to: PitrTarget =",
     status: "same",
     how: "",
@@ -305,7 +305,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1847",
     check:
       "Recovery's repository is owner/name within 200 characters, its account within 100 (400).",
-    system: "apps/api/src/admin/admin-pitr.ts:80",
+    system: "apps/api/src/admin/admin-pitr.ts:81",
     anchor: 'const max = object === "repo" ? MAX_REPO_NAME : MAX_ACCOUNT_NAME;',
     status: "different",
     how: "Within 200 and 100 characters (400) as main's; the repository must be owner/name (400). Then the name must be on the directory's primary (404), where main addressed an object by name whether or not one existed. An account may be an agent's owner/name. apps/api/test/admin.test.ts",
@@ -355,7 +355,7 @@ const ADMIN: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/signin/api.ts:131",
     check: "Naming the instance is for administrators only (403).",
-    system: "apps/auth/src/signin/signin-service.ts:57",
+    system: "apps/auth/src/signin/signin-service.ts:60",
     anchor:
       "async function requireSiteAdmin(access: SignInAccess): Promise<number> {",
     status: "same",
@@ -367,7 +367,7 @@ const ADMIN: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/signin/api.ts:134",
     check: "An instance name is 1 to 60 characters (400).",
-    system: "apps/auth/src/signin/signin-ops.ts:109",
+    system: "apps/auth/src/signin/signin-ops.ts:110",
     anchor:
       "/** An instance name: trimmed, 1 to 60 characters, none that would make it read as something else. */",
     status: "same",

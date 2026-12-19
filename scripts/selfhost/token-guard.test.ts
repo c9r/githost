@@ -7,6 +7,7 @@ import {
   guardSignIn,
   rollBack,
   rollbackArgs,
+  wayBack,
 } from "./token-guard.ts";
 
 const pass: Checked = {
@@ -93,7 +94,10 @@ void test("rolling back goes the last first, and says what it couldn't", async (
   );
   assert.deepEqual(ran, [rollbackArgs("w3", "v3"), rollbackArgs("w1", "v1")]);
   assert.equal(lines[0], "w3: back on v3");
-  assert.match(lines[1]!, /w2: wasn't live/);
+  assert.match(
+    lines[1]!,
+    /w2: NOT rolled back, still on this deploy: .*served two when the deploy began, or wasn't live\..*deployments list --worker w2/,
+  );
   assert.match(
     lines[2]!,
     /w1: NOT rolled back \(\[10000\] refused\); do it by hand/,
@@ -109,6 +113,22 @@ void test("the way back is the whole earlier version, its objects at once", () =
     args[args.indexOf("--durable-objects-code-update-mode") + 1],
     "immediate",
   );
+});
+
+void describe("wayBack", () => {
+  void it("gives the commands last uploaded first, and names each Worker without one earlier version", () => {
+    assert.deepEqual(
+      wayBack([
+        { worker: "gh-auth", version: "v1" },
+        { worker: "gh-repo", version: undefined },
+        { worker: "gh-web", version: "v2" },
+      ]),
+      {
+        goBack: [rollbackArgs("gh-web", "v2"), rollbackArgs("gh-auth", "v1")],
+        leftOut: ["gh-repo"],
+      },
+    );
+  });
 });
 
 void describe("checkSealed", () => {

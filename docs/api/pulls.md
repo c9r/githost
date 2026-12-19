@@ -507,7 +507,10 @@ anyone who may merge can do this.
   `{"reason": "merged"}` follows.
 - **A failing entry.** It leaves when one of these happens:
   - a required check fails at its group (`CI_FAILURE`);
-  - the checks don't finish within `check_response_timeout_minutes` (`CI_TIMEOUT`);
+  - the checks don't finish within `check_response_timeout_minutes` (`CI_TIMEOUT`). The time
+    runs from when githost's runner picks up the group's jobs, not while they wait for one of the
+    payer's places or for their concurrency group: nobody leaves the queue for waiting on a
+    runner, and the queue page says it's waiting;
   - its group conflicts (`MERGE_CONFLICT`).
 
   The groups behind it are destroyed (`invalidated`) and rebuilt without it. A group holds every

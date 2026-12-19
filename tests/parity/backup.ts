@@ -31,7 +31,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:678",
       check:
         "A repository's export and restore (every route under /api/repos/:r/export and /restore) are for its admins only (members:admin).",
-      system: "apps/repo/src/export/export-ops.ts:68",
+      system: "apps/repo/src/export/export-ops.ts:65",
       anchor: 'return (await can(access, "members:admin")).subject;',
       status: "same",
       how: "Every export route goes through ExportOps' admin(): api's S(api, export) and can(members:admin). Someone without admin is told 404, as can() answers an admin route to anyone not in the repository (test/export.test.ts). The restore's routes take the same check (restore-ops.ts admin()). A site administrator comes in by B-31's door instead.",
@@ -43,7 +43,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:121",
       check:
         "An export's routes name a live export (404, 'it may have expired: start another').",
-      system: "apps/repo/src/export/export-ops.ts:45",
+      system: "apps/repo/src/export/export-ops.ts:42",
       anchor: 'message: "no such export: it may have expired",',
       status: "same",
       how: "A route names the one open snapshot by id, or 404; the message states the limit and asks nothing of the client.",
@@ -55,7 +55,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:130",
       check:
         "An exported table's page starts `after` a whole row number (400); a table not in the export is 404, one gone since is 409.",
-      system: "apps/repo/src/export/export-http.ts:35",
+      system: "apps/repo/src/export/export-http.ts:37",
       anchor: 'message: "after must be a row number",',
       status: "same",
       how: "`after` is a whole row number (400); a table not in the manifest is 404 (ExportOps.page), and an upgrade during the export is 409.",
@@ -67,7 +67,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:140",
       check:
         "An export's object list names one of the manifest's prefixes by index (400), a page of at most 1000.",
-      system: "apps/repo/src/export/export-service.ts:87",
+      system: "apps/repo/src/export/export-service.ts:89",
       anchor:
         'return invalid("prefix must name one of the export\'s prefixes by index");',
       status: "same",
@@ -80,7 +80,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:41",
       check:
         "An object read or written by an export or restore is one of the manifest's packs or lies under one of its prefixes, with no `..` or `//` (400): no path reaches another repository's objects.",
-      system: "apps/repo/src/export/export.ts:144",
+      system: "apps/repo/src/export/export.ts:153",
       anchor:
         'if (path.includes("..") || path.includes("//")) return undefined;',
       status: "same",
@@ -105,7 +105,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:200",
       check:
         "A restored table's page is {columns: string[], rows: array[]} within twice the export's page size (400).",
-      system: "apps/repo/src/export/restore-http.ts:64",
+      system: "apps/repo/src/export/restore-http.ts:66",
       anchor: 'return invalid("body must be {columns, rows}");',
       status: "same",
       how: "RepoService reads at most 2 × PAGE_BYTES (413); the Domain checks {columns: string[], rows: array[]} (400) and stages each row with its account and repository ids rewritten for this instance (restore-remap.ts).",
@@ -143,7 +143,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:268",
       check:
         "Completing a part upload names its parts as [{partNumber, etag}], none malformed (400).",
-      system: "apps/repo/src/export/restore-http.ts:76",
+      system: "apps/repo/src/export/restore-http.ts:78",
       anchor: 'invalid("body must be {parts: [{partNumber, etag}]}");',
       status: "same",
       how: "partsOf: a non-empty array of {partNumber: integer, etag: string}, none malformed (400); S3's quoted ETags unquoted. R2 refusing the parts is 400 too.",
@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:528",
+      system: "apps/api/src/rest/rest-ops.ts:529",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
@@ -180,7 +180,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:659",
       check:
         "PUT /api/repos/:r/teams/:slug (a restore's team grants) is for the repository's admins (members:admin); only an organization's repositories have team grants (422); a slug that isn't one is 404.",
-      system: "apps/api/src/rest/repo-team-grant-ops.ts:53",
+      system: "apps/api/src/rest/repo-team-grant-ops.ts:54",
       anchor: "async function putRepoTeamGrant(",
       status: "different",
       how: "Served over the org's Tenant (PUT /reach/teams/:teamId/grants/:repoId) for the org's owners and site administrators, who count as owners as on main (org-people-ops.ts standingOf: auth's word, then the Tenant on S(api, admin)); a member is 403 and anyone else 404, a slug that isn't one of the org's teams 404, a role that isn't one 400. Stricter than main: a repository admin who isn't an org owner can't hand one of the org's teams a role, which is the Tenant's rule (a team is the owners' to arrange). A backup's restore is run by a site administrator, so it isn't narrowed. The 422 for a repository no org owns goes only to its owner; anyone else gets 404, so a private repository's existence isn't told. The system's repo export holds no team grants (they're the Tenant's), so backup.ts carries them in grants.json, read through GET /api/v3/repos/:o/:r/teams (apps/api/test/org-people.test.ts; apps/repo/test/tenant-domain.test.ts).",
@@ -230,7 +230,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1545",
       check:
         "GET /api/admin/accounts/:name (an account's profile, identities and an agent's creator and grant) is for administrators only (403).",
-      system: "apps/api/src/admin/admin-account-backup.ts:129",
+      system: "apps/api/src/admin/admin-account-backup.ts:130",
       anchor: "async function getAdminAccount(",
       status: "same",
       how: "siteAdmin (admin-ops.ts) asks auth's site-administrator check acting for the caller and answers 403 for anyone else, before the account is looked up; an agent, a connector or a fine-grained token is refused first (adminCaller). The account is read on the administrator's own seal, with a person's sign-in identities from auth's GET /service/signin/accounts/:login/identities (requireSiteAdmin again), and an agent's owner, creator and granted repositories by name, so a restore on another instance finds them (test/admin.test.ts). An organization's base role reads null for now: its Tenant answers a non-member administrator null.",
@@ -302,7 +302,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1275",
       check:
         "POST /api/principals (a restore's people and agents) is for administrators only (403); kind is agent or user (400); the name within 100 characters.",
-      system: "apps/api/src/rest/legacy-accounts-ops.ts:309",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:317",
       anchor: "const { caller, req } = await siteAdmin(call);",
       status: "different",
       how: "api's POST /api/principals (rest/legacy-accounts-ops.ts) asks auth's site-admin first (403), refusing an agent, a connector or a fine-grained token on sight, stricter than main; kind is agent or user (400) and the name within 100 (400). A person: auth's POST /service/accounts with the bio, their Account's PUT /site-admin for admin, and token null with a pointer to the one-time sign-in link, where main answered their first token: only the person makes a full token of theirs. An agent: `owner/name` under an owner here (422), made at the owner's Account by POST /agents/restore, which accepts only S(api, admin): main's restoreTree, its creator by login (the owner, a person for an organization's, or another of the owner's agents, whose chain the owner's list gives), failing closed to the empty grant for an unresolved creator, a grant to come or \"empty\", until a site administrator sets it once (B-22). Different: an agent is always owner/name (main also made the acceptance interface's unscoped ones, which POST /acceptance/agents makes now); an organization's agent with no creator has the organization as its root, where main's had none; taken is 409 as main (test/legacy-accounts.test.ts, auth test/workerd/agents.test.ts).",
@@ -327,7 +327,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:84",
       check:
         "POST /api/orgs is for people and administrators only (403); a login that isn't valid is 400, one taken 409; owners are existing people (422).",
-      system: "apps/api/src/rest/legacy-accounts-ops.ts:160",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:167",
       anchor:
         'return fail(403, "only people and administrators create organizations");',
       status: "different",
@@ -352,7 +352,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:191",
       check:
         "GET /api/orgs/:org/members is for the organization's members (404 otherwise), a page of at most 500.",
-      system: "apps/api/src/rest/org-people-ops.ts:285",
+      system: "apps/api/src/rest/org-people-ops.ts:288",
       anchor:
         "async function getMembers(call: RestCall, org: string): Promise<Response> {",
       status: "different",
@@ -402,7 +402,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:217",
       check:
         "A site administrator exports and restores any repository, holding no role on it: main's can() made one admin everywhere.",
-      system: "apps/repo/src/export/export-ops.ts:57",
+      system: "apps/repo/src/export/export-ops.ts:54",
       anchor:
         'if (o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose) {',
       status: "different",

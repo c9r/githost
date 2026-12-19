@@ -480,7 +480,10 @@ function setFillAfter(sql: SqlStorage, after: number | null): void {
     .toArray();
 }
 
-/** The next `limit` agents of `ownerId`'s the directory holds above `after`, the retired left out. */
+/**
+ * The next `limit` agents of `ownerId`'s the directory holds above `after`, the retired left out. It
+ * names no index: it runs as a Tenant first wakes, and a hint for one the object lacks would fail it.
+ */
 function agentIdsAfter(
   sql: SqlStorage,
   ownerId: number,
@@ -489,7 +492,7 @@ function agentIdsAfter(
 ): number[] {
   return sql
     .exec<{ id: number }>(
-      "SELECT account_id AS id FROM accounts INDEXED BY accounts_owner WHERE owner_id = ? " +
+      "SELECT account_id AS id FROM accounts WHERE owner_id = ? " +
         "AND account_id > ? AND kind = 'Bot' AND retired_at IS NULL ORDER BY account_id LIMIT ?",
       ownerId,
       after,
