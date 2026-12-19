@@ -6,7 +6,6 @@
 
 import {
   deliveryShape,
-  NOTICE_SUBJECTS,
   threadShape,
   threadSubscriptionShape,
 } from "@githost/github-shapes/notifications";
@@ -64,8 +63,6 @@ export const BOUNDS = {
   ackDelivery: 1,
   readSubject: 2,
 };
-
-export { NOTICE_SUBJECTS };
 
 /** GitHub's default page of notifications (the gateway's too), not the usual 30. */
 export const NOTIFICATIONS_LIMIT = 50;

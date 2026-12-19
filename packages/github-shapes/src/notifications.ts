@@ -607,16 +607,6 @@ export const isReason = (v: unknown): v is Reason =>
 export const reasonOf = (reason: string): ReasonProps | undefined =>
   isReason(reason) ? REASONS[reason] : undefined;
 
-/**
- * The account's own notices: a failure in what the reader answers for (an agent stopped, a budget
- * spent, one cause that stopped several). Theirs to act on, whatever tier the reason has.
- */
-export const NOTICE_SUBJECTS: readonly string[] = [
-  "Incident",
-  "InstanceNotice",
-  "AccountNotice",
-];
-
 /** The reasons that are ready for you: first on a person's Notifications, and what wakes an agent. */
 export const READY_FOR_YOU: readonly Reason[] = REASON_NAMES.filter(
   (r) => REASONS[r].tier === "ready_for_you",

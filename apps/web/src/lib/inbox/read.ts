@@ -129,9 +129,6 @@ export function unsigned(text: string, login: string | undefined): string {
   return words === "" ? text : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The account's own notices' subjects: theirs to act on, whatever tier the reason has. */
-export const NOTICE_SUBJECTS = Notifications.NOTICE_SUBJECTS;
-
 /** The most threads one read lists (GitHub's default page of notifications). */
 export const THREADS_LISTED = Notifications.NOTIFICATIONS_LIMIT;
 

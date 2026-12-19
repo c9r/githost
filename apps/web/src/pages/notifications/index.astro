@@ -112,7 +112,7 @@ const recent = recentAll.filter(inRepo);
  * A failure in what the reader answers for (an agent stopped, a budget spent, one cause that stopped
  * several) is theirs to act on, whatever tier the Inbox gives its reason: ready for them, first.
  */
-const isNotice = (t: Inbox.Thread): boolean => t.repository === null && Inbox.NOTICE_SUBJECTS.includes(t.subject.type);
+const isNotice = (t: Inbox.Thread): boolean => t.repository === null && t.reason === "account";
 /** Machinery, or from a retired agent: kept out of Unread and Participating, shown under All. */
 const aside = (t: Inbox.Thread): boolean => (t.tier === "machinery" && !isNotice(t)) || t.actor?.retired === true;
 const onPage = new Set(listed.items.map((t) => t.id));
