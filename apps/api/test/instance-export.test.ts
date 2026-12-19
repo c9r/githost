@@ -188,6 +188,7 @@ describe("the scheduled backup's reads", () => {
     const asks = [
       ["POST", "/api/repos/acme%2Fpin/restore"],
       ["POST", `/api/repos/acme%2Fpin/restore/${ID}/commit`],
+      ["POST", "/api/repos/acme%2Fpin/restore/publish"],
       ["PUT", "/api/admin/accounts/mona%2Fscout/grant"],
       ["PUT", "/api/v3/admin/accounts/mona/plan"],
       ["GET", "/api/v3/user"],

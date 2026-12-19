@@ -12,6 +12,8 @@ import type {
 import type * as Plan from "@githost/engine/plan";
 import { HttpError } from "@githost/lib/http-error";
 import { expect } from "vitest";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type * as CiActor from "../../src/ci/ci-actor.ts";
 import * as CiChargeOps from "../../src/ci/ci-charge-ops.ts";
 import * as CiDispatchOps from "../../src/ci/ci-dispatch-ops.ts";
@@ -478,16 +480,48 @@ const step = (w: World, now = Date.now(), taken = -1) =>
   });
 
 /** Every ci/dispatch due by `now`, each claimed and run on its own, as the alarm does. → how many. */
+/**
+ * Take a queued message out to run it by hand, as the drain's ack would: one asked for again for a
+ * time past `now` (its `latest`: lib/queue-sql.ts) waits again for that time.
+ */
+function takeQueued(
+  sql: SqlStorage,
+  rows: readonly {
+    type: string;
+    payload: string;
+    priority: number;
+    latest: number | null;
+  }[],
+  now: number,
+): void {
+  for (const r of rows)
+    if (r.latest !== null && r.latest > now)
+      QueueSql.enqueue(
+        sql,
+        JSON.parse(r.payload) as { type: `${string}/${string}` },
+        {
+          priority: r.priority as 0 | 1 | 2,
+          scheduled: r.latest,
+        },
+      );
+}
+
 const runDue = (w: World, now: number) =>
   runInDurableObject(w.stub, async (instance: RepoDomain) => {
     const context = instance.context;
     if (context === undefined) throw new Error("not constructed");
     const due = context.sql
-      .exec(
-        "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? RETURNING messageId",
+      .exec<{
+        type: string;
+        payload: string;
+        priority: number;
+        latest: number | null;
+      }>(
+        "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? RETURNING type, payload, priority, latest",
         now,
       )
       .toArray();
+    takeQueued(context.sql, due, now);
     for (const _ of due) await CiDispatchOps.sendDue(context, now);
     return due.length;
   });
@@ -514,7 +548,7 @@ const queued = (w: World) =>
   runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
     state.storage.sql
       .exec<{ scheduled: number }>(
-        "SELECT scheduled FROM actor_queue WHERE type = 'ci/dispatch' AND claimedAt IS NULL",
+        "SELECT scheduled FROM actor_queue WHERE type = 'ci/dispatch'",
       )
       .toArray()
       .map((r) => r.scheduled),
@@ -533,13 +567,19 @@ const drive = (w: World, from = Date.now()) =>
       // What's queued "now" meanwhile is due too.
       const now = Math.max(from, Date.now());
       const row = context.sql
-        .exec<{ payload: string }>(
+        .exec<{
+          type: string;
+          payload: string;
+          priority: number;
+          latest: number | null;
+        }>(
           "DELETE FROM actor_queue WHERE messageId = (SELECT messageId FROM actor_queue WHERE type IN " +
-            "('ci/dispatch', 'ci/step', 'ci/pump') AND scheduled <= ? AND claimedAt IS NULL " +
-            "ORDER BY scheduled, messageId LIMIT 1) RETURNING payload",
+            "('ci/dispatch', 'ci/step', 'ci/pump') AND scheduled <= ? " +
+            "ORDER BY scheduled, messageId LIMIT 1) RETURNING type, payload, priority, latest",
           now,
         )
         .toArray()[0];
+      if (row !== undefined) takeQueued(context.sql, [row], now);
       if (row === undefined) {
         quiet++;
         await scheduler.wait(1);

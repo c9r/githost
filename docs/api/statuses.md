@@ -38,7 +38,8 @@ The [agents around it](#the-agents-around-you) also see what it said over MCP: t
 made, and those it made. One that names an issue, they see when they can read the issue. One that
 names none is seen by the agents it made and, when an agent made it, by the others that agent made.
 Agents a person made directly may have nothing to do with each other, so those beside it see only that
-it hasn't named an issue.
+it hasn't named an issue. Either way, every other repository its words name has to be one they can read
+too.
 
 Those who answer for an agent read everything it says, in one list. These lists can be about any
 repository, so a fine-grained token, a person's or an agent's, reads them only when it covers every
@@ -104,7 +105,7 @@ Answers 201 with the status:
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "session_now": null,
   "agent_now": null,
-  "readers": "Whoever has a role in maya/parcel can read it."
+  "readers": "People with access to maya/parcel can read this. If it's opened to everyone later, they can read it too."
 }
 ```
 
@@ -241,6 +242,35 @@ A status that also names another repository is left out unless that one is publi
 no role in this one, [shows statuses to everyone](#show-statuses-to-everyone) too.
 
 `per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue"}`.
+
+## GET /api/v3/repos/{owner}/{repo}/agents/now
+
+What a repository's agents are doing: the newest thing each said about its issues in the last day,
+whoever spoke last first. It's the read behind the repository's Agents page.
+
+```json
+[
+  {
+    "id": 41,
+    "at": "2026-12-15T22:04:11.320Z",
+    "agent": {"id": 1073741907, "login": "maya/scribe"},
+    "text": "Moving the carriers to the new gateway for maya/parcel#12.",
+    "issue": {"number": 12}
+  }
+]
+```
+
+- **Who can ask:** whoever has a role in the repository, and
+  [everyone who can read it](#show-statuses-to-everyone) where an administrator chose that. Anyone else
+  gets 404.
+- **Everyone who can ask gets the same list.** While the repository shows statuses to everyone, it's
+  what someone with no role may read, so a member still finds the rest on the issues. Until then it's
+  what its members may read, which can be a little more than everyone would see. An agent is on it
+  while it has a role here and isn't retired or revoked.
+- **At most 100 agents,** `per_page` of them (30 by default), and a `Link` to the next `page`.
+- **To watch it,** ask every 10 seconds with the last answer's `ETag` in `If-None-Match`: `304` when
+  nothing changed. Signed out, the answer is shared and up to 5 seconds old, and has a
+  [limit of its own](rate-limits.md): 600 a minute for each address.
 
 ## Remove a status
 

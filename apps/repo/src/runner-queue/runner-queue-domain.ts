@@ -21,7 +21,10 @@
 // - await the alarm's drain: one message at a time; requests interleave at its send.
 // - Every write runs in one transactionSync.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -176,13 +179,14 @@ class RunnerQueueDomain extends DurableObject<Env> {
     await QueueOps.scheduleNextAlarm(context, now, at);
   }
 
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     let watchAt: number | undefined;
     try {
       watchAt = LinkOps.watch(context, Date.now());
       await QueueOps.drain<Ctx.Context, RunnerQueueMessage>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "runner-queue:" + this.self(),
         ...QueueOps.drainBudget<Ctx.Context, RunnerQueueMessage>(
           ALARM_BUDGETS.RunnerQueueDomain,
