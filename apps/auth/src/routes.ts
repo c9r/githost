@@ -1197,6 +1197,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "machines")],
     // For an organization's agent, the caller still a member of it (1).
     subrequests: 1,
+    // Read from the code, not measured: the agent's kept sessions' machine rows (KEEP_SESSIONS, 200), each
+    // with its MachineChoice looked up.
+    rows: { read: 420, written: 0 },
     summary:
       "At an agent's object: the machines its kept sessions ran on that the caller answers for (the person asked about them, with a full credential, and for an organization's agent still a member), each with their answer as its sessions last had it and their choice for this agent alone (null: none). 404 to anyone else.",
   },
@@ -1207,6 +1210,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "machines")],
     // Still a member (1, an organization's agent); their machine's answer when it's taken back (1).
     subrequests: 2,
+    // Read from the code, not measured: as GET /machine-choices to find the machine, then its sessions'
+    // answers changed (at most KEEP_SESSIONS, with their index) and the choice's one row.
+    rows: { read: 650, written: 410 },
     summary:
       "{answer: githost|machine|null}: at an agent's object, the caller's answer for this agent alone on one of their machines, in place of their answer for the machine (requirements §7); null takes it back. Its sessions there follow at once. Who may: as GET /machine-choices; 404 where none of its kept sessions ran there with them asked.",
   },
@@ -1273,6 +1279,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/transcripts/:session",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
+    // Read from the code, not measured: who reads it (its session, tree, machine row and chain's since:
+    // a few), its Transcript and whole marked, and retention rescheduled, which looks over the agent's
+    // transcripts (at most KEEP_SESSIONS, each with its session).
+    rows: { read: 450, written: 12 },
     summary:
       "Delete a session's transcript for good: a person with a full credential who reads it (the agent's person owner, the person asked about its computer, or a person of its chain whose standing covers the session; either of those while a member: 1). Its reads are 410 after, later appends are refused `deleted`, and its bytes leave R2 at the next retention pass. 204; 404 to anyone else.",
   },
