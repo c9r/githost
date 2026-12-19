@@ -202,11 +202,14 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
   "users/[user]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
   // An item's writes from its panel (lib/projects/item-pane.ts): the shell's 2, the directory's
-  // number (1), a draft's PATCH (1); a convert names the repository (1) and converts (1). A view with
-  // the panel open reads the item (1) and, for an issue or pull request, its text (1) as HTML (3),
-  // in place of a Load more's cell.
-  "orgs/[org]/projects/[n]/items/[item].astro": 5,
-  "users/[user]/projects/[n]/items/[item].astro": 5,
+  // number (1), a draft's PATCH (1, or 2 when only something else about the item changed meanwhile);
+  // a convert saves the draft's unsaved text first (the same), names the repository (1) and converts
+  // (1). Then it redirects. Refused, it draws the view with what was typed instead of redirecting,
+  // which would lose it: the number, the page and the item (3), and, when someone else converted the
+  // draft meanwhile, its issue's text (1) as HTML (3). A view with the panel open reads the item (1)
+  // and, for an issue or pull request, its text the same way, in place of a Load more's cell.
+  "orgs/[org]/projects/[n]/items/[item].astro": 13,
+  "users/[user]/projects/[n]/items/[item].astro": 13,
   // A Project's workflows (lib/projects/project-workflows.ts): the shell's 2, the directory's number
   // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
   "orgs/[org]/projects/[n]/workflows.astro": 4,
