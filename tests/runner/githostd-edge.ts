@@ -840,7 +840,8 @@ async function main(): Promise<void> {
     "a turn its computer stopped under carries on when githostd starts again, told so",
     async () => {
       const live = (await state()).sessions.find((x) => x.state === "running");
-      must(live !== undefined, "no session running to stop under");
+      if (live === undefined)
+        throw new Error("no session running to stop under");
       session = live.id;
       // A long turn, begun by a wake once its idle timeout has put it to sleep.
       setScript({ busyMs: 600_000 });

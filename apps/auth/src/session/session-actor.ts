@@ -142,6 +142,8 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
     kind: "must-not-be-lost",
     why: "Queued as a session its machine stopped under goes to sleep: nothing new waits for it, so nothing else wakes it, and its person sees an agent asleep mid-task. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good is let go.",
     cost: 2,
+    // Its session, stop, goal and budget read, the wake's mark written, and a successor queued.
+    rows: { read: 80, written: 12 },
   },
   "session/rested": {
     kind: "must-not-be-lost",
