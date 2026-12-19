@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The unit tests that bear on a change: what a push to main runs (.github/workflows/gate.yml).
+// The unit tests that bear on a change: what a push to main runs (.github/workflows/push.yml).
 //
 //   node scripts/affected.ts [--list]
 //
