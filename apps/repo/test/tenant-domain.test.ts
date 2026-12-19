@@ -5732,6 +5732,11 @@ describe("acceptance's grants in bulk", () => {
   });
 });
 
+/** A grants page, as far as who gave each. */
+type Givers = {
+  grants: { accountId: number; giverRoot: number | null }[];
+};
+
 describe("a site administrator's grant restored from a backup", () => {
   beforeEach(buildWorld);
 
@@ -5757,6 +5762,52 @@ describe("a site administrator's grant restored from a backup", () => {
     ).toEqual({
       roles: [{ repoId: REPOS.orgRepo, accountId: A.stranger, role: "write" }],
     });
+  });
+
+  it("keeps who gave an agent's grant, and its export says so: else the agent counts as itself", async () => {
+    const t = tenantName("org");
+    const at =
+      "/reach/restore/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent);
+    await ok(t, "PUT", at, api, {
+      role: "write",
+      refs: null,
+      paths: null,
+      giverRoot: A.orgAgent,
+    });
+    const page = (await ok(
+      t,
+      "GET",
+      "/reach/repos/" + String(REPOS.orgRepo) + "/grants",
+      api,
+    )) as Givers;
+    expect(page.grants).toContainEqual(
+      expect.objectContaining({ accountId: A.orgAgent, giverRoot: A.orgAgent }),
+    );
+    // A person's, as a person gave it; and no giver that isn't an agent's id.
+    await ok(t, "PUT", path, api, { role: "read", refs: null, paths: null });
+    expect(
+      (
+        (await ok(
+          t,
+          "GET",
+          "/reach/repos/" + String(REPOS.orgRepo) + "/grants",
+          api,
+        )) as Givers
+      ).grants,
+    ).toContainEqual(
+      expect.objectContaining({ accountId: A.stranger, giverRoot: null }),
+    );
+    for (const giverRoot of [A.stranger, "x", -1])
+      expect(
+        (
+          await call(t, "PUT", at, api, {
+            role: "write",
+            refs: null,
+            paths: null,
+            giverRoot,
+          })
+        ).status,
+      ).toBe(400);
   });
 
   it("refuses a malformed grant, a repository not here, and any other caller", async () => {
