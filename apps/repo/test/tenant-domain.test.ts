@@ -6338,8 +6338,9 @@ describe("an organization whose owners can't all act", () => {
       "/audit?why=no-owner",
       as("stranger"),
     )) as Audit.Page;
-    expect(log.entries).toHaveLength(1);
-    expect(log.entries[0]).toMatchObject({ admin: true });
+    // Naming them owner also took back their open invitation, in the same act.
+    expect(log.entries).toHaveLength(2);
+    expect(log.entries.every((e) => e.entry.admin)).toBe(true);
   });
 
   it("names nobody who couldn't act either, and takes no caller but an administrator's", async () => {
