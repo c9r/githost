@@ -29,7 +29,7 @@ async function serve(root: string): Promise<void> {
   child = c;
   exited = new Promise<void>((r) => c.on("exit", () => r()));
   const up = await new Promise<boolean>((resolve) => {
-    const seen = (l: string): void => { log += l + "\n"; if (l.includes("runner listening on")) resolve(true); };
+    const seen = (l: string): void => { log += l + "\n"; if (l.includes("githost ready on")) resolve(true); };
     createInterface({ input: c.stdout! }).on("line", seen);
     createInterface({ input: c.stderr! }).on("line", seen);
     void exited.then(() => resolve(false));
