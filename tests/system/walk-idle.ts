@@ -230,11 +230,14 @@ async function up(name: string, remoteControl: boolean): Promise<string> {
       "no idle_timeout_minutes",
   );
   // Nothing after this means anything unless the session really ran, as asked, and is idle.
-  const now = await sessionOf(login);
-  if (
-    idle === null ||
-    now !== `running, remote_control ${String(remoteControl)}`
-  )
+  // githost hears that it's running from githostd a moment after the turn may be over.
+  const wanted = `running, remote_control ${String(remoteControl)}`;
+  let now = await sessionOf(login);
+  for (let i = 0; i < 6 && now !== wanted; i++) {
+    await sleep(1_000);
+    now = await sessionOf(login);
+  }
+  if (idle === null || now !== wanted)
     throw new Error(
       `${name}: not idle and running as asked (${now}); claude's list: ${seen.slice(0, 600)}`,
     );
