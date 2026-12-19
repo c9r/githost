@@ -202,7 +202,15 @@ export function oneWayMigrations(
 
 /** Every path in `sha`'s tree under apps/. */
 function pathsIn(git: Git, sha: string): Set<string> {
-  const r = git(["ls-tree", "-r", "--name-only", sha, "--", "apps"]);
+  const r = git([
+    "ls-tree",
+    "-r",
+    "--name-only",
+    sha,
+    "--",
+    "apps",
+    "packages",
+  ]);
   if (r.code !== 0)
     throw new Error(`git ls-tree at ${sha.slice(0, 12)} failed: ${r.err}`);
   return new Set(r.out.split("\n"));

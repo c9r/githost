@@ -153,6 +153,16 @@ put(origin, "apps/repo/src/fix.ts", "export {};\n");
 const fix = commit(origin, "fix");
 sh(origin, "branch", "fix/108", fix);
 sh(origin, "branch", "old", base);
+// A migration in a package every Worker shares, as the actor queue's are: one that a rollback couldn't go past
+// was missed when only apps/ was read.
+sh(origin, "checkout", "-q", "-b", "shared", fix);
+put(
+  origin,
+  "packages/lib/migrations/actor/0002-rebuilt.sql",
+  "CREATE TABLE q2 (id INTEGER);\nINSERT INTO q2 SELECT id FROM q;\nDROP TABLE q;\nALTER TABLE q2 RENAME TO q;\n",
+);
+const shared = commit(origin, "shared");
+sh(origin, "checkout", "-q", "main");
 sh(dir, "clone", "-q", origin, clone);
 const git = gitIn(clone);
 const FLOOR = {
@@ -264,6 +274,24 @@ void describe("the floor", () => {
       cantGoBack(git, fix, [{ worker: "gh-repo", tag: floor }], folders).size,
       0,
     );
+  });
+  void it("sees a shared package's one-way migration, and keeps every Worker for it", () => {
+    assert.deepEqual(oneWayMigrations(git, shared, fix), [
+      "packages/lib/migrations/actor/0002-rebuilt.sql",
+    ]);
+    const stays = cantGoBack(
+      git,
+      shared,
+      [
+        { worker: "gh-repo", tag: fix.slice(0, 12) },
+        { worker: "gh-web", tag: fix.slice(0, 12) },
+      ],
+      new Map([
+        ["gh-repo", "apps/repo"],
+        ["gh-web", "apps/web"],
+      ]),
+    );
+    assert.deepEqual([...stays.keys()], ["gh-repo", "gh-web"]);
   });
   void it("refuses going below what a live Worker's commit applied, and passes a descendant", () => {
     const notes: string[] = [];
