@@ -61,7 +61,17 @@ interface InboundTookMessage {
   readonly at: number;
 }
 
-type InboundWakeQueueMessage = InboundWakeMessage | InboundTookMessage;
+/** Lines only people and agents outside asked for wait: the Inbox lets them in if a budget covers it. */
+interface InboundCoverMessage {
+  readonly kind: "cover";
+  readonly agentId: number;
+  readonly at: number;
+}
+
+type InboundWakeQueueMessage =
+  | InboundWakeMessage
+  | InboundTookMessage
+  | InboundCoverMessage;
 
 /** A session's states, as the runner reports them. */
 const SESSION_STATES = [
@@ -253,7 +263,7 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
 /** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
-  if (v["kind"] === "took") return true;
+  if (v["kind"] === "took" || v["kind"] === "cover") return true;
   return (
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
@@ -471,6 +481,7 @@ export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeMessage as WakeMessage,
   InboundTookMessage as TookMessage,
+  InboundCoverMessage as CoverMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,

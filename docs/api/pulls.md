@@ -149,8 +149,8 @@ repository (422 otherwise); at most 10.
 {"total_count", "+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"}}`.
 
 Bodies are Markdown. `Accept: application/vnd.github.html+json` (or `full+json`) on this read, on
-the comments list and on `GET …/pulls/:number` adds each one rendered, as `body_html`, as the site
-renders it.
+the comments list, on one comment (`GET …/issues/comments/:id`, a database comment or an issue
+file's) and on `GET …/pulls/:number` adds each one rendered, as `body_html`, as the site renders it.
 
 #### `PATCH /api/v3/repos/:owner/:repo/issues/:number`
 
@@ -529,7 +529,10 @@ anyone who may merge can do this.
     runner, and the queue page says it's waiting;
   - its group conflicts (`MERGE_CONFLICT`).
 
-  The groups behind it are destroyed (`invalidated`) and rebuilt without it.
+  The groups behind it are destroyed (`invalidated`) and rebuilt without it. A group holds every
+  entry ahead of it, so while the group ahead is undecided a failed check may be that entry's
+  fault: the failed one waits, `UNMERGEABLE`, and leaves only once the group ahead passes. If the
+  group ahead fails instead, that entry leaves and this one is rebuilt without it.
 
 - **Other removals.**
   - **A new head** removes the entry; auto-merge stays on, so the new head enters when it's ready.

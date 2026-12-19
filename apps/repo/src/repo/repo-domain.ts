@@ -89,11 +89,7 @@ import {
 import { codeVersionOf } from "@githost/lib/code-version";
 import { errorText, HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import {
-  applyAspectMigrations,
-  hasTable,
-  type Migration,
-} from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -261,11 +257,19 @@ class RepoDomain extends DurableObject<Env> {
   context: Repo.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Repo.Ports | undefined;
+  /**
+   * The schema, checked once per wake (lib/migrate.ts Schema): a deploy's migrations run with no
+   * export snapshot in their way (ExportOps.migrate).
+   */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS, {
+      apply: ExportOps.migrate,
+    });
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -315,18 +319,16 @@ class RepoDomain extends DurableObject<Env> {
         // goes last (backend-domain), the alarm and the queue with it.
         await this.ctx.storage.deleteAll();
         this.context = undefined;
+        this.schema.forget();
       } else await QueueOps.scheduleNextAlarm(context, Date.now());
     }
   }
 
   /** The Domain's context if constructed (whatever its state), else undefined. */
   initContext(): Repo.Context | undefined {
-    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
-    if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
-    // Once a wake, a deploy's migrations with no export snapshot in their way (ExportOps.migrate).
-    if (this.context === undefined)
-      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
-    else applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    // Never constructed (or wiped): nothing to read, and nothing written; the schema is checked
+    // once per wake (lib/migrate.ts Schema).
+    if (!this.schema.built()) return undefined;
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -397,10 +399,15 @@ class RepoDomain extends DurableObject<Env> {
         : postPitrRestart(this.ctx);
     }
     const context = this.initContext();
-    if (context === undefined) return notFound();
+    if (context === undefined) {
+      // A wiki purged already says so: code from before this route answers 404 for a wiki that's there.
+      if (routing.path === "/wiki/purge")
+        throw new HttpError({ status: 410, type: "gone", message: "Gone" });
+      return notFound();
+    }
     // Between a repository and its wiki, whatever the state: a deleted one's wiki has to hear it, and
-    // hear that it's back. The table's row decides who may call.
-    if (routing.path === "/wiki/state" || routing.path === "/wiki/sync")
+    // hear that it's back, or gone for good. The table's row decides who may call.
+    if (BETWEEN_WIKI.has(routing.path))
       return routeWiki(
         { context, claims: opened?.claims, iss: opened?.iss },
         { ...routing, path: rest },
@@ -427,6 +434,15 @@ class RepoDomain extends DurableObject<Env> {
           opened,
         );
         forgetRoles(context);
+        return new Response(null, { status: 204 });
+      case "facts":
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        if (context.entity.settings.archived)
+          ReplicationOps.recordFacts(context, Date.now());
         return new Response(null, { status: 204 });
       case "agent-work": {
         const { route, params } = matchRoute(
@@ -505,7 +521,7 @@ class RepoDomain extends DurableObject<Env> {
     const now = Date.now();
     if (routing.request.method === "POST") {
       requireService(opened, CONSTRUCT);
-      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
+      this.schema.build();
       const body = await readJson(routing.request);
       const { def, reservationId, fork, act, makers, cause, restorer } =
         Messages.parseConstruct(body);
@@ -658,6 +674,12 @@ meterRows(RepoDomain);
 
 export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };
 
+/** What passes between a repository and its wiki (wiki-port.ts), whatever the state of either. */
+const BETWEEN_WIKI: ReadonlySet<string> = new Set([
+  "/wiki/state",
+  "/wiki/sync",
+  "/wiki/purge",
+]);
 const RECEIVE_START = "/git/receive/start";
 const RECEIVE_COMMIT = "/git/receive/commit";
 const IMPORT_FINISH =

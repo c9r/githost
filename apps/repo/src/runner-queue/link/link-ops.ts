@@ -23,6 +23,7 @@ import * as JobsOps from "../jobs/jobs-ops.ts";
 import * as JobsSql from "../jobs/jobs-sql.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as RunnerSql from "../runner-queue-sql.ts";
+import * as SessionsOps from "../sessions/sessions-ops.ts";
 import * as LinkActor from "./link-actor.ts";
 
 /** The tag on a self-hosted runner's own socket; api's take channel has none. */
@@ -160,7 +161,8 @@ function leave(
     LinkActor.queueLost(context, now);
     return row;
   });
-  if (entity !== undefined) context.entity = entity;
+  if (entity !== undefined)
+    context.entity = SessionsOps.withHeard(entity, context.heard);
 }
 
 /** The runner was removed: it isn't connected from here on, whatever its githostd does. */

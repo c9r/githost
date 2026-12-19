@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   mergedWithout,
+  pullsShown,
   type AgentPull,
 } from "../src/lib/account/agent-pulls.ts";
 
@@ -26,7 +27,6 @@ const MERGED: AgentPull = {
   move: "nobody",
   moveBy: [],
   forViewer: false,
-  since: undefined,
 };
 
 void test("a merge that was approved with its checks passing lacked nothing", () => {
@@ -59,5 +59,33 @@ void test("an open pull lacks nothing yet", () => {
       review: "none",
     }),
     [],
+  );
+});
+
+void test("open ones and merged ones are each newest first, and one closed unmerged is in neither", () => {
+  const p = (number: number, more: Partial<AgentPull>): AgentPull => ({
+    ...MERGED,
+    number,
+    ...more,
+  });
+  const shown = pullsShown([
+    p(1, { mergedAt: 10 }),
+    p(2, { state: "open", mergedAt: undefined, updatedAt: 5 }),
+    p(3, { mergedAt: 30 }),
+    p(4, { state: "closed", mergedAt: undefined }),
+    p(5, {
+      state: "open",
+      mergedAt: undefined,
+      updatedAt: 9,
+      checks: "failing",
+    }),
+  ]);
+  assert.deepEqual(
+    shown.open.map((x) => x.number),
+    [5, 2],
+  );
+  assert.deepEqual(
+    shown.merged.map((x) => x.number),
+    [3, 1],
   );
 });

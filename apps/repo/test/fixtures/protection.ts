@@ -96,6 +96,18 @@ const PROTECTION_FIXTURES = {
     answer: release,
     match: ["pattern", "rule"],
   } satisfies Fixture<null, Protection.Val>,
+  theOwnerReadsABranchsRule: {
+    name: "the owner reads release/1.0's protection: release/*'s, the rule that applies to it",
+    method: "GET",
+    route: "/protection/:pattern",
+    path: "/protection/release%2F1.0",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: release,
+    match: ["pattern", "rule"],
+  } satisfies Fixture<null, Protection.Val>,
   theOwnerListsTheRules: {
     name: "the owner lists every protected pattern with its rule",
     method: "GET",

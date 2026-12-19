@@ -13,7 +13,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { parseText, reachOf, repoRefOf, stored } from "../inbox-json.ts";
 import { actorOf, isIdList, isReason, subjectOf } from "../inbox-json.ts";
 import type * as Ctx from "../inbox-context.ts";
-import { ADDRESSED } from "../inbox-addressed.ts";
+import { addressed } from "../inbox-addressed.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as SlotsOps from "../slots/slots-ops.ts";
@@ -95,7 +95,7 @@ function deliveriesOf(
     const held = now[k];
     if (held === undefined) continue;
     const [value, v, reason] = held;
-    if (!isReason(reason) || !ADDRESSED[reason]) continue;
+    if (!isReason(reason) || !addressed(reason)) continue;
     const id = String(v) + "|" + reason;
     const part = parts.get(id) ?? { reason, v, now: {}, was: {} };
     part.now[k] = value;

@@ -30,8 +30,6 @@ fn target(total: u64) -> u64 {
 }
 
 /// The free and total bytes of the filesystem holding `path`.
-// The conversions are needed on one platform and not the other, which clippy can't see from either.
-#[allow(clippy::useless_conversion)]
 fn space(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -40,8 +38,10 @@ fn space(path: &Path) -> Option<(u64, u64)> {
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
         return None;
     }
-    // The counts are u32 on macOS and u64 on Linux; the block size is u64 on both.
-    let block = u64::from(s.f_frsize);
+    // The block size is u64 on both; the counts are u32 on macOS and u64 on Linux, where widening
+    // them is a conversion to the same type.
+    let block = s.f_frsize;
+    #[allow(clippy::useless_conversion, reason = "u32 on macOS, u64 on Linux")]
     Some((u64::from(s.f_bavail) * block, u64::from(s.f_blocks) * block))
 }
 

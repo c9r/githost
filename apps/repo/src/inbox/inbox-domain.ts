@@ -39,7 +39,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import { FRONTS } from "@githost/lib/route-table";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { actingAgent, matchRoute, requireAccepted } from "../route-guard.ts";
@@ -59,7 +59,8 @@ import * as HeirOps from "./heir/heir-ops.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { decisionEntryOf, deliveryOf, REASONS } from "./inbox-json.ts";
+import { REASON_NAMES, isReason } from "@githost/github-shapes/notifications";
+import { decisionEntryOf, deliveryOf } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -73,6 +74,7 @@ import * as PushOps from "./push/push-ops.ts";
 import * as PushSql from "./push/push-sql.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as SlotsOps from "./slots/slots-ops.ts";
+import * as AsksSql from "./asks/asks-sql.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
 import * as StreamOps from "./stream/stream-ops.ts";
 import * as StreamSql from "./stream/stream-sql.ts";
@@ -92,6 +94,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...InboxSql.migrations,
   ...ThreadsSql.migrations,
   ...SlotsSql.migrations,
+  ...AsksSql.migrations,
   ...WakeSql.migrations,
   ...WatchesSql.migrations,
   ...DecisionsSql.migrations,
@@ -230,10 +233,9 @@ function placeParam(url: URL): Inbox.ThreadPlace | undefined {
 function reasonParam(url: URL): Inbox.Reason | undefined {
   const v = url.searchParams.get("reason");
   if (v === null || v === "") return undefined;
-  return (
-    REASONS.find((r) => r === v) ??
-    contract("reason is one of " + REASONS.join(", "))
-  );
+  return isReason(v)
+    ? v
+    : contract("reason is one of " + REASON_NAMES.join(", "));
 }
 
 /** `?name=` as an integer, or null when absent. */
@@ -309,11 +311,14 @@ class InboxDomain extends DurableObject<Env> {
   context: Ctx.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Ctx.Ports | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -404,9 +409,12 @@ class InboxDomain extends DurableObject<Env> {
       await QueueOps.scheduleNextAlarm(context, context.ports.now());
   }
 
-  /** The Domain's context if constructed, else undefined. */
+  /**
+   * The Domain's context if constructed, else undefined. An Inbox nobody constructed has no schema
+   * and gets none here (lib/migrate.ts Schema): a stray request writes nothing and is answered 404.
+   */
   initContext(): Ctx.Context | undefined {
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (!this.schema.built()) return undefined;
     const entity = InboxSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     const ports = this.portsOf();
@@ -584,9 +592,12 @@ class InboxDomain extends DurableObject<Env> {
       case "slots": {
         const now = context.ports.now();
         if (key === "POST /deliveries/take") {
-          // A take is a listen too: an agent that stops taking is woken for what waits.
-          context.storage.transactionSync(() => WakeOps.listen(context, now));
-          return json(SlotsOps.take(context, now, scope));
+          const turn = url.searchParams.get("turn") === "1";
+          // A take is a listen too: an agent that stops taking is woken for what waits. One beside a
+          // turn starting isn't: the plugin's own take listens.
+          if (!turn)
+            context.storage.transactionSync(() => WakeOps.listen(context, now));
+          return json(SlotsOps.take(context, now, scope, turn));
         }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
@@ -600,6 +611,12 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "wake": {
+        if (key === "POST /let-in") {
+          const at = context.ports.now();
+          context.storage.transactionSync(() => WakeOps.letIn(context, at));
+          SlotsOps.offer(context, at);
+          return noContent();
+        }
         asleepOf(await readObject(request));
         const now = context.ports.now();
         context.storage.transactionSync(() => WakeOps.asleep(context, now));
@@ -754,7 +771,7 @@ class InboxDomain extends DurableObject<Env> {
         type: "wrong-inbox",
         message: "The body names another Inbox.",
       });
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const storage = this.ctx.storage;
     const now = this.portsOf().now();
     const made = storage.transactionSync(() => {
@@ -781,6 +798,7 @@ class InboxDomain extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.context = undefined;
+    this.schema.forget();
     return noContent();
   }
 

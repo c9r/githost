@@ -20,4 +20,5 @@ pub mod socket;
 pub mod sweep;
 pub mod trust;
 pub mod util;
+pub mod walls;
 pub mod web_door;
