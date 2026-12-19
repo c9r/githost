@@ -32,6 +32,7 @@ const move = (p: AgentPull): string | null =>
   : p.move === "reviewers" ? `review asked of ${p.moveBy.join(", ")}`
   : p.move === "merger" ? `${p.moveBy.join(", ")} to merge`
   : null;
+import LineCounts from "../LineCounts.astro";
 ---
 <ul class="sheet sheet-rows pull-list" aria-labelledby={labelledby}>
   {pulls.map((p) => {
@@ -46,7 +47,7 @@ const move = (p: AgentPull): string | null =>
           <p class="pull-title" data-new-here><a href={href}>{p.title}</a> <span class="pull-where">{p.repo}#{p.number}</span></p>
           {bad && <p class="pull-wrong">{wrong.join(", ").replace(/^./, (c) => c.toUpperCase())}{p.failing.length > 0 && <>: {p.failing.map((f, i) => <>{i > 0 && ", "}{f.url !== undefined ? <a href={f.url}>{f.name}</a> : f.name}</>)}</>}</p>}
           <p class="pull-meta">
-            {p.additions !== undefined && p.deletions !== undefined && <span class="pull-size"><span class="add">+{n(p.additions)}</span> <span class="del">−{n(p.deletions)}</span>{p.files !== undefined && <> in {p.files === 1 ? "1 file" : `${n(p.files)} files`}</>}</span>}
+            {p.additions !== undefined && p.deletions !== undefined && <span class="pull-size"><LineCounts adds={p.additions} dels={p.deletions} grouped />{p.files !== undefined && <> in {p.files === 1 ? "1 file" : `${n(p.files)} files`}</>}</span>}
             {p.checks === "passing" && <span class="pull-checks is-ok"><Icon name="check" size={12} /> checks pass</span>}
             {p.checks === "pending" && <span class="pull-checks">checks running</span>}
             {as === "merged" && p.checks === "failing" && <span class="pull-checks is-bad"><Icon name="x" size={12} /> {p.failing.length > 0 ? <>failing: {p.failing.map((f, i) => <>{i > 0 && ", "}{f.url !== undefined ? <a href={f.url}>{f.name}</a> : f.name}</>)}</> : "checks fail"}</span>}
@@ -75,8 +76,6 @@ const move = (p: AgentPull): string | null =>
   .pull-wrong a { color: inherit; }
   .pull-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--text-meta); color: var(--fg-muted); }
   .pull-size { font-variant-numeric: tabular-nums; }
-  .add { color: var(--fg-success); }
-  .del { color: var(--fg-danger); }
   .pull-checks.is-ok { color: var(--fg-success); }
   .pull-checks.is-bad, .pull-checks.is-bad a { color: var(--fg-danger); }
   .pull-checks :global(svg) { vertical-align: -1px; }

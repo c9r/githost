@@ -225,6 +225,36 @@ function get(access: Tenant.ContextAccess, id: number): Status.Val {
   return status;
 }
 
+/**
+ * `GET /statuses/newest`, for a front: the agent's newest status to a caller who reads its statuses
+ * (requireAgent), judged here from the caller's own seal, never from the front's word; to anyone
+ * else, a stranger included, only the repositories its newest statuses named, each with the status
+ * that last named it, for the front to ask as that caller: so no repository answers with an older
+ * one than the newest that named it. Ids, never words: the front sees nothing the caller doesn't.
+ */
+function newest(access: Tenant.ContextAccess, agentId: number): Status.Newest {
+  const { sql } = access.context;
+  try {
+    requireAgent(access, agentId);
+    return { reads: true, status: StatusSql.selectNow(sql, agentId) };
+  } catch (error) {
+    if (
+      !(error instanceof HttpError) ||
+      (error.status !== 401 && error.status !== 403 && error.status !== 404)
+    )
+      throw error;
+  }
+  return {
+    reads: false,
+    named: StatusSql.selectNamedIn(
+      sql,
+      agentId,
+      Status.NEWEST_LOOKED,
+      Status.NEWEST_REPOS,
+    ),
+  };
+}
+
 /** `GET /statuses`: newest first. */
 function list(access: Tenant.ContextAccess, q: Status.ListQuery): Status.List {
   if (q.of.kind === "agent") requireAgent(access, q.of.accountId);
@@ -381,6 +411,7 @@ export {
   get,
   latest,
   list,
+  newest,
   parseBody,
   remove,
   removeFrom,
