@@ -45,6 +45,8 @@ let formError: string | null = null;
 let failed = "";
 /** Refused because the access isn't what the form showed: the form comes back with what was typed, beside what's stored. */
 let changedMeanwhile = false;
+/** Refused because the agent is the organization's own: the form says where what it can do is decided. */
+let ownAgent = false;
 let typed = { login: "", permission: "push" as Permission, patterns: "", paths: "" };
 if (Astro.request.method === "POST" && manage) {
   const form = await Astro.request.formData();
@@ -88,7 +90,10 @@ if (Astro.request.method === "POST" && manage) {
     }
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
-    if ((action === "add" || action === "change") && e.type === "access-changed") changedMeanwhile = true;
+    if (e.type === "own-agent") {
+      ownAgent = true;
+      formError = `${login} is ${owner}’s own agent, and its grant alone decides what it can do here. A role or limits added on this page would do nothing.`;
+    } else if ((action === "add" || action === "change") && e.type === "access-changed") changedMeanwhile = true;
     else if (action === "add" || action === "change") formError = `That didn't work: ${e.message}.`;
     else return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
   }
@@ -156,7 +161,7 @@ const writes = (p: Permission) => order[p] <= order.push;
         <h2 id="grant-h">{readmit ? `Let ${readmit.login} back in` : editing ? `Change ${editing.login}'s access` : "Add users or agents"}</h2>
         <form method="post" action={back} class="set-sheet">
           <div class="set-body">
-            {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
+            {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}{ownAgent && <> <a href="/docs/using/agents#agents-that-start-agents-and-their-grants">How to change its grant</a></>}</Flash>}
             {readmit && <p class="set-row-d">Whatever role you give it, it can do no more here than <a href={accountPath(readmit.maker, "Bot")}>{readmit.maker}</a>, which made it.</p>}
             {editing ? (
               <>
@@ -171,7 +176,7 @@ const writes = (p: Permission) => order[p] <= order.push;
               <div class="field">
                 <label for="grant-login">Login</label>
                 <input id="grant-login" name="login" type="text" class="mono" required autocomplete="off" spellcheck="false" value={values.login} aria-describedby="grant-login-hint" />
-                <span class="hint" id="grant-login-hint">A user's or an agent's login.</span>
+                <span class="hint" id="grant-login-hint">A user's or an agent's login.{org !== null && ` ${org}’s own agents aren’t added here: each one’s grant decides what it can do.`}</span>
               </div>
             )}
             <fieldset class="ac-roles">

@@ -5507,6 +5507,22 @@ void describe("server rendering", () => {
       ),
       /done=hopper is invited as Write\. They can reach the repository once they accept\. Their pushes are limited from then\./,
     );
+    // An organization's own agent does here what its grant says: a role added here would do nothing.
+    const own = await post({
+      action: "add",
+      login: "acceptance/lookout",
+      permission: "push",
+      patterns: "refs/heads/cloud/*",
+      paths: "docs/",
+    });
+    assert.equal(own.status, 200);
+    const refused = await own.text();
+    assert.match(
+      refused,
+      /acceptance\/lookout is acceptance’s own agent, and its grant alone decides what it can do here\./,
+    );
+    assert.match(refused, /How to change its grant<\/a>/);
+    assert.match(refused, /value="acceptance\/lookout"/);
     // A role sent without its limits isn't taken as having none.
     assert.match(
       where(

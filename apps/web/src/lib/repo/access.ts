@@ -10,7 +10,7 @@
 // 1 to 2 (the directory's id for a login, or the Tenant's for a team's slug, then the Tenant).
 
 import * as Tenant from "@githost/repo/tenant";
-import { isAgentId, namedByIds } from "@githost/directory/read";
+import { agentsByLogins, isAgentId, namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Collaborator, Permission, RepoTeam } from "../access";
 import { accountIdOf } from "../account/org-settings";
@@ -249,6 +249,39 @@ export async function accessView(
   };
 }
 
+/**
+ * The agent `login`, to be given access. Not one of the organization's own in its own repository: its
+ * grant alone decides what it does there, so a role or a limit stored here would do nothing while the
+ * page said it did (422 `own-agent`). One shut out is let back in by giving it a role (`readmit`).
+ */
+async function agentToAdd(
+  s: Services,
+  r: FoundRepo,
+  login: string,
+  readmit: boolean,
+): Promise<number> {
+  const dir = await s.directory();
+  s.budget.spend("directory account by login");
+  const agent = (await agentsByLogins(dir, [login])).get(login.toLowerCase());
+  if (agent === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `there's no user or agent ${login}`,
+    });
+  if (
+    !readmit &&
+    agent.ownerType === "Organization" &&
+    agent.ownerId === r.view.repo.ownerId
+  )
+    throw new HttpError({
+      status: 422,
+      type: "own-agent",
+      message: `${agent.login} is the organization's own agent: its grant decides what it does here`,
+    });
+  return agent.id;
+}
+
 /** A direct grant as a form showed it. */
 export interface GrantSeen {
   readonly role: Permission;
@@ -275,7 +308,10 @@ export async function grantAccess(
   change: boolean,
   was: GrantSeen | null,
 ): Promise<"granted" | "invited"> {
-  const id = await accountIdOf(s, login);
+  const readmit = change && was === null;
+  const id = login.includes("/")
+    ? await agentToAdd(s, r, login, readmit)
+    : await accountIdOf(s, login);
   const role = ROLE[permission];
   return onTenant(s, async (t) => {
     if (change || isAgentId(id)) {
