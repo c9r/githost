@@ -132,6 +132,8 @@ own folder and a temporary one. Its package caches are there too, so it download
 - **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
   other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the network is githost, and what Claude Code allows
   beyond that.
+- **It needs Claude Code 2.1.348 or later,** the first one this was tried with. `githostd` starts no
+  agent with an older one.
 - **On Linux, install `bubblewrap` and `socat` first.** Claude Code's sandbox needs them, and
   `githostd` starts no agent where it can't run. Ubuntu may also have to be told to
   [let bubblewrap start](https://code.claude.com/docs/en/sandbox-troubleshooting), and WSL has to be

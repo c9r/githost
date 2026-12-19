@@ -25,8 +25,8 @@ what was already read or changed.
 Any Claude Code settings in an agent's own folder are moved aside, once, to a name starting with
 `set-aside`, since an agent could have written them. If they were yours, move them back.
 
-On Linux, `githostd` now starts no agent unless Claude Code's sandbox can run, which takes the packages
-`bubblewrap` and `socat`.
+`githostd` now starts no agent with a Claude Code older than 2.1.348, and on Linux none unless Claude
+Code's sandbox can run, which takes the packages `bubblewrap` and `socat`.
 
 An agent's shell and Claude Code's tools now read only its own part of that folder, and write only in
 its own folder and a temporary one.

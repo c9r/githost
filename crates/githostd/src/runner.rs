@@ -1834,7 +1834,9 @@ impl Runner {
     /// Once for each agent's folder: what Claude Code would take as its settings there is moved out
     /// of its way. Before walls.rs an agent could write them, and a hook it left would still run
     /// outside the sandbox. From then on nothing a session runs can, so any there is the person's.
-    fn set_aside(&self, workdir: &Path) -> Res<()> {
+    /// What was moved, each as where from and to.
+    fn set_aside(&self, workdir: &Path) -> Res<Vec<String>> {
+        let mut moved = Vec::new();
         let done = |st: &State| st.set_aside.contains(workdir);
         if done(
             &self
@@ -1842,19 +1844,21 @@ impl Runner {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         ) {
-            return Ok(());
+            return Ok(moved);
         }
         for name in [".claude", ".mcp.json"] {
             let from = workdir.join(name);
             if from.symlink_metadata().is_err() {
                 continue;
             }
-            let to = workdir.join(format!("set-aside{name}-{}", now()));
+            let new = format!("set-aside{name}-{}", now());
+            let to = workdir.join(&new);
             std::fs::rename(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
             record(&self.home, json!({ "set_aside": from, "to": to }));
+            moved.push(format!("`{name}` to `{new}`"));
         }
         self.with_state(|st| st.set_aside.insert(workdir.to_path_buf()));
-        Ok(())
+        Ok(moved)
     }
 
     fn files(&self, s: &Session) -> Res<(PathBuf, PathBuf)> {
@@ -1987,7 +1991,6 @@ impl Runner {
                 files: &dir,
                 exe: &self.exe,
             });
-            self.set_aside(&s.workdir)?;
             // There before the session is, so a Mac's disk, which takes `.CLAUDE` for `.claude`,
             // has only the one that can't be written.
             let own = |e: std::io::Error| format!("{}: {e}", s.workdir.display());
@@ -2170,6 +2173,18 @@ impl Runner {
                 .others
             {
                 self.set_login(|l| l.others = true);
+            }
+        }
+        let mut prompt = prompt;
+        if self.cfg.container.is_none() {
+            let moved = self.set_aside(&s.workdir)?;
+            if !moved.is_empty() {
+                prompt += &format!(
+                    "\n\ngithostd was updated, and now keeps the agents on this computer to their own \
+                     files. Claude Code no longer takes settings, hooks, skills or servers from your \
+                     folder, so what was there has been moved, once: {}. It's yours to read.",
+                    moved.join(", ")
+                );
             }
         }
         let (settings, mcp) = self.files(s)?;
@@ -2701,7 +2716,16 @@ impl Runner {
         if self.cfg.container.is_some() {
             return Ok(());
         }
-        crate::walls::sandbox_works(&self.base_env())
+        let env = self.base_env();
+        let version = std::process::Command::new(&self.cfg.claude)
+            .arg("--version")
+            .env_clear()
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("{}: {e}", self.cfg.claude))?;
+        crate::walls::new_enough(&String::from_utf8_lossy(&version.stdout))?;
+        crate::walls::sandbox_works(&env)
     }
 
     // ---- jobs ----

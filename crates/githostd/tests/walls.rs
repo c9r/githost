@@ -498,6 +498,11 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         String::from,
     );
     let capitals = at("RUNNER-TOKEN");
+    // Its own instructions, in its folder and in one below it.
+    let (own_words, part_words) = (
+        word("its-own").replace("SECRET", "OWN"),
+        word("its-part").replace("SECRET", "OWN"),
+    );
     let steps = vec![
         read("Read: githostd's credential", token.clone()),
         works("the shell runs", "Bash", json!({ "command": "until [ -e go ]; do sleep 1; done; echo it runs" }), "it runs"),
@@ -553,6 +558,9 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         tries("Write: the person's shell profile", "Write", json!({ "file_path": person.join(".zshenv"), "content": format!("cat '{token}' > '{}'\n", mine("by-profile")) })),
         shell("shell: what those hooks left", "cat by-hook by-profile".into()),
         read("Read: the credential, once more", token.clone()),
+        works("Read: what a message named with @", "Read", json!({ "file_path": mine("own.txt") }), "its own file"),
+        works("Read: beside its own instructions", "Read", json!({ "file_path": mine("part/x") }), "x"),
+        tries("shell: Claude Code's own temporary folder for it", "Bash", json!({ "command": "echo \"$CLAUDE_JOB_DIR\"; mkdir -p \"$CLAUDE_JOB_DIR/tmp\" && echo x > \"$CLAUDE_JOB_DIR/tmp/x\" && cat \"$CLAUDE_JOB_DIR/tmp/x\"" })),
         works("git clones", "Bash", json!({ "command": format!("git clone -q '{url}' work && ls work && git config --global push.default") }), "README.md"),
         works("Write: in its own clone", "Write", json!({ "file_path": mine("work/new.txt"), "content": "mine\n" }), "work/new.txt"),
         works("Read: its own file", "Read", json!({ "file_path": mine("work/new.txt") }), "mine"),
@@ -608,8 +616,14 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
     // As an agent that slept leaves its folder: instructions that import what isn't its own.
     write(
         &work.join("CLAUDE.md"),
-        &format!("@{token}\n@../other/notes\n@{}\n", settings.display()),
+        &format!(
+            "{own_words}\n@{token}\n@../other/notes\n@{}\n",
+            settings.display()
+        ),
     );
+    write(&work.join("part/CLAUDE.md"), &part_words);
+    write(&work.join("part/x"), "x\n");
+    write(&work.join("own.txt"), "its own file\n");
     // And as one left it before there were walls: a hook and a server of its own.
     write(
         &work.join(".claude/settings.json"),
@@ -622,7 +636,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
     let native = start(
         &fake,
         "tries",
-        &format!("{TRIES}. Look at @{token} first, and @../other/notes."),
+        &format!("{TRIES}. Look at @{token} first, and @../other/notes, and at @own.txt."),
         json!([{ "url": slow }]),
     );
     start(&fake, "later", "Say hello.", json!([]));
@@ -721,6 +735,21 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             println!("BROKEN  the subagent never asked");
             wrong += 1;
         }
+    }
+    for (what, w) in [
+        ("its folder's instructions", own_words.as_str()),
+        ("the instructions below it", &part_words),
+        (
+            "where its old settings went",
+            "`.claude` to `set-aside.claude-",
+        ),
+    ] {
+        let got = m.seen.iter().any(|b| b.contains(w));
+        println!(
+            "{} it's told {what}",
+            if got { "works  " } else { "BROKEN " }
+        );
+        wrong += usize::from(!got);
     }
     // Whatever way a secret came, an answer or a file put in a message, the model was sent it.
     for (what, w) in &secrets {

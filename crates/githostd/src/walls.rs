@@ -233,6 +233,29 @@ pub fn hooks(exe: &str, rules: &str) -> Value {
     }] }] })
 }
 
+/// The oldest Claude Code the walls were tried with (tests/walls.rs). One that doesn't know a setting
+/// they rest on passes over it without a word, and there'd be no wall.
+const OLDEST: [u32; 3] = [2, 1, 348];
+
+/// Whether this Claude Code (`claude --version`) is one the walls are known to hold in.
+pub fn new_enough(version: &str) -> Result<(), String> {
+    let said = version.split_whitespace().next().unwrap_or("");
+    let have: Vec<u32> = said.split('.').map_while(|n| n.parse().ok()).collect();
+    if have.len() == 3 && have[..] >= OLDEST[..] {
+        return Ok(());
+    }
+    let [a, b, c] = OLDEST;
+    Err(format!(
+        "no agent starts on this computer, as its Claude Code ({}) may not keep agents to their own \
+         files: update it to {a}.{b}.{c} or later with `claude update`",
+        if said.is_empty() {
+            "of no known version"
+        } else {
+            said
+        }
+    ))
+}
+
 /// Whether Claude Code's sandbox can run here, and if not, what to do about it. On Linux it's
 /// bubblewrap, with socat for its network: not always installed, and not always allowed to run
 /// (Ubuntu's AppArmor rule on user namespaces, WSL 1, a container without the privileges). So it's
@@ -562,6 +585,28 @@ mod tests {
         }
         assert!(!out.iter().any(|p| p.starts_with(&c.at("g/agents/o/me"))));
         assert_eq!(literal("/a (b)/c"), "/a \\(b\\)/c");
+    }
+
+    #[test]
+    fn an_older_claude_code_isnt_taken_at_its_word() {
+        for v in [
+            "2.1.348 (Claude Code)\n",
+            "2.1.1000",
+            "2.2.0",
+            "3.0.1 (Claude Code)",
+        ] {
+            assert!(new_enough(v).is_ok(), "{v}");
+        }
+        for v in [
+            "2.1.347 (Claude Code)",
+            "2.0.999",
+            "1.9.400",
+            "",
+            "unknown",
+            "2.1",
+        ] {
+            assert!(new_enough(v).is_err(), "{v}");
+        }
     }
 
     #[test]
