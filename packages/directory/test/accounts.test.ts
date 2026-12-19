@@ -20,6 +20,8 @@ import { Conflict, primary, reads, type Writer } from "../src/d1.ts";
 import {
   AGENT_IDS,
   BLOCK_SIZE,
+  LEGACY_AGENT_IDS,
+  MAX_ID_BLOCKS,
   accountByLogin,
   accountsByIds,
   ownersOfAgents,
@@ -192,7 +194,28 @@ void describe("accounts' writes", () => {
       two.first,
     ]);
     assert.deepEqual([...owners.values()], [id, id, id]);
+    // An agent made before ids were kept under 2^31 still names its owner from its block.
+    const old = LEGACY_AGENT_IDS + one.block * BLOCK_SIZE + 3;
+    assert.deepEqual([...(await ownersOfAgents(w.reads, [old]))], [[old, id]]);
+    assert.ok(two.last < 2 ** 31, "a new agent's id fits GraphQL's Int");
     assert.equal(await takeIdBlock(w, 999), undefined, "no such owner");
+  });
+
+  void it("keeps every agent's id inside GraphQL's Int, and refuses a block past it", async () => {
+    const { d1, w } = fresh();
+    const { id } = await createAccount(w, { login: "owner", type: "User" });
+    // The next block is the last one there is room for (a block is taken once its owner exists, so
+    // id_blocks' sequence row is there).
+    await takeIdBlock(w, id);
+    d1.db.exec(
+      `UPDATE sqlite_sequence SET seq = ${String(MAX_ID_BLOCKS - 2)} WHERE name = 'id_blocks'`,
+    );
+    const last = await takeIdBlock(w, id);
+    assert.ok(last !== undefined);
+    assert.equal(last.block, MAX_ID_BLOCKS - 1);
+    assert.equal(last.last, 2 ** 31 - 1, "GraphQL's largest Int");
+    assert.ok(AGENT_IDS > 0 && last.first >= AGENT_IDS);
+    await assert.rejects(takeIdBlock(w, id), /every agent id is given out/);
   });
 
   void it("names owned agents for display: a repeatable copy, renamed and retired, read in one batch with accounts", async () => {

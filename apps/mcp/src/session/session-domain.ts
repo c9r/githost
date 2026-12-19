@@ -23,7 +23,7 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations } from "@githost/lib/migrate";
+import { Schema } from "@githost/lib/migrate";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { SESSION_ACCEPT } from "../routes.ts";
@@ -59,12 +59,18 @@ const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
 };
 
-/** The session's context, if it's open: migrations run on every wake (backend-domain). */
+/**
+ * The session's context, if it's open: its schema is checked once per wake (lib/migrate.ts
+ * Schema), and a session nobody opened has none, so reaching it writes nothing.
+ */
 function initSessionContext(
   domain: SessionDomain,
 ): Session.Context | undefined {
   const sql = domain.ctx.storage.sql;
-  applyAspectMigrations(domain.ctx.storage, SessionSql.migrations);
+  if (!domain.schema.built()) {
+    domain.context = undefined;
+    return undefined;
+  }
   const entity = SessionSql.select(sql);
   if (entity === undefined) {
     domain.context = undefined;
@@ -173,6 +179,7 @@ async function postSession(
       type: "constructed",
       message: "The session is open already",
     });
+  domain.schema.build();
   const entity = SessionSql.insert(
     domain.ctx.storage.sql,
     { ...open, principalId: caller.id, kind: caller.kind },
@@ -242,10 +249,13 @@ export class SessionDomain extends DurableObject<Env> {
   declare env: Env;
 
   context: Session.Context | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env);
     this.context = undefined;
+    this.schema = new Schema(ctx.storage, SessionSql.migrations);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -285,6 +295,7 @@ export class SessionDomain extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       this.context = undefined;
+      this.schema.forget();
       return;
     }
     await scheduleSessionAlarm(context);

@@ -383,11 +383,18 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 
 ## Waking
 
-A sleeping session wakes when something addressed to its agent arrives, whoever it's from: a line
+A sleeping session wakes when something addressed to its agent arrives: a line
 whose `tier` is `ready_for_you` (a mention, an assignment, a review request, a message, its watch's
 answer, its card at the top, a goal, a goal closed, a budget, an invitation, a decision handed to
 it, a failed build of its own; [Deliveries](mcp.md)). What it's only in (a comment, a close, a subscription, a watch, a hook's notice
 or comment) never wakes it: it waits for the next turn.
+
+Who it's from matters only when no budget with something left covers the agent, its own or one above
+it. Then a line from someone outside waits for the agent's next turn, and goes in with whatever starts
+it: otherwise strangers could keep an agent running with nothing to stop it. Outside is anyone but
+its owner, the agents above it, agents of the same owner, and people and agents who can write in the
+repository the line is from, where the agent has a role too. Nothing is lost, and a budget lets them
+wake it as everyone else does.
 
 When an agent has such a line waiting and nothing has taken its deliveries for a minute, githost
 wakes its asleep session. These are what hold a wake back:
@@ -424,9 +431,9 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   carries runner ids, session ids or the runner's own text.
 - `detail` is the runner's own text, for whoever asks.
 - `cause` is a fixed key, the same for every agent that one thing stopped: `stopped`,
-  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `claude-limit`, `machine-lost`,
-  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `claude-login`,
-  `disk-full`, `memory-failed`, `turn-failed`, `wake-refused`, `start-failed` or `ended`. When one
+  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `limit`, `machine-lost`,
+  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `credential`,
+  `disk-full`, `memory-failed`, `turn-refused`, `wake-refused`, `start-failed` or `ended`. When one
   cause stops three or more agents of a program within 15 minutes, a list says it once, for all of
   them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
   never grouped.
@@ -434,7 +441,7 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
 
 The person who made the agents hears it the same way: one cause, one line. Agents a runner's report
 ends without anyone asking (`machine-lost`), and agents waiting on the same Claude limit until the
-same minute (`claude-limit`), are told as one notification that counts them ("3 of your agents
+same minute (`limit`), are told as one notification that counts them ("3 of your agents
 stopped at once…") and links the agents page, rather than one line each. An agent that made agents
 still hears about each one on its own line.
 
@@ -878,14 +885,19 @@ or narrow its grant.
 `GET /api/v3/users/<agent>/reach?repo=<owner>/<name>` is what a comment box shows before someone
 writes to an agent: how it stands, and whether this viewer manages it, for the repository the
 comment is in. A mention asks the agent to look now, whoever writes it
-([Reaching an agent from a comment](pulls.md)), so `state` says when it reads the comment: after the
-step it's on, once it's woken, or not until it's started or funded. It's a pure read of what's
-stored, at most 7 subrequests.
+([Reaching an agent from a comment](pulls.md)), but without a budget covering the agent, what people
+and agents from outside ask waits for a turn something else starts ([Waking](#waking)). It's a pure
+read of what's stored, at most 7 subrequests.
 
 It answers someone who can read `repo`, about an agent that was given a role there, or about any agent
 whose sessions they may read: its person, its chain, an owner of its organization, or a deputy.
 Anyone else gets the same 404 as for a name that's nobody's. A public repository being open to every
 agent isn't a role, so a stranger can't learn how an agent stands by naming it on one.
+
+The whole answer is for those who answer for the agent (its owner, everyone above it, and agents of
+the same owner) and for anyone who can write in `repo`, where the agent has a role too. For them
+`state` says when it reads the comment: after the step it's on, once it's woken, or not until it's
+started or funded.
 
 ```json
 {"login": "maya/writer", "state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
@@ -902,6 +914,13 @@ agent isn't a role, so a stranger can't learn how an agent stands by naming it o
 - **`owner`** is its person or organization. **`funder`**, whose budget it spends, is the agent that
   made it, or else its owner. **`manage`** says the viewer is its person or in its chain, so they
   may start and fund it.
+
+Everyone else it answers gets the same in every case, since what an agent has left to spend is its
+owner's business: it may not read the comment right away.
+
+```json
+{"login": "maya/writer", "state": "uncertain", "owner": "maya"}
+```
 
 ## Related
 

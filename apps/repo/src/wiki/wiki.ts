@@ -134,6 +134,10 @@ interface WikiPort {
   construct(wikiId: number, body: Record<string, unknown>): Promise<void>;
   /** `POST /wiki/sync` in wiki `wikiId`: what it follows of its parent's row. */
   sync(wikiId: number, sync: WikiSync): Promise<void>;
+  /** `GET /wiki/state` in repository `parentId`: what its wiki follows, as it is now; null when it's gone. */
+  state(parentId: number): Promise<WikiSync | null>;
+  /** `POST /wiki/purge` in wiki `wikiId`: repository `parentId` is being purged. Done if it's gone already. */
+  purge(wikiId: number, parentId: number): Promise<void>;
 }
 
 /** The name a repository's wiki takes. */

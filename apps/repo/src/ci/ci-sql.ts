@@ -34,6 +34,7 @@ import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
 import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
 import migration0029 from "../../migrations/ci/0029-job-size.sql";
+import reporterLogin0001 from "../../migrations/reporter-login/0001-reporter-login.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -75,8 +76,14 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
   { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
   { aspect: "ci", version: 29, name: "job-size", sql: migration0029 },
-  // Columns of ci_runs: an aspect of its own, after the table it adds to.
+  // Columns of the tables above: each an aspect of its own, after the table it adds to.
   { aspect: "cancel-why", version: 1, name: "cancel-why", sql: cancelWhy0001 },
+  {
+    aspect: "reporter-login",
+    version: 1,
+    name: "reporter-login",
+    sql: reporterLogin0001,
+  },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -1162,15 +1169,50 @@ function runnerState(
     .toArray()[0];
   if (job !== undefined)
     return STATE_OF[checkRank(job.status, job.conclusion)] ?? "pending";
-  const report = sql
-    .exec<{ one: number }>(
-      "SELECT 1 AS one FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
-        "UNION ALL SELECT 1 FROM ci_status_latest WHERE oid = ?1 AND context = ?2 LIMIT 1",
+  return reportOf(sql, head, context) === undefined ? "pending" : "reported";
+}
+
+/**
+ * Whoever reported `context` at `head` through the API, newest check run first, then status: their
+ * login as they posted it, or null when it isn't known (a workflow's token, a row from before).
+ * Undefined when nobody did. Two probes by key.
+ */
+function reportOf(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): { readonly by: string | null } | undefined {
+  const row = sql
+    .exec<{ by: string | null }>(
+      "SELECT c.reporter_login AS by FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND l.name = ?2 " +
+        "UNION ALL SELECT s.reporter_login FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
+        "WHERE l.oid = ?1 AND l.context = ?2 LIMIT 1",
       head,
       context,
     )
-    .toArray();
-  return report.length > 0 ? "reported" : "pending";
+    .toArray()[0];
+  return row === undefined ? undefined : { by: row.by };
+}
+
+/** A check run or status just posted through the API was posted by `login` (reportOf reads it). */
+function noteReporter(
+  sql: SqlStorage,
+  posted: { readonly checkId: number } | { readonly statusId: number },
+  login: string,
+): void {
+  if ("checkId" in posted)
+    sql.exec(
+      "UPDATE ci_checks SET reporter_login = ? WHERE check_id = ?",
+      login,
+      posted.checkId,
+    );
+  else
+    sql.exec(
+      "UPDATE ci_statuses SET reporter_login = ? WHERE status_id = ?",
+      login,
+      posted.statusId,
+    );
 }
 
 /** What reported a failing context: a check run (a job's has its run), else a status; and its URL. */
@@ -1280,7 +1322,16 @@ function checkStates(
     if (seen.has(context)) continue;
     seen.add(context);
     if (byRunner.has(context)) {
-      out.push({ context, state: runnerState(sql, code, head, context) });
+      const state = runnerState(sql, code, head, context);
+      out.push(
+        state === "reported"
+          ? {
+              context,
+              state,
+              reportedBy: reportOf(sql, code, context)?.by ?? null,
+            }
+          : { context, state },
+      );
       continue;
     }
     const ranks = sql
@@ -1762,6 +1813,7 @@ export {
   selectStatusesAt,
   combinedStatus,
   checkStates,
+  noteReporter,
   jobsStarted,
   headsOf,
   parseRollupCursor,
