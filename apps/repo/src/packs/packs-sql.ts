@@ -28,6 +28,7 @@ import migration0017 from "../../migrations/packs/0017-cover-rehead.sql";
 import migration0018 from "../../migrations/packs/0018-jobs-started.sql";
 import migration0019 from "../../migrations/packs/0019-job-roots-kept.sql";
 import migration0020 from "../../migrations/packs/0020-roots-log.sql";
+import migration0021 from "../../migrations/packs/0021-update-guard.sql";
 import rootsLog0001 from "../../migrations/roots-log/0001-roots-log.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
@@ -63,6 +64,7 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 18, name: "jobs-started", sql: migration0018 },
   { aspect: "packs", version: 19, name: "job-roots-kept", sql: migration0019 },
   { aspect: "packs", version: 20, name: "roots-log", sql: migration0020 },
+  { aspect: "packs", version: 21, name: "update-guard", sql: migration0021 },
 ];
 
 /**
@@ -460,6 +462,14 @@ function isRecorded(sql: SqlStorage, key: string): boolean {
       )
       .toArray().length > 0
   );
+}
+
+/** When `key` became garbage (the time collect counts its grace from), or undefined when it isn't. */
+function selectGarbageAt(sql: SqlStorage, key: string): number | undefined {
+  const [row] = sql
+    .exec<{ at: number }>("SELECT at FROM pack_garbage WHERE key = ?", key)
+    .toArray();
+  return row?.at;
 }
 
 function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
@@ -2169,6 +2179,7 @@ export {
   selectRewritten,
   addRewritten,
   selectCollectable,
+  selectGarbageAt,
   selectGarbageOldest,
   deleteGarbage,
   isRecorded,

@@ -17,7 +17,10 @@ import {
 } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import updateGuard from "../migrations/packs/0021-update-guard.sql";
+import * as CollectOps from "../src/packs/collect-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import * as GuardSql from "../src/packs/guard-sql.ts";
 import {
   type ReclaimMessage,
   type RepackMessage,
@@ -2680,5 +2683,466 @@ describe("reclaimPick (the rewrite's trigger)", () => {
     expect(rewrites).toBeGreaterThan(0);
     expect(stored).toBeLessThanOrEqual(content * (9 / 8));
     expect(reclaimPick(packs, 4 * GiB).why).toMatch(/^under threshold: /);
+  });
+});
+
+describe("the roots log's update guard (guard-sql.ts)", () => {
+  const DAY = ReclaimOps.GUARD_FIRST_MS;
+  const WEEK = ReclaimOps.GUARD_KEEP_MS;
+  const MiB = 1024 * 1024;
+
+  /**
+   * A repository as it stood at the roots log's update: `n` packs, the last scan before it having
+   * found `unreachable` of each one's `bytes` unneeded, and the migration's own statements run
+   * (0021-update-guard.sql's INSERTs), as they run on a repository that had packs then.
+   */
+  async function atUpdate(
+    repoId: number,
+    started: JobRequest[],
+    { bytes, unreachable }: { bytes: number; unreachable: number },
+    n = 1,
+  ): Promise<string[]> {
+    const keys = await repository(repoId, n, started);
+    const scanned = Date.now() - 3_600_000;
+    await inRepo(repoId, (c) => {
+      c.sql.exec("UPDATE packs SET bytes = ?", bytes);
+      PacksSql.replaceLive(
+        c.sql,
+        keys.map((key) => ({
+          key,
+          bytes,
+          live: bytes - unreachable,
+          unreachable,
+          duplicates: 0,
+        })),
+        scanned,
+      );
+      PacksSql.setScannedAt(c.sql, scanned);
+      for (const statement of updateGuard
+        .split(";")
+        .map((s) =>
+          s
+            .split("\n")
+            .filter((l) => !l.startsWith("--"))
+            .join("\n")
+            .trim(),
+        )
+        .filter((s) => s.startsWith("INSERT")))
+        c.sql.exec(statement);
+      expect(GuardSql.selectState(c.sql)).toBeDefined();
+    });
+    return keys;
+  }
+
+  /** A rewrite's result for `req`: its output `bytes`, nothing kept apart. */
+  const rewritten = (
+    req: JobRequest | undefined,
+    bytes: number,
+  ): PackJobReport["result"] => ({
+    ok: true,
+    kind: "rewrite",
+    value: {
+      key: rewriteOf(req).key,
+      objects: 4,
+      bytes,
+      deduplicated: 0,
+      kept: null,
+      extras: [],
+    },
+  });
+
+  /** The rewrites started so far. */
+  const rewrites = (started: readonly JobRequest[]): JobRequest[] =>
+    started.filter((r) => r.job.kind === "rewrite");
+
+  const listed = (repoId: number): Promise<string[]> =>
+    inRepo(repoId, (c) => PacksSql.select(c.sql).map((p) => p.key));
+
+  /** POST /packs/guard as api would, under `purpose`'s seal. */
+  const guard = async (
+    repoId: number,
+    body: unknown,
+    purpose = "reclaim-guard",
+  ): Promise<Response> =>
+    stub(repoId).fetch("https://repo/packs/guard", {
+      method: "POST",
+      headers: {
+        authorization:
+          "Bearer " +
+          (await testSeal({
+            iss: "api",
+            key: TEST_KEYS.apiPrivate,
+            sub: { kind: "service", purpose, anonymous: true },
+          })),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  /** The repository's first replacement since the update recorded a day and more ago: none waits. */
+  const dayOut = (repoId: number): Promise<void> =>
+    inRepo(repoId, (c) => {
+      GuardSql.setFirst(
+        c.sql,
+        { pack: "earlier", bytes: 0, dropped: 0, judged: null, changed: 0 },
+        Date.now() - 2 * DAY,
+      );
+    });
+
+  /** A rewrite of the one pack swapped and kept: the pack, and its replacement's key. */
+  async function replaced(
+    repoId: number,
+    started: JobRequest[],
+  ): Promise<{ pick: string; key: string }> {
+    const [pick] = await atUpdate(repoId, started, {
+      bytes: 1000,
+      unreachable: 600,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await dayOut(repoId);
+    await step(repoId);
+    const req = started.at(-1);
+    await reportAndSwap(repoId, req ?? fail(), rewritten(req, 400));
+    expect(await listed(repoId)).toEqual([rewriteOf(req).key]);
+    return { pick, key: rewriteOf(req).key };
+  }
+
+  it("records the first replacement since the update, and replaces nothing until a day after", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await atUpdate(9601, started, {
+      bytes: 1000,
+      unreachable: 600,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await step(9601);
+    const first = started.at(-1);
+    expect(rewriteOf(first).pack).toBe(pick);
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await reportAndSwap(9601, first ?? fail(), rewritten(first, 400));
+    } finally {
+      warned.mockRestore();
+    }
+    expect(await listed(9601)).toEqual([pick]);
+    await inRepo(9601, (c) => {
+      const state = ReclaimOps.state(c.sql, 9601);
+      // What it would drop, beside what the last scan before the update judged: for people to read.
+      expect(state.guard?.first).toMatchObject({
+        pack: pick,
+        bytes: 1000,
+        dropped: 600,
+        judged: 600,
+        changed: 0,
+      });
+      expect(state.error).toMatch(/waits a day/);
+      // What it stored stays, for the same rewrite once the day is out.
+      expect(PacksSql.selectCollect(c.sql)?.key).toBe(rewriteOf(first).key);
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBeGreaterThan(
+        Date.now() + DAY - 60_000,
+      );
+    });
+    // Marked meanwhile (a deletion, an operator): no rewrite starts before the day is out.
+    await step(9601);
+    expect(rewrites(started)).toHaveLength(1);
+    await inRepo(9601, (c) => {
+      c.sql.exec("UPDATE pack_guard_state SET first_at = first_at - ?", DAY);
+    });
+    await step(9601);
+    const second = started.at(-1);
+    expect(rewriteOf(second).key).toBe(rewriteOf(first).key);
+    await reportAndSwap(9601, second ?? fail(), rewritten(second, 400));
+    expect(await listed(9601)).toEqual([rewriteOf(second).key]);
+  });
+
+  it("keeps a pack listed at the update a week after it's replaced", async () => {
+    const started: JobRequest[] = [];
+    const { pick } = await replaced(9602, started);
+    await inRepo(9602, (c) => {
+      expect(PacksSql.selectGarbageAt(c.sql, pick)).toBeGreaterThan(
+        Date.now() + WEEK - 60_000,
+      );
+      expect(
+        PacksSql.selectCollectable(c.sql, Date.now() + DAY, 10),
+      ).not.toContain(pick);
+      expect(GuardSql.selectGuarded(c.sql, pick)?.replacedAt).not.toBe(null);
+      expect(ReclaimOps.state(c.sql, 9602).guard).toMatchObject({
+        kept_packs: 1,
+        kept_bytes: 1000,
+        stopped: null,
+      });
+    });
+  });
+
+  it("holds a rewrite that would drop clearly more than the last scan before the update judged, until a person lets it go", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await atUpdate(9603, started, {
+      bytes: 10 * MiB,
+      unreachable: 6 * MiB,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await step(9603);
+    const first = started.at(-1);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await reportAndSwap(9603, first ?? fail(), rewritten(first, 1000));
+      expect(said.mock.calls.flat().join(" ")).toContain("held for a person");
+    } finally {
+      said.mockRestore();
+    }
+    expect(await listed(9603)).toEqual([pick]);
+    await inRepo(9603, (c) => {
+      const state = ReclaimOps.state(c.sql, 9603);
+      expect(state.guard?.held).toEqual([
+        expect.objectContaining({ pack: pick }),
+      ]);
+      expect(state.guard?.held[0]?.why).toMatch(
+        new RegExp(`drop ${String(10 * MiB - 1000)} of the pack's`),
+      );
+      // Nothing recorded as the first: what's held isn't a replacement.
+      expect(state.guard?.first).toBe(null);
+      expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
+      expect(
+        c.sql
+          .exec(
+            "SELECT 1 FROM pack_garbage WHERE key = ?",
+            rewriteOf(first).key,
+          )
+          .toArray(),
+      ).toHaveLength(1);
+    });
+    // Not picked again while it's held.
+    await step(9603);
+    expect(rewrites(started)).toHaveLength(1);
+    if (started.at(-1)?.job.kind === "scan")
+      await reportAndSwap(9603, started.at(-1) ?? fail(), {
+        ok: true,
+        kind: "scan",
+        value: {
+          packs: [
+            {
+              key: pick,
+              bytes: 10 * MiB,
+              live: 4 * MiB,
+              unreachable: 6 * MiB,
+              duplicates: 0,
+            },
+          ],
+          reachable: 1,
+          missing: 0,
+        },
+      });
+
+    // Only api's reclaim-guard seal, and only a word it knows.
+    expect(
+      (await guard(9603, { action: "release" }, "reclaim-due")).status,
+    ).toBe(403);
+    expect((await guard(9603, { action: "drop" })).status).toBe(400);
+    expect(
+      (await guard(9603, { action: "release", pack: "other" })).status,
+    ).toBe(409);
+    const let_ = await guard(9603, { action: "release", pack: pick });
+    expect(let_.status).toBe(200);
+    expect(
+      (await let_.json<{ guard: { held: unknown[] } }>()).guard.held,
+    ).toEqual([]);
+    await step(9603);
+    const again = started.at(-1);
+    expect(rewriteOf(again).pack).toBe(pick);
+    await reportAndSwap(9603, again ?? fail(), rewritten(again, 1000));
+    // Let go, it's compared no more: it goes on to the first replacement's day.
+    await inRepo(9603, (c) => {
+      expect(ReclaimOps.state(c.sql, 9603).guard?.first).toMatchObject({
+        pack: pick,
+        dropped: 10 * MiB - 1000,
+      });
+    });
+  });
+
+  it("doesn't make a removal someone asked for wait the day", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await atUpdate(9604, started, {
+      bytes: 1000,
+      unreachable: 600,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await inRepo(9604, (c) => {
+      ReclaimOps.askReclaim(c.sql, Date.now());
+    });
+    await step(9604);
+    const req = started.at(-1);
+    await reportAndSwap(9604, req ?? fail(), rewritten(req, 400));
+    expect(await listed(9604)).toEqual([rewriteOf(req).key]);
+    await inRepo(9604, (c) => {
+      expect(GuardSql.selectState(c.sql)?.firstAt).toBe(null);
+    });
+  });
+
+  it("doesn't keep a pack a removal someone asked for replaced", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await atUpdate(9605, started, {
+      bytes: 1000,
+      unreachable: 600,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await dayOut(9605);
+    await inRepo(9605, (c) => {
+      ReclaimOps.askReclaim(c.sql, Date.now());
+    });
+    await step(9605);
+    const req = started.at(-1);
+    await reportAndSwap(9605, req ?? fail(), rewritten(req, 400));
+    await inRepo(9605, (c) => {
+      expect(PacksSql.selectGarbageAt(c.sql, pick)).toBeLessThanOrEqual(
+        Date.now(),
+      );
+      expect(
+        PacksSql.selectCollectable(
+          c.sql,
+          Date.now() + PacksSql.COLLECT_GRACE_MS,
+          10,
+        ),
+      ).toContain(pick);
+    });
+  });
+
+  it("sends the packs it keeps on when a removal is asked for during their week", async () => {
+    const started: JobRequest[] = [];
+    const { pick } = await replaced(9606, started);
+    const asked = Date.now();
+    await inRepo(9606, (c) => {
+      ReclaimOps.askReclaim(c.sql, asked);
+      const at = PacksSql.selectGarbageAt(c.sql, pick);
+      // Back to when it was replaced: collected after the grace, as if never kept.
+      expect(at).toBe(GuardSql.selectGuarded(c.sql, pick)?.replacedAt);
+      expect(PacksSql.selectWork(c.sql, "collect")).toBeLessThanOrEqual(asked);
+      expect(ReclaimOps.state(c.sql, 9606).guard?.kept_packs).toBe(1);
+    });
+  });
+
+  it("puts a kept pack back, and stops clean-up until a person restarts it", async () => {
+    const started: JobRequest[] = [];
+    const { pick, key } = await replaced(9607, started);
+    expect((await guard(9607, { action: "put-back", pack: key })).status).toBe(
+      409,
+    );
+    expect(
+      (await guard(9607, { action: "put-back", pack: "r9607/none.pack" }))
+        .status,
+    ).toBe(409);
+    const back = await guard(9607, { action: "put-back", pack: pick });
+    expect(back.status).toBe(200);
+    const shown = await back.json<{
+      why: string;
+      guard: { stopped: { why: string } | null };
+    }>();
+    expect(shown.why).toMatch(
+      /^clean-up is stopped until a person restarts it/,
+    );
+    expect(shown.guard.stopped?.why).toBe(`${pick} was put back`);
+    await inRepo(9607, (c) => {
+      const packs = PacksSql.select(c.sql);
+      expect(packs.map((p) => p.key)).toEqual([key, pick]);
+      const restored = packs.find((p) => p.key === pick);
+      expect(restored?.hidden).toBe(false);
+      // Unknown to a clone until a scan has looked.
+      expect(restored?.stray).toEqual([PacksSql.UNKNOWN_TIP]);
+      expect(PacksSql.selectGarbageAt(c.sql, pick)).toBe(undefined);
+      expect(PacksSql.selectForget(c.sql)).not.toContain(pick);
+      // Garbage due stays: collect deletes nothing while clean-up is stopped (noEngine throws if it tries).
+      PacksSql.insertGarbage(c.sql, "r9607/old.pack", "test", 0);
+      PacksSql.setWork(c.sql, "collect", 0);
+    });
+    await inRepo(9607, (c) => CollectOps.collect(c));
+    const before = started.length;
+    await step(9607);
+    expect(started.length, "no job while stopped").toBe(before);
+    await inRepo(9607, (c) => {
+      expect(PacksSql.selectGarbageAt(c.sql, "r9607/old.pack")).toBe(0);
+    });
+    const restarted = await guard(9607, { action: "restart" });
+    expect(restarted.status).toBe(200);
+    expect(
+      (await restarted.json<{ guard: { stopped: unknown } }>()).guard.stopped,
+    ).toBe(null);
+    expect((await guard(9607, { action: "restart" })).status).toBe(409);
+    await inRepo(9607, (c) => {
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBeLessThanOrEqual(
+        Date.now(),
+      );
+    });
+  });
+
+  it("puts a hidden pack back hidden", async () => {
+    await repository(9608, 1, []);
+    const key = "r9608/1700000000009-hidden.pack";
+    const now = Date.now();
+    await inRepo(9608, (c) => {
+      c.sql.exec(
+        "INSERT INTO pack_guard (key, objects, bytes, hidden, replaced_at) VALUES (?, 3, 300, 1, ?)",
+        key,
+        now,
+      );
+      c.sql.exec("INSERT INTO pack_guard_state (id, since) VALUES (1, ?)", now);
+      ReclaimOps.retire(c.sql, key, "rewritten", now);
+      expect(ReclaimOps.putBack(c.sql, key, now)).toBe(undefined);
+      const back = PacksSql.select(c.sql).find((p) => p.key === key);
+      expect(back?.hidden).toBe(true);
+    });
+  });
+
+  it("refuses to put back a pack replaced before a removal someone asked for", async () => {
+    const started: JobRequest[] = [];
+    const { pick } = await replaced(9609, started);
+    await inRepo(9609, (c) => {
+      ReclaimOps.askReclaim(c.sql, Date.now());
+    });
+    const refused = await guard(9609, { action: "put-back", pack: pick });
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toMatch(
+      /removal was asked for after it was replaced/,
+    );
+    expect(await listed(9609)).not.toContain(pick);
+  });
+
+  it("passes the guard on to a merge of guarded packs, and keeps them a week too", async () => {
+    const started: JobRequest[] = [];
+    const [p0, p1] = await atUpdate(
+      9610,
+      started,
+      { bytes: 1000, unreachable: 100 },
+      2,
+    );
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    const now = Date.now();
+    await inRepo(9610, (c) => {
+      GuardSql.passOn(
+        c.sql,
+        [p0, p1],
+        { key: "r9610/merged.pack", objects: 20, bytes: 1900 },
+        false,
+      );
+      expect(GuardSql.selectGuarded(c.sql, "r9610/merged.pack")).toMatchObject({
+        bytes: 1900,
+        unreachable: 200,
+        duplicates: 0,
+        hidden: false,
+      });
+      PacksSql.deletePack(c.sql, p0);
+      ReclaimOps.retire(c.sql, p0, PacksSql.REPACKED, now);
+      expect(PacksSql.selectGarbageAt(c.sql, p0)).toBe(now + WEEK);
+      // A merge of a pack no scan had looked at says so: nothing judged.
+      c.sql.exec("UPDATE pack_guard SET unreachable = NULL WHERE key = ?", p1);
+      GuardSql.passOn(
+        c.sql,
+        [p1],
+        { key: "r9610/merged2.pack", objects: 10, bytes: 900 },
+        false,
+      );
+      expect(
+        GuardSql.selectGuarded(c.sql, "r9610/merged2.pack")?.unreachable,
+      ).toBe(null);
+    });
   });
 });

@@ -556,6 +556,60 @@ describe("an administrator's ask for reclaim's next scan (POST /api/admin/repos/
   });
 });
 
+describe("an administrator's word to the update's guard (POST /api/admin/repos/:repo/reclaim/guard)", () => {
+  const GUARD = "/api/admin/repos/pin/reclaim/guard";
+
+  it("passes it to repo with S(api, reclaim-guard) for the caller, once auth says they're a site administrator", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", GUARD, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { action: "put-back", pack: "r7/1700000000000-a.pack" },
+    });
+    expect(r.status).toBe(200);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["repo", "POST", "/packs/guard"],
+    ]);
+    const asked = w.sent[3];
+    if (asked === undefined) throw new Error("no call");
+    expect(asked.body).toEqual({
+      action: "put-back",
+      pack: "r7/1700000000000-a.pack",
+    });
+    expect(await claimAt(asked, "repo")).toEqual({
+      iss: "api",
+      purpose: "reclaim-guard",
+      acting: "for",
+    });
+  });
+
+  it("refuses another word, and anyone but a site administrator, before asking repo", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "POST", GUARD, { auth, body: { action: "drop" } })).status,
+    ).toBe(400);
+    expect(
+      (await call(w, "POST", GUARD, { auth, body: { action: "put-back" } }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await call(w, "POST", GUARD, { body: { action: "restart" } })).status,
+    ).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "POST", GUARD, {
+        auth: "Bearer " + w.accounts[who].token,
+        body: { action: "restart" },
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect((await call(w, "GET", GUARD, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "repo")).toBe(false);
+  });
+});
+
 describe("an administrator's connectivity check (GET /api/admin/repos/:repo/check)", () => {
   const CHECK = "/api/admin/repos/pin/check";
 

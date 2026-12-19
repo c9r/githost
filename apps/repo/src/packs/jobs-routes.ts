@@ -6,8 +6,11 @@
 //   `reclaim-state` seal, made once auth has said they're a site administrator.
 // - `POST /packs/reclaim`: reclaim due now, for an administrator through api's `reclaim-due` seal.
 //   Nothing else changes: the scan it brings is the one a deletion would have.
+// - `POST /packs/guard`: an administrator's word to the roots log's update guard (let a held rewrite
+//   go, put a kept pack back, restart clean-up), through api's `reclaim-guard` seal.
 // - `POST /packs/check` and `GET /packs/check/:id`: an administrator's connectivity check, started
 //   and read through api's `check` seal (check-ops.ts).
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { PackJobReport, RootsRead } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -17,9 +20,17 @@ import { opened } from "../git/git.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
 import { PACK_JOBS } from "./jobs.ts";
-import { CHECK, RECLAIM_DUE, RECLAIM_STATE } from "./jobs-table.ts";
+import {
+  CHECK,
+  RECLAIM_DUE,
+  RECLAIM_GUARD,
+  RECLAIM_STATE,
+} from "./jobs-table.ts";
+import type * as Packs from "./packs.ts";
 import * as CheckOps from "./check-ops.ts";
 import { parseResult, recordReport } from "./jobs-ops.ts";
+import * as GuardSql from "./guard-sql.ts";
+import { guardActionOf } from "./reclaim-client.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
 /**
@@ -69,6 +80,23 @@ async function routePacks(
     requireService(opened(access), RECLAIM_STATE);
     return Response.json(ReclaimOps.state(context.sql, context.entity.repoId));
   }
+  if (segment === "guard" && isPathEnd(rest)) {
+    if (routing.request.method !== "POST")
+      throw new HttpError({
+        status: 405,
+        type: "method",
+        message: "Method not allowed",
+      });
+    requireService(opened(access), RECLAIM_GUARD);
+    const word = guardActionOf(await readJson(routing.request));
+    const { context } = access;
+    const refused = context.storage.transactionSync(() =>
+      guardAct(context.sql, word, Date.now()),
+    );
+    if (refused !== undefined)
+      throw new HttpError({ status: 409, type: "conflict", message: refused });
+    return Response.json(ReclaimOps.state(context.sql, context.entity.repoId));
+  }
   if (segment === "check") return routeCheck(access, routing, rest);
   const [jobId, end] = nextPathSegment(rest);
   if (segment !== "jobs" || jobId === undefined || !isPathEnd(end))
@@ -95,6 +123,29 @@ async function routePacks(
       message: `no job ${jobId} in this repository`,
     });
   return Response.json({ job_id: jobId, state });
+}
+
+/** Do what an administrator said to the update's guard. → why not, or undefined when done. */
+function guardAct(
+  sql: SqlStorage,
+  word: Packs.ReclaimGuardAction,
+  now: number,
+): string | undefined {
+  switch (word.action) {
+    case "restart":
+      return ReclaimOps.restart(sql, now)
+        ? undefined
+        : "clean-up isn't stopped";
+    case "put-back":
+      return ReclaimOps.putBack(sql, word.pack, now);
+    case "release":
+      if (GuardSql.release(sql, now, word.pack) === 0)
+        return word.pack === undefined
+          ? "no rewrite is held"
+          : `no rewrite of ${word.pack} is held`;
+      ReclaimOps.markReclaim(sql, now);
+      return undefined;
+  }
 }
 
 /** The report, checked: it names this job, and its result is one a swap can read. */

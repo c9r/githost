@@ -265,6 +265,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos/:repo/reclaim/guard",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{action: release|put-back|restart, pack?}: an operator's word to the roots log's update guard on clean-up. release lets a held rewrite go (pack's, or every one); put-back lists a kept pack again and stops clean-up in the repository until restart. After the caller and auth's site-admin (1): the directory's repository (1), repo's POST /packs/guard with S(api, reclaim-guard) for the caller (1). 200 with reclaim's state, its guard included; 409 with why not; 400 for another body; 404 for no such repository.",
+  },
+  {
+    aspect: "admin",
     method: "GET",
     path: "/api/admin/repos/:repo/check",
     accepts: [raw],

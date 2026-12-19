@@ -370,7 +370,41 @@ export interface ReclaimState {
   /** Why the last reclaim step was refused, while no step has swapped since; else null. */
   error: string | null;
   why: string;
+  /** The roots log's update guard, or null where the repository had no packs at the update. */
+  guard: ReclaimGuard | null;
 }
+
+/**
+ * The roots log's update guard on clean-up (guard-sql.ts): the first replacement since the update,
+ * recorded a day before anything is replaced; rewrites held for a person; the replaced packs kept,
+ * a week each; the last removal someone asked for; and whether clean-up is stopped (a pack put back).
+ */
+export interface ReclaimGuard {
+  since: string;
+  first: {
+    pack: string;
+    bytes: number;
+    dropped: number;
+    judged: number | null;
+    changed: number;
+    at: string;
+    until: string;
+  } | null;
+  held: { pack: string; why: string; at: string }[];
+  kept_packs: number;
+  kept_bytes: number;
+  removal_at: string | null;
+  stopped: { why: string; at: string } | null;
+}
+
+/**
+ * An administrator's word to the update's guard (RepoDomain POST /packs/guard): let a held rewrite
+ * go (one pack's, or every one), put a kept pack back, or restart clean-up after one was.
+ */
+export type ReclaimGuardAction =
+  | { action: "release"; pack?: string }
+  | { action: "put-back"; pack: string }
+  | { action: "restart" };
 
 // --- RepoDomain POST /packs/check and GET /packs/check/:id: the connectivity check (api) ---
 

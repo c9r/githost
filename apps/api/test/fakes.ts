@@ -2979,6 +2979,7 @@ const RECLAIM_STATE: ReclaimState = {
   cap: 4 * 2 ** 30,
   error: null,
   why: "next rewrites r7/1700000000000-a.pack: it holds unreachable bytes",
+  guard: null,
 };
 
 const RECORD_PROJECTS: RecordPage.ProjectList = {
@@ -3142,6 +3143,9 @@ async function fakeRepo(
   // An administrator's ask for reclaim's next scan: its state as it then stands.
   if (s.method === "POST" && s.path === "/packs/reclaim")
     return { status: 202, body: RECLAIM_STATE };
+  // An administrator's word to the update's guard: its state as it then stands.
+  if (s.method === "POST" && s.path === "/packs/guard")
+    return { status: 200, body: RECLAIM_STATE };
   // An administrator's connectivity check: started, then read by id (`done` has ended).
   if (s.method === "POST" && s.path === "/packs/check")
     return {

@@ -11,6 +11,9 @@ const RECLAIM_STATE = { iss: ["api"], purpose: "reclaim-state" } as const;
 /** An administrator's ask for reclaim's next scan: api's, once auth has said they're a site administrator. */
 const RECLAIM_DUE = { iss: ["api"], purpose: "reclaim-due" } as const;
 
+/** An administrator's word to the roots log's update guard: api's, once auth has said they're a site administrator. */
+const RECLAIM_GUARD = { iss: ["api"], purpose: "reclaim-guard" } as const;
+
 /** An administrator's connectivity check: api's, once auth has said they're a site administrator. */
 const CHECK = { iss: ["api"], purpose: "check" } as const;
 
@@ -42,6 +45,15 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "An administrator's ask for reclaim's next step now, through api's `reclaim-due` seal: it marks reclaim due and changes nothing else, so the next scan looks at every pack, and a rewrite follows when the scan finds one due. 202 with reclaim's state (Packs.ReclaimState) as it then stands.",
+  },
+  {
+    aspect: "packs",
+    method: "POST",
+    path: "/packs/guard",
+    accepts: [service(RECLAIM_GUARD.iss, RECLAIM_GUARD.purpose)],
+    subrequests: 0,
+    summary:
+      "An administrator's word to the roots log's update guard (Packs.ReclaimGuardAction), through api's `reclaim-guard` seal: {action: release, pack?} lets a held rewrite go (or every one); {action: put-back, pack} lists a kept pack again and stops clean-up here; {action: restart} starts clean-up again. 200 with reclaim's state (Packs.ReclaimState); 409 with why, for a pack that can't be put back or let go, or clean-up that isn't stopped; 400 for another body.",
   },
   {
     aspect: "packs",
@@ -80,5 +92,6 @@ export {
   PACKS_CONSUMERS,
   PACKS_OBJECT_ROUTES,
   RECLAIM_DUE,
+  RECLAIM_GUARD,
   RECLAIM_STATE,
 };

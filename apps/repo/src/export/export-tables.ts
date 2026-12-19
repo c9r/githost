@@ -328,6 +328,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
+  pack_guard:
+    "what the last scan before the roots log's update judged each pack held: a restored repository's packs are new, and its own scans judge them",
+  pack_guard_state:
+    "the update's guard on clean-up: a restored repository's packs were never judged by the code before it",
 
   // Search: derived.
   code_index: "code search manifest: its segments are rebuilt from git",

@@ -13,6 +13,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import * as ForksSql from "../forks/forks-sql.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as GuardSql from "./guard-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 
 /** Keys one step deletes: EngineService's delete takes 1,000 (R2's deleteMany). */
@@ -53,6 +54,9 @@ async function collect(context: Repo.Context): Promise<void> {
   const page = context.storage.transactionSync(() => {
     const due = PacksSql.selectWork(sql, "collect");
     if (due === undefined || due > now) return undefined;
+    // An old pack was put back (the update's guard): nothing is deleted until a person restarts
+    // clean-up, whose restart arms this again.
+    if (GuardSql.stopped(sql)) return undefined;
     // A deleted repository's purge removes its whole prefix.
     if (context.entity.state !== "live") {
       PacksSql.clearWork(sql, "collect");

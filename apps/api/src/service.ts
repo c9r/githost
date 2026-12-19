@@ -283,6 +283,16 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     s.length === 4 &&
     area === "repos" &&
     repo !== undefined &&
+    kept === "reclaim" &&
+    expire === "guard"
+  )
+    return routing.request.method === "POST"
+      ? await AdminRepos.postReclaimGuard(call, repo)
+      : notAllowed();
+  if (
+    s.length === 4 &&
+    area === "repos" &&
+    repo !== undefined &&
     kept === "kept" &&
     expire === "expire"
   )
