@@ -405,12 +405,39 @@ function parseFolder(b: Json): {
 /** PUT /items/facts, from an item's Repo (project-items-ops.ts). */
 /** An item's extras; a Repo from before them sends none, read as none. */
 function extrasOf(v: unknown): Projects.ContentExtras {
-  if (v === undefined) return { parentTitle: null, draft: false };
+  if (v === undefined)
+    return { parentTitle: null, draft: false, linkedPulls: [], reviewers: [] };
   if (!isObject(v)) return contract("extras must be an object");
   return {
     parentTitle: strOrNull(v["parentTitle"], "extras.parentTitle"),
     draft: boolOrNull(v["draft"], "extras.draft") ?? false,
+    linkedPulls: listOf(v["linkedPulls"], "extras.linkedPulls")
+      .slice(0, Projects.MAX_ITEM_LINKED)
+      .map((p) => ({
+        number: id(p["number"], "linkedPulls.number"),
+        title: str(p["title"], "linkedPulls.title"),
+        state: p["state"] === "closed" ? "closed" : "open",
+        merged: p["merged"] === true,
+        draft: p["draft"] === true,
+      })),
+    reviewers: listOf(v["reviewers"], "extras.reviewers")
+      .slice(0, Projects.MAX_ITEM_REVIEWERS)
+      .map((r) => ({
+        accountId: id(r["accountId"], "reviewers.accountId"),
+        word:
+          r["word"] === "approved" || r["word"] === "changes_requested"
+            ? r["word"]
+            : "requested",
+      })),
   };
+}
+
+/** A list of objects, read as none when it isn't sent. */
+function listOf(v: unknown, name: string): readonly Json[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every(isObject))
+    return contract(name + " must be a list of objects");
+  return v;
 }
 
 function parseFactsTold(b: Json): Projects.FactsTold {

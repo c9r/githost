@@ -14,6 +14,8 @@ import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
 import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
+import type * as Pulls from "../src/pulls/pulls.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
@@ -2631,6 +2633,145 @@ describe("its items follow their issues", () => {
     );
     expect(field.read).toBeLessThanOrEqual(most("POST", "/fields").read);
     expect(field.written).toBeLessThanOrEqual(most("POST", "/fields").written);
+  });
+
+  it("says an issue's linked pull requests and a pull request's reviewers, as they change", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Linked");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const other = await makeRepo(OWNER);
+    const R = repoOf(repo.id);
+    const invited = await ok(
+      call(tenantOf(OWNER), owner, "POST", "/reach/invitations", {
+        kind: "repo",
+        repoId: repo.id,
+        inviteeId: MEMBER,
+        role: "write",
+      }),
+    );
+    const invite = String(Reflect.get(Object(invited), "inviteId"));
+    await ok(
+      call(
+        tenantOf(OWNER),
+        await sealOf(MEMBER),
+        "POST",
+        "/reach/invitations/" + invite + "/accept",
+      ),
+    );
+    const { number: issue } = await ok(
+      call<{ number: number }>(R, owner, "POST", "/issues", {
+        title: "Wrap the header",
+        body: "",
+      }),
+    );
+    const open = async (
+      at: { id: number },
+      title: string,
+      body: string,
+    ): Promise<number> =>
+      (
+        await ok(
+          call<Pulls.Stored>(repoOf(at.id), owner, "POST", "/pulls", {
+            title,
+            body,
+            head: { ref: title, oid: "b".repeat(40), repoId: at.id },
+            base: { ref: "main", oid: "a".repeat(40), repoId: at.id },
+          }),
+        )
+      ).issue.number;
+    const add = async (number: number): Promise<number> =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/items", {
+            repoId: repo.id,
+            owner: "p4801",
+            repo: repo.name,
+            number,
+          }),
+        )
+      ).item.itemId;
+    const factsOf = async (itemId: number) => {
+      const { item } = await ok(
+        call<Projects.FramedItem>(P, owner, "GET", "/items/" + String(itemId)),
+      );
+      if (item.content.type !== "Issue" && item.content.type !== "PullRequest")
+        throw new Error("no content");
+      return item.content.facts;
+    };
+
+    const issueItem = await add(issue);
+    expect((await factsOf(issueItem)).linkedPulls).toEqual([]);
+
+    // A pull request here names it, and one in another private repository does too: only the first is
+    // said, since whoever reads the item may not read the other.
+    const pull = await open(repo, "wrap", "Fixes #" + String(issue));
+    await open(
+      other,
+      "elsewhere",
+      "For p4801/" + repo.name + "#" + String(issue),
+    );
+    await runDurableObjectAlarm(repoOf(other.id));
+    await runDurableObjectAlarm(R);
+    const linked = { number: pull, title: "wrap", merged: false, draft: false };
+    expect((await factsOf(issueItem)).linkedPulls).toEqual([
+      { ...linked, state: "open" },
+    ]);
+
+    // The pull request closes: the issue didn't change, and its item says so.
+    await ok(
+      call(R, owner, "PATCH", "/pulls/" + String(pull), { state: "closed" }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(issueItem)).linkedPulls).toEqual([
+      { ...linked, state: "closed" },
+    ]);
+
+    // A reviewer is asked, then approves.
+    const asking = await open(repo, "review-me", "");
+    const pullItem = await add(asking);
+    expect((await factsOf(pullItem)).reviewers).toEqual([]);
+    const member = { id: MEMBER, login: "p4802", type: "User" };
+    const path = "/pulls/" + String(asking);
+    await ok(
+      call(R, owner, "POST", path + "/requested_reviewers", {
+        reviewers: [MEMBER],
+      }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(pullItem)).reviewers).toEqual([
+      { person: member, word: "requested" },
+    ]);
+    await ok(
+      call(R, await sealOf(MEMBER), "POST", path + "/reviews", {
+        event: "APPROVE",
+      }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(pullItem)).reviewers).toEqual([
+      { person: member, word: "approved" },
+    ]);
+
+    // Items from before the two were kept are told once, by the migration.
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE items SET facts = json_remove(facts, '$.linkedPulls', '$.reviewers')",
+      );
+    });
+    expect(await factsOf(pullItem)).not.toHaveProperty("reviewers");
+    await runInDurableObject(R, (o: RepoDomain, state: DurableObjectState) => {
+      const { sql } = state.storage;
+      sql.exec("DROP INDEX issue_events_xref_source");
+      sql.exec("DELETE FROM _schema");
+      o.schema.forget();
+      sql.exec(
+        "DELETE FROM _migrations WHERE aspect = 'project-items' AND version = 5",
+      );
+    });
+    await ok(call(R, owner, "GET", "/issues/" + String(issue)));
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(issueItem)).linkedPulls).toHaveLength(1);
+    expect((await factsOf(pullItem)).reviewers).toHaveLength(1);
   });
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {

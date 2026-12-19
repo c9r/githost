@@ -611,7 +611,15 @@ const runner = await startFakeRunner();
 const pushService = await listenPushService();
 // The instance's sign-in provider and the people who sign in through it: ada claims the instance
 // with it, and each person principal() makes signs in by link.
-const idp = await claimIdp(BASE, ["ada", "hale", "rex", "una", "rhea", "otto"]);
+const idp = await claimIdp(BASE, [
+  "ada",
+  "hale",
+  "rex",
+  "una",
+  "rhea",
+  "otto",
+  "pj-lena",
+]);
 const child = process.argv.includes("--serve") ? await serve() : null;
 // The cross-repository index (feeds, repo list, "Overview") is fed by queues after a write
 // returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
@@ -12896,6 +12904,88 @@ jobs:
       );
       v = await audit(`${base}/views/1`, down.html);
       expect(v.length === 0, v.join("\n    "));
+      // A pull request that names an issue shows on the issue's row, and who's asked to review it on its own.
+      const S = "/api/v3/repos/pj-org/site";
+      const { commit } = await api<{ commit: { sha: string } }>(
+        "PUT",
+        `${S}/contents/README.md`,
+        { body: { message: "Start", content: btoa("# site\n") } },
+      );
+      await api("POST", `${S}/git/refs`, {
+        body: { ref: "refs/heads/landing", sha: commit.sha },
+      });
+      await api("PUT", `${S}/contents/landing.md`, {
+        body: {
+          message: "Draw it",
+          content: btoa("New\n"),
+          branch: "landing",
+        },
+      });
+      const drawn = await api<Pull>("POST", `${S}/pulls`, {
+        body: {
+          title: "Draw the landing page",
+          head: "landing",
+          base: "main",
+          body: `Closes #${other.number}`,
+        },
+      });
+      const asLinked = await item({
+        type: "PullRequest",
+        owner: "pj-org",
+        repo: "site",
+        number: drawn.number,
+      });
+      const lena = await principal(adaClaimed.session, {
+        kind: "user",
+        name: "pj-lena",
+      });
+      await grant("pj-org/site", lena, "push", ada);
+      await api("POST", `${S}/pulls/${drawn.number}/requested_reviewers`, {
+        body: { reviewers: ["pj-lena"] },
+      });
+      const fieldId = (name: string): number =>
+        must(
+          fields.find((f) => f.name === name),
+          `the ${name} field`,
+        ).id;
+      // The site's two only: the loose ideas fill a cell's first page.
+      const withBoth = `filter=repo%3Apj-org%2Fsite&fields=${fieldId("Title")},${fieldId("Linked pull requests")},${fieldId("Reviewers")}`;
+      const linkTo = `href="/pj-org/site/pull/${drawn.number}" title="Draw the landing page"`;
+      // Told through each Repo's queue: under load that's seconds, so up to 45 s, then what's missing.
+      let linked = await b.get(`${base}/views/1?${withBoth}`);
+      for (
+        let t = Date.now();
+        !(
+          shows(linked.html, linkTo) && shows(linked.html, "Review requested")
+        ) && Date.now() - t < 45_000;
+        linked = await b.get(`${base}/views/1?${withBoth}`)
+      )
+        await new Promise((done) => setTimeout(done, 500));
+      const landingRow = linked.html.slice(
+        linked.html.indexOf("Redo the landing page"),
+      );
+      expect(
+        shows(linked.html, linkTo) && shows(linked.html, "Review requested"),
+        `the table's linked pull request (${shows(linked.html, linkTo)}) or reviewer (${shows(linked.html, "Review requested")}); headings ${JSON.stringify(headings(linked.html))}; the issue's row: ${landingRow
+          .slice(0, landingRow.indexOf("</tr>"))
+          .replace(/<svg[\s\S]*?<\/svg>/g, "")
+          .slice(0, 900)}`,
+      );
+      inBudget(`${base}/views/1`, linked);
+      v = await audit(`${base}/views/1`, linked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const onCards = await b.get(`${base}/views/${board.number}?${withBoth}`);
+      expect(
+        shows(onCards.html, linkTo) && shows(onCards.html, "Review requested"),
+        "the board's cards don't show them when the view does",
+      );
+      v = await audit(`${base}/views/${board.number}`, onCards.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        !shows((await b.get(`${base}/views/${board.number}`)).html, linkTo),
+        "a card shows a field its view doesn't",
+      );
+      await api("DELETE", `${rest}/items/${asLinked}`);
       const boardPath = `${base}/views/${board.number}`;
       const shown = await b.get(boardPath);
       expect(shown.status === 200, `the board: ${shown.status}`);

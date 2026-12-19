@@ -40,7 +40,9 @@ import HeadingName from "./HeadingName.astro";
 import SumWords from "./SumWords.astro";
 import ItemState from "./ItemState.astro";
 import AddItem from "./AddItem.astro";
+import LinkedPulls from "./LinkedPulls.astro";
 import MoveMenu from "./MoveMenu.astro";
+import ReviewerList from "./ReviewerList.astro";
 import OptionDot from "./OptionDot.astro";
 import PickBar from "./PickBar.astro";
 
@@ -179,6 +181,8 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                         if (f.dataType === "REPOSITORY") return <td class="pj-t-nowrap">{r.repo === null ? "" : `${r.repo.owner}/${r.repo.name}`}</td>;
                         if (f.dataType === "PARENT_ISSUE") return <td>{r.parent === null ? "" : (r.parent.title ?? `#${r.parent.number}`)}</td>;
                         if (f.dataType === "SUB_ISSUES_PROGRESS") return <td class="pj-t-num">{r.subIssues.total > 0 ? `${r.subIssues.completed} of ${r.subIssues.total}` : ""}</td>;
+                        if (f.dataType === "LINKED_PULL_REQUESTS") return <td><LinkedPulls row={r} /></td>;
+                        if (f.dataType === "REVIEWERS") return <td><ReviewerList reviewers={r.reviewers} /></td>;
                         if (f.dataType === "ISSUE_TYPE") return <td>{r.issueType ?? ""}</td>;
                         if (f.dataType === "SINGLE_SELECT" && moves !== undefined) {
                           const now = optionKey(r, f);

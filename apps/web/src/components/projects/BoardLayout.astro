@@ -40,8 +40,10 @@ import HiddenColumns from "./HiddenColumns.astro";
 import AddItem from "./AddItem.astro";
 
 type Props = LayoutProps<Grid>;
-const { read: grid, href, gap, can, marked } = Astro.props;
+const { view, read: grid, href, gap, can, marked } = Astro.props;
 const fields = fieldsById(grid.fields);
+// The built-in fields the view shows (the address's, an unsaved change, else the view's), for the cards.
+const builtIn = new Set((href.overrides.visibleFields ?? view.visibleFields).flatMap((id) => fields.get(id)?.dataType ?? []));
 const spans = spansRepos(grid);
 const omit = [...grid.applied.verticalGroupBy, ...grid.applied.groupBy];
 const shown = grid.columns.filter((c) => !c.hidden);
@@ -114,7 +116,7 @@ const boardData =
                     {rows.map((r, ri) => (
                       <>
                         {ri === gapAt && <li class="pj-gap small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
-                        <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={steer(g, cell, r)} marked={r.itemId === marked} open={paneHref(href, r.itemId)} />
+                        <ItemCard row={r} fields={fields} shown={builtIn} spans={spans} omit={omit} steer={steer(g, cell, r)} marked={r.itemId === marked} open={paneHref(href, r.itemId)} />
                       </>
                     ))}
                   </ol>
@@ -157,7 +159,7 @@ const boardData =
                   {rows.map((r, ri) => (
                     <>
                       {ri === gapAt && <li class="pj-gap small muted">Earlier items in this column are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
-                      <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={g === undefined ? undefined : steer(g, cell, r)} marked={r.itemId === marked} open={paneHref(href, r.itemId)} />
+                      <ItemCard row={r} fields={fields} shown={builtIn} spans={spans} omit={omit} steer={g === undefined ? undefined : steer(g, cell, r)} marked={r.itemId === marked} open={paneHref(href, r.itemId)} />
                     </>
                   ))}
                 </ol>

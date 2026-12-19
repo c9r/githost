@@ -848,7 +848,7 @@ export async function projectWrite(
                           said: await deleteFromProject(s, found.id, form.item),
                           undo: undefined,
                         }
-                    : refused("Nothing changed: the form names no view.");
+                      : refused("Nothing changed: the form names no view.");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     outcome = refusedBy(e);

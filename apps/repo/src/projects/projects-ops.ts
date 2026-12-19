@@ -1320,6 +1320,7 @@ async function factsOf(
   const ids = [
     ...issue.assignees,
     ...(issue.author.accountId > 0 ? [issue.author.accountId] : []),
+    ...extras.reviewers.map((r) => r.accountId),
   ];
   const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
   return factsNamed(add, issue, extras, new Map(people.map((p) => [p.id, p])));
@@ -1366,6 +1367,11 @@ function factsNamed(
     parent: issue.parent,
     parentTitle: extras.parentTitle,
     draft: extras.draft,
+    linkedPulls: extras.linkedPulls,
+    reviewers: extras.reviewers.flatMap((r) => {
+      const person = named.get(r.accountId);
+      return person === undefined ? [] : [{ person, word: r.word }];
+    }),
     subIssues: issue.subIssues,
     ...(issue.dependencies.blockedBy > 0 ? { blocked: true } : {}),
     createdAt: issue.createdAt,
