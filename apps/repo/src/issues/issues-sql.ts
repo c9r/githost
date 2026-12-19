@@ -30,9 +30,12 @@ import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
 import migration0021 from "../../migrations/issues/0021-mention-words.sql";
 import migration0022 from "../../migrations/issues/0022-xref-source.sql";
+import migration0023 from "../../migrations/issues/0023-state-counts.sql";
+import migration0024 from "../../migrations/issues/0024-reaction-counts.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
 import via0001 from "../../migrations/issue-via/0001-via.sql";
 import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
+import dependencies0002 from "../../migrations/issue-dependencies/0002-dependencies-order.sql";
 import links0001 from "../../migrations/issue-links/0001-elsewhere.sql";
 import links0002 from "../../migrations/issue-links/0002-dependencies.sql";
 import type * as Repo from "../repo/repo.ts";
@@ -88,6 +91,13 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
   { aspect: "issues", version: 21, name: "mention-words", sql: migration0021 },
   { aspect: "issues", version: 22, name: "xref-source", sql: migration0022 },
+  { aspect: "issues", version: 23, name: "state-counts", sql: migration0023 },
+  {
+    aspect: "issues",
+    version: 24,
+    name: "reaction-counts",
+    sql: migration0024,
+  },
   // Columns of the tables above: each an aspect of its own, after the tables it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
   { aspect: "issue-via", version: 1, name: "via", sql: via0001 },
@@ -96,6 +106,12 @@ const issuesMigrations: readonly Migration[] = [
     version: 1,
     name: "dependencies",
     sql: dependencies0001,
+  },
+  {
+    aspect: "issue-dependencies",
+    version: 2,
+    name: "dependencies-order",
+    sql: dependencies0002,
   },
   { aspect: "issue-links", version: 1, name: "elsewhere", sql: links0001 },
   { aspect: "issue-links", version: 2, name: "dependencies", sql: links0002 },
@@ -1474,9 +1490,15 @@ function selectDependencies(
         createdAt: r.createdAt,
         addedAt: r.addedAt,
       }));
+  const away = (s: "blocked_by" | "blocking"): Issues.Elsewhere[] =>
+    selectDependenciesAway(sql, number, s).map((d) => ({
+      repoId: d.repoId,
+      number: d.other,
+    }));
   return {
     blockedBy: side("blocked", "blocking"),
     blocking: side("blocking", "blocked"),
+    away: { blockedBy: away("blocked_by"), blocking: away("blocking") },
   };
 }
 
@@ -1933,7 +1955,13 @@ function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
     where.push("i.updated_at >= ?");
     values.push(query.since);
   }
-  const counts = countStates(sql, "issues i", where, values);
+  // Unfiltered, the tabs are the kept counts; filtered, they count what the filters match.
+  const counts =
+    where.length === 0
+      ? selectStateCounts(sql, true)
+      : where.length === 1 && query.pulls !== true
+        ? selectStateCounts(sql, false)
+        : countStates(sql, "issues i", where, values);
   const state = query.state ?? "open";
   if (state !== "all") {
     where.push("i.state = ?");
@@ -2048,6 +2076,20 @@ function countStates(
         from +
         (where.length > 0 ? " WHERE " + where.join(" AND ") : ""),
       ...values,
+    )
+    .toArray()[0];
+  return { open: row?.open ?? 0, closed: row?.closed ?? 0 };
+}
+
+/**
+ * The repository's open and closed counts as kept (issues 0023's triggers): issues alone, or
+ * with `pulls`, issues and pull requests. Two rows at most, whatever the repository holds.
+ */
+function selectStateCounts(sql: SqlStorage, pulls: boolean): Issues.Counts {
+  const row = sql
+    .exec<{ open: number | null; closed: number | null }>(
+      "SELECT SUM(open) AS open, SUM(closed) AS closed FROM issue_state_counts WHERE is_pull <= ?",
+      pulls ? 1 : 0,
     )
     .toArray()[0];
   return { open: row?.open ?? 0, closed: row?.closed ?? 0 };
@@ -3212,7 +3254,7 @@ function selectReactionCounts(
   let total = 0;
   for (const row of sql
     .exec<{ content: string; n: number }>(
-      "SELECT content, COUNT(*) AS n FROM reactions WHERE subject_kind = ? AND subject_id = ? GROUP BY content",
+      "SELECT content, n FROM reaction_counts WHERE subject_kind = ? AND subject_id = ?",
       subject,
       subjectId,
     )

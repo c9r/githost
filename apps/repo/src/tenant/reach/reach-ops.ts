@@ -999,7 +999,7 @@ function joinAs(
 }
 
 /**
- * `PUT /reach/owners/:accountId` (S(api, admin)): a site administrator names an owner of an
+ * `PUT /reach/owners/:accountId` (S(api or web, admin)): a site administrator names an owner of an
  * organization nobody can run: one whose owners' accounts are all revoked, or with none. They own it at
  * once, since nobody here could send the invitation or fix it going unanswered. 409 `has-owner` where
  * any owner can act: the organization is theirs, and an administrator stays out. Judged by the owners
