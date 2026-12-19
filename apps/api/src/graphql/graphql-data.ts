@@ -597,24 +597,75 @@ class GraphqlData {
     return await failing(this.named(v, [], issueIds(v)));
   }
 
-  /** `changeSubIssues`: one write on the parent (1), which answers it, and its names (1). */
+  /**
+   * `changeSubIssues`: one write on the parent (1), which answers it, and its names (1). A sub-issue in
+   * another repository (`elsewhere`) is written at both ends (the Repo's issues-subs.ts): its own end
+   * takes the parent (1), then the parent's end adds it (1), and the first is undone if the second
+   * refuses (1); removing it is the parent's end alone, which tells the other.
+   */
   async changeSubIssues(
     r: GraphqlRepo,
     parent: number,
     change:
       | { readonly how: "add"; readonly add: Issues.SubIssueAdd }
+      | {
+          readonly how: "add-elsewhere";
+          readonly sub: GraphqlRepo;
+          readonly number: number;
+          readonly replaceParent: boolean;
+        }
       | { readonly how: "remove"; readonly subIssue: number }
+      | { readonly how: "remove-elsewhere"; readonly sub: Issues.Elsewhere }
       | { readonly how: "move"; readonly move: Issues.SubIssueMove },
   ): Promise<Named<Issues.Val>> {
     const { collab } = this.deps;
     const id = r.dir.id;
-    const v = await failing(
-      change.how === "add"
-        ? IssuesClient.addSubIssue(collab, id, parent, change.add)
-        : change.how === "remove"
-          ? IssuesClient.removeSubIssue(collab, id, parent, change.subIssue)
-          : IssuesClient.moveSubIssue(collab, id, parent, change.move),
-    );
+    const write = async (): Promise<Issues.Val> => {
+      switch (change.how) {
+        case "add":
+          return IssuesClient.addSubIssue(collab, id, parent, change.add);
+        case "remove":
+          return IssuesClient.removeSubIssue(
+            collab,
+            id,
+            parent,
+            change.subIssue,
+          );
+        case "remove-elsewhere":
+          return IssuesClient.removeSubIssueElsewhere(
+            collab,
+            id,
+            parent,
+            change.sub,
+          );
+        case "move":
+          return IssuesClient.moveSubIssue(collab, id, parent, change.move);
+        case "add-elsewhere": {
+          const at = { repoId: id, number: parent };
+          const { below } = await IssuesClient.takeParentElsewhere(
+            collab,
+            change.sub.dir.id,
+            change.number,
+            { parent: at, replaceParent: change.replaceParent },
+          );
+          try {
+            return await IssuesClient.addSubIssueElsewhere(collab, id, parent, {
+              sub: { repoId: change.sub.dir.id, number: change.number },
+              below,
+            });
+          } catch (error) {
+            await IssuesClient.dropParentElsewhere(
+              collab,
+              change.sub.dir.id,
+              change.number,
+              at,
+            ).catch(() => undefined);
+            throw error;
+          }
+        }
+      }
+    };
+    const v = await failing(write());
     return await failing(this.named(v, [], issueIds(v)));
   }
 

@@ -2726,7 +2726,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:455",
+    system: "apps/api/src/runner/runner-protocol.ts:461",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",
@@ -2738,7 +2738,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:359",
+    system: "apps/auth/src/runner/runner-ops.ts:381",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2750,7 +2750,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:62",
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
-    system: "apps/api/src/runner/runner-protocol.ts:129",
+    system: "apps/api/src/runner/runner-protocol.ts:138",
     anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
     status: "same",
     how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on VerifyLimiter; past it, 429.",
@@ -5151,7 +5151,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET contents/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET contents/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5162,7 +5162,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/trees/:sha: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/trees/:sha: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5173,7 +5173,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/blobs/:sha (a blob by id, the stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET git/blobs/:sha (a blob by id, the stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5184,7 +5184,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET commits (the list, log or a path's history): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET commits (the list, log or a path's history): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5207,7 +5207,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET compare/*basehead: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET compare/*basehead: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5218,7 +5218,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET tarball/*ref and zipball/*ref (the archive's stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET tarball/*ref and zipball/*ref (the archive's stream planned in the Repo after the same check): The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5229,7 +5229,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET blame/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. GET blame/*path: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
@@ -5240,7 +5240,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/code/code-routes.ts:71",
     anchor: 'await allows(access, "contents:read");',
     status: "same",
-    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET readme and readme/*dir: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, or 401 anonymous.",
+    how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. GET readme and readme/*dir: The Repo's /code route asks contents:read (allows()) before any read; a reader without it gets the not-found a missing repository gets, signed out too, as on GitHub.",
     owner: "plat-record",
   },
   {
