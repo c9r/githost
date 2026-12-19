@@ -773,6 +773,38 @@ class ViewNode {
     });
     return listConnection(sorts, a);
   }
+  private node(id: number | null): FieldNode | null {
+    return id === null ? null : (this.nodes([id])[0] ?? null);
+  }
+  sliceByField(): FieldNode | null {
+    return this.node(this.v.sliceBy);
+  }
+  fieldSums() {
+    return {
+      fields: this.nodes(this.v.fieldSums.fields),
+      count: this.v.fieldSums.count,
+    };
+  }
+  roadmap() {
+    const r = this.v.roadmap;
+    return {
+      startField: this.node(r.startField),
+      targetField: this.node(r.targetField),
+      zoom: r.zoom.toUpperCase(),
+      markers: r.markers.map((m) => ({
+        kind: m.kind.toUpperCase(),
+        field: m.kind === "milestone" ? null : this.node(m.fieldId),
+      })),
+    };
+  }
+  columns() {
+    return {
+      limits: Object.entries(this.v.columns.limits).map(
+        ([optionId, limit]) => ({ optionId, limit }),
+      ),
+      hidden: this.v.columns.hidden,
+    };
+  }
 }
 
 /** A Project. What it carries depends on how it was reached (graphql-sources.ts' levels). */
@@ -1582,8 +1614,133 @@ interface IterationInput {
 }
 
 interface ViewConfigurationInput {
-  readonly visibleFieldIds: readonly string[] | null | undefined;
+  readonly visibleFieldIds?: readonly string[] | null | undefined;
+  readonly groupByFieldIds?: readonly string[] | null | undefined;
+  readonly verticalGroupByFieldIds?: readonly string[] | null | undefined;
+  readonly sortByFields?:
+    | readonly { readonly fieldId: string; readonly direction: string }[]
+    | null
+    | undefined;
+  readonly sliceByFieldId?: string | null | undefined;
+  readonly fieldSums?:
+    | { readonly fieldIds: readonly string[]; readonly count: boolean }
+    | null
+    | undefined;
+  readonly roadmap?:
+    | {
+        readonly startFieldId?: string | null | undefined;
+        readonly targetFieldId?: string | null | undefined;
+        readonly zoom: string;
+        readonly markers?:
+          | readonly {
+              readonly kind: string;
+              readonly fieldId?: string | null | undefined;
+            }[]
+          | null
+          | undefined;
+      }
+    | null
+    | undefined;
+  readonly columns?:
+    | {
+        readonly limits?:
+          | readonly { readonly optionId: string; readonly limit: number }[]
+          | null
+          | undefined;
+        readonly hidden?: readonly string[] | null | undefined;
+      }
+    | null
+    | undefined;
 }
+
+/** A configuration's settings beside its visible fields, as a ViewPatch's: null leaves each. */
+type ViewSettings = Pick<
+  Projects.ViewPatch,
+  | "groupBy"
+  | "verticalGroupBy"
+  | "sortBy"
+  | "sliceBy"
+  | "fieldSums"
+  | "roadmap"
+  | "columns"
+>;
+
+/** The rest of a configuration, field ids made `projectId`'s; each omitted (or null) leaves it. */
+function settingsOf(
+  projectId: number,
+  c: ViewConfigurationInput | undefined,
+): ViewSettings {
+  const fid = (id: string) => fieldIdOf(projectId, id);
+  const list = (ids: readonly string[] | null | undefined) => {
+    const got = given(ids);
+    return got === undefined ? null : got.map(fid);
+  };
+  const sorts = given(c?.sortByFields);
+  const sums = given(c?.fieldSums);
+  const r = given(c?.roadmap);
+  const cols = given(c?.columns);
+  const fieldOrNull = (id: string | null | undefined) => {
+    const got = given(id);
+    return got === undefined ? null : fid(got);
+  };
+  return {
+    groupBy: list(c?.groupByFieldIds),
+    verticalGroupBy: list(c?.verticalGroupByFieldIds),
+    sortBy:
+      sorts === undefined
+        ? null
+        : sorts.map((x) => ({
+            fieldId: fid(x.fieldId),
+            direction: x.direction === "DESC" ? "desc" : "asc",
+          })),
+    // Present and null clears the slice; omitted leaves it.
+    sliceBy:
+      c === undefined || !Object.hasOwn(c, "sliceByFieldId")
+        ? null
+        : { field: fieldOrNull(c.sliceByFieldId) },
+    fieldSums:
+      sums === undefined
+        ? null
+        : { fields: sums.fieldIds.map(fid), count: sums.count },
+    roadmap:
+      r === undefined
+        ? null
+        : {
+            startField: fieldOrNull(r.startFieldId),
+            targetField: fieldOrNull(r.targetFieldId),
+            zoom: ZOOM_OF[r.zoom] ?? "month",
+            markers: (given(r.markers) ?? []).map(
+              (m): Projects.RoadmapMarker => {
+                if (m.kind === "MILESTONE") return { kind: "milestone" };
+                const id = given(m.fieldId);
+                if (id === undefined)
+                  throw unprocessable(
+                    "An ITERATION or DATE marker names its fieldId.",
+                  );
+                return {
+                  kind: m.kind === "DATE" ? "date" : "iteration",
+                  fieldId: fid(id),
+                };
+              },
+            ),
+          },
+    columns:
+      cols === undefined
+        ? null
+        : {
+            limits: Object.fromEntries(
+              (given(cols.limits) ?? []).map((l) => [l.optionId, l.limit]),
+            ),
+            hidden: given(cols.hidden) ?? [],
+          },
+  };
+}
+
+const ZOOM_OF: Readonly<Record<string, Projects.RoadmapZoom>> = {
+  MONTH: "month",
+  QUARTER: "quarter",
+  YEAR: "year",
+};
 
 const layoutInvalid = (): never => {
   throw unprocessable(
@@ -1635,6 +1792,7 @@ const CUSTOM: ReadonlySet<string> = new Set(Projects.CUSTOM_TYPES);
 
 const NO_PATCH: Projects.ItemPatch = {
   values: [],
+  named: [],
   archived: null,
   draft: null,
   position: null,
@@ -1854,15 +2012,20 @@ const projectMutations = {
     const { projectId } = idOf(i.projectId, ["ProjectV2"]);
     const layout = layoutOfEnum(i.layout) ?? layoutInvalid();
     const c = given(i.configuration);
+    const set = settingsOf(projectId, c);
     const got = await failing(
       ProjectsClient.createView(ctx.projects.access, projectId, {
         name: i.name,
         layout,
         filter: null,
         visibleFields: visibleOf(projectId, c),
-        sortBy: [],
-        groupBy: [],
-        verticalGroupBy: [],
+        sortBy: set.sortBy ?? [],
+        groupBy: set.groupBy ?? [],
+        verticalGroupBy: set.verticalGroupBy ?? [],
+        sliceBy: set.sliceBy?.field ?? null,
+        fieldSums: set.fieldSums,
+        roadmap: set.roadmap,
+        columns: set.columns,
       }),
     );
     return {
@@ -1892,14 +2055,59 @@ const projectMutations = {
           raw === undefined ? null : (layoutOfEnum(raw) ?? layoutInvalid()),
         filter: given(i.filter) ?? null,
         visibleFields: visibleOf(n.projectId, given(i.configuration)),
-        sortBy: null,
-        groupBy: null,
-        verticalGroupBy: null,
-        sliceBy: null,
-        fieldSums: null,
-        roadmap: null,
-        columns: null,
+        ...settingsOf(n.projectId, given(i.configuration)),
+        after: null,
       }),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2View: ViewNode.ofFramed(ctx, got),
+    };
+  },
+
+  async updateProjectV2ViewPosition(
+    {
+      input: i,
+    }: Mutation<{
+      readonly projectId: string;
+      readonly viewId: string;
+      readonly afterId: string | null | undefined;
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+    const viewNumber = (id: string): number => {
+      const n = idOf(id, ["ProjectV2View"]);
+      if (n.projectId !== projectId || n.key === undefined)
+        throw new GqlFail(
+          "NOT_FOUND",
+          "The view " + id + " isn't in this Project.",
+        );
+      return n.key;
+    };
+    const afterId = given(i.afterId);
+    const got = await failing(
+      ProjectsClient.patchView(
+        ctx.projects.access,
+        projectId,
+        viewNumber(i.viewId),
+        {
+          name: null,
+          layout: null,
+          filter: null,
+          visibleFields: null,
+          sortBy: null,
+          groupBy: null,
+          verticalGroupBy: null,
+          sliceBy: null,
+          fieldSums: null,
+          roadmap: null,
+          columns: null,
+          after: {
+            viewNumber: afterId === undefined ? null : viewNumber(afterId),
+          },
+        },
+      ),
     );
     return {
       clientMutationId: mutationId(i),

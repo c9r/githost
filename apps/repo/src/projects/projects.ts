@@ -315,9 +315,20 @@ interface ValueSet {
     | null;
 }
 
+/**
+ * A value set by names, as people say it: the field's name, and an option's or iteration's name, a
+ * date, text or a number (null clears it). The Project resolves it against its fields.
+ */
+interface NamedSet {
+  readonly field: string;
+  readonly value: string | number | null;
+}
+
 /** PATCH /items/:id: values set, archived or not, and a draft's own title, body and assignees. */
 interface ItemPatch {
   readonly values: readonly ValueSet[];
+  /** Values by names (mcp's project_set_item): one write, no read of the fields first. */
+  readonly named: readonly NamedSet[];
   readonly archived: boolean | null;
   readonly draft: {
     readonly title: string | null;
@@ -692,7 +703,11 @@ interface ViewVal {
   readonly updatedAt: number;
 }
 
-/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+/**
+ * POST /views, GitHub's body: `visibleFields` null for the layout's default fields. githost's own
+ * settings ride along (null for the default), so a view is made whole in one write: "Save as new
+ * view" and Duplicate are one create.
+ */
 interface ViewCreate {
   readonly name: string;
   readonly layout: ViewLayout;
@@ -701,6 +716,10 @@ interface ViewCreate {
   readonly sortBy: readonly ViewSort[];
   readonly groupBy: readonly number[];
   readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
 }
 
 /** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
@@ -717,6 +736,12 @@ interface ViewPatch {
   readonly fieldSums: FieldSums | null;
   readonly roadmap: RoadmapSettings | null;
   readonly columns: ColumnSettings | null;
+  /**
+   * Its new place among the views: after the view numbered `viewNumber`, or first for null
+   * (updateProjectV2ViewPosition, as GitHub's updateProjectV2ItemPosition places an item); null
+   * leaves it.
+   */
+  readonly after: { readonly viewNumber: number | null } | null;
 }
 
 /** A view's routes' answer: the view, with the Project and its fields to shape it. */
@@ -1018,6 +1043,14 @@ type FramedItem = Framed & { readonly item: ItemVal };
 /** A write's answer: the item now, and what it changed as it was (ItemBefore). */
 type ChangedItem = FramedItem & { readonly before: ItemBefore };
 type FramedItems = Framed & { readonly page: Page<ItemVal> };
+/**
+ * GET /views/:n/items's answer: the page, with the view it's of and every view (≤ MAX_VIEWS), so
+ * one call draws a view and its tabs. View 0 asks for the first view.
+ */
+type FramedViewItems = FramedItems & {
+  readonly view: ViewVal;
+  readonly views: readonly ViewVal[];
+};
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -1114,12 +1147,14 @@ export type {
   ChangedItem,
   FramedItem,
   FramedItems,
+  FramedViewItems,
   ItemAdd,
   ItemContent,
   StandingAnswer,
   StoredContent,
   ItemBefore,
   ItemMove,
+  NamedSet,
   ItemPatch,
   ItemVal,
   ItemValue,

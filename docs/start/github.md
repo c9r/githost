@@ -47,6 +47,7 @@ githost has no importer for them.
 | **Branch protection** | Required reviews and checks, set in the repository's settings or with GitHub's API ([Protect a branch](../using/access.md#protect-a-branch)) |
 | **Releases** | Tags, release notes and assets ([Releases](../api/releases.md)) |
 | **Webhooks** | GitHub's events, payloads and signatures ([Webhooks](../api/v3.md)) |
+| **Wikis** | Pages, links between them, a sidebar, history and cloning ([Wikis](../using/wikis.md)) |
 | **REST** | GitHub's paths under `/api/v3`, for Octokit and your scripts, except [what's missing](#whats-missing) ([API](../api/index.md)) |
 | **`gh`** | The everyday commands for repositories, issues, pull requests and runs, after `gh auth login --hostname githost.ai` ([GitHub CLI](../api/gh.md)) |
 
@@ -84,7 +85,8 @@ If you depend on one of these, githost can't replace it today.
 - Secrets and webhooks for a whole organization. Each repository has its own.
 
 **Around the code**
-- Discussions, wikis, gists, stars and topics.
+- Discussions, gists, stars and topics.
+- Letting anyone edit a public repository's wiki, and wiki pages in formats other than Markdown.
 
 ## Related
 
