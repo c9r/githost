@@ -279,8 +279,9 @@ function list(
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
   let after = q.cursor === null ? null : keysetOf(q.cursor, order);
-  const match = q.q === null ? null : ReviewsSql.matchOf(q.q);
   const narrow = q.narrow ?? {};
+  const match =
+    q.q === null ? null : ReviewsSql.matchOf(q.q, narrow.prefix === true);
   // Waiting is a pull request's, and only while it's open.
   const filters: ReviewsSql.ReviewFilters = {
     state: waiting ? "open" : q.state,
