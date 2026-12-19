@@ -389,6 +389,8 @@ export interface ReclaimGuard {
     changed: number;
     at: string;
     until: string;
+    /** The rewrite that replaced it once the day was out (run again from the start): what it dropped. */
+    replaced: { dropped: number; at: string } | null;
   } | null;
   held: { pack: string; why: string; at: string }[];
   kept_packs: number;

@@ -1403,7 +1403,11 @@ function guardSwap(
     return { until: now + GUARD_FIRST_MS };
   }
   const until = state.firstAt + GUARD_FIRST_MS;
-  return now < until ? { until } : undefined;
+  if (now < until) return { until };
+  // The day out, the rewrite ran again from the start: what a person reads is what replaced it.
+  if (state.first?.pack === pick && state.first.then === undefined)
+    GuardSql.setFirstThen(sql, dropped, now);
+  return undefined;
 }
 
 /**
@@ -1494,9 +1498,20 @@ function guardState(sql: SqlStorage): Packs.ReclaimGuard | null {
       state.first === null || state.firstAt === null
         ? null
         : {
-            ...state.first,
+            pack: state.first.pack,
+            bytes: state.first.bytes,
+            dropped: state.first.dropped,
+            judged: state.first.judged,
+            changed: state.first.changed,
             at: new Date(state.firstAt).toISOString(),
             until: new Date(state.firstAt + GUARD_FIRST_MS).toISOString(),
+            replaced:
+              state.first.then === undefined
+                ? null
+                : {
+                    dropped: state.first.then.dropped,
+                    at: new Date(state.first.then.at).toISOString(),
+                  },
           },
     held: GuardSql.selectHeld(sql).map((h) => ({
       pack: h.key,

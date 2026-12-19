@@ -1832,6 +1832,53 @@ describe("reclaim", () => {
     expect(await listed()).toEqual([rewriteOf(started[2]).key]);
   });
 
+  it("swaps nothing from a job whose roots weren't recorded as sent (the Repo stopped before it kept them)", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await repository(9295, 1, started);
+    if (pick === undefined) throw new Error("one pack");
+    await step(9295);
+    const [scan] = started;
+    if (scan?.job.kind !== "scan") throw new Error("no scan");
+    // As if the object stopped between the job's insert and noteRootsSent: the engine ran it.
+    await inRepo(9295, (c) => {
+      c.sql.exec(
+        "UPDATE pack_jobs SET roots_hash = NULL WHERE job_id = ?",
+        scan.job_id,
+      );
+    });
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await reportAndSwap(9295, scan, {
+        ok: true,
+        kind: "scan",
+        value: {
+          packs: [
+            {
+              key: pick,
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+          ],
+          reachable: 1,
+          missing: 0,
+        },
+      });
+    } finally {
+      warned.mockRestore();
+    }
+    await inRepo(9295, (c) => {
+      const job = PacksSql.selectJob(c.sql, scan.job_id);
+      expect(job?.state).toBe("refused");
+      expect(job?.result).toContain("weren't recorded as sent");
+      // Nothing it found was taken: the pack isn't judged unreachable.
+      expect(PacksSql.selectScannedAt(c.sql)).toBe(0);
+    });
+  });
+
   it("swaps no rewrite whose engine can't say it was given the roots sent, delta and all", async () => {
     const started: JobRequest[] = [];
     const [pick] = await repository(9294, 1, started);
@@ -2852,8 +2899,15 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
     await step(9601);
     const second = started.at(-1);
     expect(rewriteOf(second).key).toBe(rewriteOf(first).key);
-    await reportAndSwap(9601, second ?? fail(), rewritten(second, 400));
+    // Run again from the start a day on, it drops what it does now: recorded beside the first.
+    await reportAndSwap(9601, second ?? fail(), rewritten(second, 450));
     expect(await listed(9601)).toEqual([rewriteOf(second).key]);
+    await inRepo(9601, (c) => {
+      expect(ReclaimOps.state(c.sql, 9601).guard?.first).toMatchObject({
+        dropped: 600,
+        replaced: { dropped: 550 },
+      });
+    });
   });
 
   it("keeps a pack listed at the update a week after it's replaced", async () => {

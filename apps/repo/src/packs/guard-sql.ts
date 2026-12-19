@@ -36,6 +36,11 @@ interface GuardFirst {
   readonly judged: number | null;
   /** Branches and tags deleted or force-pushed since that scan: what may have left more to drop. */
   readonly changed: number;
+  /**
+   * The rewrite that replaced it once the day was out, run again from the start: what it dropped,
+   * and when. Absent until then.
+   */
+  readonly then?: { readonly dropped: number; readonly at: number };
 }
 
 /** The repository's guard (pack_guard_state), there only where packs were listed at the update. */
@@ -113,6 +118,16 @@ function setFirst(sql: SqlStorage, first: GuardFirst, at: number): void {
     "UPDATE pack_guard_state SET first = ?, first_at = ? WHERE id = 1 AND first_at IS NULL",
     JSON.stringify(first),
     at,
+  );
+}
+
+/** The first replacement's pack replaced at last: what the rewrite that did it dropped. */
+function setFirstThen(sql: SqlStorage, dropped: number, at: number): void {
+  const first = selectState(sql)?.first;
+  if (first === undefined || first === null) return;
+  sql.exec(
+    "UPDATE pack_guard_state SET first = ? WHERE id = 1",
+    JSON.stringify({ ...first, then: { dropped, at } }),
   );
 }
 
@@ -299,6 +314,7 @@ export {
   selectKept,
   selectState,
   setFirst,
+  setFirstThen,
   setReplaced,
   stop,
   stopped,
