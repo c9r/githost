@@ -277,9 +277,14 @@ interface Page {
   html: string;
 }
 
+/** How many browsers this run has made: each is a visitor at an address of its own. */
+let visitors = 0;
 /** A browser-ish client for the UI: keeps the session and bookmark cookies (and sends `also`, a
- * cookie of the caller's), posts forms with an Origin. */
+ * cookie of the caller's), posts forms with an Origin. Each is its own visitor, at an address of its
+ * own (a /64 of the documentation range, as Cloudflare would name it): one machine runs the whole suite,
+ * so one shared address would spend a stranger's 60 page views a minute for all of them. */
 function browser(session = "", also = "") {
+  const address = `2001:db8:${(0xa000 + ++visitors).toString(16)}::1`;
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
@@ -312,7 +317,10 @@ function browser(session = "", also = "") {
     },
     async get(path: string): Promise<Page> {
       const res = await fetch(BASE + path, {
-        headers: jar() !== "" ? { cookie: jar() } : {},
+        headers: {
+          "cf-connecting-ip": address,
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
         redirect: "manual",
       });
       budget.record("GET", path, res);
@@ -340,6 +348,7 @@ function browser(session = "", also = "") {
         body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
+          "cf-connecting-ip": address,
           // FormData's own names its boundary, so fetch sets it.
           ...(fields instanceof FormData
             ? {}
