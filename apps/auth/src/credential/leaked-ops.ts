@@ -11,6 +11,7 @@
 // aren't ended yet: they count as unknown (the design's "missing").
 //
 // Nothing is logged of a credential but its id.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";

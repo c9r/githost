@@ -144,7 +144,11 @@ describe("POST /credential/leaked, a connector token", () => {
         Object.values(tokens)
           .flatMap((pair) => [
             ConnectorSql.selectToken(state.storage.sql, pair.access, "access"),
-            ConnectorSql.selectToken(state.storage.sql, pair.refresh, "refresh"),
+            ConnectorSql.selectToken(
+              state.storage.sql,
+              pair.refresh,
+              "refresh",
+            ),
           ])
           .map((t) => t?.revokedAt ?? null),
     );
