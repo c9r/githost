@@ -553,7 +553,10 @@ void describe("server rendering", () => {
       on,
       /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
-    assert.match(on, /Is the index still slow to load\?[\s\S]*?Heard <time/);
+    assert.match(
+      on,
+      /Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
+    );
     assert.match(
       on,
       /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
@@ -679,7 +682,7 @@ void describe("server rendering", () => {
       old,
       /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
     );
-    assert.match(old, /class="label[^"]*"[^>]*>Revoked</);
+    assert.match(old, /class="state [^"]*"[^>]*><svg[^]*?<\/svg>Revoked</);
     assert.doesNotMatch(old, /Start a session…/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (
@@ -2055,6 +2058,10 @@ void describe("server rendering", () => {
     // A shared link to it says what it is: the page has its own head, not Layout's.
     assert.match(page, /<meta property="og:title" content="[^"]+"/);
     assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(
+      page,
+      /<meta property="og:image" content="https?:\/\/[^"]+\/social-card\.png"/,
+    );
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {
@@ -3630,7 +3637,7 @@ void describe("server rendering", () => {
     assert.match(form, /name="assignee" value="ada"/);
     assert.match(form, /name="assignee" value="ada\/builder-1"/);
     assert.doesNotMatch(form, /id="assignees_text"/);
-    // The title's hint asks the page's own read of repo's similar issue files.
+    // The title's hint asks the page's own read of repo's similar open issues.
     assert.match(
       form,
       /endpoint&quot;:\[0,&quot;\/acceptance\/atlas\/similar&quot;\]/,
@@ -3643,9 +3650,9 @@ void describe("server rendering", () => {
     assert.deepEqual(await like.json(), {
       similar: [
         {
-          path: "issues/csv/quoting.md",
+          number: 102,
           title: "Quote-aware fields",
-          project: "csv",
+          pull: false,
         },
       ],
     });

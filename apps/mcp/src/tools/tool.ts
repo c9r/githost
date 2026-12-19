@@ -316,9 +316,41 @@ function unknownArgument(key: string, known: readonly string[]): string {
     : `no argument ${key}: this tool takes ${known.join(", ")}`;
 }
 
+/** Whether `schema` is a whole number's, and nothing a text could be. */
+const takesWhole = (schema: Readonly<Record<string, unknown>>): boolean => {
+  const { type } = schema;
+  return (
+    type === "integer" ||
+    (Array.isArray(type) &&
+      type.includes("integer") &&
+      !type.includes("string"))
+  );
+};
+
+/**
+ * `v` with each whole number `schema` asks for read from its digits too, at any depth: "111" is 111.
+ * A client that doesn't know an argument (a session that began before it did) sends it as text.
+ */
+function numbered(schema: unknown, v: unknown): unknown {
+  if (!isObject(schema)) return v;
+  if (typeof v === "string") {
+    const n = takesWhole(schema) && /^-?\d+$/.test(v) ? Number(v) : undefined;
+    return Number.isSafeInteger(n) ? n : v;
+  }
+  if (Array.isArray(v)) return v.map((x) => numbered(schema["items"], x));
+  const { properties } = schema;
+  if (!isObject(v) || !isObject(properties)) return v;
+  return Object.fromEntries(
+    Object.entries(v).map(([k, x]) => [
+      k,
+      numbered(Object.hasOwn(properties, k) ? properties[k] : undefined, x),
+    ]),
+  );
+}
+
 /**
  * The arguments as `schema` names them: a text is taken as `markdown` or `body`, whichever the tool
- * calls it, in the items of a list too. The message when one is given both, saying different things,
+ * calls it, in the items of a list too, and a whole number as its digits (numbered). The message when one is given both, saying different things,
  * or when one isn't in a schema that allows nothing else: a misnamed argument would otherwise be
  * dropped, and the call answer something other than what was asked.
  */
@@ -359,7 +391,8 @@ function named(
     }
     out = { ...out, [key]: items };
   }
-  return out;
+  const read = numbered(schema, out);
+  return isObject(read) ? read : out;
 }
 
 /** An integer argument in [lo, hi]; the message when it's out of range; undefined when absent. */

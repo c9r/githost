@@ -434,7 +434,9 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   there's no such unticked item.
   MCP's `promote` takes the issue's number. A number an issue file holds promotes that file's item,
   as above. A database issue's item becomes a new issue, and the item in the parent's body a plain
-  line naming it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up.
+  line naming it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The
+  new issue is the parent's last sub-issue. Where it can't be (an author without triage, a parent that
+  has 100 already or is 8 levels deep), it's opened all the same, and the answer's `parent_refused` says why.
   The parent shows on the new issue's timeline, and its body's prior text is kept as an edit's is.
   422 on a pull request.
 
