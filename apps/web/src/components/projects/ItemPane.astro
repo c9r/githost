@@ -106,6 +106,13 @@ const unsaved = draft !== undefined && typed !== undefined && (typed.title !== d
   ) : (
     <p class="muted">You can't read the repository it's in.</p>
   )}
+  {draft === undefined && typed !== undefined && (typed.title !== "" || typed.body !== "") && (
+    <section class="pj-pane-sec" aria-labelledby="pj-pane-typed-h">
+      <h3 id="pj-pane-typed-h" class="pj-pane-sub">What you typed</h3>
+      <p class="pj-pane-theirs-t">{typed.title}</p>
+      <p class="pj-pane-body">{typed.body}</p>
+    </section>
+  )}
 </aside>
 <script>
   // Escape closes the panel, as its Close link does.

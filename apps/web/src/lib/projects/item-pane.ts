@@ -192,7 +192,10 @@ export async function draftMark(d: {
     .join("");
 }
 
-/** Saves the draft's text; false when someone else changed that text since the form was drawn. */
+/**
+ * Saves the draft's text. "theirs": someone else changed that text since the form was drawn;
+ * "issue": they converted it, and it's a draft no longer. Neither writes anything.
+ */
 async function saveDraft(
   s: Services,
   projectId: number,
@@ -200,7 +203,7 @@ async function saveDraft(
   typed: Typed,
   was: string,
   expect: number | null,
-): Promise<boolean> {
+): Promise<"saved" | "theirs" | "issue"> {
   const patch = (at: number | null) =>
     onProject(s, "project draft", (a) =>
       ProjectsClient.patchItem(a, projectId, itemId, {
@@ -213,15 +216,15 @@ async function saveDraft(
       }),
     );
   const first = await patch(expect);
-  if ("changed" in first) return true;
+  if ("changed" in first) return "saved";
   const now = first.conflict.item;
-  if (now.content.type !== "DraftIssue") return false;
+  if (now.content.type !== "DraftIssue") return "issue";
   const mark = await draftMark(now.content.draft);
   // Someone saved the very same words: there's nothing of theirs to lose.
-  if (mark === (await draftMark(typed))) return true;
-  if (mark !== was) return false;
+  if (mark === (await draftMark(typed))) return "saved";
+  if (mark !== was) return "theirs";
   // Only something else about the item changed: the text is still what the form was drawn with.
-  return "changed" in (await patch(now.updatedAt));
+  return "changed" in (await patch(now.updatedAt)) ? "saved" : "theirs";
 }
 
 /**
@@ -284,7 +287,13 @@ export async function paneWrite(
       );
     // Converting saves what's typed above it first, so the issue opens with it.
     if (op === "draft" || (await draftMark(typed)) !== was) {
-      if (!(await saveDraft(s, found.id, itemId, typed, was, expect)))
+      const how = await saveDraft(s, found.id, itemId, typed, was, expect);
+      if (how === "issue")
+        return refused(
+          409,
+          "Someone else converted this draft to an issue while you were typing. What you typed isn't saved: it's below, to copy.",
+        );
+      if (how === "theirs")
         return refused(
           409,
           "Someone else changed this draft while you were typing. Theirs is below what you typed; saving again replaces it with yours.",
