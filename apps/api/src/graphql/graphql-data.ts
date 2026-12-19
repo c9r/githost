@@ -40,7 +40,6 @@ import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
 import { narrowOf } from "@githost/rest/search";
 import type { IssueQuery } from "@githost/rest/search-query";
-import * as RestCommits from "@githost/rest/commits";
 import type * as Releases from "@githost/repo/releases";
 import * as ReleasesClient from "@githost/repo/releases-client";
 import {

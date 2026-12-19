@@ -623,13 +623,30 @@ class RefNode {
     readonly owner: string;
     readonly name: string;
   };
-  constructor(ctx: GraphqlContext, repo: RefNode["repo"], name: string) {
+  private readonly rule: () => Promise<Pulls.Standing["rule"]>;
+  constructor(
+    ctx: GraphqlContext,
+    repo: RefNode["repo"],
+    name: string,
+    /** The rule that protects it: known of a pull request's base (graphql-plan.ts refuses the rest). */
+    rule: () => Promise<Pulls.Standing["rule"]> = () => Promise.resolve(null),
+  ) {
     this.ctx = ctx;
     this.repo = repo;
     this.name = name;
+    this.rule = rule;
   }
   id(): string {
     return nodeId("Ref", this.repo, this.prefix + this.name);
+  }
+  async branchProtectionRule() {
+    const rule = await this.rule();
+    return rule === null
+      ? null
+      : {
+          requiresStrictStatusChecks: rule.strict,
+          requiredApprovingReviewCount: rule.approvals,
+        };
   }
   /** `compare`: this branch as the base, against another of the repository's branches. */
   async compare({ headRef }: { readonly headRef: string }) {
@@ -1708,7 +1725,8 @@ class PullRequestNode extends Conversation {
     return new RefNode(
       this.ctx,
       this.scope.dir,
-      short((await this.pull()).value.base.ref),
+      await this.baseRefName(),
+      async () => (await this.standing()).rule,
     );
   }
   async baseRefName(): Promise<string> {
@@ -1823,22 +1841,6 @@ class PullRequestNode extends Conversation {
    */
   async mergeStateStatus(): Promise<string> {
     return (await this.standing()).mergeableState.toUpperCase();
-  }
-  async baseRef() {
-    const name = await this.baseRefName();
-    const rule = (await this.standing()).rule;
-    return {
-      id: nodeId("Ref", naming(this.scope), "refs/heads/" + name),
-      name,
-      prefix: "refs/heads/",
-      branchProtectionRule:
-        rule === null
-          ? null
-          : {
-              requiresStrictStatusChecks: rule.strict,
-              requiredApprovingReviewCount: rule.approvals,
-            },
-    };
   }
   // The merge queue (the Repo's merge-queue aspect): the view's queueRequired and queueEntry.
   async isInMergeQueue(): Promise<boolean> {
