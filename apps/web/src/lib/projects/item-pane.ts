@@ -148,6 +148,7 @@ export async function paneWrite(
       await onProject(s, "project draft", (a) =>
         ProjectsClient.patchItem(a, found.id, itemId, {
           values: [],
+          named: [],
           archived: null,
           draft: { title, body },
           position: null,

@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it, vi } from "vitest";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
+import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
@@ -15,10 +16,14 @@ import * as CiSql from "../src/ci/ci-sql.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import * as GitPropose from "../src/git/git-propose.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Refs from "../src/refs/refs.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -62,6 +67,7 @@ const ownerAnswer: CanAnswer = {
   bypass: null,
   skipped: [],
   act: actOf(OWNER, null, { role: "admin" }),
+  teams: [],
   on: () => null,
   refs: [],
   paths: pathGate([]),
@@ -725,6 +731,198 @@ describe("runs of code that isn't the repository's own", () => {
       await proposed(["docs/a.md", ".github/workflows/ci.yml"], inDocs),
     ).toEqual(SECRETS);
     expect(await proposed(["package.json"], {})).toEqual(SECRETS);
+  });
+
+  const CI_FILE = ".github/workflows/ci.yml";
+  const ON_TOP_OF = "c".repeat(40);
+  const after = async (
+    over: Partial<Acts.Def>,
+    files: NonNullable<World["files"]>,
+    changed: readonly string[],
+    addsToHead: boolean,
+  ) => {
+    const w = await world();
+    await main(w);
+    w.changed = changed;
+    w.filesAt.set(B, files);
+    w.filesAt.set(ON_TOP_OF, files);
+    await forkPull(w, WRITER, over, true);
+    await withAccess(w, (a) => {
+      const { number } = a.context.sql
+        .exec<{ number: number }>("SELECT number FROM pulls")
+        .one();
+      GitPropose.moveProposal(
+        a,
+        recorded({
+          actor: person,
+          role: "admin",
+          relation: "owner",
+          act: actOf(OWNER, null, { role: "admin" }),
+        }),
+        { number, head: ON_TOP_OF, pastPaths: false, addsToHead },
+        Date.now(),
+      );
+    });
+    await drive(w);
+    expect(w.started).toHaveLength(2);
+    const run = await runNow(w);
+    return [run.noSecrets, (await handed(w)).secrets];
+  };
+
+  // What a proposal holds, who opened it, whether githost made its new head for an administrator (or
+  // they pushed it), and whether that head's run has the secrets.
+  const held: Partial<Acts.Def> = { credential: PUSHES };
+  const inDocs: Partial<Acts.Def> = {
+    credential: { ...PUSHES, paths: [{ source: "a grant", paths: ["docs/"] }] },
+  };
+  const byJob: Partial<Acts.Def> = {
+    credential: {
+      ...PUSHES,
+      kind: "job",
+      scopes: { contents: "write", workflows: "write" },
+    },
+  };
+  const PAST = "This proposal changes files whoever pushed it may not";
+  const HAS = [null, { TOKEN: "s3cr3t" }];
+  it.each([
+    [
+      "a workflow its author may not change",
+      held,
+      OLD,
+      CI_FILE,
+      true,
+      [NOT_MAINS, {}],
+    ],
+    ["a workflow a job changed", byJob, OLD, CI_FILE, true, [NOT_MAINS, {}]],
+    [
+      "a script outside its author's folders",
+      inDocs,
+      WRITES,
+      "build.sh",
+      true,
+      [PAST, {}],
+    ],
+    ["only what its author may change", inDocs, WRITES, "docs/a.md", true, HAS],
+    ["a workflow its author may change", {}, OLD, CI_FILE, true, HAS],
+    ["a head an administrator pushed whole", held, OLD, CI_FILE, false, HAS],
+  ])(
+    "judges a commit githost makes on a proposal by its head too: %s",
+    async (_, over, file, changed, addsToHead, expected) => {
+      expect(await after(over, [file], [changed], addsToHead)).toEqual(
+        expected,
+      );
+    },
+  );
+
+  it("gives a commit githost makes on a branch no secrets its head's run wouldn't have, however many it makes", async () => {
+    const C = "c".repeat(40);
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const w = await world();
+    await main(w);
+    for (const oid of [B, C, D, E]) w.filesAt.set(oid, [OLD]);
+    const makes = async (
+      ref: string,
+      old: string,
+      oid: string,
+      write: Pick<Refs.Write, "addsToHead">,
+    ) => {
+      await withAccess(w, (a) =>
+        a.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            a,
+            [{ name: ref, old, new: oid }],
+            {
+              act: actOf(OWNER, null, { role: "admin" }),
+              reason: "push",
+              session: null,
+              ...write,
+            },
+            Date.now(),
+            true,
+          ),
+        ),
+      );
+      const by = await withAccess(w, (a) =>
+        RefsSql.selectPushAct(a.context.sql, ref, oid),
+      );
+      return [by?.accountId, by?.credential.scopes?.["workflows"] ?? null];
+    };
+    const topic = "refs/heads/topic";
+    await withAccess(w, (a) =>
+      a.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          a,
+          [{ name: topic, old: ZERO, new: B }],
+          {
+            act: actBy(WRITER, { credential: PUSHES }),
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          true,
+        ),
+      ),
+    );
+    const secretsAt = async (sha: string) => {
+      await withAccess(w, (a) => {
+        CiDispatchSql.insert(
+          a.context.sql,
+          {
+            dispatchId: crypto.randomUUID(),
+            eventId: null,
+            body: {
+              event: "workflow_dispatch",
+              sha,
+              ref: topic,
+              inputs: {},
+              workflow: ".github/workflows/ci.yml",
+            },
+            actorId: OWNER,
+            actorOwnerId: null,
+            act: ActsSql.put(a.context.sql, ownerAnswer.act),
+          },
+          Date.now(),
+          Date.now(),
+        );
+        CiDispatchOps.arm(a.context.sql, Date.now());
+      });
+      await drive(w);
+      return [(await runNow(w)).noSecrets, (await handed(w)).secrets];
+    };
+    // The owner's act, held to what the writer's token left out; and so the next on top of it.
+    expect(await makes(topic, B, C, { addsToHead: true })).toEqual([
+      OWNER,
+      null,
+    ]);
+    expect(await secretsAt(C)).toEqual([NOT_MAINS, {}]);
+    expect(await makes(topic, C, D, { addsToHead: true })).toEqual([
+      OWNER,
+      null,
+    ]);
+    expect(await secretsAt(D)).toEqual([NOT_MAINS, {}]);
+    // A push is the owner's to vouch for, and so is what githost adds to it.
+    await makes(topic, D, E, {});
+    expect(await secretsAt(E)).toEqual([null, { TOKEN: "s3cr3t" }]);
+    await makes(topic, E, C, { addsToHead: true });
+    expect(await secretsAt(C)).toEqual([null, { TOKEN: "s3cr3t" }]);
+    // The default branch's head is the repository's own: nothing is held there.
+    expect(
+      await withAccess(w, (a) => {
+        const act = ownerAnswer.act;
+        a.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            a,
+            [{ name: "refs/heads/main", old: A, new: D }],
+            { act, reason: "push", session: null, addsToHead: true },
+            Date.now(),
+            true,
+          ),
+        );
+        return RefsSql.selectPushAct(a.context.sql, "refs/heads/main", D)
+          ?.credential.scopes;
+      }),
+    ).toEqual(ownerAnswer.act.credential.scopes);
   });
 
   it("runs a writer's fork at once, still read-only, and asks no one", async () => {

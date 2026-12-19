@@ -408,6 +408,21 @@ export function shots(s: Seed): Shot[] {
       status: 404,
     },
     {
+      id: "wiki-history",
+      title: "A wiki page's history",
+      path: "/geo/atlas/wiki/Architecture/_history",
+    },
+    {
+      id: "wiki-recent",
+      title: "The wiki's recent edits",
+      path: "/geo/atlas/wiki/_history",
+    },
+    {
+      id: "wiki-pages",
+      title: "Every page of the wiki",
+      path: "/geo/atlas/wiki/_pages",
+    },
+    {
       id: "blob",
       title: "A file",
       path: "/geo/atlas/blob?ref=main&path=src%2Findex.ts",

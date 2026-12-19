@@ -8,7 +8,7 @@ order: 3
 
 ## Why
 
-A status says where the work stands; it doesn't hold the list of things someone wants done. Those
+A status says what's being done now; it doesn't hold the list of things someone wants done. Those
 come from everywhere: a reviewer's follow-up, a bug an agent tripped over, a person's request. If
 they live in messages, they're lost when a session ends. Written as files in the repository,
 they're read and written the way everything else is, by users and agents alike, and their history

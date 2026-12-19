@@ -41,7 +41,10 @@ async function readWorkflows<T>(
   let refused: HttpError | undefined;
   let grant: Awaited<ReturnType<typeof codeGrant>>;
   try {
-    grant = await codeGrant(context, null, "code", headPull(body));
+    grant = await codeGrant(context, null, "code", headPull(body), [
+      body.sha,
+      ...(body.pr?.headSha === undefined ? [] : [body.pr.headSha]),
+    ]);
   } catch (error) {
     if (!lendsNothing(error)) throw error;
     refused = error;
@@ -120,7 +123,7 @@ async function borrowedByRun(
     if (asked.length > 0 && !(await holds(context, asked))) return [];
   }
   try {
-    return await borrowedFor(context, pull);
+    return await borrowedFor(context, pull, [body.sha]);
   } catch (error) {
     if (lendsNothing(error) && (await holds(context, [body.sha]))) return [];
     throw error;

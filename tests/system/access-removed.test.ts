@@ -44,6 +44,7 @@ void describe("access taken away holds on the next request", () => {
   let ada = "";
   let bob = "";
   let cal = "";
+  let calCookie = "";
   let scout = "";
   let ready = 0;
 
@@ -111,10 +112,15 @@ void describe("access taken away holds on the next request", () => {
   const READS = { api: 200, git: 200 };
   const NOTHING = { api: 404, git: 404 };
 
+  /** The member in the organization, whether or not the case before left them in it. */
   async function joinOrg(): Promise<void> {
-    await did(bob, "PUT", `/api/v3/orgs/${ORG}/memberships/${MEMBER}`, {
-      role: "member",
-    });
+    const membership = await did(
+      bob,
+      "PUT",
+      `/api/v3/orgs/${ORG}/memberships/${MEMBER}`,
+      { role: "member" },
+    );
+    if (field(membership, "state") !== "pending") return;
     await did(cal, "PATCH", `/api/v3/user/memberships/orgs/${ORG}`, {
       state: "active",
     });
@@ -154,18 +160,22 @@ void describe("access taken away holds on the next request", () => {
     const admin = await claimFirstAdminSession(base, CODE, OWNER);
     ada = admin.token;
     // Only the account itself makes a full token, so each signs in by the administrator's link.
-    const person = async (login: string): Promise<string> => {
+    const person = async (
+      login: string,
+    ): Promise<{ readonly token: string; readonly session: string }> => {
       await did(ada, "POST", "/api/v3/admin/users", { login });
       // A sign-in link is made in a session the administrator signed in to, never with a token.
       const link = await did(admin.session, "POST", "/api/admin/signin/links", {
         login,
       });
       const url = String(field(link, "url"));
-      return (await signInByLink(base, url, login, login)).token;
+      return signInByLink(base, url, login, login);
     };
     // The organization is a person's own: an administrator's has only the owners it names.
-    bob = await person(KEEPER);
-    cal = await person(MEMBER);
+    bob = (await person(KEEPER)).token;
+    const member = await person(MEMBER);
+    cal = member.token;
+    calCookie = "githost_session=" + member.session;
     scout = String(
       field(
         await did(ada, "POST", "/api/v3/user/agents", { name: "scout" }),
@@ -294,6 +304,83 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
   });
 
+  void it("the lists of what they watch and muted, over REST, MCP and the settings pages", async () => {
+    await did(bob, "PATCH", `/api/v3/orgs/${ORG}`, {
+      default_repository_permission: "read",
+    });
+    await joinOrg();
+    await did(bob, "POST", `/api/v3/orgs/${ORG}/repos`, {
+      name: "attic",
+      private: true,
+    });
+    const attic = `/api/v3/repos/${ORG}/attic`;
+    await did(cal, "PUT", `${attic}/watches/all`, { paths: ["**"] });
+    await did(cal, "PUT", `${attic}/subscription`, { ignored: true });
+    const rest = async (path: string): Promise<string> =>
+      JSON.stringify(await did(cal, "GET", path));
+    const mcp = async (): Promise<string> => {
+      const res = await fetch(base + "/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + cal,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "watches", arguments: {} },
+        }),
+      });
+      const text = await res.text();
+      ok(res.ok && !text.includes('"isError":true'), text.slice(0, 600));
+      return text;
+    };
+    const page = async (path: string): Promise<string> => {
+      const res = await fetch(base + path, {
+        headers: { Cookie: calCookie },
+        redirect: "manual",
+      });
+      const text = await res.text();
+      strictEqual(res.status, 200, path + " " + text.slice(0, 300));
+      return text;
+    };
+    // The Inbox hears of a watch on its stream, a moment after the repository keeps it.
+    const until = Date.now() + 20_000;
+    while (
+      !(await rest("/api/v3/user/watches")).includes("attic") &&
+      Date.now() < until
+    )
+      await new Promise((r) => setTimeout(r, 250));
+    const every = async (): Promise<Record<string, string>> => ({
+      watches: await rest("/api/v3/user/watches"),
+      mutes: await rest("/api/v3/user/mutes"),
+      mcp: await mcp(),
+      watching: await page("/settings/watching"),
+      notifications: await page("/settings/notifications"),
+    });
+    for (const [where, text] of Object.entries(await every()))
+      ok(text.includes(`${ORG}/attic`), where + ": " + text.slice(0, 600));
+
+    await did(bob, "DELETE", `/api/v3/orgs/${ORG}/members/${MEMBER}`);
+    await did(bob, "PATCH", attic, { name: "cellar" });
+    const after = await every();
+    for (const [where, text] of Object.entries(after))
+      ok(!text.includes("cellar"), where + " says the new name");
+    strictEqual(after["watches"], "[]");
+    // The mute stays theirs to lift, by the name it had when they made it.
+    const mutes: unknown = JSON.parse(after["mutes"] ?? "null");
+    strictEqual(field(mutes, "0", "repository"), null);
+    strictEqual(field(mutes, "0", "label"), `${ORG}/attic`);
+    await did(
+      cal,
+      "DELETE",
+      `/api/v3/user/mutes?kind=repo&target=${String(field(mutes, "0", "target"))}`,
+    );
+    strictEqual(await rest("/api/v3/user/mutes"), "[]");
+  });
+
   // The feed a program follows its work by (docs/api/events.md): one cursor, read before and after.
   void it("the event feed, whatever cursor is held", async () => {
     interface Feed {
@@ -335,6 +422,7 @@ void describe("access taken away holds on the next request", () => {
     await did(bob, "PATCH", `/api/v3/orgs/${ORG}`, {
       default_repository_permission: "read",
     });
+    await joinOrg();
     deepStrictEqual(await reads(cal, VAULT), READS);
     const opened = ["IssuesEvent", VAULT, KEEPER];
     const start = (await feed(cal, "limit=1")).cursor;
