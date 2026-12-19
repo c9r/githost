@@ -157,9 +157,12 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    It writes and edits files with its shell, inside its own folder, not with Claude Code's Write,
    Edit and NotebookEdit tools, which are off here so the sandbox holds every write; its first
    prompt tells it so. Anything else that would need someone's approval is refused at
-   once rather than waited on, since nobody is there to approve it. If `permission_mode` is set to
-   another mode, such as `auto` or `bypassPermissions`, `githostd` says at startup that it's using
-   `acceptEdits` instead.
+   once rather than waited on, since nobody is there to approve it; the agent is asked to say in its
+   status which tool it was refused and what for. If `permission_mode` is set to another mode, such
+   as `auto` or `bypassPermissions`, `githostd` says at startup that it's using `acceptEdits`
+   instead, and so does the computer's page under **Settings › Where agents run**, for as long as
+   that holds. The page also says when Claude Code doesn't trust the agents' folder, or its sandbox
+   can't start there.
 
 4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,

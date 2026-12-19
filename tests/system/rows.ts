@@ -521,14 +521,24 @@ const ATTRIBUTES = [
 
 const SQL = `
 SELECT start_ms AS start, ${ATTRIBUTES.map((a) => `json_extract(attributes, '$."rows.${a}"') AS "${a}"`).join(", ")}
-FROM spans WHERE name = 'rows' ORDER BY start_ms`;
+FROM spans WHERE name = 'rows' AND start_ms >= ? ORDER BY start_ms`;
 
-/** Every `rows` span on the counting serve at `base`, in order; `since` (trace ms) drops earlier ones. */
+/**
+ * The most rows the serve's trace query answers (Miniflare's collector MAX_QUERY_ROWS): it stops there
+ * and says nothing, so an answer that long may be cut short.
+ */
+const TRACE_ROWS = 10_000;
+
+/**
+ * Every `rows` span on the counting serve at `base` from `since` (trace ms) on, in order. Throws when
+ * the trace answers TRACE_ROWS of them: the rest were cut off, and a use missing from a cut answer
+ * would pass unmeasured.
+ */
 export async function readRows(base: string, since = 0): Promise<Use[]> {
   const res = await fetch(base + COUNT_QUERY, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sql: SQL }),
+    body: JSON.stringify({ sql: SQL, params: [since] }),
   });
   const body: unknown = await res.json();
   const result: unknown = field(body, "result");
@@ -538,12 +548,15 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
     throw new Error(
       `the serve's trace answered ${String(res.status)}: ${JSON.stringify(body).slice(0, 300)} (is it a counting serve, GITHOST_COUNT_SUBREQUESTS=1?)`,
     );
+  if (rows.length >= TRACE_ROWS)
+    throw new Error(
+      `the serve's trace answered ${String(rows.length)} rows spans from ${String(since)} on, as many as it gives: later ones were cut off. Read a narrower window (readRows's since).`,
+    );
   const at = (name: string): number => columns.indexOf(name);
   const uses: Use[] = [];
   for (const row of rows) {
     if (!Array.isArray(row)) continue;
     const start = Number(row[at("start")]);
-    if (start < since) continue;
     const str = (k: string): string | undefined => {
       const v: unknown = row[at(k)];
       return typeof v === "string" ? v : undefined;
