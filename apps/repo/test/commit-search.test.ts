@@ -304,6 +304,25 @@ describe("commit search's index", () => {
     });
   });
 
+  it("writes full-text search's rows inside the insert's statements, where they're counted, not at the commit", async () => {
+    await repository(9410, history());
+    await inRepo(9410, (c) => {
+      const segments = (): number =>
+        c.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM commits_fts_data")
+          .one().n;
+      const [before, after] = c.storage.transactionSync(() => {
+        const was = segments();
+        CommitsSql.insertCommits(c.sql, [
+          commit(1, 1, [], "Initial import"),
+          commit(2, 2, [1], "Wrap the header"),
+        ]);
+        return [was, segments()];
+      });
+      expect(after).toBeGreaterThan(before);
+    });
+  });
+
   it("holds a step to the rows packs/commits declares, at the worst: a whole page of the longest messages, into an index a page deep", async () => {
     const { PAGE, WALK_ROWS } = CommitsOps;
     const commits = Array.from({ length: 2 * PAGE }, (_, i) =>
