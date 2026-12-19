@@ -1704,6 +1704,28 @@ describe("reclaim", () => {
     });
   });
 
+  it("stores the roots anew after a job fails: the object it read may be gone", async () => {
+    const started: JobRequest[] = [];
+    await repository(9291, 1, started);
+    await step(9291);
+    const [first] = started;
+    if (first?.job.kind !== "scan") throw new Error("no scan");
+    await reportAndSwap(9291, first, {
+      ok: false,
+      error: `The job's roots aren't stored (${first.job.rootsKey})`,
+    });
+    await step(9291);
+    const again = started[1];
+    if (again?.job.kind !== "scan") throw new Error("no second scan");
+    expect(again.job.rootsKey).not.toBe(first.job.rootsKey);
+    expect(again.job.delta).toBe(undefined);
+    expect(rootsOf(again.job)).toEqual(rootsOf(first.job));
+    await inRepo(9291, (c) => {
+      expect(garbage(c.sql)).toContain(first.job.rootsKey);
+      expect(garbage(c.sql)).not.toContain(again.job.rootsKey);
+    });
+  });
+
   it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
     const started: JobRequest[] = [];
     await repository(9204, 9, started);

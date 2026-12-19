@@ -1191,8 +1191,12 @@ function state(sql: SqlStorage, repoId: number): Packs.ReclaimState {
   };
 }
 
-/** A reclaim job refused (its engine failed, or its deadline passed): tried again later. */
+/**
+ * A reclaim job refused (its engine failed, or its deadline passed): tried again later, from a roots
+ * object stored anew, which reads every root once: at most every RECLAIM_RETRY_MS, while jobs fail.
+ */
 function refused(sql: SqlStorage, now: number): void {
+  PacksSql.distrustRootsBase(sql, now);
   markReclaim(sql, now + RECLAIM_RETRY_MS);
 }
 

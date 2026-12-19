@@ -1249,6 +1249,18 @@ function setRootsBase(sql: SqlStorage, base: RootsBase): void {
 }
 
 /**
+ * Store the roots object anew at the next sync, as before the first: the one in force may be what
+ * failed a job. One that's gone (a database put back to a time before it was replaced) would
+ * otherwise fail every job until enough roots had changed for a new one.
+ */
+function distrustRootsBase(sql: SqlStorage, now: number): void {
+  const base = selectRootsBase(sql);
+  if (base === undefined || base.key === null) return;
+  insertGarbage(sql, base.key, "a roots object a failed job read", now);
+  setRootsBase(sql, { ...base, key: null });
+}
+
+/**
  * One page of `query`'s roots (a SELECT of `oid` and its rowid `k`) after `after`, by `k`: what
  * pack_roots is seeded from, once, for the roots that predate the log.
  */
@@ -2080,6 +2092,7 @@ export {
   rootsLogMigrations,
   selectRootsBase,
   setRootsBase,
+  distrustRootsBase,
   selectRootsAfter,
   selectChanged,
   foldChanged,
