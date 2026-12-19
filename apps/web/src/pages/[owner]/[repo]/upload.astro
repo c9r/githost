@@ -1,0 +1,267 @@
+---
+/**
+ * "Add file" › "Upload files" (`?ref=<branch>&path=<folder>`): files chosen or dropped, committed
+ * into the folder as the signed-in person, on the branch or on a new branch for a pull request, as
+ * GitHub's upload page does. Writers only.
+ *
+ * A file with the name of one here replaces it, and the list says so before the commit. The form
+ * carries the commit the folder was read at, so one that somebody changed since isn't replaced unseen: the
+ * page says which, and the next commit is over the folder as it is now. With JavaScript the post is
+ * made from the page, since a refusal that loaded a new one would lose the chosen files.
+ *
+ * Calls: the repository (2), then the branch's tip and the folder (2). A post reads the folder as it was
+ * opened (1) and commits (1); refused, it reads the tip and the folder again.
+ */
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
+import CommitBox from "../../../components/repo/CommitBox.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { ApiError } from "../../../lib/api-error";
+import { viewerCan } from "../../../lib/can";
+import { failure } from "../../../lib/collab-forms";
+import { comparePath, repoParam, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { commitOffer, type Folder, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, targetOf, tipOf, uploadFiles } from "../../../lib/repo/file-writes";
+import { repoPage } from "../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const s = Astro.locals.services;
+const { me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const q = Astro.url.searchParams;
+const posted = Astro.request.method === "POST";
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+// Someone whose access went while they chose files is told so by the refusal: Repo refuses the commit.
+if (!posted && !viewerCan(repo, "contents:write")) return Astro.rewrite("/404");
+const branch = (q.get("ref") ?? "").replace(/^refs\/heads\//, "") || (repo.defaultBranch ?? "");
+const dir = (q.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+const code = await s.code();
+/** The folder at `ref`; one that isn't there yet is made by the commit. */
+const folderAt = async (ref: string): Promise<Folder> => {
+  try {
+    const t = await code.tree(name, { ref, path: dir });
+    return { commit: t.commit, files: new Map(t.entries.map((e) => [e.name, e.type === "blob" ? e.oid : null])), more: t.truncated === true };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { commit: ref, files: new Map(), more: false };
+    throw e;
+  }
+};
+const offer = commitOffer(repo.protected, branch);
+let fields = freshFields(me.name, offer.direct);
+let error: string | null = null;
+if (posted) {
+  const form = await Astro.request.formData();
+  fields = postedFields(form);
+  const opened = form.get("opened");
+  const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.name !== "");
+  const target = targetOf(fields, branch, offer.direct);
+  const placed = files.map((file) => ({ file, at: pathOf(dir, file.name) }));
+  const misnamed = placed.flatMap(({ at }) => ("refused" in at ? [at.refused] : []))[0];
+  if (files.length === 0) error = "Choose the files to upload.";
+  else if (misnamed !== undefined) error = misnamed;
+  else if ("refused" in target) error = target.refused;
+  else if (files.reduce((n, f) => n + f.size, 0) > MAX_COMMIT_BYTES) error = "Those come to more than 1 MiB, the most one commit from the page carries. Push larger files with git.";
+  else if (typeof opened !== "string" || !/^[0-9a-f]{40}$/.test(opened)) error = "This page lost track of which version of the folder it opened. Commit again to add your files to the folder as it is now.";
+  else {
+    try {
+      const folder = await folderAt(opened);
+      const inTheWay = files.find((f) => folder.files.get(f.name) === null);
+      if (inTheWay !== undefined) error = `There's a folder named ${inTheWay.name} here. Rename your file, then choose it again.`;
+      else {
+        const edits = await Promise.all(placed.flatMap(({ file, at }) => ("path" in at ? [file.arrayBuffer().then((b) => ({ path: at.path, content: new Uint8Array(b) }))] : [])));
+        const what = files.length === 1 ? files[0]!.name : `${files.length} files`;
+        const done = await uploadFiles(s, found.repoId, target, messageOf(fields, "Add files via upload"), edits, folder);
+        const to = target.kind === "branch" ? comparePath(name, branch, target.branch) : treePath(name, branch, dir);
+        return Astro.redirect(`${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ done: `Committed ${done.commit.slice(0, 7)} to ${target.branch}: ${what}.` })}`, 303);
+      }
+    } catch (e) {
+      try {
+        const why = failure(e);
+        const changed = /^changed since you read it: (.*?)\.?$/s.exec(why)?.[1];
+        error = changed === undefined ? why : `Someone changed ${changed} while this page was open. Look at it first if you need to: committing now replaces it with yours.`;
+      } catch (fault) {
+        console.error("upload: the commit failed", fault);
+        error = "Something went wrong on our side, and nothing was committed. Try again in a moment.";
+      }
+    }
+  }
+}
+const now = await load(Astro, async () => {
+  const tip = await tipOf(s, found.repoId, branch);
+  return { tip, folder: tip === undefined ? undefined : await folderAt(tip) };
+});
+if (now instanceof Response) return now;
+const { tip, folder } = now;
+const taken = [...(folder?.files ?? [])].flatMap(([n, blob]) => (blob === null ? [] : [n]));
+const short = name.slice(name.indexOf("/") + 1);
+const parts = dir === "" ? [] : dir.split("/");
+---
+<Layout title={`Upload files · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
+  <div class="stack">
+    <h1 class="sr-only">Upload files{dir !== "" ? ` to ${dir}` : ""}</h1>
+    {tip === undefined ? (
+      <Flash variant="attention" title="Pick a branch to upload to.">{branch === "" ? "This repository has no branches yet; push one first." : <>“{branch}” isn't a branch. Files are added on a branch: <a href={treePath(name, repo.defaultBranch ?? "")}>open the files on {repo.defaultBranch ?? "the default branch"}</a>.</>}</Flash>
+    ) : (
+      <form method="post" enctype="multipart/form-data" class="stack" data-upload data-max={MAX_COMMIT_BYTES}>
+        <div class="up-top" data-up-top>
+          {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
+          <input type="hidden" name="opened" value={tip} data-taken={JSON.stringify(taken)} />
+        </div>
+        <div data-up-lost hidden><Flash variant="danger" title="It didn't go through.">Your files are still chosen below. Check that you're online and signed in, then commit again.</Flash></div>
+        <div class="up-where">
+          <nav class="up-path" aria-label="Where the files go">
+            <ol>
+              <li><a href={treePath(name, branch)}>{short}</a></li>
+              {parts.map((p, i) => <li><a href={treePath(name, branch, parts.slice(0, i + 1).join("/"))}>{p}</a></li>)}
+            </ol>
+          </nav>
+          <span class="up-in">in <span class="ref"><span class="ref-t">{branch}</span></span></span>
+        </div>
+        <div class="up-zone" data-up-zone>
+          <input id="up-files" name="files" type="file" multiple required class="up-input" aria-describedby="up-hint" />
+          <Icon name="upload" class="up-icon" />
+          <p class="up-say"><label for="up-files"><span class="up-drag">Drag files here to add them to the repository, or </span><span class="up-choose">choose your files</span></label></p>
+          <p class="hint" id="up-hint">Up to 1 MiB in all.</p>
+        </div>
+        <div class="up-chosen" data-up-chosen hidden>
+          <ul class="up-list" aria-label="Files to upload"></ul>
+          <p class="up-sum" role="status"></p>
+        </div>
+        <template data-up-row>
+          <li>
+            <Icon name="file" />
+            <span class="up-name"></span>
+            <span class="up-replaces" hidden>replaces the one here</span>
+            <span class="up-size"></span>
+            <Button variant="invisible" size="sm" icon="x" title="Remove" aria-label="Remove" />
+          </li>
+        </template>
+        <CommitBox branch={branch} direct={offer.direct} fields={fields} fallback="Add files via upload" cancel={treePath(name, branch, dir)} />
+      </form>
+    )}
+  </div>
+</Layout>
+<script>
+  // Files gather as they're chosen or dropped, each with a way to take it off again; and the commit is
+  // sent from here, so a refusal keeps them.
+  const form = document.querySelector<HTMLFormElement>("[data-upload]");
+  const input = form?.querySelector<HTMLInputElement>("input[type=file]");
+  const zone = form?.querySelector<HTMLElement>("[data-up-zone]");
+  const chosen = form?.querySelector<HTMLElement>("[data-up-chosen]");
+  const list = chosen?.querySelector("ul");
+  const sum = chosen?.querySelector("p");
+  const row = form?.querySelector<HTMLTemplateElement>("[data-up-row]");
+  const lost = form?.querySelector<HTMLElement>("[data-up-lost]");
+  if (form && input && zone && chosen && list && sum && row && lost) {
+    const max = Number(form.dataset["max"]);
+    const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+    const files = new Map<string, File>();
+    const taken = (): Set<string> => new Set(JSON.parse(form.querySelector<HTMLElement>("[name=opened]")?.dataset["taken"] ?? "[]") as string[]);
+    const show = (): void => {
+      const all = new DataTransfer();
+      for (const f of files.values()) all.items.add(f);
+      input.files = all.files;
+      const here = taken();
+      list.replaceChildren(...[...files.values()].map((f) => {
+        const li = row.content.cloneNode(true) as DocumentFragment;
+        li.querySelector(".up-name")!.textContent = f.name;
+        li.querySelector(".up-size")!.textContent = size(f.size);
+        li.querySelector<HTMLElement>(".up-replaces")!.hidden = !here.has(f.name);
+        const off = li.querySelector("button")!;
+        off.setAttribute("aria-label", `Remove ${f.name}`);
+        off.addEventListener("click", () => {
+          files.delete(f.name);
+          show();
+          (list.querySelector("button") ?? input).focus();
+        });
+        return li;
+      }));
+      const bytes = [...files.values()].reduce((n, f) => n + f.size, 0);
+      const over = bytes > max;
+      chosen.hidden = files.size === 0;
+      sum.textContent = `${files.size} ${files.size === 1 ? "file" : "files"}, ${size(bytes)}${over ? ": more than the 1 MiB one commit from the page carries. Take some off, or push them with git." : ""}`;
+      sum.toggleAttribute("data-over", over);
+      input.setCustomValidity(over ? "These come to more than 1 MiB." : "");
+    };
+    const take = (): void => {
+      for (const f of input.files ?? []) files.set(f.name, f);
+      show();
+    };
+    input.addEventListener("change", take);
+    input.addEventListener("dragenter", () => zone.toggleAttribute("data-over", true));
+    for (const e of ["dragleave", "drop"]) input.addEventListener(e, () => zone.toggleAttribute("data-over", false));
+    // Back from another page: the browser may have kept the choice.
+    take();
+    const go = form.querySelector<HTMLButtonElement>("[data-commit-go]");
+    let leaving = false;
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (go?.disabled === true) return;
+      if (go) go.disabled = true;
+      lost.hidden = true;
+      const send = async (): Promise<void> => {
+        const r = await fetch(form.action, { method: "POST", body: new FormData(form) });
+        if (r.redirected && !new URL(r.url).pathname.startsWith("/signin")) {
+          leaving = true;
+          location.assign(r.url);
+          return;
+        }
+        const top = new DOMParser().parseFromString(await r.text(), "text/html").querySelector("[data-up-top]");
+        if (top === null) throw new Error(`the page answered ${r.status}`);
+        form.querySelector("[data-up-top]")?.replaceWith(document.adoptNode(top));
+        show();
+        const said = top.querySelector<HTMLElement>("[tabindex]");
+        said?.focus();
+        if (go) go.disabled = false;
+      };
+      send().catch(() => {
+        lost.hidden = false;
+        lost.scrollIntoView({ block: "center" });
+        if (go) go.disabled = false;
+      });
+    });
+    addEventListener("pageshow", (e) => {
+      if (!e.persisted) return;
+      leaving = false;
+      if (go) go.disabled = false;
+    });
+    addEventListener("beforeunload", (e) => {
+      if (!leaving && files.size > 0) e.preventDefault();
+    });
+  }
+</script>
+<style>
+  .up-top:not(:has(> :not(input))) { display: none; }
+  .up-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .up-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; font-size: var(--text-md); }
+  .up-path li { overflow-wrap: anywhere; }
+  .up-path li + li::before { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .up-path a { color: var(--fg-accent); text-decoration: none; }
+  .up-path li:first-child a { font-weight: var(--fw-semibold); }
+  .up-path a:hover { text-decoration: underline; }
+  .up-in { color: var(--fg-muted); font-size: var(--text-sm); }
+  /* The zone is the file input's target: the input covers it, unseen, so a drop or a click anywhere on
+     it chooses files natively, and its focus shows on the zone. */
+  .up-zone { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-6) var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-container); background: var(--bg-subtle); text-align: center; }
+  .up-zone[data-over] { border-color: var(--fg-accent); background: var(--bg-accent-subtle); }
+  .up-zone:focus-within { outline: var(--focus-width) solid var(--focus-color); outline-offset: 2px; }
+  .up-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .up-zone :global(.up-icon) { width: 32px; height: 32px; color: var(--fg-muted); }
+  .up-say { margin: 0; font-size: var(--text-md); }
+  .up-say label { font-size: inherit; font-weight: var(--fw-semibold); }
+  .up-choose { color: var(--fg-accent); }
+  .up-zone .hint { margin: 0; }
+  /* A touch screen has nothing to drag. */
+  @media (hover: none) { .up-drag { display: none; } .up-choose { display: inline-block; } .up-choose::first-letter { text-transform: uppercase; } }
+  .up-chosen { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .up-list { list-style: none; margin: 0; padding: 0; }
+  .up-list li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-default); font-size: var(--text-sm); color: var(--fg-muted); }
+  .up-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--fg-default); }
+  .up-replaces { color: var(--fg-attention); }
+  .up-size { white-space: nowrap; }
+  .up-sum { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--text-sm); color: var(--fg-muted); }
+  .up-sum[data-over] { color: var(--fg-danger); }
+</style>

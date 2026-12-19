@@ -665,6 +665,12 @@ export function addFilePath(repo: string, branch: string, dir = ""): string {
   if (dir !== "") q.set("path", dir);
   return `${repoPath(repo)}/edit?${q}`;
 }
+/** "Add file" › "Upload files" into the folder `dir` at `branch`. */
+export function uploadPath(repo: string, branch: string, dir = ""): string {
+  const q = new URLSearchParams({ ref: branch });
+  if (dir !== "") q.set("path", dir);
+  return `${repoPath(repo)}/upload?${q}`;
+}
 
 /**
  * A ref name shortened in the middle, keeping what differs: `agents/migration/billing-regions`

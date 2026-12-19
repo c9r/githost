@@ -325,13 +325,20 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
-    async post(path: string, fields: Record<string, string>): Promise<Page> {
+    /** A form's post; FormData for one with files. */
+    async post(
+      path: string,
+      fields: Record<string, string> | FormData,
+    ): Promise<Page> {
       const res = await fetch(BASE + path, {
         method: "POST",
-        body: new URLSearchParams(fields),
+        body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
-          "content-type": "application/x-www-form-urlencoded",
+          // FormData's own names its boundary, so fetch sets it.
+          ...(fields instanceof FormData
+            ? {}
+            : { "content-type": "application/x-www-form-urlencoded" }),
           ...(jar() !== "" ? { cookie: jar() } : {}),
         },
         redirect: "manual",
@@ -5311,6 +5318,83 @@ jobs:
       expect(
         out.status === 303 || out.status === 404,
         `signed out: ${out.status}`,
+      );
+    },
+  );
+
+  await check(
+    "Upload files: one commit into the folder shown; a file someone changed since the page opened isn't replaced unseen",
+    async () => {
+      const R = "/acceptance/atlas";
+      const tree = await b.get(`${R}/tree?ref=editing`);
+      expect(tree.html.includes("Upload files"), "the files don't offer it");
+      const here = `${R}/upload?ref=editing&path=${encodeURIComponent("notes")}`;
+      const opened = (html: string) =>
+        /name="opened" value="([^"]*)"/.exec(html)?.[1] ?? "";
+      const form = (at: string, files: Record<string, string | Uint8Array>) => {
+        const f = new FormData();
+        f.set("opened", at);
+        f.set("summary", "");
+        f.set("description", "");
+        f.set("target", "direct");
+        for (const [name, content] of Object.entries(files))
+          f.append(
+            "files",
+            new Blob([
+              typeof content === "string"
+                ? content
+                : new Uint8Array(content).buffer,
+            ]),
+            name,
+          );
+        return f;
+      };
+      const now = async (path: string) => {
+        await git(w, "fetch", "-q", remote, "editing");
+        return git(w, "show", `FETCH_HEAD:${path}`);
+      };
+      const page = await b.get(here);
+      expect(
+        page.html.includes("hello.md"),
+        "it doesn't know which names are taken",
+      );
+      let r = await b.post(
+        here,
+        form(opened(page.html), {
+          "hello.md": "Hello again.\n",
+          "dot.bin": new Uint8Array([0, 255, 1]),
+        }),
+      );
+      expect(
+        said(r, "done").endsWith("to editing: 2 files."),
+        `upload: ${r.status} ${r.location}`,
+      );
+      expect((await now("notes/hello.md")) === "Hello again.", "not replaced");
+      expect(
+        (await git(w, "ls-tree", "-l", "FETCH_HEAD", "notes/dot.bin")).includes(
+          " 3\t",
+        ),
+        "the binary file isn't the bytes sent",
+      );
+      // The page is still open from before that commit: hello.md isn't what it showed.
+      r = await b.post(here, form(opened(page.html), { "hello.md": "Old.\n" }));
+      expect(
+        r.status === 200 && r.html.includes("Someone changed notes/hello.md"),
+        `stale: ${r.status} ${r.location}`,
+      );
+      expect((await now("notes/hello.md")) === "Hello again.", "written over");
+      r = await b.post(here, form(opened(r.html), { "hello.md": "Mine.\n" }));
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `again: ${r.status} ${r.location}`,
+      );
+      r = await b.post(
+        here,
+        form(opened(page.html), { "big.bin": new Uint8Array(1 << 21) }),
+      );
+      expect(
+        r.status === 200 && r.html.includes("more than 1 MiB"),
+        `too large: ${r.status} ${r.location}`,
       );
     },
   );

@@ -141,3 +141,48 @@ export async function saveFile(
     }),
   );
 }
+
+/** The files of a folder as an upload page opened it: names, and the commit they were read at. */
+export interface Folder {
+  readonly commit: string;
+  /** Each file's blob by its name; null where a folder (or a submodule) has the name. */
+  readonly files: ReadonlyMap<string, string | null>;
+  /** The folder holds more entries than were read. */
+  readonly more: boolean;
+}
+
+/**
+ * Files uploaded into `dir` as one commit, over the folder as the page opened it: one call. A file
+ * of the same name is replaced only as it was then; one changed since is a 409 that names it.
+ */
+export async function uploadFiles(
+  s: Services,
+  repoId: number,
+  target: Target,
+  message: string,
+  files: readonly { readonly path: string; readonly content: Uint8Array }[],
+  opened: Folder,
+): Promise<Commits.Committed> {
+  return onRepo(s, "repo upload files", (a) =>
+    CommitsClient.commitFiles(a, repoId, {
+      branch: target.branch,
+      ...(target.kind === "branch"
+        ? { from: target.from }
+        : // Only asked for where a file's base isn't known, past the entries read.
+          { expect: opened.commit }),
+      message,
+      edits: files.map(({ path, content }) => {
+        const was = opened.files.get(path.slice(path.lastIndexOf("/") + 1));
+        return {
+          path,
+          content,
+          ...(was !== undefined
+            ? { base: was }
+            : opened.more
+              ? {}
+              : { base: null }),
+        };
+      }),
+    }),
+  );
+}
