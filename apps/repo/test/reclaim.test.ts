@@ -22,6 +22,7 @@ import * as CollectOps from "../src/packs/collect-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as GuardSql from "../src/packs/guard-sql.ts";
 import {
+  JOB_DEADLINE_MS,
   type ReclaimMessage,
   type RepackMessage,
   type SwapMessage,

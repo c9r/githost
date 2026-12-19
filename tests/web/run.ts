@@ -2477,7 +2477,8 @@ jobs:
           expect(
             porter.transcript.length === 1 &&
               porter.transcript[0]!.includes(
-                "Message from ada (your person):\n  > Open the gates.",
+                // ada sends through her token, so the message names it (githost#112).
+                "Message from ada via first administrator (a program, for your person):\n  > Open the gates.",
               ),
             `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
           );
@@ -3318,6 +3319,56 @@ jobs:
       );
     }
   });
+  await check(
+    "fork: the header offers Fork; its page makes one, and says why it can't",
+    async () => {
+      // ada's own public repository, so the fork made here touches no other check's lists.
+      const parent = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        {
+          auth: `Bearer ${ada.token}`,
+          body: { name: "forkable", private: false, auto_init: true },
+        },
+      );
+      const home = await b.get(`/${parent.full_name}`);
+      expect(
+        home.html.includes(`href="/${parent.full_name}/fork"`),
+        "the header offers Fork",
+      );
+      const path = `/${parent.full_name}/fork`;
+      const page = await b.get(path);
+      expect(
+        page.status === 200 && page.html.includes("Create a new fork"),
+        `the fork page: ${page.status}`,
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The parent's own name is taken in ada's account: said on the form, with the name kept.
+      const taken = await b.post(path, { owner: "ada", name: "forkable" });
+      expect(
+        taken.status === 200 &&
+          taken.html.includes("fork it.") &&
+          taken.html.includes('value="forkable"'),
+        `a taken name: ${taken.status} ${taken.location ?? ""}`,
+      );
+      const made = await b.post(path, {
+        owner: "ada",
+        name: "forkable-copy",
+        default_branch_only: "on",
+      });
+      expect(
+        made.status === 303 && made.location === "/ada/forkable-copy",
+        `made: ${made.status} ${made.location ?? ""}`,
+      );
+      const fork = await b.get("/ada/forkable-copy");
+      expect(
+        fork.html.includes(`forked from <a href="/${parent.full_name}"`),
+        "the fork says what it was forked from",
+      );
+    },
+  );
+
   await check(
     "forks: a fork says what it was forked from; its parent's forks page to a reader; a reader syncs nothing",
     async () => {
@@ -12512,9 +12563,14 @@ jobs:
         await b.post(one, { action: "remove", id, name: "web box" }),
         "remove the runner",
       );
+      // Gone from the live list, and said under Removed, by whom.
+      const after = (await b.get(list)).html;
+      const removedAt = after.indexOf('id="removed-h"');
       expect(
-        !(await b.get(list)).html.includes("web box"),
-        "the removed runner is still listed",
+        removedAt > 0 &&
+          !after.slice(0, removedAt).includes("web box") &&
+          /web box[\s\S]*?Removed by /.test(after.slice(removedAt)),
+        "the removed runner is still listed, or isn't said under Removed",
       );
 
       const org = "/orgs/guild/settings/runners";
@@ -13293,6 +13349,22 @@ jobs:
       await api("PATCH", `${rest}/items/${sketch}`, {
         body: { fields: [{ id: target.id, value: "2027-01-15" }] },
       });
+      // A field of the Project's own: its heading's menu opens its Field settings and its deleting,
+      // asked first there; Status has settings but can't go, as its page says.
+      const withTarget = await b.get(
+        `${base}/views/1?${new URLSearchParams({ fields: `${String(status.id)},${String(target.id)}` }).toString()}`,
+      );
+      const targetPage = `${base}/settings/fields/${String(target.id)}`;
+      expect(
+        choice(withTarget.html, "Target", "Field settings") === targetPage &&
+          choice(withTarget.html, "Target", "Delete field…") ===
+            `${targetPage}?confirm=delete#delete` &&
+          choice(withTarget.html, "Status", "Field settings") ===
+            `${base}/settings/fields/${String(status.id)}` &&
+          choice(withTarget.html, "Status", "Delete field…") === undefined &&
+          choice(withTarget.html, "Title", "Field settings") === undefined,
+        `a field's settings from its heading: ${String(choice(withTarget.html, "Target", "Field settings"))}`,
+      );
       const roadPath = `${boardPath}?${new URLSearchParams({ layout: "roadmap", target: String(target.id), at: "2027-01-01" }).toString()}`;
       const road = await b.get(roadPath);
       expect(
@@ -14170,8 +14242,8 @@ jobs:
         must(on.location ?? undefined, "the workflow's redirect"),
       );
       expect(
-        shows(landed.html, "Item added to project is on."),
-        "the workflow wasn't turned on",
+        shows(landed.html, "Item added to project is on and sets Todo."),
+        "the workflow wasn't turned on, said with the Status it sets",
       );
       const added = (
         await api<{ id: number }>("POST", `${rest}/drafts`, {
@@ -15126,7 +15198,9 @@ jobs:
         opened.status === 302 &&
           first1.status === 200 &&
           shows(first1.html, "Zebra roadmap") &&
-          !shows(first1.html, "Add item"),
+          !shows(first1.html, "Add item") &&
+          first1.html.includes(`href="${list}/${zebra}/archive"`) &&
+          !first1.html.includes(`href="${list}/${zebra}/copy"`),
         `a public Project for a visitor: ${opened.status}, ${first1.status}`,
       );
       inBudget(`${list}/${zebra}/views/1`, first1);
@@ -15143,8 +15217,20 @@ jobs:
       inBudget(`${list}/${zebra}/insights`, charts);
       v = await audit(`${list}/${zebra}/insights`, charts.html);
       expect(v.length === 0, v.join("\n    "));
+      // And its archived items, as GitHub's: read, with nothing to bring back or delete.
+      const kept = await visitor.get(`${list}/${zebra}/archive`);
+      expect(
+        kept.status === 200 &&
+          shows(kept.html, "Nothing is archived") &&
+          shows(kept.html, "show here") &&
+          !shows(kept.html, "To archive an item"),
+        `a public Project's archive for a visitor: ${kept.status}`,
+      );
+      inBudget(`${list}/${zebra}/archive`, kept);
+      v = await audit(`${list}/${zebra}/archive`, kept.html);
+      expect(v.length === 0, v.join("\n    "));
       // The Project made just before "alpha tasks" is a private one; 9999 is none.
-      for (const end of ["", "/views/1", "/insights"]) {
+      for (const end of ["", "/views/1", "/insights", "/archive"]) {
         const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
         const missing = await visitor.get(`${list}/9999${end}`);
         // Only the address asked for may differ: never a number replaced wherever it's written.

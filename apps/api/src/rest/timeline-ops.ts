@@ -151,6 +151,8 @@ async function page(
             kind: "message",
             direction: e.direction,
             from: party(e.fromId, e.fromKind),
+            /** Ours: the program a person sent it through, their token's name (githost#112); null for their own. */
+            via: e.via,
             to: party(e.toId, e.toKind),
             text: e.text,
             session: e.session,

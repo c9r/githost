@@ -326,7 +326,7 @@ const memberRole = (role: string): "owner" | "member" =>
 
 /**
  * `GET /user/memberships/orgs?state=active|pending`: the caller's pending invitations (their
- * home's first 100) then their memberships (the orgs their home reads from, a page by id). An
+ * home's first 100) then their memberships (the orgs their home reads from as a member, a page by id). An
  * agent has no home of its own here, and no memberships listed. Calls: the home's
  * GET /views/invitations and GET /views/sources (2), the names (1).
  */
@@ -349,12 +349,15 @@ export async function userMemberships(
           (v) => v.sources,
         ),
   ]);
-  const ids = sources
+  // Only those it's a member of: a repository's collaborator (no member role) isn't one, as on GitHub
+  // and as GET /user/orgs and the single read answer.
+  const member = sources.filter((s) => s.role !== null);
+  const ids = member
     .map((s) => s.sourceId)
     .filter((id) => id > after)
     .sort((a, b) => a - b);
   const page = ids.slice(skip, skip + limit);
-  const roles = new Map(sources.map((s) => [s.sourceId, s.role]));
+  const roles = new Map(member.map((s) => [s.sourceId, s.role]));
   const names = await namesOf(
     deps,
     [],

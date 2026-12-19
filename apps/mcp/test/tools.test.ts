@@ -3082,6 +3082,40 @@ describe("the issue tools", () => {
     });
   });
 
+  it("issue says why a locked conversation was locked, as GitHub's active_lock_reason", async () => {
+    const locked = (s: Sent): Answer => {
+      const a = repoAnswer(s);
+      const page: unknown = a.body;
+      return typeof page === "object" && page !== null && "issue" in page
+        ? {
+            ...a,
+            body: {
+              ...page,
+              issue: { ...ISSUE, locked: true, lockReason: "too heated" },
+            },
+          }
+        : a;
+    };
+    const w = fakeWorld({ repo: locked });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const out = at(r.body, "result", "structuredContent", "issue");
+    expect([at(out, "locked"), at(out, "active_lock_reason")]).toEqual([
+      true,
+      "too heated",
+    ]);
+    const open = fakeWorld({ repo: repoAnswer });
+    const r2 = await callTool(open, open.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(
+      at(r2.body, "result", "structuredContent", "issue", "active_lock_reason"),
+    ).toBeNull();
+  });
+
   it("issue names a cross-reference's source where the caller reads it, and only says so where it doesn't", async () => {
     const xref = (
       eventId: number,
@@ -4880,6 +4914,7 @@ describe("the supervisor tools", () => {
           toKind: "agent",
           text: "Take the carriers next",
           session: null,
+          via: null,
           steering: true,
           heard: null,
         },

@@ -26,6 +26,9 @@ export async function callGoal(
   const id = Number(formText(form, "agent"));
   const verdict = formText(form, "verdict");
   const reason = formText(form, "reason").trim();
+  // The goal as the reader saw it: one set anew since then refuses the answer (409), said on the row.
+  const seen = formText(form, "version");
+  const version = /^\d{1,15}$/.test(seen) ? Number(seen) : null;
   if (
     !Number.isSafeInteger(id) ||
     id <= 0 ||
@@ -44,7 +47,7 @@ export async function callGoal(
           token: on ?? undefined,
         },
         { accountId: id },
-        { verdict, reason, version: null },
+        { verdict, reason, version },
       );
     });
     return { agent, called: "sent" };
