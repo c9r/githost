@@ -60,7 +60,10 @@ export function failingOf(repos: readonly Found[]): Failing[] {
     );
 }
 
-/** What one is, as a sentence without its period: "main is failing in harbor/host". */
+/**
+ * What one is, as a sentence without its period, led by the repository so it never opens on a
+ * lowercase branch name: "harbor/host's main branch is failing".
+ */
 export function failingTitle(f: Failing): string {
-  return `${f.branch} is failing in ${f.repo}`;
+  return `${f.repo}’s ${f.branch} branch is failing`;
 }

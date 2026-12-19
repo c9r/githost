@@ -187,11 +187,10 @@ function kindsOf(troubles: readonly Trouble[]): Trouble[] {
 function branchesWords(failing: readonly Failing[]): string {
   const [first] = failing;
   if (first === undefined) return "";
-  if (failing.length > 2)
-    return `${String(failing.length)} default branches are failing`;
-  if (failing.every((f) => f.branch === first.branch))
-    return `${first.branch} is failing in ${failing.map((f) => f.repo).join(" and ")}`;
-  return failing.map(failingTitle).join(" and ");
+  // One is named; more are counted, and their cards name them (the line stays short on a phone).
+  if (failing.length === 1) return failingTitle(first);
+  const same = failing.every((f) => f.branch === first.branch);
+  return `${String(failing.length)} ${same ? `${first.branch} branches` : "default branches"} are failing`;
 }
 
 /** A day's spend this many times the usual is worth saying first. */

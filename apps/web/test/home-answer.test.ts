@@ -190,7 +190,7 @@ void test("a failing default branch leads, before what stopped agents, and the r
   });
   assert.equal(
     `${a.lead}|${a.rest}`,
-    "3 default branches are failing, and 21 agents are out of budget.|",
+    "3 main branches are failing, and 21 agents are out of budget.|",
   );
   assert.equal(a.bad, true);
   const alone = answerOf({
@@ -202,7 +202,7 @@ void test("a failing default branch leads, before what stopped agents, and the r
   });
   assert.equal(
     `${alone.lead}|${alone.rest}`,
-    "main is failing in harbor/host.|",
+    "harbor/host’s main branch is failing.|",
   );
 });
 
@@ -258,7 +258,10 @@ void test("only a failing branch is news: passing and not known yet show nothing
       ["harbor/later", "trunk", true, null],
     ],
   );
-  assert.equal(failingTitle(found[0]!), "trunk is failing in harbor/first");
+  assert.equal(
+    failingTitle(found[0]!),
+    "harbor/first’s trunk branch is failing",
+  );
 });
 
 void test("two entries of one cause are one clause, counting every agent, so the line names what the entries show", () => {

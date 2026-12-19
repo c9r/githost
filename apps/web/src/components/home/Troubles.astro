@@ -42,7 +42,7 @@ const actOf = (t: Trouble) =>
   t.act === null ? null
   : t.act.kind === "fund" ? { text: `Fund ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { fund: "1" }) }
   : t.act.kind === "restart" ? { text: `Restart ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { start: "1" }) }
-  : { text: "See them on Agents", href: "/agents" };
+  : { text: t.incident.agents_count === 1 ? "See it on Agents" : "See them on Agents", href: "/agents" };
 /** One trouble is the page's opening line word for word: its entry says the rest, and its title only to a screen reader. */
 const alone = troubles.length + failing.length === 1 && more === 0;
 const groups = [troubles.slice(0, SHOWN), troubles.slice(SHOWN)];
@@ -56,10 +56,13 @@ const groups = [troubles.slice(0, SHOWN), troubles.slice(SHOWN)];
           <span class="tr-tile"><Icon name="x-circle" /></span>
           <div class="tr-main">
             <h3 class:list={[alone && "sr-only"]}>{failingTitle(f)}</h3>
-            <p class="tr-why ink-links"><Time at={f.since} format="words" />.{" "}{f.check !== null ? <><a href={checkHref(f)}>{f.check.name}</a> failed.</> : <a href={checkHref(f)}>See its checks.</a>}{f.checking && " A newer commit is being checked."}</p>
+            <p class="tr-why ink-links"><Time at={f.since} format="words" />.{" "}{f.check !== null ? <><a href={checkHref(f)}>{f.check.name}</a> failed.</> : "Its checks failed."}{f.checking && " A newer commit is being checked."}</p>
             <p class="tr-said ink-links">{f.on !== null
               ? <>On it: <a href={(f.on.isPull ? pullPath : issuePath)(f.repo, f.on.number)}>{f.on.title} #{f.on.number}</a></>
               : "Nothing open names it yet."}</p>
+            <p class="tr-act">{f.on !== null
+              ? <a class="btn btn-sm" href={(f.on.isPull ? pullPath : issuePath)(f.repo, f.on.number)}>Open #{f.on.number}</a>
+              : <a class="btn btn-sm" href={checkHref(f)}>See why</a>}</p>
           </div>
         </li>
       ))}
