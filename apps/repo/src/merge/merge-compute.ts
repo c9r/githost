@@ -3,8 +3,7 @@
 // (engine-port.ts): a refusal is an answer, recorded and shown; a transient failure throws, and
 // nothing is recorded.
 import * as Acts from "../acts/acts.ts";
-import * as Overlap from "../overlap/overlap.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as Overlaps from "../overlaps/overlaps.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { codeGrant, grantWith } from "../code/code-ops.ts";
@@ -107,8 +106,9 @@ async function computeNow(
       theirs: params.head,
       owners: params.owners,
       size: true,
-      // The pull request's paths against its base, for the overlap index: in this call, +0.
-      paths: Overlap.REF_PATHS,
+      // The pull request's paths against its base, for its overlaps row: in this call, +0. One past
+      // the row's cap, so a pull request past it is known to be.
+      paths: Overlaps.CAP_PATHS + 1,
       // A fork's head not stored here: past the class's object limit the merge would refuse, so this answers its
       // 422 and the pull records every method refused with the reason.
       ...(params.carry ? { carry: true } : {}),
@@ -154,17 +154,6 @@ async function computeNow(
   if (recorded && owners !== null)
     await askOwners(access, number, params.head, owners);
   const paths = value.paths;
-  if (paths !== undefined)
-    context.storage.transactionSync(() => {
-      OverlapOps.measured(
-        access,
-        number,
-        params.head,
-        paths.paths,
-        paths.truncated,
-        Date.now(),
-      );
-    });
   // The `overlaps` check run: this pull request's row against its base, and its check (its own
   // transaction; a head that moved records nothing).
   if (paths !== undefined)

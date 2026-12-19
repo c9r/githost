@@ -6,7 +6,7 @@
 //
 // `pushhooks/event`, one event: the body (names 1, engine ≤ 2), a push's changed paths (engine 1),
 // for a hook with `work: true` the other work's pushers' logins (directory 1, only when there's
-// work; the work itself is the overlap index's, local SQL), the leaf's /event (1). A draft release's
+// work; the work itself is the overlaps rows', local SQL), the leaf's /event (1). A draft release's
 // asks whether whoever landed the file may see it (1). Each hook's run is recorded once however often this runs, and what it
 // asked for is its own message (pushhooks-effects.ts), queued with it.
 // It schedules itself again when a call fails that may pass, up to TRIES; the last try records its
