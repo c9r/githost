@@ -5,6 +5,7 @@ import {
   checkSealed,
   checkSignedIn,
   guardSignIn,
+  witnessed,
   rollBack,
   afterPartial,
   rollbackArgs,
@@ -269,5 +270,57 @@ void describe("checkSignedIn", () => {
       sealed: () => bad("MCP whoami"),
     });
     assert.deepEqual([c.name, c.ok], ["MCP whoami", false]);
+  });
+});
+
+void describe("witnessed", () => {
+  const gone: Checked = {
+    name: "GET /api/v3/user",
+    ok: false,
+    detail: 'HTTP 404: {"message":"Not Found"}',
+  };
+  const asking = (answer: Checked) => {
+    const asked = { n: 0 };
+    return {
+      asked,
+      ask: () => {
+        asked.n += 1;
+        return Promise.resolve(answer);
+      },
+    };
+  };
+
+  void it("one account in trouble, the witness signing in, counts neither way", async () => {
+    const w = asking(pass);
+    const probe = witnessed(() => Promise.resolve(gone), w.ask);
+    assert.equal(
+      (await guard(0, ...(await Promise.all([probe(), probe()])))).failing,
+      undefined,
+    );
+    assert.equal(w.asked.n, 2);
+  });
+
+  void it("December 17, every account refused, the witness too, still fails it", async () => {
+    const probe = witnessed(
+      () => Promise.resolve(gone),
+      () => Promise.resolve(gone),
+    );
+    assert.equal(
+      (await guard(0, await probe(), await probe())).failing,
+      gone.detail,
+    );
+  });
+
+  void it("asks the witness only when the deploying account fails, and without one changes nothing", async () => {
+    const w = asking(pass);
+    assert.equal(
+      (await witnessed(() => Promise.resolve(pass), w.ask)()).ok,
+      true,
+    );
+    assert.equal(w.asked.n, 0);
+    assert.deepEqual(
+      await witnessed(() => Promise.resolve(gone), undefined)(),
+      gone,
+    );
   });
 });
