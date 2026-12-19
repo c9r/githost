@@ -36,6 +36,8 @@ async function listPulls(
   const path =
     "/pulls" +
     query({
+      numbers: q.numbers?.join(",") ?? null,
+      status: q.status === true ? true : null,
       state: q.state ?? null,
       head_repo: q.head?.repoId ?? null,
       head_ref: q.head?.ref ?? null,

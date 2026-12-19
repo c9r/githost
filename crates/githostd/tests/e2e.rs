@@ -62,6 +62,17 @@ fn start_runner_in(
     extra: serde_json::Value,
     knobs: serde_json::Value,
 ) -> Runner {
+    let exe = Path::new(env!("CARGO_BIN_EXE_githostd"));
+    start_program(exe, home, fake, extra, knobs)
+}
+
+fn start_program(
+    exe: &Path,
+    home: PathBuf,
+    fake: &Fake,
+    extra: serde_json::Value,
+    knobs: serde_json::Value,
+) -> Runner {
     let fake_claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.ts");
     let mut cfg = json!({
         "host": fake.url,
@@ -117,7 +128,7 @@ fn start_runner_in(
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
+    let child = Command::new(exe)
         .args(["run", "--home"])
         .arg(&home)
         .env("PATH", path)
@@ -534,6 +545,95 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     // The reconcile reported to githost.
     let rep = fake.wait_call(10, |c| c.1 == "/api/runner/report");
     assert!(rep.2["disk_free"].as_u64().is_some(), "{rep:?}");
+}
+
+#[test]
+fn a_session_keeps_its_guard_and_credential_through_an_upgrade_of_githostd() {
+    // As Homebrew lays it out: a folder for each version, and a link to the one that's installed.
+    // Not under /tmp/claude, as `home` may be: agents can write there, so a link in it isn't used.
+    let brew = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("brew-{}", std::process::id()));
+    let version = |v: &str| {
+        let at = brew.join("Cellar/githostd").join(v).join("bin/githostd");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_githostd"), &at).unwrap();
+        at
+    };
+    let link = brew.join("githostd");
+    std::os::unix::fs::symlink(version("1"), &link).unwrap();
+
+    let fake = Fake::start();
+    fake.agent("ivy", "unused-until-minted");
+    let url = fake.repo("work");
+    let r = start_program(&link, home(), &fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/ivy")).unwrap();
+    std::fs::write(
+        r.home.join("agents/ivy/.fake-claude.json"),
+        json!({ "idleMs": 60000 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(json!({ "id": "j1", "kind": "start", "agent": { "login": "ivy", "name": "Ivy", "email": "9+ivy@noreply.githost.test" }, "session": "s-ivy-1", "goal": { "repo": "work", "number": 1 }, "message": "Go.", "by": "owner", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "j1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+
+    // The upgrade, with the old githostd still running and its session at work.
+    let new = version("2");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(new, &link).unwrap();
+    std::fs::remove_dir_all(brew.join("Cellar/githostd/1")).unwrap();
+
+    let settings: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(r.home.join("sessions/s-ivy-1/settings.json")).unwrap(),
+    )
+    .unwrap();
+    let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let asked = |file: PathBuf| {
+        let mut c = Command::new("sh")
+            .args(["-c", guard])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let call = json!({ "tool_name": "Read", "tool_input": { "file_path": file }, "cwd": r.home.join("agents/ivy") });
+        std::io::Write::write_all(&mut c.stdin.take().unwrap(), call.to_string().as_bytes())
+            .unwrap();
+        c.wait().unwrap().code()
+    };
+    assert_eq!(
+        asked(r.home.join("agents/ivy/notes.md")),
+        Some(0),
+        "{guard}"
+    );
+    assert_eq!(asked(r.home.join("runner-token")), Some(2), "{guard}");
+
+    // Its git's helper is the last of the credential helpers in its environment.
+    let env = settings["env"].as_object().unwrap();
+    let helper = env
+        .values()
+        .filter_map(|v| v.as_str())
+        .find(|v| v.contains(" credential --socket "))
+        .unwrap();
+    let mut c = Command::new("sh")
+        .args(["-c", &format!("{} get", helper.trim_start_matches('!'))])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (scheme, host) = fake.url.split_once("://").unwrap();
+    std::io::Write::write_all(
+        &mut c.stdin.take().unwrap(),
+        format!("protocol={scheme}\nhost={host}\n\n").as_bytes(),
+    )
+    .unwrap();
+    let out = c.wait_with_output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("password="),
+        "{helper}: {}",
+        out.status
+    );
+    drop(r);
+    std::fs::remove_dir_all(&brew).unwrap();
 }
 
 #[test]
@@ -1075,6 +1175,208 @@ fn a_session_started_without_the_plugin_isnt_woken_once_its_agent_has_a_budget()
     drop(r);
 }
 
+/// A renewal done here whose answer githost never heard. Asked for work first, githost would give up
+/// on a job long unanswered: it would put back the session that ended, and have the new one stopped.
+#[test]
+fn a_lost_answer_is_given_again_before_any_more_work_is_asked_for() {
+    const TAKE: &str = "/api/runner/jobs/take";
+    let fake = Fake::start();
+    fake.agent("dana", "x");
+    let mut r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dana")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dana/.fake-claude.json"),
+        json!({ "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    let ack = |id: &str| format!("/api/runner/jobs/{id}/ack");
+    let lose = |id: &str| {
+        let mut g = fake.state.0.lock().unwrap();
+        g.lose_acks.insert(id.into());
+    };
+    let heard = |id: &str| {
+        fake.state.0.lock().unwrap().lose_acks.remove(id);
+        ack_heard(&fake, id)
+    };
+    // Between the first time an answer was lost and the time it was heard, nothing was asked for.
+    let took_nothing = |id: &str| {
+        let g = fake.state.0.lock().unwrap();
+        let at = |m: &str| {
+            g.calls
+                .iter()
+                .position(|c| c.0 == m && c.1 == ack(id))
+                .unwrap()
+        };
+        let between = &g.calls[at("LOST")..at("POST")];
+        assert!(between.iter().all(|c| c.1 != TAKE), "{between:?}");
+    };
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dana" }, "session": "s-dana-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+
+    // The connection drops as the renewal is answered.
+    lose("d2");
+    fake.push_job(
+        json!({ "id": "d2", "kind": "fresh", "agent": { "login": "dana" }, "session": "s-dana-2", "ends": "s-dana-1" }),
+    );
+    let tries = |id: &str| {
+        let g = fake.state.0.lock().unwrap();
+        g.calls
+            .iter()
+            .filter(|c| c.0 == "LOST" && c.1 == ack(id))
+            .count()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while tries("d2") < 2 {
+        assert!(std::time::Instant::now() < deadline, "not given again");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let a = heard("d2");
+    assert_eq!(
+        (&a["ok"], &a["ended"]["ok"]),
+        (&json!(true), &json!(true)),
+        "{a}"
+    );
+    took_nothing("d2");
+
+    // It drops again, and githostd restarts before githost is back.
+    lose("d3");
+    fake.push_job(
+        json!({ "id": "d3", "kind": "fresh", "agent": { "login": "dana" }, "session": "s-dana-3", "ends": "s-dana-2" }),
+    );
+    fake.wait_call(60, |c| c.0 == "LOST" && c.1 == ack("d3"));
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGKILL) };
+    let _ = r.child.wait();
+    let home = std::mem::replace(
+        &mut r.home,
+        PathBuf::from("/nonexistent-kept-for-the-restart"),
+    );
+    let r2 = start_runner_in(home, &fake, json!({}), json!({}));
+    let a = heard("d3");
+    assert_eq!(
+        (&a["ok"], &a["ended"]["ok"]),
+        (&json!(true), &json!(true)),
+        "{a}"
+    );
+    took_nothing("d3");
+    // Heard, it's owed no longer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let st: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(r2.home.join("state.json")).unwrap()).unwrap();
+        if st["owed"] == json!({}) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}", st["owed"]);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// On a socket, githost hands what it holds unanswered the moment it's accepted. A job done here whose
+/// answer was lost is answered then, before anything else handed runs, and isn't run again: at
+/// githostd's start, and when the socket comes back.
+#[test]
+fn a_job_handed_again_as_the_socket_opens_is_answered_and_not_run_again() {
+    let fake = Fake::start();
+    fake.agent("dana", "x");
+    let job = |id: &str, kind: &str, more: serde_json::Value| {
+        let mut j =
+            json!({ "id": id, "kind": kind, "agent": { "login": "dana", "budget": false } });
+        for (k, v) in more.as_object().unwrap() {
+            j[k] = v.clone();
+        }
+        j
+    };
+    let d1 = job("d1", "start", json!({ "session": "s-dana-1" }));
+    let d2 = job("d2", "stop", json!({ "session": "s-dana-1" }));
+    let d3 = job("d3", "start", json!({ "session": "s-dana-2" }));
+    let d4 = job("d4", "stop", json!({ "session": "s-dana-2" }));
+    let ack = |id: &str| format!("/api/runner/jobs/{id}/ack");
+    let set = |f: &dyn Fn(&mut support::State)| {
+        f(&mut fake.state.0.lock().unwrap());
+        fake.state.1.notify_all();
+    };
+    // `first` was answered once, and before `next`, which came right behind it.
+    let answered_once = |first: &str, next: &str| {
+        ack_heard(&fake, next);
+        let g = fake.state.0.lock().unwrap();
+        let heard = |id: &str| -> Vec<usize> {
+            let of = g.calls.iter().enumerate();
+            of.filter(|(_, c)| c.0 == "POST" && c.1 == ack(id))
+                .map(|(i, _)| i)
+                .collect()
+        };
+        let (a, b) = (heard(first), heard(next));
+        assert_eq!(a.len(), 1, "{first} was run again: {:?}", g.calls);
+        assert!(a[0] < b[0], "{next} ran before {first} was answered");
+    };
+
+    let home = home();
+    std::fs::create_dir_all(home.join("agents/dana")).unwrap();
+    std::fs::write(
+        home.join("agents/dana/.fake-claude.json"),
+        json!({ "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    set(&|g| {
+        g.lose_acks.insert("d1".into());
+        g.sockets.push_back(vec![d1.clone()]);
+    });
+    let mut r = start_runner_in(home, &fake, json!({}), json!({}));
+    fake.wait_call(60, |c| c.0 == "LOST" && c.1 == ack("d1"));
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGKILL) };
+    let _ = r.child.wait();
+
+    // Started again.
+    set(&|g| {
+        g.lose_acks.clear();
+        g.close = 1;
+        g.sockets.push_back(vec![d1.clone(), d2.clone()]);
+    });
+    let home = std::mem::replace(
+        &mut r.home,
+        PathBuf::from("/nonexistent-kept-for-the-restart"),
+    );
+    let mut r2 = start_runner_in(home, &fake, json!({}), json!({}));
+    answered_once("d1", "d2");
+
+    // The socket drops, and comes back.
+    set(&|g| {
+        g.lose_acks.insert("d3".into());
+        g.sockets.push_back(vec![d3.clone()]);
+        g.close = 2;
+    });
+    fake.wait_call(60, |c| c.0 == "LOST" && c.1 == ack("d3"));
+    set(&|g| {
+        g.lose_acks.clear();
+        g.sockets.push_back(vec![d3.clone(), d4.clone()]);
+        g.close = 3;
+    });
+    answered_once("d3", "d4");
+    assert_eq!(fake.state.0.lock().unwrap().accepted, 4);
+    // Stopped, so every job it took is done: each ran once, the restart's included.
+    set(&|g| g.close = 4);
+    unsafe { libc::kill(r2.child.id() as i32, libc::SIGTERM) };
+    let _ = r2.child.wait();
+    let records = std::fs::read_to_string(r2.home.join("records.jsonl")).unwrap();
+    let ran: Vec<String> = records
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["kind"].is_string())
+        .filter_map(|v| v["job"].as_str().map(String::from))
+        .collect();
+    assert_eq!(ran, ["d1", "d2", "d3", "d4"]);
+}
+
+/// The job's answer, once githost has heard it.
+fn ack_heard(fake: &Fake, job: &str) -> serde_json::Value {
+    fake.wait_call(90, |c| {
+        c.0 == "POST" && c.1 == format!("/api/runner/jobs/{job}/ack")
+    })
+    .2
+}
+
 #[test]
 fn a_runner_that_lost_its_record_takes_back_asleep_sessions_from_githost() {
     let fake = Fake::start();
@@ -1509,6 +1811,56 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
         first,
         "the copy's id is followed"
     );
+}
+
+/// What githost chose is what Claude Code is started on, over the runner's own setting. A wake keeps
+/// it, and a conversation resumed on another choice goes on with the new one.
+#[test]
+fn a_session_runs_on_the_model_and_effort_githost_chose() {
+    let fake = Fake::start();
+    fake.agent("mo", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "model": "claude-haiku-5-5", "effort": "low" }),
+        json!({}),
+    );
+    let ran_on = |n: usize| {
+        let all = std::fs::read_to_string(r.home.join("claude/fake/ran-on")).unwrap_or_default();
+        all.lines().nth(n).unwrap_or("not launched").to_string()
+    };
+    std::fs::create_dir_all(r.home.join("agents/mo")).unwrap();
+    std::fs::write(
+        r.home.join("agents/mo/.fake-claude.json"),
+        json!({ "idleMs": 800 }).to_string(),
+    )
+    .unwrap();
+    let chosen = |model: &str, effort: &str| json!({ "login": "mo", "name": "Mo", "email": "8+mo@noreply.githost.test", "budget": false, "model": model, "effort": effort });
+    let asleep = |session: &str| {
+        let path = format!("/api/runner/sessions/{session}/state");
+        fake.wait_call(30, |c| c.1 == path && c.2["state"] == "asleep");
+    };
+    fake.push_job(json!({ "id": "m1", "kind": "start", "agent": chosen("claude-sonnet-5-5", "medium"), "session": "s-mo-1" }));
+    let a = ack_of(&fake, "m1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let native = a["native_id"].as_str().unwrap().to_string();
+    assert_eq!(ran_on(0), "claude-sonnet-5-5 medium");
+    asleep("s-mo-1");
+    fake.push_job(json!({ "id": "m2", "kind": "wake", "agent": chosen("claude-sonnet-5-5", "medium"), "session": "s-mo-1" }));
+    assert_eq!(ack_of(&fake, "m2", 60)["ok"], true);
+    assert_eq!(ran_on(1), "claude-sonnet-5-5 medium");
+    fake.push_job(json!({ "id": "m3", "kind": "stop", "agent": { "login": "mo" }, "session": "s-mo-1", "by": "owner" }));
+    assert_eq!(ack_of(&fake, "m3", 60)["ok"], true);
+    fake.push_job(json!({ "id": "m4", "kind": "resume", "agent": chosen("claude-opus-5-5", "high"), "session": "s-mo-2", "resumes": "s-mo-1", "native_id": native, "by": "owner" }));
+    let a = ack_of(&fake, "m4", 60);
+    assert_eq!(a["resumed"], true, "{a}");
+    assert_eq!(ran_on(2), "claude-opus-5-5 high");
+    // Nothing chosen (an older githost): the runner's own setting.
+    fake.agent("no", "x");
+    fake.push_job(
+        json!({ "id": "m5", "kind": "start", "agent": { "login": "no" }, "session": "s-no-1" }),
+    );
+    assert_eq!(ack_of(&fake, "m5", 60)["ok"], true);
+    assert_eq!(ran_on(3), "claude-haiku-5-5 low");
 }
 
 /// A wake with nothing to say goes on in a copy that takes no turn and writes no file. The next

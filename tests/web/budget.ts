@@ -83,6 +83,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
   "[owner]/[repo]/blob/[...path].ts": 5, // GitHub's address: the repository (2) and the refs it starts with (1), plus the shell's fixed calls; a commit or HEAD asks nothing
   "[owner]/[repo]/tree/[...path].ts": 5,
+  "[owner]/[repo]/edit.astro": 10, // the repository (2), then the branch's tip and the file (2); a post saves instead (1) and asks who else did when the edits overlap (1); a preview renders (≤3); plus the shell's fixed calls
+  "[owner]/[repo]/upload.astro": 11, // the repository (2), then the branch's tip and the folder (2); a post reads the folder as it was opened (1) and commits (1), and only when it's refused the tip and folder again (2); plus the shell's fixed calls
   "[owner]/[repo]/branches.astro": 12, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name; a new branch's post +2 (the source's tip, the ref), with the lists again when it's refused
   "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
   "[owner]/[repo]/releases/index.astro": 9, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
@@ -193,16 +195,17 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/projects/index.astro": 7,
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
-  "orgs/[org]/projects/[n]/views/[v].astro": 6,
+  "orgs/[org]/projects/[n]/views/[v].astro": 9,
   "users/[user]/projects/[n]/index.astro": 4,
-  "users/[user]/projects/[n]/views/[v].astro": 6,
+  "users/[user]/projects/[n]/views/[v].astro": 9,
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
   "users/[user]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
   // An item's writes from its panel (lib/projects/item-pane.ts): the shell's 2, the directory's
   // number (1), a draft's PATCH (1); a convert names the repository (1) and converts (1). A view with
-  // the panel open reads the item (1) in place of a Load more's cell, so its ceiling holds.
+  // the panel open reads the item (1) and, for an issue or pull request, its text (1) as HTML (3),
+  // in place of a Load more's cell.
   "orgs/[org]/projects/[n]/items/[item].astro": 5,
   "users/[user]/projects/[n]/items/[item].astro": 5,
   // A Project's workflows (lib/projects/project-workflows.ts): the shell's 2, the directory's number

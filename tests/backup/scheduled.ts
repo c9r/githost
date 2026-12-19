@@ -292,6 +292,7 @@ async function main(): Promise<string[]> {
       failures.push(`${String(reports.length)} reports, not 1`);
     else if (
       report.failed.length > 0 ||
+      report.storeDamaged.length > 0 ||
       report.uploaded === null ||
       report.sha !== "0123456789ab" ||
       report.readback === null ||

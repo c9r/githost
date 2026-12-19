@@ -442,7 +442,7 @@ try {
   );
   assert.match(
     s.states.find((y) => y.session === "s6" && y.state === "asleep")?.why ?? "",
-    /^its last turn failed: API Error: 400/,
+    /^its last turn failed: Claude's API refused the turn \(400\)$/,
   );
   ask("/test/away", { away: null });
   step("its turn failed for good: githost is told why it sleeps");
@@ -459,6 +459,54 @@ try {
     ["claude-opus-5-5 medium"],
   );
   step("the same model and effort throughout");
+
+  // Started again on another model and effort: the same conversation goes on, on the new ones, and
+  // a wake in a new container, which is told them again, keeps them.
+  const chosen = {
+    agent: { ...agent, model: "claude-sonnet-5-5", effort: "high" },
+  };
+  const ranOn = (x: State, from: number): string[] => [
+    ...new Set(
+      x.answers
+        .slice(from)
+        .filter((a) => a.tools.length > 0)
+        .map((a) => a.model),
+    ),
+  ];
+  job("j15", "stop", "s6");
+  boot();
+  await until("stopped", (x) => x.acks.j15 !== undefined);
+  await ends();
+  let earlier = state().answers.length;
+  job("j16", "resume", "s7", {
+    resumes: "s6",
+    native_id: latest(),
+    message: "RECALL",
+    ...chosen,
+  });
+  boot();
+  s = await until("resumed on another model, and answered", (x) =>
+    x.answers.slice(earlier).some((a) => a.tools.length > 0),
+  );
+  assert.equal(s.acks.j16?.resumed, true, JSON.stringify(s.acks.j16));
+  assert.deepEqual(ranOn(s, earlier), ["claude-sonnet-5-5 high"]);
+  const recalled = s.answers.slice(earlier).find((a) => a.tools.length > 0);
+  assert.ok((recalled?.messages ?? 0) > 2, JSON.stringify(recalled));
+  step("a conversation resumed on another model and effort goes on, on those");
+  await until("asleep", (x) =>
+    x.states.some((y) => y.session === "s7" && y.state === "asleep"),
+  );
+  await ends();
+  earlier = state().answers.length;
+  job("j17", "wake", "s7", { cut: "its container stopped", ...chosen });
+  boot();
+  s = await until("woken, and answered", (x) =>
+    x.answers.slice(earlier).some((a) => a.tools.length > 0),
+  );
+  assert.deepEqual(ranOn(s, earlier), ["claude-sonnet-5-5 high"]);
+  step("and so does its next wake");
+  await ends();
+  s = state();
   console.log(
     JSON.stringify(
       {

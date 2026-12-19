@@ -2,6 +2,7 @@
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
+import { isEffortName, isModelName } from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -210,6 +211,9 @@ function specOf(v: unknown): JobSpec {
       budget: a.budget !== false,
       // Only true turns it on: anything else is a job that runs as any other.
       ...(a.remote_control === true ? { remote_control: true as const } : {}),
+      // Arguments to the harness, so only what can't be read as a flag.
+      ...(isModelName(a.model) ? { model: a.model } : {}),
+      ...(isEffortName(a.effort) ? { effort: a.effort } : {}),
     },
     session: v.session,
     ends: optStr(v, "ends"),

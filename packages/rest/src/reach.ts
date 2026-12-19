@@ -47,7 +47,14 @@ interface ReachAccess {
   readonly tenant: () => Promise<TenantClient.DomainAccess>;
 }
 
-type ReachState = "working" | "elsewhere" | "asleep" | "stopped" | "exhausted";
+/** `away`: asleep on a person's own machine, where githost can't wake it. */
+type ReachState =
+  | "working"
+  | "elsewhere"
+  | "asleep"
+  | "away"
+  | "stopped"
+  | "exhausted";
 
 interface AgentReach {
   /** The agent's whole name, `owner/name`, however the comment named it. */
@@ -88,7 +95,7 @@ function stateOf(r: {
   const s = r.session;
   if (r.exhausted) return "exhausted";
   if (s === null) return "stopped";
-  if (s.state === "asleep") return "asleep";
+  if (s.state === "asleep") return s.machine ? "away" : "asleep";
   // Words alone say nothing of where it works: taken as working here.
   return s.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)
     ? "elsewhere"

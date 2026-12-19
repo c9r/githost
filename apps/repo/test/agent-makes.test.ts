@@ -481,12 +481,31 @@ describe("an agent that makes a repository", () => {
     expect(await roleOn(own.repoId, agent(LISTED, PERSON, [PERSON], 2))).toBe(
       "admin",
     );
-    // Revoked, then restored with a grant that makes repositories: what it made before isn't its.
+    // Revoked, then restored with a grant that makes repositories: what it made before isn't its,
+    // and nor is the admin role making it gave it there (#105).
+    const rolesOf = (id: number) =>
+      runInDurableObject(
+        env.TenantDomain.getByName("t" + String(PERSON)),
+        (_i: TenantDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ repoId: number; role: string }>(
+              "SELECT repo_id AS repoId, role FROM access WHERE account_id = ? ORDER BY repo_id",
+              id,
+            )
+            .toArray(),
+      );
+    expect(await rolesOf(LISTED)).toEqual([
+      { repoId: own.repoId, role: "admin" },
+    ]);
     await resend(6, 3, { ...LIST, scopes: {}, repos: [], makesRepos: false });
     await resend(7, 4, { ...LIST, repos: [999_999] });
     expect(await roleOn(own.repoId, agent(LISTED, PERSON, [PERSON], 4))).toBe(
       404,
     );
+    expect(await rolesOf(LISTED)).toEqual([]);
+    expect(await rolesOf(LISTED_CHILD)).toEqual([
+      { repoId: made.repoId, role: "admin" },
+    ]);
     // A repository that leaves this home (purged, or moved to another account) leaves its makers'
     // lists; what auth gave them stays.
     expect(await roleOn(made.repoId, child)).toBe("admin");

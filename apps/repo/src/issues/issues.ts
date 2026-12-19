@@ -38,6 +38,8 @@ const SIMILAR_MAX = 5;
  * up an issue's parents that refuses a loop.
  */
 const MAX_SUB_ISSUES = 100;
+/** The most issues one is blocked by, and the most it blocks. */
+const MAX_DEPENDENCIES = 50;
 const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
@@ -180,6 +182,8 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly parent: number | null;
   /** Its sub-issues, counted: GitHub's sub_issues_summary. */
   readonly subIssues: IssueSubIssues;
+  /** Its dependencies, counted: GitHub's issue_dependencies_summary. Blocked while blockedBy > 0. */
+  readonly dependencies: IssueDependencyCounts;
   /** Its type (GitHub's issue types), null for none. */
   readonly type: IssueTypeVal | null;
 }
@@ -210,6 +214,22 @@ interface IssueSubIssues {
   readonly completed: number;
 }
 
+/** An issue's dependencies, counted: those open, and all of them (GitHub's total_*). */
+interface IssueDependencyCounts {
+  readonly blockedBy: number;
+  readonly blocking: number;
+  readonly totalBlockedBy: number;
+  readonly totalBlocking: number;
+}
+
+/** The counts of an issue with no dependencies: a pull request's and an issue file's always. */
+const NO_DEPENDENCIES: IssueDependencyCounts = {
+  blockedBy: 0,
+  blocking: 0,
+  totalBlockedBy: 0,
+  totalBlocking: 0,
+};
+
 /** An issue as a link to it shows it: its number, title and state. */
 interface IssueHead {
   readonly number: number;
@@ -218,10 +238,29 @@ interface IssueHead {
   readonly stateReason: IssueStateReason | null;
 }
 
-/** GET /issues/:n/family: its parent and its sub-issues in their order, as links show them. */
-interface IssueFamily {
+/** GET /issues/:n/family: its parent, its sub-issues in their order, and its dependencies, as links show them. */
+interface IssueFamily extends IssueDependencies {
   readonly parent: IssueHead | null;
   readonly subIssues: readonly IssueHead[];
+}
+
+/** One end of a dependency, as the other shows it: the issue, its repository, and when it was linked. */
+interface IssueDependency extends IssueHead {
+  readonly repoId: number;
+  readonly createdAt: Repo.Millis;
+  readonly addedAt: Repo.Millis;
+}
+
+/** PUT /issues/:n/dependencies/blocked_by: the issues to take off and put on, at most MAX_DEPENDENCIES each. */
+interface BlockedByChange {
+  readonly add: readonly number[];
+  readonly remove: readonly number[];
+}
+
+/** What blocks it and what it blocks, the latest linked first. */
+interface IssueDependencies {
+  readonly blockedBy: readonly IssueDependency[];
+  readonly blocking: readonly IssueDependency[];
 }
 
 /** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
@@ -315,6 +354,8 @@ interface IssueLock {
 
 /** GET /issues filters. */
 interface IssueQuery extends Repo.PageParams {
+  /** These alone (a search's results), at most 100. */
+  readonly numbers?: readonly number[] | undefined;
   readonly state?: IssueState | "all" | undefined;
   readonly labels?: readonly string[] | undefined;
   readonly assignee?: Repo.AccountId | "none" | "any" | undefined;
@@ -530,10 +571,10 @@ type IssueEventData =
       readonly sourceTitle?: string;
       readonly sourceIsPull?: boolean;
       /**
-       * The sentence that named this one, from a source here or in a public repository; absent for a
-       * private one's, and for references kept before githost kept it.
+       * The comment here that named this one; absent when the source's own body did, and for a source
+       * elsewhere. Its words are read from it (IssueSource.sentence), never kept.
        */
-      readonly sourceSentence?: string;
+      readonly sourceComment?: number | null;
     }
   | {
       readonly event: "merged";
@@ -646,6 +687,19 @@ type IssueEventData =
       readonly issue: number;
     }
   | {
+      /**
+       * Issue dependencies (GitHub's BlockedByAddedEvent and the rest): on the blocked issue,
+       * `blocked_by_added` or `_removed` naming the issue that blocks it; on that one,
+       * `blocking_added` or `_removed` naming the blocked issue.
+       */
+      readonly event:
+        | "blocked_by_added"
+        | "blocked_by_removed"
+        | "blocking_added"
+        | "blocking_removed";
+      readonly issue: number;
+    }
+  | {
       /** A prior version was restored from the history (undo). */
       readonly event: "restored";
       readonly thing: string;
@@ -682,7 +736,10 @@ interface IssueSource {
   readonly mergedAt: Repo.Millis | null;
   /** When it was closed; null while open, or when it's another repository's. */
   readonly closedAt: Repo.Millis | null;
-  /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
+  /**
+   * The sentence that names this one, as a source here says it now: null once it no longer does, and
+   * for a source in another repository, where it's read.
+   */
   readonly sentence: string | null;
 }
 
@@ -809,6 +866,8 @@ interface IssuePageRead {
   readonly milestones: IssuePicker<MilestoneVal>;
   /** The owner's issue types that can be set, oldest first: [] for a person's repository. */
   readonly types: readonly IssueTypeVal[];
+  /** What blocks it and what it blocks, at most MAX_DEPENDENCIES each. */
+  readonly dependencies: IssueDependencies;
 }
 
 /**
@@ -954,6 +1013,10 @@ export type {
   IssueImportedFrom as ImportedFrom,
   IssueVal as Val,
   IssueSubIssues as SubIssues,
+  IssueDependencyCounts as DependencyCounts,
+  IssueDependency as Dependency,
+  IssueDependencies as Dependencies,
+  BlockedByChange,
   IssueTypeVal as TypeVal,
   IssueTypeRef as TypeRef,
   IssueHead as Head,
@@ -1015,6 +1078,8 @@ export {
   MAX_SUB_DEPTH,
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
+  MAX_DEPENDENCIES,
+  NO_DEPENDENCIES,
   MAX_TITLE,
   REACTIONS,
   SIMILAR_MAX,

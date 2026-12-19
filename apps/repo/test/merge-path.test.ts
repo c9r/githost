@@ -265,7 +265,7 @@ const garbage = (access: Repo.ContextAccess): string[] =>
 const settles = (access: Repo.ContextAccess): unknown[] =>
   access.context.sql
     .exec<{ payload: string }>(
-      "SELECT payload FROM actor_queue WHERE type = 'packs/settle'",
+      "SELECT payload FROM actor_queue WHERE type = 'packs/settle' ORDER BY messageId",
     )
     .toArray()
     .map((r) => JSON.parse(r.payload) as { bytes: number })

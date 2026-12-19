@@ -31,11 +31,14 @@ interface SaidDef extends SaidRef {
 /** Who can read what was just said: those with a role here, and whoever else the setting lets. */
 interface SaidReaders {
   readonly visibility: "public" | "private" | "internal";
-  /** Whoever reads the repository reads it, not only those with a role here (publicStatuses). */
+  /**
+   * Whoever reads the repository reads it, not only those with a role here: publicStatuses is on, here
+   * and in every other repository its words name.
+   */
   readonly open: boolean;
   /**
-   * Whether it's shown here as things stand (said-names-ops.ts). False says only that its words name a
-   * repository not everyone can read, or one that isn't there: never which of the two.
+   * Whether those with a role here are shown it as things stand (said-names-ops.ts). False says only
+   * that its words name a repository not everyone can read, or one that isn't there: never which.
    */
   readonly shown: boolean;
 }
@@ -79,6 +82,14 @@ interface SaidList {
   readonly next: number | null;
 }
 
+/** The most agents `GET /agents/now` answers, those who spoke last. */
+const NOW_AGENTS = 100;
+
+/** `GET /agents/now`: one for each agent, whoever spoke last first. Each issue is one here. */
+interface SaidNow {
+  readonly statuses: readonly SaidVal[];
+}
+
 /** The most issues one `GET /statuses/issues` names. */
 const MAX_ISSUES = 50;
 
@@ -99,5 +110,6 @@ export type {
   SaidOf as Of,
   SaidQuery as Query,
   SaidList as List,
+  SaidNow as Now,
 };
-export { MAX_ISSUES, MAX_PAGE, RESTORED };
+export { MAX_ISSUES, MAX_PAGE, NOW_AGENTS, RESTORED };

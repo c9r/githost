@@ -614,7 +614,11 @@ pub(crate) fn diff_paged(
     let (from_i, count) = range.unwrap_or((0, total));
     let mut files = Vec::new();
     let mut budget = Budget::page();
-    for c in changes.iter().skip(from_i).take(count) {
+    let page: Vec<&Changed> = changes.iter().skip(from_i).take(count).collect();
+    if let Some(h) = hl.as_deref_mut() {
+        h.prewarm(g, &page);
+    }
+    for c in page {
         files.push(budgeted(g, c, &mut budget, hl.as_deref_mut())?);
     }
     let stats = if stats {
@@ -679,6 +683,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
         v["deletions"] = json!(del);
         v["statsPartial"] = json!(partial);
     }
+    super::code::DiffHl::say_late(hl.as_ref(), &mut v);
     Ok(Out::Json(200, v))
 }
 
