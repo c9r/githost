@@ -14,6 +14,7 @@ import * as RecordBoard from "./record-board.ts";
 import * as RecordGrid from "./record-grid.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
+import { BUILT_IN } from "./record-views-file.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -304,7 +305,7 @@ async function fileGrid(
           },
     slugs: views.views.length > 0 ? views.views.map((v) => v.slug) : ["board"],
     warnings: [...read.schema.warnings, ...views.warnings],
-    saved: views.views[at < 0 ? 0 : at] ?? null,
+    saved: views.views[at < 0 ? 0 : at] ?? BUILT_IN,
     viewsFile: views.own,
     sources: {
       schema: read.schema.source === "default" ? null : read.schema.source,

@@ -1863,7 +1863,7 @@ describe("record: writes", () => {
       };
       const added = await RecordViews.changeViews(access, owner(), "", add);
       // What the commit wrote, as the engine will read it next.
-      const written = ViewsFile.writeViews(null, add);
+      const written = ViewsFile.writeViews(null, add, [ViewsFile.BUILT_IN]);
       if ("refused" in written) throw new Error(written.refused);
       await keep(fake, added.path, written.text);
       // Beside the issues, and not Markdown: a push like any other, so checks start over.
@@ -1883,6 +1883,7 @@ describe("record: writes", () => {
           view: { layout: "board", query: "is:open" },
         }),
       );
+      await keep(fake, added.path, "views:\n  - name: Bug triage\n");
       const last = await refused(
         RecordViews.changeViews(access, owner(), "", {
           op: "delete",
@@ -1903,7 +1904,9 @@ describe("record: writes", () => {
       slug: "bug-triage",
     });
     expect(out.read.source).toBe("issues/views.yaml");
+    // The built-in board the page showed is written down with it, not lost.
     expect(out.read.views).toEqual([
+      ViewsFile.BUILT_IN,
       {
         name: "Bug triage",
         slug: "bug-triage",

@@ -11,13 +11,17 @@ import { FILE_FIELD } from "@githost/repo/record";
 import type * as Record_ from "@githost/repo/record";
 import { onRepo } from "../repo/collab";
 import { repoPage } from "../repo/page";
-import { viewHref } from "./view-href";
+import { fileBoardPage, fileViewPath } from "./file-board-page";
+import { viewChange } from "./file-board-views";
+import { viewHref, type ViewHref } from "./view-href";
 import {
   outcomeParam,
   OUTCOME_KEY,
+  isViewForm,
   writeFormOf,
   type Outcome,
   type RawSet,
+  type ViewForm,
 } from "./moves";
 
 const refused = (said: string): Outcome => ({
@@ -63,17 +67,85 @@ function setChange(item: number, values: readonly RawSet[]): Change {
   return { card, said: told.join(", ") };
 }
 
+/** Back to the board at `to`, with what happened. */
+const landed = (Astro: AstroGlobal, to: string, outcome: Outcome): Response =>
+  Astro.redirect(
+    `${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ [OUTCOME_KEY]: outcomeParam(outcome) }).toString()}`,
+    303,
+  );
+
+/** A view's write: one change to views.yaml against the view as it's read now, then the view it leaves. */
+async function viewWrite(
+  Astro: AstroGlobal,
+  name: string,
+  project: string,
+  slug: string,
+  href: ViewHref,
+  form: ViewForm,
+): Promise<Response> {
+  const board = await fileBoardPage(Astro, name, project, slug);
+  if (board instanceof Response) return board;
+  const { views, frame } = board.page;
+  const change = viewChange(
+    form,
+    board.saved,
+    views,
+    href.overrides,
+    frame.fields,
+  );
+  if (typeof change === "string")
+    return landed(Astro, href.with({}), refused(change));
+  try {
+    const { path, slug: next } = await onRepo(
+      Astro.locals.services,
+      "repo views",
+      (a) => RecordClient.changeViews(a, board.repoId, project, change.op),
+    );
+    // A tab put elsewhere leaves the page on the view it's on, with its unsaved changes.
+    const to =
+      form.op === "view-move"
+        ? href.with({})
+        : fileViewPath(name, project, next) +
+          (form.op === "view-rename" ? search(href.with({})) : "");
+    return landed(Astro, to, {
+      kind: "view",
+      item: undefined,
+      said: `${change.said}: a commit by you to ${path}.`,
+      undo: undefined,
+    });
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return landed(
+      Astro,
+      href.with({}),
+      refused(
+        e.status === 403 || e.status === 401
+          ? "You can't change this board's views."
+          : `Nothing changed: ${e.message.replace(/\.$/, "")}.`,
+      ),
+    );
+  }
+}
+
+/** An address's query, "?" and all; "" for none. */
+const search = (to: string): string =>
+  to.includes("?") ? to.slice(to.indexOf("?")) : "";
+
 /** The page's post: one write, then back to the view with what happened. */
 export async function fileBoardWrite(
   Astro: AstroGlobal,
   name: string,
+  project: string,
+  slug: string,
 ): Promise<Response> {
-  const found = await repoPage(Astro, name);
-  if (found instanceof Response) return found;
   const href = viewHref(Astro.url);
   const form = writeFormOf(
     await Astro.request.formData().catch(() => new FormData()),
   );
+  if (!("bad" in form) && isViewForm(form))
+    return viewWrite(Astro, name, project, slug, href, form);
+  const found = await repoPage(Astro, name);
+  if (found instanceof Response) return found;
   let change: Change;
   let item: number | undefined;
   if ("bad" in form) change = `Nothing changed: ${form.bad}.`;
@@ -127,9 +199,5 @@ export async function fileBoardWrite(
       );
     }
   }
-  const to = href.with({});
-  return Astro.redirect(
-    `${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ [OUTCOME_KEY]: outcomeParam(outcome) }).toString()}`,
-    303,
-  );
+  return landed(Astro, href.with({}), outcome);
 }

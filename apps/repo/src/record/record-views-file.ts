@@ -44,7 +44,7 @@ export interface SavedView {
   /** A roadmap's date fields, where they aren't `start` and `due`. */
   start?: string;
   target?: string;
-  /** The date fields a roadmap marks. */
+  /** What a roadmap marks: date fields, and `milestone`. */
   markers?: string[];
 }
 
@@ -52,6 +52,14 @@ export interface ViewsFile {
   views: SavedView[];
   warnings: string[];
 }
+
+/** Where no views.yaml up the tree has one: a board by state, which the first change writes down. */
+export const BUILT_IN: SavedView = {
+  name: "Board",
+  slug: "board",
+  layout: "board",
+  query: "",
+};
 
 /** The most views a file holds that the page reads; the rest are a warning. */
 export const VIEWS_MAX = 50;

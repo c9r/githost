@@ -7,6 +7,8 @@
 import type { AstroGlobal } from "astro";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordClient from "@githost/repo/record-client";
+import type { SavedView } from "@githost/repo/record-views-file";
+import { viewerCan } from "../can";
 import { load } from "../page";
 import { onRepo } from "../repo/collab";
 import { repoPage, type FoundRepo } from "../repo/page";
@@ -18,6 +20,7 @@ import { viewHref, type DrawnLayout } from "./view-href";
 /** What the file board's page draws. */
 export interface FileBoardPage {
   readonly repo: FoundRepo["detail"];
+  readonly repoId: FoundRepo["repoId"];
   readonly openPulls: FoundRepo["openPulls"];
   /** The repository, `owner/name`. */
   readonly name: string;
@@ -27,6 +30,10 @@ export interface FileBoardPage {
   /** A view's address, by its number. */
   readonly tabHref: (n: number) => string;
   readonly warnings: readonly string[];
+  /** The view as views.yaml has it: what a save changes. */
+  readonly saved: SavedView;
+  /** The viewer may change the views, each change a commit to views.yaml (contents:write). */
+  readonly canViews: boolean;
   /** The schema's and views.yaml's paths, null where the board uses the default. */
   readonly sources: {
     readonly schema: string | null;
@@ -114,12 +121,18 @@ export async function fileBoardPage(
   };
   return {
     repo: found.detail,
+    repoId: found.repoId,
     openPulls: found.openPulls,
     name,
     project,
     page,
     tabHref: (n) => fileViewPath(name, project, read.slugs[n - 1] ?? "board"),
     warnings: read.warnings,
+    saved: read.saved,
+    canViews:
+      Astro.locals.me !== null &&
+      found.detail.defaultBranch !== null &&
+      viewerCan(found.detail, "contents:write"),
     sources: read.sources,
     pending: read.pending,
     truncated: read.truncated,

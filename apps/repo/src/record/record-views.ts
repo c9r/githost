@@ -121,7 +121,8 @@ async function changeViews(
     );
   // A project with no file of its own starts one from the views it inherits: one it can't read
   // would start a file that hides every one of them, so that's refused.
-  let inherited: ViewsFile.SavedView[] = [];
+  // With none to inherit, it starts from the built-in board, so the tab the page showed is still there.
+  let inherited: ViewsFile.SavedView[] = [ViewsFile.BUILT_IN];
   if (!fromOwn && nearest !== undefined) {
     if (nearest.text === null)
       RecordWrites.fail(

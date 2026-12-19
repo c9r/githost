@@ -8,7 +8,7 @@
 
 import type * as Projects from "../projects/projects";
 import type { ColumnLook } from "./record-schema";
-import type { SavedView } from "./record-views-file";
+import { BUILT_IN, type SavedView } from "./record-views-file";
 import * as Record_ from "./record.ts";
 
 /** One issue file, as the board read holds it. */
@@ -337,11 +337,10 @@ function viewOf(
       startField: named(v.start) ?? FIELD.start,
       targetField: named(v.target) ?? FIELD.due,
       zoom,
-      markers: (v.markers ?? []).flatMap((m) => {
+      markers: (v.markers ?? []).flatMap((m): Projects.RoadmapMarker[] => {
+        if (m.toLowerCase() === "milestone") return [{ kind: "milestone" }];
         const fieldId = named(m);
-        return fieldId === undefined
-          ? []
-          : [{ kind: "date" as const, fieldId }];
+        return fieldId === undefined ? [] : [{ kind: "date", fieldId }];
       }),
     },
     columns: {
@@ -362,9 +361,7 @@ function viewOf(
 /** The views: views.yaml's, in its order, numbered from 1; a board by Status when it has none. */
 function viewsOf(input: FileBoardInput): Projects.ViewVal[] {
   const saved: readonly SavedView[] =
-    input.views.length > 0
-      ? input.views
-      : [{ name: "Board", slug: "board", layout: "board", query: "" }];
+    input.views.length > 0 ? input.views : [BUILT_IN];
   return saved.map((v, i) => viewOf(input, v, i + 1));
 }
 

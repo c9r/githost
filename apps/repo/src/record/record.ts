@@ -946,8 +946,8 @@ interface FileGrid {
   };
   /** views.yaml's warnings, and the schema's. */
   readonly warnings: readonly string[];
-  /** The view as views.yaml has it, null for the built-in board no file holds: what a save changes. */
-  readonly saved: ViewsFile.SavedView | null;
+  /** The view as views.yaml has it (the built-in board where there's no file): what a save changes. */
+  readonly saved: ViewsFile.SavedView;
   /** Where a saved view goes: this project's own views.yaml. */
   readonly viewsFile: string;
   /** The index is behind the default branch: the page says it's catching up. */

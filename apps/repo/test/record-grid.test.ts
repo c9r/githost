@@ -7,6 +7,11 @@ import { describe, expect, it } from "vitest";
 import { grid } from "../src/projects/projects-grid.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import * as RecordGrid from "../src/record/record-grid.ts";
+import {
+  parseViews,
+  writeViews,
+  type ViewOp,
+} from "../src/record/record-views-file.ts";
 import type { ColumnLook } from "../src/record/record-schema.ts";
 
 const look = (
@@ -172,5 +177,68 @@ describe("a file board as a Project", () => {
     expect(more.find((f) => f.name === "estimate")?.fieldId).toBe(
       RecordGrid.sumFieldId("estimate"),
     );
+  });
+});
+
+describe("a view's own settings in views.yaml", () => {
+  const text =
+    "# Ours.\nviews:\n  - name: By project\n    columns: project\n    slice: label\n    sums: [count]\n    sort: -due, title\n    # Kept.\n    theirs: 1\n  - name: Plan\n    layout: roadmap\n    start: due\n    markers: [milestone, start]\n";
+  const read = (t: string) =>
+    RecordGrid.viewsOf({ ...INPUT, views: parseViews(t).views });
+
+  it("are the Project's: columns, slice, sums, two sorts, a roadmap's fields and markers", () => {
+    const { project, labels, title, start, due } = RecordGrid.FIELD;
+    const [board, plan] = read(text);
+    expect(board).toMatchObject({
+      verticalGroupBy: [project],
+      sliceBy: labels,
+      fieldSums: { fields: [], count: true },
+      sortBy: [
+        { fieldId: due, direction: "desc" },
+        { fieldId: title, direction: "asc" },
+      ],
+    });
+    expect(plan?.roadmap).toMatchObject({
+      startField: due,
+      targetField: due,
+      markers: [{ kind: "milestone" }, { kind: "date", fieldId: start }],
+    });
+  });
+
+  it("are saved in place, and a tab goes after any other, the comments with it", () => {
+    const [was] = parseViews(text).views;
+    if (was === undefined) throw new Error("no view");
+    const { name, slug: _, ...settings } = was;
+    const { slice: _slice, ...unsliced } = settings;
+    const saved = writeViews(text, {
+      op: "save",
+      name,
+      was: settings,
+      view: { ...unsliced, sums: [] },
+    });
+    if ("refused" in saved) throw new Error(saved.refused);
+    expect(saved.text).toContain("# Kept.\n    theirs: 1");
+    expect(read(saved.text)[0]).toMatchObject({
+      sliceBy: null,
+      fieldSums: { fields: [], count: false },
+    });
+    const names = (change: ViewOp) => {
+      const w = writeViews(text, change);
+      return "refused" in w
+        ? w.kind
+        : parseViews(w.text).views.map((v) => v.name);
+    };
+    expect(names({ op: "place", name: "Plan", after: null })).toEqual([
+      "Plan",
+      "By project",
+    ]);
+    expect(names({ op: "place", name: "By project", after: "Plan" })).toEqual([
+      "Plan",
+      "By project",
+    ]);
+    expect(names({ op: "place", name: "Plan", after: "Gone" })).toBe(
+      "conflict",
+    );
+    expect(names({ op: "place", name: "Plan", after: "Plan" })).toBe("invalid");
   });
 });

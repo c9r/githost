@@ -17,7 +17,7 @@ const name = repoParam(Astro.params);
 const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
 // A file board view named Board (…/-/views/board) ends here too: it's the file board's, not this redirect's.
 const asked = fileBoardRoute(`${project}/board`);
-if (asked !== undefined && Astro.request.method === "POST") return await fileBoardWrite(Astro, name);
+if (asked !== undefined && Astro.request.method === "POST") return await fileBoardWrite(Astro, name, asked.project, asked.view);
 const fileBoard = asked === undefined ? null : await fileBoardPage(Astro, name, asked.project, asked.view);
 if (fileBoard instanceof Response) return fileBoard;
 const route = projectRoute(project === "" ? "board" : `${project}/board`);

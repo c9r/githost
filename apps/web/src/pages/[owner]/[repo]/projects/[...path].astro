@@ -22,7 +22,7 @@ const name = repoParam(Astro.params);
 // /projects/<path>/-/views/<slug>: the file board drawn with the Projects' own parts, at its own address
 // until it does everything the board above does (file-board-page.ts).
 const asked = fileBoardRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
-if (asked !== undefined && Astro.request.method === "POST") return await fileBoardWrite(Astro, name);
+if (asked !== undefined && Astro.request.method === "POST") return await fileBoardWrite(Astro, name, asked.project, asked.view);
 const fileBoard = asked === undefined ? null : await fileBoardPage(Astro, name, asked.project, asked.view);
 if (fileBoard instanceof Response) return fileBoard;
 const route = projectRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));

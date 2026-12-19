@@ -849,22 +849,6 @@ export async function boardPage(
       op === "view-add" || op === "view-rename"
         ? { op, name: form("to") }
         : undefined;
-    // What the person asked for, for the flash's words, whatever the repo is sent.
-    const asked = change;
-    // No views.yaml anywhere: the tab is the page's built-in view, which no file holds, so the repo
-    // can't save or rename it. Either starts the file with that one view, saved (as old main did).
-    if (viewsRead.source === null && change.op === "save")
-      change = {
-        op: "add",
-        view: { ...change.view, name: cur.name },
-        after: null,
-      };
-    else if (viewsRead.source === null && change.op === "rename")
-      change = {
-        op: "add",
-        view: { ...settingsOf(cur), name: change.to },
-        after: null,
-      };
     // One call: the repo applies the change to the views.yaml it reads (a project's first file
     // starts from the views it inherits), commits against that blob, and refuses a save of a view
     // changed since `was` (409) or a change the file can't take (422), saying why.
@@ -892,15 +876,15 @@ export async function boardPage(
     }
     // The commit's message, as the repo writes it (record-views-file), for the page's flash.
     const message =
-      asked.op === "save"
-        ? `Save view: ${asked.name}`
-        : asked.op === "add"
-          ? `Add view: ${asked.view.name}`
-          : asked.op === "rename"
-            ? `Rename view: ${asked.name} to ${asked.to}`
-            : asked.op === "move"
-              ? `Move view ${asked.by < 0 ? "left" : "right"}: ${asked.name}`
-              : `Delete view: ${asked.name}`;
+      change.op === "save"
+        ? `Save view: ${change.name}`
+        : change.op === "add"
+          ? `Add view: ${change.view.name}`
+          : change.op === "rename"
+            ? `Rename view: ${change.name} to ${change.to}`
+            : change.op === "move"
+              ? `Move view ${change.by < 0 ? "left" : "right"}: ${change.name}`
+              : `Delete view: ${change.name}`;
     const to = slugHref(
       w.slug,
       viewsFile.views[0]?.slug === w.slug &&
