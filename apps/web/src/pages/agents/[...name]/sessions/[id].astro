@@ -217,7 +217,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     <section aria-labelledby="tx-h" class="ss-conv">
       <h2 id="tx-h" class="sr-only">Conversation</h2>
       {read.transcriptDeleted ? (
-        <p class="ss-deleted">Its transcript was deleted for good. githost keeps only when the session began and ended, where it ran, and what it did on githost.</p>
+        <p class="ss-deleted">Its transcript was deleted for good. What the agent was asked to do and the messages sent to it stay, with when the session began and ended, where it ran, and what it did on githost.</p>
       ) : first === null ? (
         <p class="tx-empty">
           {read.answersSince
@@ -230,7 +230,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     {confirmDelete ? (
       <section id="delete" class="ss-delete" aria-labelledby="delete-h">
         <h2 id="delete-h" class="ss-h">Delete this transcript for good?</h2>
-        <p>Everything githost holds of this conversation goes, for everyone, and can't be brought back. Nothing more of it will be taken{isLive ? ", though the session goes on" : ""}. githost keeps when it began and ended, where it ran, and what it did on githost.</p>
+        <p>The transcript goes, for everyone, and can't be brought back. Nothing more of it will be taken{isLive ? ", though the session goes on" : ""}. What the agent was asked to do and the messages sent to it stay, with when it began and ended, where it ran, and what it did on githost.</p>
         <form method="post" action={here} class="ss-delete-row">
           <Button type="submit" size="sm" variant="danger" name="action" value="delete-transcript">Delete for good</Button>
           <Button size="sm" href={here}>Keep it</Button>

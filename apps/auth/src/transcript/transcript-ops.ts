@@ -354,8 +354,9 @@ async function requireReader(
   const own = AccountOps.isSelf(access) || AccountOps.isPersonOwner(access);
   const from = SessionSql.selectFrom(context.sql, { accountId, id: session });
   const chain = AgentsSql.selectTree(context.sql, accountId)?.chain ?? [];
-  // An organization's agent: its chain ends in the person who made it, who isn't its owner.
-  const orgOwned = chain.at(-1) !== context.entity.ownerId;
+  // An organization's agent: its chain ends in the person who made it, who isn't its owner. No tree
+  // row (no chain) is never one.
+  const orgOwned = chain.length > 0 && chain.at(-1) !== context.entity.ownerId;
   if (
     !own &&
     orgOwned &&
