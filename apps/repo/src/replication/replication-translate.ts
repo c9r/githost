@@ -2,8 +2,6 @@
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
 import * as AuditSql from "@githost/lib/audit-sql";
-import type * as DefaultChecks from "../default-checks/default-checks.ts";
-import * as DefaultChecksSql from "../default-checks/default-checks-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsChecks from "../pulls/pulls-checks.ts";
@@ -54,20 +52,6 @@ function facts(sql: SqlStorage, repo: Repo.Val): Outgoing {
     archived: repo.settings.archived,
     publicStatuses: repo.settings.publicStatuses,
   };
-}
-
-/** Whether its default branch passes, as last sent, for a Tenant that starts its row; none before the first. */
-function checks(sql: SqlStorage, repo: Repo.Val): Outgoing[] {
-  const sent = DefaultChecksSql.selectSent(sql);
-  return sent === null
-    ? []
-    : [
-        {
-          type: "repo/checks",
-          repoId: repo.repoId,
-          checks: JSON.parse(sent) as DefaultChecks.Val,
-        },
-      ];
 }
 
 /**
@@ -317,7 +301,7 @@ function translate(
     case "repo.deleted":
       return [{ type: "repo/deleted", repoId }];
     case "repo.restored":
-      return [created(repo), facts(sql, repo), ...checks(sql, repo)];
+      return [created(repo), facts(sql, repo)];
     case "repo.purged":
       return [
         {
@@ -412,4 +396,4 @@ function translate(
   return out;
 }
 
-export { NONE_ADDED, checks, created, facts, feedRef, review, translate };
+export { NONE_ADDED, created, facts, feedRef, review, translate };

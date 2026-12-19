@@ -6,7 +6,6 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
-import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -245,9 +244,6 @@ function applyRefs(
     now,
   );
   const defaultRef = HEADS + access.context.entity.defaultBranch;
-  // Whether the default branch passes is its newest checked commit's answer (Home).
-  if (results.some((r) => r.ok && r.name === defaultRef))
-    DefaultChecksOps.tipMoved(access.context, now);
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
   const by = pusherOf(access, write);

@@ -6,7 +6,6 @@
 // past, and kept whole: `POST /ingest/replay` applies it again once a deploy has fixed the cause.
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
 // throws denies its agent (fails closed) or, where it can't, stalls the stream as before (AUTHORITY).
-import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { failedCause, failedWhy } from "@githost/lib/failed-turn";
 import { HttpError, errorText } from "@githost/lib/http-error";
@@ -227,44 +226,6 @@ function labelOf(v: unknown): Reviews.Label | null {
         deleted: v.deleted,
       }
     : null;
-}
-
-const BRANCH_STATES = ["passing", "failing", "none"] as const;
-const NEWER = ["checking", "unchecked"] as const;
-
-/** Whether a default branch passes, as repo/checks carries it. */
-function checksOf(v: unknown): DefaultChecks.Val | null {
-  if (!isObject(v)) return null;
-  const state = BRANCH_STATES.find((s) => s === v.state);
-  const newer = v.newer === null ? null : NEWER.find((n) => n === v.newer);
-  const check = v.check === null ? null : checkOf(v.check);
-  const on = v.on === null ? null : onOf(v.on);
-  return state !== undefined &&
-    newer !== undefined &&
-    check !== undefined &&
-    on !== undefined &&
-    isIntOrNull(v.since) &&
-    (v.commit === null || isStr(v.commit))
-    ? { state, since: v.since, commit: v.commit, check, newer, on }
-    : null;
-}
-
-function checkOf(v: unknown): DefaultChecks.Check | undefined {
-  return isObject(v) &&
-    isStr(v.name) &&
-    (v.url === null || isStr(v.url)) &&
-    isIntOrNull(v.run)
-    ? { name: v.name, url: v.url, run: v.run }
-    : undefined;
-}
-
-function onOf(v: unknown): DefaultChecks.On | undefined {
-  return isObject(v) &&
-    isInt(v.number) &&
-    isStr(v.title) &&
-    typeof v.isPull === "boolean"
-    ? { number: v.number, title: v.title, isPull: v.isPull }
-    : undefined;
 }
 
 /** Who a review/upsert adds: its mentions, at most the Repo's 50 a text, and a comment's author. */
@@ -550,12 +511,6 @@ function parseEvent(v: unknown): StreamEvent | null {
               : { publicStatuses: v.publicStatuses }),
           }
         : null;
-    case "repo/checks": {
-      const checks = checksOf(v.checks);
-      return isInt(v.repoId) && checks !== null
-        ? { ...base, type: v.type, repoId: v.repoId, checks }
-        : null;
-    }
     case "repo/label": {
       const label = labelOf(v.label);
       return isInt(v.repoId) && label !== null
@@ -717,7 +672,6 @@ function applyEvent(
     case "repo/renamed":
     case "repo/visibility":
     case "repo/facts":
-    case "repo/checks":
     case "repo/label":
     case "repo/deleted":
     case "repo/removed":
@@ -939,10 +893,6 @@ function applyEvent(
         archived: e.archived ?? null,
         publicStatuses: e.publicStatuses ?? null,
       });
-      return true;
-    case "repo/checks":
-      // As with facts: a repository not listed here takes none, and its restore sends them.
-      DirectorySql.setChecks(sql, e.repoId, e.checks);
       return true;
     case "repo/label":
       ReviewsSql.putLabel(sql, e.repoId, e.label);
@@ -1179,7 +1129,6 @@ const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
   "repo/renamed",
   "repo/visibility",
   "repo/facts",
-  "repo/checks",
 ]);
 
 /** Apply one readable event: undefined when it applied, else why it's refused (or it throws: AUTHORITY). */
