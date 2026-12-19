@@ -57,14 +57,15 @@ import { takeTurn, type Turn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
-// test:api in two shards, each on its own host: tests/api/run.ts --shard API_FIRST, and
-// --skip API_FIRST (every other part of its PARTS, including any added later). search waits
-// ~90 s on its queue whatever the load and needs accounts (run.ts's NEEDS); the rest is CPU-bound.
-// Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
-// whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
+// test:api in three shards, each on its own host (and in --plan its own machine): the parts API_FIRST names,
+// those API_WAITS names, and --skip for every other part of tests/api/run.ts's PARTS, including any added later.
+// A part prints how long it took ("INFO part ci: ..."), which is what they're balanced by: ci, settle and wakes
+// take over half of what used to be one shard of 23 minutes, most of it waiting. On one machine, hosts side by
+// side slow each other's CPU-bound parts 3-7x, so there api/3 starts when api/1 ends. `--no-api-shards` runs
 // test:api whole instead.
 // limits (tests/api/limits.ts) and plans (tests/api/plans.ts) serve their own hosts; they run while search's queue wait leaves the CPU idle.
 const API_FIRST = "accounts,search,limits,plans";
+const API_WAITS = "ci,settle,wakes";
 
 /** A suite: its command, and when and how it runs. */
 interface Suite {
@@ -103,11 +104,18 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
         prebuilt: true,
       },
     ]
-  : ["--shard", "--skip"].map((flag, i) => ({
+  : (
+      [
+        ["--shard", API_FIRST],
+        ["--skip", `${API_FIRST},${API_WAITS}`],
+        ["--shard", API_WAITS],
+      ] as const
+    ).map(([flag, parts], i) => ({
       name: `api/${i + 1}`,
       group: "api",
-      cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
+      cmd: [node, "tests/api/run.ts", "--serve", flag, parts],
       prebuilt: true,
+      after: i === 2 ? "api/1" : undefined,
     }));
 /**
  * unit, split for CI jobs that each run one part beside the others (`--only unit/1`, … `--only unit/6`), each on a
@@ -438,6 +446,7 @@ if (args.includes("--plan")) {
     ["cargo", "clippy"],
     ["api/1", "api"],
     ["api/2"],
+    ["api/3"],
     ["web", "battery", "gh"],
     ["billing", "backup", "backup-scheduled", "rows"],
     ["serve"],
