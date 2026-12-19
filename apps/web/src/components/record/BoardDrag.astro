@@ -25,9 +25,13 @@
  * `[data-column]`, which hold items `[data-path][data-movable]` with `data-title` and `data-rank`, each with a link.
  * A `[data-board-flash]` above the board holds the page's outcome.
  */
+import LostSave from "../LostSave.astro";
 ---
+<LostSave />
 <div id="board-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <script>
+  import { type Answer, showLost } from "../../lib/lost-save";
+
   // A move by the Move menu comes back as a page whose address names its outcome: take that out, so a
   // reload shows no old flash. The carry of recent moves stays (as after a drag).
   {
@@ -413,6 +417,7 @@
     const path = item.dataset.path ?? "";
     queue = queue.then(async () => {
       let doc: Document | null = null;
+      let answer: Answer | null = null;
       try {
         const action = document.querySelector<HTMLElement>("[data-board]")?.dataset.action ?? board.dataset.action ?? location.href;
         const res = await fetch(action, {
@@ -420,9 +425,11 @@
           body: new URLSearchParams({ ...fields, path }),
           credentials: "same-origin",
         });
+        answer = res;
         doc = new DOMParser().parseFromString(await res.text(), "text/html");
         // The page's address keeps the carry of recent moves, not the outcome: a reload shows no old flash.
-        if (res.ok) {
+        // Only a board's: signed out, the answer is the sign-in page, and this page's address must stand.
+        if (res.ok && doc.querySelector("[data-board]") !== null) {
           const u = new URL(res.url);
           for (const k of ["moved", "said", "now", "first", "uc", "ur"]) u.searchParams.delete(k);
           history.replaceState(history.state, "", u);
@@ -436,7 +443,7 @@
       if (doc === null || doc.querySelector("[data-board]") === null) {
         item.classList.remove("saving");
         if (note !== null) note.hidden = true;
-        say("Couldn't reach githost, so the move wasn't saved. Reload to see the board as it stands.");
+        showLost(document.querySelector("[data-board-flash]"), answer);
         return;
       }
       // Keep the answer's carry for the next drop even while this page is left as it is.

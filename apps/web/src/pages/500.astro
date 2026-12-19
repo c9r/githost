@@ -19,7 +19,7 @@ import Layout from "../layouts/Layout.astro";
 import { COPY } from "../lib/brand-copy";
 import { dashboardPath } from "../lib/format";
 import { TOP_LEVEL } from "../lib/nav";
-import { UPDATING_RELOAD_S, isChangeover } from "../lib/changeover";
+import { NOT_SAVED, UPDATING_RELOAD_S, isChangeover } from "../lib/changeover";
 interface Props { error?: unknown }
 const { error } = Astro.props;
 const signedIn = Astro.locals.me !== null;
@@ -39,7 +39,9 @@ const status = updating ? 503 : error instanceof HttpError && (error.status === 
 Astro.response.status = status;
 if (updating) {
   Astro.response.headers.set("retry-after", String(UPDATING_RELOAD_S));
-  if (!sent) Astro.response.headers.set("refresh", String(UPDATING_RELOAD_S));
+  // A script that posted can't read the page's words: the header tells it (lib/lost-save.ts).
+  if (sent) Astro.response.headers.set(NOT_SAVED, "updating");
+  else Astro.response.headers.set("refresh", String(UPDATING_RELOAD_S));
   Astro.response.headers.set("cache-control", "no-store");
 }
 const message = status === 500 && error instanceof Error && error.message !== "" ? error.message : undefined;
