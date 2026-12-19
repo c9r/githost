@@ -4927,6 +4927,10 @@ interface FakeReach {
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
   readonly roles: Readonly<Record<number, Reach.Role>>;
+  /** Who may read scout's sessions besides mona, its person. */
+  readonly sees?: readonly number[] | undefined;
+  /** acceptance/pin is public: anyone reads it. */
+  readonly open?: boolean | undefined;
   /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
   readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
   /** What scout's own grant limits it to; undefined: nothing. */
@@ -4967,6 +4971,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
+      sees: viewer === 101 || reach.sees?.includes(viewer ?? 0) === true,
     } satisfies Session.Reach,
   };
 }
@@ -5059,6 +5064,28 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
   return { status: 200, body: { roles } satisfies Reach.RolesAnswer };
 }
 
+/** A Tenant's `GET /reach/mentioned` for a comment box: S(api, reach) on the viewer's seal. */
+async function fakeTenantMentioned(s: Sent, reach: FakeReach): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", REACH);
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  const viewer =
+    acting !== null && acting.kind === "on" && "id" in acting.claims
+      ? acting.claims.id
+      : 0;
+  const agentId = Number(
+    new URL("https://t" + s.path).searchParams.get("agentId"),
+  );
+  const reads = reach.open === true || reach.roles[viewer] !== undefined;
+  return {
+    status: 200,
+    body: {
+      reads,
+      works: reads && reach.roles[agentId] !== undefined,
+    } satisfies Reach.MentionedAnswer,
+  };
+}
+
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
@@ -5148,10 +5175,15 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
                 ? { status: 200, body: PLACES_STATE }
                 : s.path === "/reach/roles"
                   ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-                  : ((options.orgReads === true
-                      ? await fakeOrgReach(s)
-                      : undefined) ??
-                    (await fakeTenant(s, grantFailures, options.granted)))),
+                  : s.path.startsWith("/reach/mentioned?")
+                    ? await fakeTenantMentioned(
+                        s,
+                        options.reach ?? REACH_DEFAULT,
+                      )
+                    : ((options.orgReads === true
+                        ? await fakeOrgReach(s)
+                        : undefined) ??
+                      (await fakeTenant(s, grantFailures, options.granted)))),
           ),
       },
       RepoDomain: {
