@@ -16,6 +16,7 @@ import {
   type Line,
   MAX_TURNS,
   Meter,
+  HELD_ASK_MS,
   Purse,
   Refused,
   SPENT,
@@ -1986,6 +1987,50 @@ void describe("the budget", () => {
     assert.equal(await ask(false), undefined);
   });
 
+  void test("a held session asks less and less often while githost is away, and hears soon after it's back", async () => {
+    let at = 0;
+    let down = true;
+    const asked: number[] = [];
+    const said: string[] = [];
+    const p = new Purse(
+      async () => {
+        asked.push(at);
+        if (down) throw new Error("githost is away");
+        return { budget: 10, spent: 0, headroom: 10 };
+      },
+      () => "s1",
+      (text) => void said.push(text),
+      () => at,
+    );
+    const pass = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) {
+        at += 1000;
+        await p.askAgain(async () => undefined);
+      }
+    };
+    const wait = async (flush: Promise<void>) => await flush;
+    await pass(10);
+    assert.deepEqual(asked, [], "nothing held, nothing asked");
+    assert.equal(await p.ask(false, wait, true), UNKNOWN);
+    asked.length = 0;
+    await pass(600);
+    assert.equal(asked[0], 11_000, "the first time, at once");
+    const gaps = asked.slice(1).map((a, i) => a - (asked[i] ?? 0));
+    assert.ok(Math.max(...gaps) <= HELD_ASK_MS, `gaps ${gaps.join(" ")}`);
+    assert.ok(Math.min(...gaps.slice(5)) >= HELD_ASK_MS / 2);
+    // Each second, it would have been 600.
+    assert.ok(asked.length <= 45, `asked ${String(asked.length)} times`);
+    // A person's prompt asks at once, whatever the wait.
+    const before = asked.length;
+    assert.equal(await p.ask(false, wait, true), UNKNOWN);
+    assert.equal(asked.length, before + 1);
+    down = false;
+    await pass(HELD_ASK_MS / 1000);
+    assert.equal(p.waiting, false);
+    assert.equal(said.length, 1);
+    assert.equal(await p.ask(false, wait, true), undefined);
+  });
+
   void test("reads the budget from report_usage's answer", () => {
     const budget = { budget_usd: 10, spent_usd: 4, headroom_usd: 5 };
     assert.deepEqual(parseBudget({ budget }), {
@@ -2404,7 +2449,8 @@ void describe("in Claude Code", () => {
       assert.equal(sent, 0);
 
       silent.delete("report_usage"); // the long-poll still isn't answered
-      await pass(20_000);
+      // The try still out gives up after 15 s, and the next may wait HELD_ASK_MS.
+      await pass(15_000 + HELD_ASK_MS + 1_000);
       assert.ok(said.some((t) => t.includes("go on from where you stopped")));
       assert.equal((await request()).answer, "…");
       assert.equal(sent, 1);

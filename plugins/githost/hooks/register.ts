@@ -1105,6 +1105,13 @@ export function renderSpent(b: Budget, now = Date.now()): string {
 const LOWERED_RECENT_MS = 600_000;
 
 /**
+ * The longest a held session goes before it asks githost again. Every held session asks, so with an
+ * outage or a rate limit, asking each second would help keep githost down. A person who's there waits
+ * for none of this: their next prompt asks at once.
+ */
+export const HELD_ASK_MS = 30_000;
+
+/**
  * Said once as the end nears, while there's still enough left to push. Never "stop" or "end your
  * turn": agents do as it says, and stopped with a third of their budget left (sh-sysdog's run 3).
  */
@@ -1151,6 +1158,10 @@ export class Purse {
   private said = false;
   /** A request was held because githost had never said what's left. */
   waiting = false;
+  /** While held: the asks githost hasn't answered, and when the next may go. */
+  private asks = 0;
+  private askAt = 0;
+  private asking = false;
 
   readonly meter: Meter;
   private readonly say: (text: string) => void;
@@ -1188,7 +1199,30 @@ export class Purse {
     this.budget = budget;
     if (!this.waiting) return;
     this.waiting = false;
+    this.asks = 0;
+    this.askAt = 0;
     this.say("githost answers again: go on from where you stopped.");
+  }
+
+  /**
+   * Each second: a held session asks githost again, at once and then after twice as long each time,
+   * up to HELD_ASK_MS. Each wait is cut by up to half at random, so sessions held together don't all
+   * ask together. `known` reads the session, which a report needs.
+   */
+  async askAgain(known: () => Promise<void>): Promise<void> {
+    if (!this.waiting || this.asking || this.now() < this.askAt) return;
+    this.asking = true;
+    try {
+      await known();
+      await this.meter.flush();
+    } finally {
+      this.asking = false;
+      if (this.waiting) {
+        this.asks++;
+        const wait = Math.min(HELD_ASK_MS, 1000 * 2 ** this.asks);
+        this.askAt = this.now() + wait * (1 - Math.random() / 2);
+      }
+    }
   }
 
   /**
@@ -2446,8 +2480,7 @@ export function register(on: On): void {
       c.dropMachinery = (await $.env.get("GITHOST_MACHINERY")) !== "keep";
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
-        if (purse?.waiting === true)
-          void c.known().then(() => purse?.meter.flush());
+        void purse?.askAgain(() => c.known()).catch(() => undefined);
         // Apart from the long-poll, which may be waiting: what has piled up a minute goes in.
         void c.due().catch(() => undefined);
         return c.tick();
