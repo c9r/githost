@@ -427,6 +427,29 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
+    /** A raw body posted as a page's script sends one, such as a file the upload page streams ahead of its commit. */
+    async send(path: string, body: Uint8Array): Promise<Page> {
+      const res = await fetch(BASE + path, {
+        method: "POST",
+        body: new Uint8Array(body).buffer,
+        headers: {
+          origin: BASE,
+          "cf-connecting-ip": address,
+          "content-type": "application/octet-stream",
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
+        redirect: "manual",
+      });
+      budget.record("POST", path, res, cookie);
+      store(res);
+      return {
+        status: res.status,
+        location: res.headers.get("location"),
+        setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
+        html: await res.text(),
+      };
+    },
   };
 }
 
@@ -1635,7 +1658,7 @@ jobs:
     },
   );
   await check(
-    "Hide whitespace: a reader's choice posts, is remembered and comes back in the address",
+    "Hide whitespace and Split: a reader's choices post, are remembered and come back in the address",
     async () => {
       const path = "/acceptance/atlas/compare?base=main&head=web-hl";
       const shown = await b.get(path);
@@ -1668,6 +1691,37 @@ jobs:
           off.location === path &&
           (off.setCookie ?? "").includes("githost_diff_w=0"),
         `unticked: ${off.status} ${off.location} ${off.setCookie}`,
+      );
+      // Split: old beside new, chosen and remembered the same way, and unified is the plain address again.
+      const split = await b.post("/-/diff-view", { back: path, diff: "split" });
+      expect(
+        split.status === 303 &&
+          split.location === `${path}&diff=split` &&
+          (split.setCookie ?? "").includes("githost_diff_split=1"),
+        `split: ${split.status} ${split.location} ${split.setCookie}`,
+      );
+      const beside = await b.get(`${path}&diff=split`);
+      expect(
+        beside.status === 200 &&
+          /<table class="code split/.test(beside.html) &&
+          beside.html.includes("old beside new"),
+        `with ?diff=split the diff is old beside new: ${beside.status}`,
+      );
+      const unified = await b.post("/-/diff-view", {
+        back: `${path}&diff=split`,
+        diff: "unified",
+      });
+      expect(
+        unified.status === 303 && unified.location === path,
+        `unified: ${unified.status} ${unified.location}`,
+      );
+      // GitHub's form of the address, base...head, keeps the choices it was given.
+      const dots = await b.get(
+        "/acceptance/atlas/compare/main...web-hl?w=1&diff=split",
+      );
+      expect(
+        dots.status === 301 && dots.location === `${path}&w=1&diff=split`,
+        `base...head keeps w and diff: ${dots.status} ${dots.location}`,
       );
       // Somewhere else to go back to is refused: it comes back to the front page.
       const away = await b.post("/-/diff-view", {
@@ -2730,7 +2784,18 @@ jobs:
   // The runs the Actions checks and the subrequests check read. A check that needs them awaits
   // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
   const seedCi = once(async () => {
-    const main = must(commits[0], "atlas's first commit").oid;
+    // main as it is now, which the dispatched runs check out: an earlier check (an issue's or a pull's,
+    // when a filtered run puts it first) may have moved it since the seed read `commits`.
+    const main = must(
+      (
+        await api<{ sha: string }[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/commits?sha=main&per_page=1",
+          { auth: `Bearer ${ada.token}` },
+        )
+      )[0],
+      "atlas's main",
+    ).sha;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
       await api("POST", `${V3}/actions/workflows/${file}/dispatches`, {
@@ -5895,6 +5960,16 @@ jobs:
     "Upload files: one commit into the folder shown; a file someone changed since the page opened isn't replaced unseen",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the checks before haven't made `editing` with notes/hello.md.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+        mkdirSync(join(w, "notes"), { recursive: true });
+        writeFileSync(join(w, "notes", "hello.md"), "Hello.\n");
+        await git(w, "add", "notes/hello.md");
+        await git(w, "commit", "-qm", "A note to upload beside");
+        await git(w, "push", "-q", "-f", remote, "HEAD:refs/heads/editing");
+      }
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(tree.html.includes("Upload files"), "the files don't offer it");
       const here = `${R}/upload?ref=editing&path=${encodeURIComponent("notes")}`;
@@ -5968,6 +6043,39 @@ jobs:
       expect(
         r.status === 200 && r.html.includes("more than 1 MiB"),
         `too large: ${r.status} ${r.location}`,
+      );
+      // Larger than that, as the page's script sends it (#286): the file streamed on its own first,
+      // its worst case, then the commit naming it.
+      const large = new Uint8Array(2 << 20).map((_, i) => i % 251);
+      const sent = await b.send(`${R}/upload/file?ref=editing`, large);
+      const up = (sent.status === 201 ? JSON.parse(sent.html) : {}) as {
+        id?: string;
+        size?: number;
+      };
+      expect(
+        typeof up.id === "string" && up.size === large.length,
+        `sent ahead: ${sent.status} ${sent.html.slice(0, 200)}`,
+      );
+      const staged = new FormData();
+      staged.set("opened", opened(r.html));
+      staged.set("summary", "");
+      staged.set("description", "");
+      staged.set("target", "direct");
+      staged.set(
+        "staged",
+        JSON.stringify([{ name: "large.bin", id: up.id, size: large.length }]),
+      );
+      r = await b.post(here, staged);
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `staged: ${r.status} ${r.location}`,
+      );
+      await git(w, "fetch", "-q", remote, "editing");
+      expect(
+        (
+          await git(w, "ls-tree", "-l", "FETCH_HEAD", "notes/large.bin")
+        ).includes(` ${String(large.length)}\t`),
+        "the staged file isn't the bytes sent",
       );
     },
   );

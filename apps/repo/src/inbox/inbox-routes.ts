@@ -106,7 +106,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "replication")],
     subrequests: 2,
     summary:
-      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
+      "A Repo's notifications for this principal, in increasing seq order from its log's fan-out: applied in one transaction and acked, a resend acked again. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
     rows: { read: 30, written: 26 },
   },
   {
