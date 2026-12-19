@@ -2113,14 +2113,36 @@ function archiveByHand(
 /** The item, or 404; with `expect` given and not its updatedAt, ItemConflict. */
 function itemExpected(
   ctx: ProjectContext,
-  itemId: number,
+  found: Projects.ItemVal | undefined,
   expect: number | null,
   readable: Readable,
 ): Projects.ItemVal {
-  const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  const had = found ?? notFound();
   if (expect !== null && expect !== had.updatedAt)
-    throw new ItemConflict(withItem(ctx, itemId, readable));
+    throw new ItemConflict({ ...framed(ctx), item: seen(readable, had) });
   return had;
+}
+
+/**
+ * The item after a write that changed its row and set `sets`, built from what was read before it
+ * (`had`) and its row read again: one row, where reading the item whole reads every value it holds
+ * (up to MAX_FIELDS), which is what its answer carries.
+ */
+function itemAfter(
+  ctx: ProjectContext,
+  had: Projects.ItemVal,
+  sets: readonly {
+    readonly fieldId: number;
+    readonly stored: Stored | undefined;
+  }[],
+): Projects.ItemVal {
+  const row = ProjectsSql.selectItemRow(ctx.sql, had.itemId) ?? notFound();
+  const set = new Map(sets.map((x) => [x.fieldId, x.stored]));
+  const values = had.values.filter((v) => !set.has(v.fieldId));
+  for (const [fieldId, stored] of set)
+    if (stored !== undefined)
+      values.push(ProjectsSql.storedValue(fieldId, stored));
+  return { ...row, values: values.sort((a, b) => a.fieldId - b.fieldId) };
 }
 
 /** A stored value as the ValueSet that puts it back. */
@@ -2175,13 +2197,14 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, p.expect, readable);
+  const had = itemExpected(ctx, found, p.expect, readable);
   const fields = ProjectsSql.selectFields(ctx.sql);
   const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
@@ -2229,19 +2252,29 @@ async function patchItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
+  const now = itemAfter(ctx, had, sets);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId !== undefined && sets.some((x) => x.fieldId === statusId)) {
     const facts = Projects.contentFacts(had.content);
-    if (facts !== undefined) await tellStatus(ctx, facts, itemId);
+    if (facts !== undefined)
+      await tellStatus(ctx, facts, itemId, statusIn(ctx, now.values));
   }
-  return { ...withItem(ctx, itemId, readable), before };
+  return { ...framed(ctx), item: seen(readable, now), before };
 }
 
 /** The item's Status option now, by its id and name; null for none. */
 function statusOf(ctx: ProjectContext, itemId: number): Projects.ItemStatus {
+  return statusIn(ctx, ProjectsSql.selectItem(ctx.sql, itemId)?.values ?? []);
+}
+
+/** The Status option among `values`, by its id and name; null for none. */
+function statusIn(
+  ctx: ProjectContext,
+  values: readonly Projects.ItemValue[],
+): Projects.ItemStatus {
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId === undefined) return null;
-  const v = ProjectsSql.selectItem(ctx.sql, itemId)?.values.find(
+  const v = values.find(
     (x) => x.fieldId === statusId,
   );
   if (v?.kind !== "option") return null;
@@ -2259,12 +2292,13 @@ async function tellStatus(
   ctx: ProjectContext,
   facts: Projects.ContentFacts,
   itemId: number,
+  status: Projects.ItemStatus = statusOf(ctx, itemId),
 ): Promise<void> {
   await ctx.ports
     .status(facts.repoId, facts.number, {
       projectId: projectOf(ctx).id,
       itemId,
-      status: statusOf(ctx, itemId),
+      status,
     })
     .catch((error: unknown) => {
       console.error(
@@ -2280,18 +2314,19 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, move.expect, readable);
+  const had = itemExpected(ctx, found, move.expect, readable);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...withItem(ctx, itemId, readable), before };
+  return { ...framed(ctx), item: seen(readable, itemAfter(ctx, had, [])), before };
 }
 
 /**
