@@ -54,6 +54,35 @@ void test("a link is shown by its words", () => {
   ]);
 });
 
+void test("a line reads without its Markdown, and its match stays marked", () => {
+  const read = (line: string, word: string) =>
+    passage(line, [at(line, word)])
+      .map(([t, hit]) => (hit ? `<${t}>` : t))
+      .join("");
+  assert.equal(
+    read("- [How agents sleep](How-agents-sleep)", "agents"),
+    "How <agents> sleep",
+  );
+  assert.equal(
+    read('**Say "asleep" [only](x.md "why") once.** Not *before*.', "once"),
+    'Say "asleep" only <once>. Not before.',
+  );
+  assert.equal(
+    read("put to sleep. See ![a chart](https://a.test/x_(1).png) now", "now"),
+    "put to sleep. See a chart <now>",
+  );
+  // Code is shown as it's written, and a sum isn't emphasis.
+  assert.equal(
+    read("run `a ** b ** [[c]]` and 2*3*4 or x * y * z", "or"),
+    "run a ** b ** [[c]] and 2*3*4 <or> x * y * z",
+  );
+  // Found only in a link's address: shown where it is.
+  assert.equal(
+    read("the [prices](https://a.test/pricing)", "pricing"),
+    "the [prices](https://a.test/<pricing>)",
+  );
+});
+
 void test("a long paragraph is shown around its first match", () => {
   const line = `${"before ".repeat(100)}needle ${"after ".repeat(100)}`;
   const p = passage(line, [at(line, "needle")]);

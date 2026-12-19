@@ -66,6 +66,9 @@ export const BOUNDS = {
   getParent: 3,
   addSubIssue: 3,
   removeSubIssue: 3,
+  listDependencies: 3,
+  addBlockedBy: 3,
+  removeBlockedBy: 3,
   reprioritizeSubIssue: 3,
   importIssue: 3,
   lockIssue: 2,
@@ -946,6 +949,76 @@ export async function reprioritizeSubIssue(
   );
 }
 
+// ---- dependencies ----
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/dependencies/blocked_by` and `…/blocking`: the issues that
+ * block it, or that it blocks, the latest linked first. 3 calls.
+ */
+export async function listDependencies(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  side: "blocked_by" | "blocking",
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof issueShape>>> {
+  const span = spanOf({ ...q, cursor: undefined });
+  const skip = q.cursor === undefined ? span.skip : idKeyOf(q);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listDependencies(
+    collab(deps),
+    repo.id,
+    number,
+    side,
+    { limit: span.limit, skip },
+  );
+  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  return {
+    items: page.items.map((i) => issueShape(s, i)),
+    next: page.next === null ? null : cursorOf("id", skip + span.limit),
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/issues/:number/dependencies/blocked_by {issue_id}`: the blocked issue
+ * after. `issue_id` is the blocker's `id`, its number here, as for sub-issues. 3 calls.
+ */
+export async function addBlockedBy(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const by = issueIdOf(b, "issue_id");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.addBlockedBy(collab(deps), repo.id, number, by),
+  );
+}
+
+/** `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. */
+export async function removeBlockedBy(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  by: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.removeBlockedBy(collab(deps), repo.id, number, by),
+  );
+}
+
 const LOCK_REASONS = ["off-topic", "too heated", "resolved", "spam"] as const;
 
 /** `PUT /repos/:owner/:repo/issues/:number/lock {lock_reason?}` and `DELETE …/lock`. 2 calls. */
@@ -1025,7 +1098,7 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? d.commitOid
       : d.event === "referenced" || d.event === "merged"
         ? d.commitOid
-        : d.event === "head_ref_force_pushed"
+        : d.event === "head_ref_force_pushed" || d.event === "head_ref_pushed"
           ? d.after
           : null;
   return {
@@ -1067,6 +1140,13 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
           issue_type: d.typeName === null ? null : { name: d.typeName },
           prev_issue_type: d.fromName === null ? null : { name: d.fromName },
         }
+      : {}),
+    // GitHub's REST documents no fields for these: ours, the other issue's number.
+    ...(d.event === "blocked_by_added" || d.event === "blocked_by_removed"
+      ? { blocking_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      : {}),
+    ...(d.event === "blocking_added" || d.event === "blocking_removed"
+      ? { blocked_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
       : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed"

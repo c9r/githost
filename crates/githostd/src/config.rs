@@ -23,8 +23,9 @@ pub struct Config {
     pub plugin_dir: Option<PathBuf>,
     /// `--permission-mode` for sessions, if any.
     pub permission_mode: Option<String>,
-    /// The model a session starts on and how hard it thinks, in the harness's own words. Unset, the
-    /// harness's default, which for Claude Code depends on how it's signed in.
+    /// The model and effort for a job that names neither: only the wake of a session from before
+    /// githost chose them, since every start now says both. Unset, the harness's default, which for
+    /// Claude Code depends on how it's signed in.
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Repeat the launch flags on `claude --resume <id> --bg`. Claude Code's docs (2026-12) say
@@ -184,6 +185,8 @@ impl Config {
             idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
             // What's wrong (unsaved work, Claude not answering) is said in a report.
             report_secs: secs("GITHOSTD_REPORT_SECS", 240)?,
+            // Unset by githost: for a machine that refuses Unix sockets, as the tests' may.
+            helper: env("GITHOSTD_HELPER").filter(|v| !v.is_empty()),
             container: Some(Container {
                 gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
                 save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,

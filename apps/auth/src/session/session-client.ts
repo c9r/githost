@@ -3,6 +3,7 @@
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
 import type { Response as WorkersResponse } from "@cloudflare/workers-types";
+import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
@@ -192,6 +193,37 @@ async function getEnds(
     null,
   );
   return response.json<Session.Ends>();
+}
+
+/** `PUT /session/model`: choose the model and effort its next session starts on. */
+async function setSessionModel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.ModelBody,
+): Promise<ModelChoice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/session/model",
+    { json: body },
+  );
+  return response.json<ModelChoice>();
+}
+
+/** `GET /session/runs-on`: what the agent runs on, null where githost doesn't know, for one it made (auth `session`). */
+async function getRunsOn(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<ModelChoice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/runs-on",
+    null,
+  );
+  return response.json<ModelChoice>();
 }
 
 /** `GET /session/start-of`: what an agent's container start's codespace secrets are chosen by (auth `start-secrets`). */
@@ -443,8 +475,6 @@ async function getWholeTranscript(
   access: Client.AccountStreamAccess,
   ref: Account.Ref,
   session: string,
-  /** A download link's key (POST …/whole/link), the authority in place of the caller. */
-  key?: string,
 ): Promise<
   | {
       readonly ready: true;
@@ -455,35 +485,13 @@ async function getWholeTranscript(
   const response = await Client.callAccountStream(
     access,
     ref,
-    "/transcripts/" +
-      segment(session) +
-      "/whole" +
-      (key === undefined ? "" : query({ key })),
+    "/transcripts/" + segment(session) + "/whole",
   );
   if (response.status === 202)
     return await response.json<
       Extract<Session.TranscriptWholeState, { readonly ready: false }>
     >();
   return { ready: true, response };
-}
-
-/**
- * `POST /transcripts/:session/whole/link`: a key that opens the session's whole transcript, for a
- * while, to whoever holds it (program#390).
- */
-async function linkWholeTranscript(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  session: string,
-): Promise<Session.TranscriptWholeLink> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "POST",
-    "/transcripts/" + segment(session) + "/whole/link",
-    null,
-  );
-  return response.json<Session.TranscriptWholeLink>();
 }
 
 /** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
@@ -582,7 +590,6 @@ export {
   machine,
   wakeMachine,
   getWholeTranscript,
-  linkWholeTranscript,
   getSessionById,
   startSession,
   liftStop,
@@ -597,7 +604,9 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  getRunsOn,
   getStartOf,
+  setSessionModel,
   removeFolder,
   runnerDisk,
   runnerRemoved,

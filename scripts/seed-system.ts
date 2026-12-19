@@ -2230,21 +2230,12 @@ await says(
   );
   git(W, "push", "-q", "--force", "origin", `HEAD:${branch}`);
   // docs-writer, through MCP as agents write: the blob it read is its base.
-  const tree = await api<{ tree: { path: string; sha: string }[] }>(
-    "GET",
-    `/api/v3/repos/${ORG}/atlas.wiki/git/trees/${branch}?recursive=1`,
-    undefined,
-    rhea.token,
-  );
   await mcp(docs, "save_wiki_page", {
     repo: `${ORG}/atlas`,
     page: "Getting-Started",
     content:
       "# Getting Started\n\natlas needs Node 24 and pnpm.\n\n```sh\npnpm install\npnpm dev\n```\n\n## Your first lookup\n\n```sh\ncurl 'http://localhost:8787/?q=Zürich'\n```\n\nThe answer is the place's name as the gazetteer spells it, and its latitude and longitude. A place it can't find answers 404, with the nearest names it knows.\n\n## Next\n\nRead [[Architecture]] before you change the parser, and [[Release Process]] before your first pull request.\n",
-    base: must(
-      tree.tree.find((t) => t.path === "Getting-Started.md"),
-      "Getting-Started.md",
-    ).sha,
+    base: git(W, "rev-parse", "HEAD:Getting-Started.md").trim(),
     message: "Say what a miss answers, and where to read next",
   });
 }

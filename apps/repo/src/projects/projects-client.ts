@@ -212,6 +212,37 @@ async function itemTexts(
   return new Map(got.texts.map((t) => [t.itemId, t.body]));
 }
 
+/** GET /archive: the archived items, the latest archived first, by words of their titles. */
+async function listArchive(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  q: {
+    readonly query: string;
+    readonly first: number;
+    readonly after: string | undefined;
+  },
+): Promise<Projects.FramedArchive> {
+  const params = new URLSearchParams({
+    query: q.query,
+    first: String(q.first),
+  });
+  if (q.after !== undefined) params.set("after", q.after);
+  return (
+    await callProject(access, projectId, "GET", "/archive?" + params.toString())
+  ).json<Projects.FramedArchive>();
+}
+
+/** POST /archive: items archived, or brought back; the answer holds the ones it changed. */
+async function setArchived(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  p: Projects.ArchiveSet,
+): Promise<Projects.FramedArchived> {
+  return (
+    await callProject(access, projectId, "POST", "/archive", p)
+  ).json<Projects.FramedArchived>();
+}
+
 async function getItem(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -277,6 +308,134 @@ async function patchWorkflow(
       "PATCH",
       "/workflows/" + seg(number),
       p,
+    )
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** GET /insights's query, as projects-parse.ts parseInsightsQuery reads it. */
+function insightsParams(q: Projects.InsightsQuery): URLSearchParams {
+  const p = new URLSearchParams();
+  if (q.chart !== null) p.set("chart", String(q.chart));
+  if (q.layout !== null) p.set("layout", q.layout);
+  if (q.xField !== null) p.set("xField", String(q.xField));
+  if (q.groupField !== null)
+    p.set(
+      "groupField",
+      q.groupField.field === null ? "" : String(q.groupField.field),
+    );
+  if (q.sumField !== null)
+    p.set(
+      "sumField",
+      q.sumField.field === null ? "" : String(q.sumField.field),
+    );
+  if (q.filter !== null) p.set("filter", q.filter);
+  return p;
+}
+
+/** GET /insights: one chart drawn, and the saved charts. */
+async function insights(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  q: Projects.InsightsQuery,
+): Promise<Projects.Insights> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/insights?" + insightsParams(q).toString(),
+    )
+  ).json<Projects.Insights>();
+}
+
+/** POST /charts: a chart saved; its number. */
+async function createChart(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ChartSave,
+): Promise<number> {
+  return (
+    await (
+      await callProject(access, projectId, "POST", "/charts", c)
+    ).json<{ number: number }>()
+  ).number;
+}
+
+/** PATCH /charts/:n: part of a chart changed. */
+async function patchChart(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Partial<Projects.ChartSave>,
+): Promise<number> {
+  return (
+    await (
+      await callProject(access, projectId, "PATCH", "/charts/" + seg(number), p)
+    ).json<{ number: number }>()
+  ).number;
+}
+
+/** DELETE /charts/:n. */
+async function deleteChart(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<void> {
+  await callProject(access, projectId, "DELETE", "/charts/" + seg(number));
+}
+
+/** PUT /workflows/auto-archive: on or off, with its filter. */
+async function setAutoArchive(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  a: Projects.AutoArchiveSave,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(access, projectId, "PUT", "/workflows/auto-archive", a)
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** POST /workflows/auto-add: one made. */
+async function createAutoAdd(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  a: Projects.AutoAddSave,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(access, projectId, "POST", "/workflows/auto-add", a)
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** PATCH /workflows/auto-add/:n: its filter, or on or off. */
+async function patchAutoAdd(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.AutoAddPatch,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/workflows/auto-add/" + seg(number),
+      p,
+    )
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** DELETE /workflows/auto-add/:n. */
+async function deleteAutoAdd(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "DELETE",
+      "/workflows/auto-add/" + seg(number),
     )
   ).json<Projects.FramedWorkflows>();
 }
@@ -501,6 +660,27 @@ function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
   return p;
 }
 
+/** GET /access: every collaborator, and the base role on the Project. */
+async function accessOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedAccess> {
+  return (
+    await callProject(access, projectId, "GET", "/access")
+  ).json<Projects.FramedAccess>();
+}
+
+/** PUT /base-role: what every member of the organization may do here. */
+async function setBaseRole(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  role: Projects.ProjectRole | "none",
+): Promise<Projects.FramedAccess> {
+  return (
+    await callProject(access, projectId, "PUT", "/base-role", { role })
+  ).json<Projects.FramedAccess>();
+}
+
 /** updateProjectV2Collaborators (PUT /collaborators): every collaborator after it. */
 async function updateCollaborators(
   access: Projects.ProjectAccess,
@@ -573,6 +753,8 @@ export type { ItemWrite };
 export {
   gridOf as grid,
   pageOf as page,
+  accessOf as access,
+  setBaseRole,
   updateCollaborators,
   roadmapOf as roadmap,
   viewItems,
@@ -586,6 +768,14 @@ export {
   copyProject as copy,
   listWorkflows as workflows,
   patchWorkflow,
+  setAutoArchive,
+  createAutoAdd,
+  patchAutoAdd,
+  deleteAutoAdd,
+  insights,
+  createChart,
+  patchChart,
+  deleteChart,
   addItem,
   changed,
   createField,
@@ -598,11 +788,13 @@ export {
   getProject as get,
   linkRepo,
   listFields as fields,
+  listArchive as archive,
   listItems as items,
   itemTexts as texts,
   moveItem,
   patchField,
   patchItem,
   patchProject as patch,
+  setArchived,
   setFolder,
 };

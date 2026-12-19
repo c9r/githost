@@ -4,7 +4,7 @@
  * quiet line of what it's on and what it did since. Another owner's agent has what it may touch
  * beside it. Only what githost knows: nothing here says "idle".
  *
- * @example <AgentRow row={row} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
+ * @example <AgentRow row={row} links={work.links} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
  */
 import StatusText from "./StatusText.astro";
 import { accountPath, agentShown, profilePath, repoPath, sessionPath, sessionsPath } from "../lib/format";
@@ -14,9 +14,13 @@ import type { WorkRow } from "../lib/account/at-work";
 import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
+import WithLinks from "./statuses/WithLinks.astro";
 import Time from "./Time.astro";
+import type { RefsNow } from "../lib/status-refs";
 interface Props {
   row: WorkRow;
+  /** What the page's statuses point to (lib/status-links.ts). */
+  links: RefsNow;
   /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
   owner: string;
   /** What it did last; shown when it has said nothing since. */
@@ -26,7 +30,7 @@ interface Props {
   /** Every row in its list has the same reach, said once above it: the row leaves it out. */
   sameReach?: boolean;
 }
-const { row, owner, act, session } = Astro.props;
+const { row, links, owner, act, session } = Astro.props;
 const { agent, said, open } = row;
 const [first, ...others] = open;
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
@@ -48,7 +52,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       {session !== undefined && session.state !== "none" && <a class="agent-state" href={session.session ? sessionPath(agent.name, session.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={session.state} size="sm" /></a>}
       {said !== null && <Time at={said.at} />}
     </p>
-    {said !== null && <p class="agent-words"><StatusText text={said.text} /></p>}
+    {said !== null && <WithLinks said={said} links={links}><p class="agent-words"><StatusText text={said.text} home={said.issue?.repo} links={links} /></p></WithLinks>}
     {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
     {first !== undefined && (
       <div class="agent-open">
@@ -62,11 +66,9 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
         )}
       </div>
     )}
-    {((said !== null && said.issue !== null) || since !== undefined) && (
+    {since !== undefined && (
       <p class="agent-meta">
-        {said !== null && said.issue !== null && <>On <a href={said.issue.href}>{said.issue.text}</a> in {said.issue.where}{said.issue.closed && ", which is closed"}</>}
-        {said !== null && said.issue !== null && since !== undefined && " · "}
-        {since !== undefined && <>{said === null || said.issue === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></>}
+        {capital(since.text)} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} />
       </p>
     )}
   </div>

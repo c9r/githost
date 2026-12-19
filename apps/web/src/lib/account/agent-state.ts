@@ -2,7 +2,8 @@
 // rest, from what the page already read (its compact state, its newest session, its budget). The
 // header says it in a line; the "On" card says why it isn't working and offers the one next act.
 import * as Ending from "@githost/auth/ending";
-import type { AgentSession, Budget, Compact } from "../sessions";
+import { onMachine } from "@githost/auth/machine";
+import type { AgentSession, AsleepWhy, Budget, Compact } from "../sessions";
 
 /** Its state as a StateLabel's state and word, since when, and why it isn't working. */
 export interface AgentState {
@@ -18,6 +19,8 @@ export interface AgentState {
   readonly by: string | null;
   /** Why it isn't working, in a person's words (a sentence); null when it's working or was stopped. */
   readonly why: string | null;
+  /** When githost starts it again by itself (its Claude usage is back); absent when it won't. */
+  readonly until?: number | null;
   /** The session it's about, for a link; null for none. */
   readonly session: string | null;
   /** The one act beside it: start it again, fund it, or nothing (githost wakes it itself). */
@@ -63,6 +66,16 @@ export const fundedRecently = (fundedAt: number | null, now: number): boolean =>
  */
 export const UNHEARD = "Hasn't heard you";
 
+/** An asleep agent's state and word by what starts it again: funds, its Claude usage, or a person. */
+const AGAINST: Readonly<
+  Record<AsleepWhy["next"], Pick<AgentState, "state" | "label">>
+> = {
+  fund: { state: "exhausted", label: undefined },
+  wait: { state: "exhausted", label: "Out of Claude usage" },
+  restart: { state: "failed", label: "Failed" },
+  none: { state: "failed", label: "Failed" },
+};
+
 const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function agentState(f: AgentStateFacts): AgentState {
@@ -104,6 +117,28 @@ export function agentState(f: AgentStateFacts): AgentState {
         : compact.state === "running" || compact.state === "starting"
           ? "Working"
           : undefined;
+    // Asleep with something against it isn't done for now: its last turn was refused, or it waits
+    // on its Claude usage. Why is its session's to say, as its session page does.
+    const against =
+      !out && compact.state === "asleep" && newest?.id === compact.session
+        ? newest.asleepWhy
+        : null;
+    if (against !== null)
+      return {
+        ...AGAINST[against.next],
+        at: compact.since,
+        live: true,
+        by: null,
+        why: sentence(against.why),
+        until: against.until,
+        session: compact.session,
+        next: against.next,
+      };
+    const closed =
+      !out &&
+      compact.state === "asleep" &&
+      newest?.id === compact.session &&
+      onMachine(newest.runner);
     return {
       state: out
         ? "exhausted"
@@ -124,7 +159,9 @@ export function agentState(f: AgentStateFacts): AgentState {
       by: null,
       why: out
         ? "Its budget is spent: it waits, its memory kept, until it's funded"
-        : null,
+        : closed
+          ? "Claude Code isn't open on its machine, and githost can't start it there. What you send waits until someone opens it"
+          : null,
       session: compact.session,
       next: out ? "fund" : "none",
     };

@@ -3,6 +3,8 @@
 // accounts it holds, for display.
 import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
+import * as MadeOps from "../reach/made-ops.ts";
+import * as ReachOps from "../reach/reach-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
@@ -124,6 +126,14 @@ function entryWithin(
 }
 
 /** `visible`, or a public repository where `open` (seesPublic). */
+/** Whether a row passes the list's own filters: its privacy and whether it's a fork. */
+function kept(q: Directory.ListReposQuery, r: DirectorySql.ListedRow): boolean {
+  if (q.privacy === "public" && r.visibility !== "public") return false;
+  if (q.privacy === "private" && r.visibility === "public") return false;
+  if (q.fork !== undefined && (r.parentId !== null) !== q.fork) return false;
+  return true;
+}
+
 function listable(
   r: DirectorySql.ListedRow,
   granted: readonly number[] | null,
@@ -208,8 +218,8 @@ function bindingOf(
 }
 
 /**
- * `GET /directory/repos`: the reader's repositories in the list's order, a page of at most `limit`,
- * scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
+ * `GET /directory/repos`: the reader's repositories in the list's order (only those `privacy` and
+ * `fork` keep, when given), a page of at most `limit`, scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
  * is one the reader can't see (directory-cursor.ts).
  */
 async function listRepos(
@@ -254,7 +264,7 @@ async function listRepos(
     for (const r of rows) {
       last = r;
       scanned++;
-      if (listable(r, granted, open)) {
+      if (listable(r, granted, open) && kept(q, r)) {
         if (passed < skip) passed++;
         else repos.push(entryWithin(reader, r, granted));
       }
@@ -273,9 +283,10 @@ async function listRepos(
   const next = cursorOf(q.sort, direction, last);
   return {
     repos,
-    next: listable(last, granted, open)
-      ? next
-      : await DirectoryCursor.sealCursor(keys, binding, next),
+    next:
+      listable(last, granted, open) && kept(q, last)
+        ? next
+        : await DirectoryCursor.sealCursor(keys, binding, next),
     count,
   };
 }
@@ -377,11 +388,8 @@ function byName(
   };
 }
 
-/** `GET /directory/repos/public`: which of `?ids=` are public, each one seek by id. */
-function publicRepos(
-  context: Tenant.Context,
-  params: URLSearchParams,
-): Directory.PublicAnswer {
+/** `?ids=`: 1 to MAX_LIST_REPOS of them. */
+function idsIn(params: URLSearchParams): readonly number[] {
   const ids = (params.get("ids") ?? "").split(",").map(Number);
   if (
     ids.length > MAX_LIST_REPOS ||
@@ -390,9 +398,57 @@ function publicRepos(
     throw new HttpError({
       status: 422,
       type: "invalid",
-      message: "ids: 1 to " + String(MAX_LIST_REPOS) + " repository ids",
+      message: "ids: 1 to " + String(MAX_LIST_REPOS) + " ids",
     });
-  return { public: DirectorySql.selectPublic(context.sql, ids) };
+  return ids;
+}
+
+/** `GET /directory/repos/shown`: which of `?ids=` are public, and which of those have `publicStatuses` on. */
+function shownRepos(
+  context: Tenant.Context,
+  params: URLSearchParams,
+): Directory.ShownAnswer {
+  const open = DirectorySql.selectShown(context.sql, idsIn(params));
+  return {
+    public: open.map((r) => r.id),
+    shown: open.filter((r) => r.shown).map((r) => r.id),
+  };
+}
+
+/**
+ * The accounts an agent answers to, its maker first, up to the person or organization that started
+ * them: as its home here keeps it, or as this Tenant heard of it when an agent made it. Undefined
+ * where neither knows.
+ */
+const chainOf = (
+  context: Tenant.Context,
+  accountId: number,
+): readonly number[] | undefined =>
+  DirectorySql.selectChain(context.sql, accountId) ??
+  MadeOps.of(context, accountId)?.chain;
+
+/**
+ * `GET /directory/repos/:repoId/agents`: which of `?ids=` have a role there, judged as their requests
+ * are (reach-ops.ts judgedRank): no more than anyone in its chain has, so an agent whose person has
+ * lost the repository goes with them. Being public gives none. One whose chain isn't known here is
+ * ranked by its own role, as it was before chains were judged.
+ */
+function agentsWithRole(
+  context: Tenant.Context,
+  repoId: number,
+  params: URLSearchParams,
+): Directory.WithRoleAnswer {
+  const options = { public: false, direct: true } as const;
+  return {
+    agents: idsIn(params).filter((id) => {
+      const chain = chainOf(context, id);
+      return (
+        (chain === undefined
+          ? MadeOps.rankOn(context, repoId, id, options)
+          : ReachOps.judgedRank(context, repoId, [id, ...chain])) > 0
+      );
+    }),
+  };
 }
 
 /**
@@ -570,7 +626,8 @@ function accounts(
 export {
   accounts,
   byName,
-  publicRepos,
+  agentsWithRole,
+  shownRepos,
   grantedIds as readerGrants,
   readerOn,
   listRepos,

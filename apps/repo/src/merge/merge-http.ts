@@ -72,6 +72,7 @@ function parseMerge(body: unknown): Merge.Request {
       Parse.MAX_TEXT,
     ),
     sha,
+    bypass: Parse.optBool(b["bypass"], "bypass"),
   };
 }
 

@@ -48,14 +48,13 @@ const NEVER_ASKED =
 /** Queue an ask unless one is queued already (the mark), in the caller's transaction. */
 function queueAsk(context: Ctx.Context, at: number): void {
   if (context.entity.kind !== "container") return;
-  if (BootSql.markAsk(context.sql))
-    QueueSql.enqueue<BootMessage>(
-      context.sql,
-      { type: "boot/ask" },
-      { priority: Queue.PRIORITY_FOREGROUND, scheduled: at },
-    );
+  BootSql.markAsk(context.sql);
   // One waiting for later (a lease's end, a backoff) comes forward: there's a job now.
-  else QueueSql.advance<BootMessage>(context.sql, { type: "boot/ask" }, at);
+  QueueSql.ensure<BootMessage>(
+    context.sql,
+    { type: "boot/ask" },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: at },
+  );
 }
 
 /** The waiting jobs fail, and the wait is over; what's still open gets an ask of its own. */

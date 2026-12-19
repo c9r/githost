@@ -424,9 +424,13 @@ void describe("subscriptions and mutes", () => {
     assert.equal(muted.ignored, true);
     assert.equal(muted.created_at, "2026-01-01T00:00:00Z");
   });
-  void it("answers a repository's subscription as never subscribed", () => {
+  void it("answers a repository's subscription: watched since when, or ignored", () => {
+    const watched = repoSubscriptionShape(ORIGIN, "octo/cat", undefined, 0);
+    assert.equal(watched.subscribed, true);
+    assert.equal(watched.ignored, false);
+    assert.equal(watched.created_at, "1970-01-01T00:00:00Z");
     assert.deepEqual(
-      repoSubscriptionShape(ORIGIN, "octo/cat", { createdAt: 0 }),
+      repoSubscriptionShape(ORIGIN, "octo/cat", { createdAt: 0 }, null),
       {
         subscribed: false,
         ignored: true,

@@ -1,0 +1,61 @@
+---
+/**
+ * Above an editor that reopened unsaved because someone else saved the same thing meanwhile: the
+ * page's own words for what happened (the slot), and each passage both changed, side by side. The
+ * editor below holds both edits, with this person's words wherever they overlap. A repository's
+ * files and its wiki's pages both show it.
+ *
+ * @example <OverlapNotice by={by} passages={passages} labels={["Theirs", "Yours"]} href={blobPath(name, branch, path)} link="Open the file as it is now">…</OverlapNotice>
+ */
+import IdentityMark from "../IdentityMark.astro";
+export interface Passage {
+  draftLine: number;
+  theirs: string;
+  ours: string;
+}
+interface Props {
+  /** Whose save it was; undefined when nothing says. */
+  by: { name: string; kind: "agent" | "user" | undefined } | undefined;
+  passages: readonly Passage[];
+  /** What the saved side and the editor's side are called. */
+  labels: readonly [saved: string, here: string];
+  /** Where it reads as it is now; undefined when it's gone. */
+  href?: string | undefined;
+  link: string;
+  /** The passages are prose, whose long lines wrap; code's scroll. */
+  prose?: boolean;
+}
+const { by, passages, labels, href, link, prose = false } = Astro.props;
+---
+<div class:list={["overlap", { "overlap-prose": prose }]} role="alert" tabindex="-1" data-focus-on-load>
+  {by !== undefined && <IdentityMark name={by.name} kind={by.kind} size={20} />}
+  <div class="overlap-body">
+    <p><slot /></p>
+    {passages.length > 0 && (
+      <ol class="overlap-list">
+        {passages.map((p) => (
+          <li>
+            <p class="hint">Line {p.draftLine} in the editor</p>
+            <div class="overlap-pair">
+              {([[labels[0], p.theirs], [labels[1], p.ours]] as const).map(([label, text]) => (
+                <div><p class="overlap-who">{label}</p>{text === "" ? <p class="hint">Removed</p> : <pre tabindex="0">{text}</pre>}</div>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+    )}
+    {href !== undefined && <p><a href={href} target="_blank" rel="noopener">{link}<span class="sr-only"> (in a new tab)</span></a></p>}
+  </div>
+</div>
+<style>
+  .overlap { display: flex; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-attention, var(--border-default)); border-radius: var(--radius-container); background: var(--bg-attention-subtle); }
+  .overlap-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  .overlap p { margin: 0; }
+  .overlap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+  .overlap-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-3); margin-top: var(--space-1); }
+  .overlap-pair > div { min-width: 0; }
+  .overlap-who { font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .overlap pre { margin: var(--space-1) 0 0; padding: var(--space-2) var(--space-3); overflow-x: auto; max-height: 16rem; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-control); }
+  .overlap-prose pre { font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

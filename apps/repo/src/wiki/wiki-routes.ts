@@ -9,6 +9,8 @@ import {
 
 /** The fronts' writes on the caller's seal. */
 const COLLAB = service(FRONTS, "collab");
+/** api for a site administrator restoring a backup (export.ts API_ADMIN). */
+const ADMIN = service(["api"], "admin");
 /** A parent telling its wiki what changed (wiki/sync), and a wiki asking (wiki/state). */
 const SYNC = service(["repo"], "wiki");
 
@@ -17,10 +19,10 @@ const WIKI_ROUTES: readonly Route[] = [
     aspect: "wiki",
     method: "POST",
     path: "/wiki",
-    accepts: [principal, COLLAB],
+    accepts: [principal, COLLAB, ADMIN],
     subrequests: 6,
     summary:
-      "In a repository: its wiki ({} → Wiki.Made {wikiId, name, created}), made now if it has none, by a writer (contents:write). can() ≤2, then only when it's made: the directory's claim 1 (2 when another made it meanwhile), the wiki's construct 1, the directory's settle 1. 422 in a wiki; 409 while the repository, or another make of its wiki, isn't finished.",
+      "In a repository: its wiki ({} → Wiki.Made {wikiId, name, created}), made now if it has none, by a writer (contents:write), or by a site administrator restoring a backup (S(api, admin)), archived or turned off too. can() ≤2, then only when it's made: the directory's claim 1 (2 when another made it meanwhile), the wiki's construct 1, the directory's settle 1. 422 in a wiki; 409 while the repository, or another make of its wiki, isn't finished.",
   },
   {
     aspect: "wiki",

@@ -200,6 +200,11 @@ function inboxEvent(v: unknown): Stream.Event | null {
         watch: { repoId: w.repoId, watchId: w.watchId },
       };
     }
+    case "inbox/subscription-put":
+    case "inbox/subscription-delete":
+      return isInt(v.repoId) && isInt(v.since)
+        ? { seq, at, type: v.type, repoId: v.repoId, since: v.since }
+        : null;
     case "inbox/decision": {
       const decision = decisionEntryOf(v.decision);
       if (typeof decision === "string") return null;
@@ -324,7 +329,8 @@ function recordFacts(context: Recording, now: number): void {
 
 /**
  * The agent that made this repository and its chain, sent right behind its `repo/created` in the transaction that
- * constructs it: the Tenant makes its agents among them admins as it lists it. Apart from the event, whose
+ * constructs it: the Tenant makes the maker admin as it lists it, when it's an agent of the owner's
+ * (its chain reaches it through the maker, not by a role of its own). Apart from the event, whose
  * payload the repository's readers see.
  */
 function recordMakers(

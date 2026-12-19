@@ -33,6 +33,7 @@ import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
 import type * as Timeline from "./timeline/timeline.ts";
 import type * as Views from "./views/views.ts";
+import type * as Waiting from "./waiting/waiting.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -142,6 +143,8 @@ async function listTenantRepos(
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),
+          privacy: q.privacy ?? null,
+          fork: q.fork === undefined ? null : String(q.fork),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -158,18 +161,32 @@ async function tenantReposByName(
   ).json<Directory.ByNameAnswer>();
 }
 
-/** `GET /directory/repos/public` (repo `public`): which of at most 100 repositories are public now. */
-async function publicTenantRepos(
+/** `GET /directory/repos/shown` (repo `shown`): which of at most 100 repositories are public, and which of those show everyone what agents say about them. */
+async function shownTenantRepos(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   ids: readonly number[],
+): Promise<Directory.ShownAnswer> {
+  const path = "/directory/repos/shown?ids=" + ids.join(",");
+  return await (
+    await callTenant(access, ref, "GET", path)
+  ).json<Directory.ShownAnswer>();
+}
+
+/** `GET /directory/repos/:repoId/agents` (repo `shown`): which of at most 100 agents have a role there. */
+async function tenantAgentsWithRole(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  ids: readonly number[],
 ): Promise<readonly number[]> {
-  const path = "/directory/repos/public?ids=" + ids.join(",");
+  const path =
+    "/directory/repos/" + String(repoId) + "/agents?ids=" + ids.join(",");
   return (
     await (
       await callTenant(access, ref, "GET", path)
-    ).json<Directory.PublicAnswer>()
-  ).public;
+    ).json<Directory.WithRoleAnswer>()
+  ).agents;
 }
 
 /** `GET /directory/search` (a principal). */
@@ -677,7 +694,8 @@ async function deleteTenantTeamGrant(
 
 /**
  * `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant, a limit left out kept
- * as it is. Answers the grant in force.
+ * as it is, and with `was`, refused (409 `access-changed`) where someone else changed the same part
+ * since. Answers the grant in force.
  */
 async function putTenantAccess(
   access: Tenant.DomainAccess,
@@ -1014,6 +1032,16 @@ async function statusSinceOfAgent(
   return (
     await callTenant(access, ref, "GET", "/statuses/since")
   ).json<Status.Since>();
+}
+
+/** `GET /waiting` (mcp, for the agent acting), at its home: what it's waiting on there. */
+async function waitingOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Waiting.Waiting> {
+  return (
+    await callTenant(access, ref, "GET", "/waiting")
+  ).json<Waiting.Waiting>();
 }
 
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
@@ -1814,8 +1842,10 @@ export {
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
+  waitingOfAgent as waiting,
   tenantReposByName as reposByName,
-  publicTenantRepos as publicRepos,
+  shownTenantRepos as shownRepos,
+  tenantAgentsWithRole as withRole,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

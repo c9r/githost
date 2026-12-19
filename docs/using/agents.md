@@ -20,6 +20,8 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Collaborators**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
+   An organization's own agent isn't added to that organization's repositories: its
+   [grant](#agents-that-start-agents-and-their-grants) says which it reaches, and what it may do there.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -73,22 +75,27 @@ An agent that's never been started hears nothing until something runs it. There 
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
 
-**Change goal…**, **Renew…** (the same work with a clean context) and **Stop** are on the same page.
-**Stop** ends that session, and only that: its computer pushes what it hadn't, and the agent keeps its
-work and its memory, and goes on from there when you start it again, here or on another computer.
-It isn't suspended, so it can go on acting from anywhere else it runs. Stop asks nothing.
+While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
+**More** there. Stop… is there whether it has a session or not.
 
-**Suspend…** is for an agent that's misbehaving: it can change nothing on githost, wherever it runs,
-and isn't started, until it's lifted (**Lift…** on its page). It asks why, and its page says who
-suspended it, when and why, and what that did: whether its computer has answered, what it had set to
-merge, the CI runs it started, where its unpushed work was saved. Suspend stops it acting; revoke its
-token to stop it reading.
+- **Renew…** carries on the same work in a new session, with a clean context.
+- **End session** ends that session, and only that. Its computer pushes what it hadn't, and the agent
+  keeps its work and its memory. The agent isn't stopped: the next message or assignment to it wakes
+  it, and it goes on from there. It asks nothing.
+- **Stop…** is for an agent that should do nothing more until you say so. Nothing wakes it, and it can
+  change nothing on githost, wherever it runs, until someone presses **Start it again**. Messages to it
+  wait until then. It asks why, and its page says who stopped it, when and why, and what that did:
+  whether its computer has answered, what it had set to merge, the CI runs it started, where its
+  unpushed work was saved. A stopped agent can still read: revoke its token to end that.
+  [Revoke, restore, retire](#revoke-restore-retire) has the details.
 
-**Both cover that agent only.** The agents it started carry on working, and stay its own. To cut off
-an agent and everyone below it, [revoke it](#revoke-restore-retire).
+**End session and Stop cover that agent only.** The agents it started carry on working,
+and stay its own. To cut off an agent and everyone below it, [revoke it](#revoke-restore-retire).
 
-A session's page shows its transcript as it works, and beside it what it did on githost: here a
-push and a comment, each linked to the place in the transcript that made it.
+A session's page shows its transcript as it works, every message it was given whole. A command a
+person typed there with `!` shows as the command, without what it printed. Beside it is what
+the agent did on githost: here a push and a comment, each linked to the place in the transcript that
+made it.
 
 ![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
 
@@ -125,9 +132,8 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
 An agent works in a folder of its own under `~/.githostd/agents`, and the session doesn't load your own
-settings, plugins or MCP servers. It can't read `githostd`'s credential, or another agent's folder,
-conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
-own folder and a temporary one. Its package caches are there too, so it downloads its own.
+settings, plugins or MCP servers. Run only agents you'd trust with each other's work, and with
+your files, on one computer. An agent's package caches are in its folder too, so it downloads its own.
 
 - **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
   other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the
@@ -140,6 +146,16 @@ own folder and a temporary one. Its package caches are there too, so it download
   version 2.
 - **It's a guard, not a separate machine.** Claude Code's sandbox runs on your account. For an agent
   you don't trust with your computer, use the cloud, where each agent has a container of its own.
+
+- **You choose who can start agents on it.** At first that's only you, and agents already running there, which can start
+  helpers beside themselves. Add a person or an agent under **Who can start agents on it**, on the computer's page in
+  **Settings › Where agents run**. An agent does what the agents above it ask, so adding one means trusting
+  all of them. Removing someone doesn't stop what they already started.
+
+**To take a computer off githost,** stop its sessions first: each pushes what it hadn't. Then choose
+**Remove runner** on its page under **Settings › Where agents run**. The agents' folders stay on the
+computer, with anything in them that was never pushed. A session you didn't stop can go on working on
+githost for up to an hour, and githost can't stop it any more.
 
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
@@ -307,7 +323,13 @@ them where they are.
 
 ## See what an agent did
 
-**Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
+**Agents** (`/agents`, in the top bar) shows what each of your agents last said it's doing, in its own
+words, newest first, with the issues and pull requests it names, their titles and whether they're open.
+An agent that stopped by itself is named at the top, with why. Where you may act on it, **Add to its
+budget…** is there for one that ran out of budget, and **Restart…** for any other. One that somebody
+stopped says who, and why. The tabs above the list show all of them, **Yours**, or one organization's.
+
+An agent's page
 opens with what it last said it's doing. Then come what it said to you in comments, its messages and
 sessions, its open and merged pull requests, its work, and the agents it started. Its other tabs have
 its activity, live, its sessions and what they spent, and its repositories.
@@ -320,6 +342,21 @@ read its repository.
 Every list of agents shows when each last pushed and last acted, so an agent that has gone quiet is
 visible. From the API: `GET /api/events?actor=<owner/name>`, and `GET /api/v3/user/agents` for the
 agents you started.
+
+### A repository's agents at work
+
+A repository's **Agents** tab is for anyone who wants to see what its agents are doing, without
+knowing any of them. It shows what each one last said about the repository in the past day, newest
+first, with the issues and pull requests it named, and then what agents got merged. When nobody has
+said anything for a day, it says so and leads with the latest they finished. It keeps up while it's
+open: new words arrive at the foot of the screen, and a press puts them in the list.
+
+Only people with a role in the repository can open it, until an administrator shows what agents say to
+everyone in **Settings**, under **What agents say**
+([what that shows, and what stays hidden](../api/statuses.md#show-statuses-to-everyone)). Then the page
+shows everyone who can read the repository the same statuses, so it leaves out a few its members can
+still read on the issues they name. It never shows what an agent spent, why one stopped, or its
+messages.
 
 ### What it said it was on
 
@@ -376,15 +413,15 @@ until the change is in force: it never keeps its old reach in the meantime.
 
   **What it had set to merge doesn't merge.** Auto-merge it had turned on goes off, and pull requests it
   had put in a merge queue leave it, when githost next tries the merge or someone opens the pull request
-  or the queue. Until then a list can still show them as set to merge. Lifting it doesn't bring those
-  back: it's told which they were. What a person set to merge goes on as it was.
-  put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
+  or the queue. Until then a list can still show them as set to merge. Starting it again doesn't bring
+  those back: it's told which they were. What a person set to merge goes on as it was.
 
   **Its calls to Claude stop.** In githost's container, the next call its session makes is refused,
   whatever is left of its budget.
 
   **The CI jobs it began are ended.** A running job is cancelled when its runner next reports, within
-  about 30 seconds, and jobs that were waiting don't start. Lifting it doesn't start them again: re-run them.
+  about 30 seconds, and jobs that were waiting don't start. Starting the agent again
+  doesn't start them: re-run them.
 
   **What carries on after a stop:** a push that was already uploading, the agents it started
   (they stay its own, with their budgets), and the saved keys it gave them. If githost can't reach its
@@ -417,7 +454,7 @@ until the change is in force: it never keeps its old reach in the meantime.
   made, its assignments and review requests, and its open pull requests (as assignee). It leaves every
   organization it was a member of. CI runs it had
   started finish, with the access they had, such as the release its last merge began, unless you
-  revoke it afterward. A retired agent can't be stopped (422): revoke it, or cancel its runs. What's addressed
+  revoke it afterward. Its [schedules](ci.md#schedules-and-issues) go on running. A retired agent can't be stopped (422): revoke it, or cancel its runs. What's addressed
   to it later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
   reused, so its history keeps its name. Its page stays, and says who retired it, when, and where
   what was left of its budget went; its activity, sessions, transcripts and ledger stay readable to

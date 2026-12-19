@@ -99,6 +99,7 @@ function answer(
       return json({ keys: [] });
     case `${at}/keys/users`:
     case `${at}/keys/used`:
+    case `${at}/keys/secrets`:
       return json({ rows: [], next: null });
     default:
       return undefined;
@@ -146,12 +147,14 @@ void test("every request a whole backup makes is one the scheduled backup's seal
     const got = await backupAll(c, dir);
     // The fakes carried it the whole way: every account, the repository whole, and the version.
     // A repository deleted during the run (its export 404s, and the listing no longer names it) is
-    // neither saved nor failed (selfhost-lead).
+    // neither saved nor failed.
     assert.deepEqual(got, {
       accounts: 3,
       done: ["acme/pin"],
       failed: [],
       gone: ["acme/gone"],
+      // The fake's pack isn't one git wrote.
+      storeDamaged: [{ repo: "acme/pin", packs: ["packs/p1"] }],
     });
     const manifest = JSON.parse(
       readFileSync(join(dir, "backup.json"), "utf8"),
@@ -162,6 +165,7 @@ void test("every request a whole backup makes is one the scheduled backup's seal
       "GET /api/instance",
       "GET /api/orgs/acme/teams/core/members",
       `GET ${REPO}/export/${EXPORT_ID}/keys/used`,
+      `GET ${REPO}/export/${EXPORT_ID}/keys/secrets`,
       `DELETE ${REPO}/export/${EXPORT_ID}`,
     ])
       assert.ok(sent.includes(want), want);

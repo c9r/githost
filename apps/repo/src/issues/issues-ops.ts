@@ -74,13 +74,13 @@ function isAuthor(acting: Issues.Acting, author: Repo.AccountId): boolean {
 function checkTitle(title: string): string {
   if (title.trim() === "") invalid("title cannot be blank");
   if (title.length > Issues.MAX_TITLE)
-    invalid("title is longer than " + String(Issues.MAX_TITLE));
+    invalid("title is longer than " + String(Issues.MAX_TITLE) + " characters");
   return title;
 }
 
 function checkBody(body: string): string {
   if (body.length > Issues.MAX_BODY)
-    invalid("body is longer than " + String(Issues.MAX_BODY));
+    invalid("body is longer than " + String(Issues.MAX_BODY) + " characters");
   return body;
 }
 
@@ -1197,7 +1197,12 @@ function commentOn(
     IssuesXref.outgoing(
       context,
       acting,
-      { number: row.number, title: row.title, isPull: row.isPull !== 0 },
+      {
+        number: row.number,
+        title: row.title,
+        isPull: row.isPull !== 0,
+        commentId: comment.commentId,
+      },
       body,
       now,
     );
@@ -1287,6 +1292,7 @@ function editComment(
             number: issue.number,
             title: issue.title,
             isPull: issue.isPull !== 0,
+            commentId: row.commentId,
           },
           body,
           now,
@@ -2271,6 +2277,7 @@ function readIssuePage(
       PICKER_LIMIT,
     ),
     types: IssuesSql.selectHeldTypes(sql),
+    dependencies: IssuesSql.selectDependencies(sql, repoId, number),
   };
 }
 
