@@ -2794,6 +2794,32 @@ function selectOwnReactions(
     .flatMap((row) => Issues.REACTIONS.filter((r) => r === row.content));
 }
 
+/** The reactions `account` left on any of `ids`: a page's comments, in one read. */
+function selectReacted(
+  sql: SqlStorage,
+  subject: Issues.ReactionSubject,
+  ids: readonly number[],
+  account: Repo.AccountId,
+): Issues.Reacted[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<{ id: number; content: string }>(
+      "SELECT subject_id AS id, content FROM reactions WHERE subject_kind = ? " +
+        "AND subject_id IN (SELECT value FROM json_each(?)) AND account_id = ?",
+      subject,
+      JSON.stringify(ids),
+      account,
+    )
+    .toArray()
+    .flatMap((row) =>
+      Issues.REACTIONS.filter((r) => r === row.content).map((content) => ({
+        subject,
+        subjectId: row.id,
+        content,
+      })),
+    );
+}
+
 /** Add a reaction; whether it's new (a repeat is no change). */
 function insertReaction(
   sql: SqlStorage,
@@ -3706,6 +3732,7 @@ export {
   selectEvents,
   selectEvent,
   selectOwnReactions,
+  selectReacted,
   selectTimeline,
   selectTimelineWindow,
   selectLabelPicker,

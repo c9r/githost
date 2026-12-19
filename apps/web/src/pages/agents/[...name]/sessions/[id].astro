@@ -305,6 +305,8 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-md { grid-column: 2; min-width: 0; }
   .tx-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-talk); line-height: var(--lh-talk); }
   .tx-from .tx-md { padding: var(--space-3) var(--space-4); background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+  .tx-brief-goal { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); }
+  .tx-brief-label { font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-disc { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); color: var(--fg-muted); background: var(--bg-neutral); flex: none; }
   .tx-disc.tone-done { color: var(--fg-done); background: var(--bg-done-subtle); }
   /* What came of it, and githost's own notices: a line in the gutter. */

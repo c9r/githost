@@ -16,6 +16,7 @@ import {
   orgPath,
   orgPeoplePath,
   orgAgentsPath,
+  orgAgentsSettingsPath,
   orgSettingsPath,
   ownerProjectsPath,
   runnersPath,
@@ -522,7 +523,8 @@ export type RepoSettingsKey =
   | "branches"
   | "actions"
   | "keys"
-  | "mirror";
+  | "mirror"
+  | "security_analysis";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
  */
 export function repoSettingsNav(
@@ -575,6 +577,13 @@ export function repoSettingsNav(
       href: repoSettingsPath(repo, "mirror"),
       enabled: detail !== undefined && viewerCan(detail, "members:admin"),
     },
+    {
+      key: "security_analysis",
+      label: "Code security",
+      icon: "shield-lock",
+      href: repoSettingsPath(repo, "security_analysis"),
+      enabled: detail === undefined || viewerCan(detail, "members:admin"),
+    },
   ];
   return all.filter((l) => l.enabled);
 }
@@ -582,6 +591,7 @@ export function repoSettingsNav(
 export type OrgSettingsKey =
   | "general"
   | "member-privileges"
+  | "agents"
   | "issue-types"
   | "runners"
   | "audit-log"
@@ -610,6 +620,14 @@ export function orgSettingsNav(
       label: "Member privileges",
       icon: "people",
       href: at("/member-privileges"),
+      enabled: true,
+      group: "Access",
+    },
+    {
+      key: "agents",
+      label: "Agents",
+      icon: "cpu",
+      href: orgAgentsSettingsPath(org),
       enabled: true,
       group: "Access",
     },

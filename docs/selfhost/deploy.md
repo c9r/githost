@@ -176,6 +176,15 @@ The account's backups bucket, `githost-backups`, stays: it's the way back from e
 neither the secrets folder nor the settings file: `--host` only finds the account. If Cloudflare
 refuses something, it says what's still there, and the same command picks up where it stopped.
 
+engine and api bind each other, and Cloudflare refuses to delete either of two Workers bound to each other.
+So before deleting anything, removal uploads engine once more without its api binding. It builds it from the
+instance file the last deploy from the same checkout wrote, under `.cloudflare/selfhost-system/<host>/`. Without
+that file it says so and relies on the delete's own force flag, which Cloudflare says deletes a Worker even
+when others bind it.
+
+On a fresh instance the deploy does the reverse. engine goes up first without the api binding, then api, then
+engine again with it.
+
 Another instance in the same account keeps everything, even one whose prefix begins with this one's
 (`gh-test` beside `gh`). What an older release of this instance made under its prefix, such as a
 queue that was since folded into another, goes too.
@@ -200,7 +209,7 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 | `--plan`                   | Read, build and say; create and upload nothing.                                                                                                                                                              |
 | `--secrets-dir <dir>`      | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
 | `--config <file>`          | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
-| `--namespace <n>`          | The first of eight rate limiters' namespace ids, `n` to `n+7`. Default 3001. Two instances in one account need different ones.                                                                                |
+| `--namespace <n>`          | The first of eight rate limiters' namespace ids, `n` to `n+7`. Default 3001. Two instances in one account need different ones.                                                                               |
 | `--rotate-key <ring>`      | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
 | `--acceptance`             | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
 | `--remove`                 | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                        |
@@ -300,8 +309,10 @@ Worker from different commits, each goes back to its own. Code that goes back ma
 private, and may store again what a newer migration cleared out. A migration never runs twice, so the next deploy
 won't clear it again. Tell whoever answers for the instance as soon as anything has gone back.
 
-The check reads the migrations' `.sql` files. It doesn't see one written as a function (a `run:` in a
-`-sql.ts` file), so look for those yourself before relying on a rollback.
+The check reads each migration's SQL. A migration written as code, an entry in an aspect's `*-sql.ts` list
+with a `run` in place of `sql`, can do anything and nothing reads it. So every new one counts as one-way,
+named `<file>#<aspect>/<version>-<name>`, until someone has judged it and listed it in
+`config/rollback-floor.ts`'s `readable`.
 
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 

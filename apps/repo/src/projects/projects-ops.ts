@@ -1126,6 +1126,21 @@ async function texts(
   return { texts: read.flat() };
 }
 
+/**
+ * Which of one repository's issues and pull requests are items here (archived ones too): only for a
+ * caller who reads both the Project and the repository, since the answer says what its issues are on.
+ */
+async function contains(
+  ctx: ProjectContext,
+  q: { readonly repoId: number; readonly numbers: readonly number[] },
+): Promise<Projects.Contains> {
+  const { readable } = await allowed(ctx, "read", [q.repoId]);
+  if (!readable.has(q.repoId) || q.numbers.length === 0) return { numbers: [] };
+  return {
+    numbers: ProjectsSql.selectContained(ctx.sql, q.repoId, q.numbers),
+  };
+}
+
 /** The cursor of an archived item: when it was archived, then its id. */
 const archivedCursorOf = (i: Projects.ItemVal): string =>
   cursorOf({ ...i, position: i.archivedAt ?? 0 });
@@ -1343,12 +1358,7 @@ async function addItems(
       invalid(`no field ${String(v.fieldId)} here`);
     return [{ fieldId: field.fieldId, stored: storedOf(field, v.value) }];
   });
-  const had = new Map(
-    numbers.flatMap((n) => {
-      const id = ProjectsSql.itemOfContent(ctx.sql, add.repoId, n);
-      return id === undefined ? [] : [[n, id] as const];
-    }),
-  );
+  const had = ProjectsSql.itemsOfContent(ctx.sql, add.repoId, numbers);
   const fresh = numbers.filter((n) => !had.has(n));
   if (ProjectsSql.countItems(ctx.sql) + fresh.length > Projects.MAX_ITEMS)
     invalid(`a Project holds at most ${String(Projects.MAX_ITEMS)} items`);
@@ -1369,10 +1379,12 @@ async function addItems(
     option === undefined ? null : { optionId: option.id, name: option.name };
   // One already here is asked too, as the item and Status it is, so its Repo says whether the
   // caller reads it: only then is it said to be here.
+  const ids = ProjectsSql.takeItemIds(ctx.sql, fresh.length);
+  const idOf = new Map(fresh.map((n, i) => [n, ids[i] ?? 0]));
   const asked = numbers.map((number) => {
     const itemId = had.get(number);
     return itemId === undefined
-      ? { number, itemId: ProjectsSql.takeItemId(ctx.sql), status }
+      ? { number, itemId: idOf.get(number) ?? 0, status }
       : { number, itemId, status: statusOf(ctx, itemId) };
   });
   const got = await ctx.ports.joinMany(add.repoId, {
@@ -1380,17 +1392,25 @@ async function addItems(
     items: asked,
   });
   const joining = got.joined.filter((j) => !had.has(j.issue.number));
-  const ids = joining.flatMap((j) => [
+  const accountIds = joining.flatMap((j) => [
     ...j.issue.assignees,
     ...(j.issue.author.accountId > 0 ? [j.issue.author.accountId] : []),
   ]);
-  const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
+  const people =
+    accountIds.length === 0 ? [] : await ctx.ports.people(accountIds);
   const named = new Map(people.map((p) => [p.id, p]));
   const made: number[] = [];
   const already = new Set(
     got.joined
       .filter((j) => had.has(j.issue.number))
       .map((j) => j.issue.number),
+  );
+  // Added by another call meanwhile (the Repo and the directory were asked since): that one's the item,
+  // and its Repo learns its id at the next facts.
+  const meanwhile = ProjectsSql.itemsOfContent(
+    ctx.sql,
+    add.repoId,
+    joining.map((j) => j.issue.number),
   );
   for (const j of joining) {
     const facts = factsNamed(
@@ -1399,11 +1419,7 @@ async function addItems(
       j.extras,
       named,
     );
-    // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
-    if (
-      ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !==
-      undefined
-    ) {
+    if (meanwhile.has(j.issue.number)) {
       already.add(j.issue.number);
       continue;
     }
@@ -1618,6 +1634,17 @@ function archiveNext(sql: SqlStorage): number | null {
     ProjectsSql.selectProject(sql)?.closedAt === null
     ? (a.nextAt ?? 0)
     : null;
+}
+
+/**
+ * After a write, auto-archive looks again within ARCHIVE_SOON, if it's on and would look later: what
+ * the write made match its filter goes then. Every write to the Project comes through here (the
+ * Domain's fetch).
+ */
+function archiveSoon(sql: SqlStorage, now: number): void {
+  const due = archiveNext(sql);
+  if (due !== null && due > now + Projects.ARCHIVE_SOON)
+    ProjectsSql.setArchiveNext(sql, now + Projects.ARCHIVE_SOON);
 }
 
 /**
@@ -2113,14 +2140,36 @@ function archiveByHand(
 /** The item, or 404; with `expect` given and not its updatedAt, ItemConflict. */
 function itemExpected(
   ctx: ProjectContext,
-  itemId: number,
+  found: Projects.ItemVal | undefined,
   expect: number | null,
   readable: Readable,
 ): Projects.ItemVal {
-  const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  const had = found ?? notFound();
   if (expect !== null && expect !== had.updatedAt)
-    throw new ItemConflict(withItem(ctx, itemId, readable));
+    throw new ItemConflict({ ...framed(ctx), item: seen(readable, had) });
   return had;
+}
+
+/**
+ * The item after a write that changed its row and set `sets`, built from what was read before it
+ * (`had`) and its row read again: one row, where reading the item whole reads every value it holds
+ * (up to MAX_FIELDS), which is what its answer carries.
+ */
+function itemAfter(
+  ctx: ProjectContext,
+  had: Projects.ItemVal,
+  sets: readonly {
+    readonly fieldId: number;
+    readonly stored: Stored | undefined;
+  }[],
+): Projects.ItemVal {
+  const row = ProjectsSql.selectItemRow(ctx.sql, had.itemId) ?? notFound();
+  const set = new Map(sets.map((x) => [x.fieldId, x.stored]));
+  const values = had.values.filter((v) => !set.has(v.fieldId));
+  for (const [fieldId, stored] of set)
+    if (stored !== undefined)
+      values.push(ProjectsSql.storedValue(fieldId, stored));
+  return { ...row, values: values.sort((a, b) => a.fieldId - b.fieldId) };
 }
 
 /** A stored value as the ValueSet that puts it back. */
@@ -2175,13 +2224,14 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, p.expect, readable);
+  const had = itemExpected(ctx, found, p.expect, readable);
   const fields = ProjectsSql.selectFields(ctx.sql);
   const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
@@ -2229,21 +2279,29 @@ async function patchItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
+  const now = itemAfter(ctx, had, sets);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId !== undefined && sets.some((x) => x.fieldId === statusId)) {
     const facts = Projects.contentFacts(had.content);
-    if (facts !== undefined) await tellStatus(ctx, facts, itemId);
+    if (facts !== undefined)
+      await tellStatus(ctx, facts, itemId, statusIn(ctx, now.values));
   }
-  return { ...withItem(ctx, itemId, readable), before };
+  return { ...framed(ctx), item: seen(readable, now), before };
 }
 
 /** The item's Status option now, by its id and name; null for none. */
 function statusOf(ctx: ProjectContext, itemId: number): Projects.ItemStatus {
+  return statusIn(ctx, ProjectsSql.selectItem(ctx.sql, itemId)?.values ?? []);
+}
+
+/** The Status option among `values`, by its id and name; null for none. */
+function statusIn(
+  ctx: ProjectContext,
+  values: readonly Projects.ItemValue[],
+): Projects.ItemStatus {
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
   if (statusId === undefined) return null;
-  const v = ProjectsSql.selectItem(ctx.sql, itemId)?.values.find(
-    (x) => x.fieldId === statusId,
-  );
+  const v = values.find((x) => x.fieldId === statusId);
   if (v?.kind !== "option") return null;
   const o = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
     (x) => x.id === v.optionId,
@@ -2259,12 +2317,13 @@ async function tellStatus(
   ctx: ProjectContext,
   facts: Projects.ContentFacts,
   itemId: number,
+  status: Projects.ItemStatus = statusOf(ctx, itemId),
 ): Promise<void> {
   await ctx.ports
     .status(facts.repoId, facts.number, {
       projectId: projectOf(ctx).id,
       itemId,
-      status: statusOf(ctx, itemId),
+      status,
     })
     .catch((error: unknown) => {
       console.error(
@@ -2280,18 +2339,23 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
+  const found = ProjectsSql.selectItem(ctx.sql, itemId);
   const { project, readable } = await allowed(
     ctx,
     "write",
-    reposOfItem(ctx, itemId),
+    found === undefined ? [] : reposOf([found]),
   );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, move.expect, readable);
+  const had = itemExpected(ctx, found, move.expect, readable);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...withItem(ctx, itemId, readable), before };
+  return {
+    ...framed(ctx),
+    item: seen(readable, itemAfter(ctx, had, [])),
+    before,
+  };
 }
 
 /**
@@ -3074,11 +3138,13 @@ export {
   copy,
   template,
   texts,
+  contains,
   workflows,
   patchWorkflow,
   setAutoArchive,
   archiveNext,
   archiveDue,
+  archiveSoon,
   createAutoAdd,
   patchAutoAdd,
   deleteAutoAdd,

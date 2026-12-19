@@ -15,8 +15,12 @@ import type * as Audit from "@githost/lib/audit";
 import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
+import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
+import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
+import * as ProjectsSql from "../src/projects/projects-sql.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { declared, rowsOf } from "./rows-of.ts";
 import { testSeal } from "./seal.ts";
 
 const OWNER = 4801;
@@ -1234,6 +1238,23 @@ describe("its fields and items", () => {
     expect((await list("")).rows.map((r) => r.itemId)).toEqual([two]);
     const row = await projectByNumber(reads(env.directory), "p4801", p.number);
     expect(row?.items).toBe(3);
+    // The counts kept on the Project's row (migration 0011's triggers) agree with its items, after
+    // adds, archives, restores and a delete.
+    const counts = () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ all: number; open: number; n: number; m: number }>(
+            'SELECT items_all AS "all", items_open AS open, (SELECT count(*) FROM items) AS n, ' +
+              "(SELECT count(*) FROM items WHERE archived_at IS NULL) AS m FROM project",
+          )
+          .one(),
+      );
+    expect(await counts()).toEqual({ all: 4, open: 3, n: 4, m: 3 });
+    for (const gone of [two, four])
+      expect(
+        (await call(P, owner, "DELETE", "/items/" + String(gone))).status,
+      ).toBe(204);
+    expect(await counts()).toEqual({ all: 2, open: 2, n: 2, m: 2 });
     // The archive's page, count and repositories read only the archived rows (items_archived).
     const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
       [
@@ -1621,6 +1642,28 @@ describe("its items follow their issues", () => {
       total: 1,
       after: null,
     });
+    // Home's ask: which Projects a few issues are on, in one read; a number on none is left out.
+    const projectsOf = () =>
+      ok(
+        call<{ projects: { projectId: number; numbers: number[] }[] }>(
+          repoOf(repo.id),
+          owner,
+          "GET",
+          "/project-items/projects?numbers=" + String(opened.number) + ",9999",
+        ),
+      );
+    expect(await projectsOf()).toEqual({
+      projects: [{ projectId: p.id, numbers: [opened.number] }],
+    });
+    // Within the rows it declares, which don't grow with the Projects an issue is on.
+    const used = await rowsOf(repoOf(repo.id), projectsOf);
+    const most = declared(
+      PROJECT_ITEMS_ROUTES,
+      "GET",
+      "/project-items/projects",
+    );
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBeLessThanOrEqual(most.written);
 
     // Deleting the item ends the membership in the Repo.
     await ok(
@@ -1684,8 +1727,67 @@ describe("its items follow their issues", () => {
     expect(await parentTitle()).toBe("Plan the new harbor");
   });
 
+  it("fills what it keeps on waking with a read of each table, 1 + fields + options + iterations + views", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Woken");
+    const P = projectOf(p.id);
+    await ok(
+      call(P, owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: [
+          { name: "S", color: "GRAY", description: "" },
+          { name: "M", color: "BLUE", description: "" },
+          { name: "L", color: "RED", description: "" },
+        ],
+      }),
+    );
+    const page = () => ok(call(P, owner, "GET", "/views/1/items?first=10"));
+    await page();
+    const warm = await rowsOf(P, page);
+    const cold = await rowsOf(P, async () => {
+      await runInDurableObject(P, (_o, state: DurableObjectState) => {
+        ProjectsSql.forget(state.storage.sql);
+      });
+      return page();
+    });
+    const tables = await runInDurableObject(
+      P,
+      (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT (SELECT count(*) FROM fields) + (SELECT count(*) FROM field_options) + " +
+              "(SELECT count(*) FROM field_iterations) + (SELECT count(*) FROM views) AS n",
+          )
+          .one().n,
+    );
+    expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
+    expect(cold.written).toBe(warm.written);
+  });
+
+  it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "A hundred");
+    const P = projectOf(p.id);
+    const draft = (title: string) =>
+      ok(call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }));
+    for (let i = 1; i <= 100; i++) await draft("Item " + String(i));
+    const most = (method: string, path: string) =>
+      declared(PROJECTS_ROUTES, method, path);
+    const added = await rowsOf(P, () => draft("One more"));
+    expect(added.read).toBeLessThanOrEqual(most("POST", "/drafts").read);
+    expect(added.written).toBeLessThanOrEqual(most("POST", "/drafts").written);
+    const field = await rowsOf(P, () =>
+      ok(call(P, owner, "POST", "/fields", { name: "Due", dataType: "DATE" })),
+    );
+    expect(field.read).toBeLessThanOrEqual(most("POST", "/fields").read);
+    expect(field.written).toBeLessThanOrEqual(most("POST", "/fields").written);
+  });
+
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
     const owner = await sealOf(OWNER);
+    // The member reads the organization's Project as its member, whichever tests ran before this one.
+    await join(ORG, MEMBER).catch(() => undefined);
     const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
     const P = projectOf(p.id);
     const repo = await makeRepo(OWNER);
@@ -1790,6 +1892,99 @@ describe("its items follow their issues", () => {
       await held({ issues: "read" }),
       await held({ pull_requests: "read" }),
     ]).toEqual([0, 1]);
+  });
+
+  it("says which of a repository's numbers are its items, archived ones too, to who reads the repository", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Which are mine");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (const title of ["One", "Two", "Three"])
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title,
+              },
+            ),
+          )
+        ).number,
+      );
+    const [one, two, three] = numbers as [number, number, number];
+    const added: number[] = [];
+    for (const number of [one, three])
+      added.push(
+        (
+          await ok(
+            call<Projects.FramedItem>(P, owner, "POST", "/items", {
+              repoId: repo.id,
+              owner: "p4801",
+              repo: repo.name,
+              number,
+            }),
+          )
+        ).item.itemId,
+      );
+    await ok(
+      call(P, owner, "POST", "/archive", { items: [added[1]], archived: true }),
+    );
+    const contains = (by: string, query: string) =>
+      call<Projects.Contains>(P, by, "GET", "/items/contains?" + query);
+    const asked = `repoId=${String(repo.id)}&numbers=${String(three)},${String(two)},${String(one)},999`;
+    expect(await contains(owner, asked)).toEqual({
+      status: 200,
+      body: { numbers: [one, three] },
+    });
+    // A number asked twice is answered once.
+    expect(
+      (
+        await ok(
+          contains(
+            owner,
+            `repoId=${String(repo.id)}&numbers=${String(one)},${String(one)}`,
+          ),
+        )
+      ).numbers,
+    ).toEqual([one]);
+    expect(
+      (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers=")))
+        .numbers,
+    ).toEqual([]);
+    // Within the rows it declares: a batch's numbers, found by the index on (repo_id, number).
+    const used = await rowsOf(P, () =>
+      contains(
+        owner,
+        `repoId=${String(repo.id)}&numbers=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}`,
+      ),
+    );
+    const most = declared(PROJECTS_ROUTES, "GET", "/items/contains");
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBe(0);
+
+    // A stranger can't read the private Project; once it's public, they read it and not the private
+    // repository, so nothing about its issues.
+    const stranger = await sealOf(STRANGER);
+    expect((await contains(stranger, asked)).status).toBe(404);
+    await ok(call(P, owner, "PATCH", "/", { public: true }));
+    expect(await contains(stranger, asked)).toEqual({
+      status: 200,
+      body: { numbers: [] },
+    });
+
+    // At most a batch's numbers, and only numbers.
+    const many = Array.from({ length: 51 }, (_, i) => i + 1); // MAX_BATCH_ADD and one more
+    for (const query of [
+      `repoId=${String(repo.id)}&numbers=${many.join(",")}`,
+      `repoId=${String(repo.id)}&numbers=1,x`,
+      "numbers=1",
+    ])
+      expect((await contains(owner, query)).status).toBe(400);
   });
 
   it("clears the issue text older items kept, and leaves a draft's", async () => {
@@ -2495,6 +2690,27 @@ describe("its items follow their issues", () => {
             .one().next_at,
       );
     expect(await nextAt()).toBeGreaterThan(Date.now() + 60_000);
+    // A change brings the next look to within a minute: what came to match goes then, not hours on.
+    const { item: later } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+        title: "Sized later",
+      }),
+    );
+    expect(await nextAt()).toBeLessThanOrEqual(Date.now() + 60_000);
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(later.itemId), {
+        values: [
+          { fieldId: size.fieldId, value: { optionId: size.options[0]?.id } },
+        ],
+      }),
+    );
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE auto_archive SET next_at = next_at - 60000",
+      );
+    });
+    await runDurableObjectAlarm(P);
+    expect(await live()).toBe(1);
     // One restored stays, however often it looks, until the filter stops matching it; then it can go.
     const look = async () => {
       await runInDurableObject(P, (_o, state: DurableObjectState) => {

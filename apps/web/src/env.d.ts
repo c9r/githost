@@ -13,6 +13,12 @@ declare namespace App {
     kept?: import("./lib/kept-words").Kept;
     /** A form's post with words in it: the account they were kept for (`as`), the one that sent it, and whether those differ (middleware.ts). */
     writing?: { as: string | null; account: number | null; another: boolean };
+    /** An edit refused because its text changed since, for pages/-/edit-conflict.astro. */
+    editConflict?: import("./lib/edit-conflict").EditConflict & {
+      /** The page the form posts to. */
+      here: string;
+      repo: import("./components/RepoHeader.astro").Props;
+    };
     /** Set by issues/[n].astro when it hands an issue file's number on to the file's page, which then shows it there. */
     issueByNumber?: boolean;
     session: string | null;

@@ -29,7 +29,13 @@ under **Link a project** unlinks it.
 Choose **Add item** at the foot of the table or of a board's column, and type one of these:
 
 - **An issue or pull request:** `acme/notes#12`, or its address pasted in. You need to be able to read it.
+  Or type `#` to choose: it lists the repositories you can read, then the chosen one's issues and pull
+  requests, narrowed as you type a name, part of a title or a number.
 - **Anything else** becomes a **draft**: a note in the Project that isn't in any repository yet.
+
+To add several at once, choose **Add from a repository…** under **Add item**. Pick the repository,
+search or filter its issues and pull requests, tick up to 50 and choose **Add selected items**. Added
+from a board's column or a group, they take its value.
 
 Click a draft to edit its title and text beside the view. When it's ready to be worked on,
 **Convert to issue** opens it as an issue in the repository you choose.
@@ -44,7 +50,8 @@ Its issues and pull requests that match are added as they open or change. Ones a
 the next time they change.
 
 To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
-`is:closed updated:<@today-2w` to start with, at once and then every few hours. They're kept in
+`is:closed updated:<@today-2w` to start with: at once, within a minute of an item changing (such as its issue
+closing), and every few hours for what time alone makes match. They're kept in
 **Archived items**, where one you restore stays until the filter no longer matches it.
 
 ## Set its fields
@@ -103,7 +110,8 @@ A roadmap draws each item as a bar from its start date to its target date. A Pro
 **Insights**, in the Project's **⋯** menu, charts its items. Choose what goes along the bottom (any
 field, such as Status or a person), how they're grouped, and a column, bar or line chart, with a filter
 like a view's. **Save changes** keeps the chart under its name for everyone, and **New chart** adds
-another. **Show the data as a table** gives the numbers behind it.
+another. **Show the data as a table** gives the numbers behind it. Anyone can read a public Project's
+Insights, without signing in.
 
 ### Filter and save
 

@@ -17,6 +17,9 @@ const PROJECT_ITEMS = service(["repo"], "project-items");
 /** A reader of the issue, as GET /issues/:n takes one. */
 const READ = [anonymous, principal, job, service(FRONTS, "collab")];
 
+/** A Project brought back from a backup, telling a repository restored with it (projects-restore.ts). */
+const RESTORED = service(["repo"], "project-restored");
+
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   {
     aspect: "project-items",
@@ -32,6 +35,17 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/restored/:projectId(\\d+)",
+    accepts: [RESTORED],
+    subrequests: 0,
+    summary:
+      "A restored Project's items here {items: [{number, itemId, status}], folder, autoAdd}, at most a Project's: the memberships recorded, the folder it's the board of, and whether an auto-add of its that's on takes from here. A number with no issue or pull request here is passed over. 204.",
+    // At most a Project's items (Projects.MAX_ITEMS, 50,000): each one's issue looked up and its membership written.
+    rows: { read: 150_010, written: 150_010 },
+  },
+  {
+    aspect: "project-items",
     method: "GET",
     path: "/project-items/:number(\\d+)",
     accepts: READ,
@@ -39,6 +53,18 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A page of the Projects the issue or pull request is an item of (issues:read or pulls:read), by Project id: ?first ≤ 100, ?after a Project id. Each with its item's id and Status as the Project last told it (ProjectItemsSql.ListedPage). Which of them the caller may see is the Projects' to say: GraphQL's `projectItems` asks the directory.",
+  },
+  {
+    aspect: "project-items",
+    method: "GET",
+    path: "/project-items/projects",
+    accepts: READ,
+    // can() 2.
+    subrequests: 2,
+    // The numbers (≤ 20) and the memberships they find, at most PROJECTS_OF_ROWS, by key.
+    rows: { read: 240, written: 0 },
+    summary:
+      "Which Projects the issues ?numbers= (comma-separated, at most 20) are items of (issues:read): each Project id with the numbers it holds, most first (ProjectItemsSql.ProjectsOf). One read for Home's \"What comes first\", whatever the number of Projects; which of them the caller may see is the Projects' to say.",
   },
   {
     aspect: "project-items",
