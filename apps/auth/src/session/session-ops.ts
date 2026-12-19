@@ -36,6 +36,7 @@ import { reads } from "@githost/directory/d1";
 import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
 import * as Goal from "../goal/goal.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
+import * as GoalToldOps from "../goal/goal-told-ops.ts";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -680,8 +681,8 @@ function recordNow(context: Account.Context): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend, its chosen model and effort and
- * any stop, on its stream; or,
+ * home what the listing keeps of it, as it stands: its run, its spend, its goal, its chosen model and
+ * effort and any stop, on its stream; or,
  * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
@@ -703,6 +704,7 @@ function retell(access: Account.ContextAccess): void {
     recordNow(context);
     BudgetToldOps.retell(context);
     recordChoice(context, Date.now());
+    GoalToldOps.changed(context, Date.now());
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -1458,11 +1460,13 @@ async function startAs(
         !Goal.isHeld(agentGoal.state) ||
         Session.goalKey(Goal.toSession(agentGoal)) !==
           Session.goalKey(body.goal))
-    )
+    ) {
       GoalSql.set(sql, accountId, Goal.ofSession(body.goal, body.message), {
         by: by.id,
         now,
       });
+      GoalToldOps.changed(context, now);
+    }
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
     if (left !== undefined) endMachineSession(context, left, "renewed", now);
@@ -2830,6 +2834,7 @@ async function setGoal(
       );
     else if (held !== undefined && Goal.isHeld(held.state))
       GoalSql.clear(context.sql, agent.accountId, act);
+    GoalToldOps.changed(context, now);
     const set = followGoal(context, { ...body, ...act });
     // That it was set, and its version: never the words, which stay where they can be taken out.
     if (set !== undefined)
