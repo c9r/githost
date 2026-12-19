@@ -6,11 +6,13 @@
 // Bounds, in subrequests: threads 2 (the Inbox's threads, the directory batch of their names), or 4
 // for one repository's (the directory's name lookup and the Repo object's view first); thread 2;
 // read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
-// name lookup, the Inbox's message).
+// name lookup, the Inbox's message); your replies to an agent 2 (the directory's name lookup, the
+// agent's timeline at its home).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
+import * as Tenant from "@githost/repo/tenant";
 import * as Notifications from "@githost/rest/notifications";
 import {
   commitPath,
@@ -21,6 +23,7 @@ import {
   runPath,
 } from "../format";
 import { FEED_MARK } from "../page";
+import { onTenant } from "../account/on-tenant";
 import { filePathOf } from "./subject";
 import { plain } from "../record";
 
@@ -300,6 +303,58 @@ export async function message(
   await onInbox(s, "inbox message", (a) =>
     InboxClient.message(a, { accountId }, { text, repoId: null }),
   );
+}
+
+/** One reply of the viewer's to an agent: what they wrote, and when. */
+export interface Reply {
+  readonly id: string;
+  readonly text: string;
+  readonly at: number;
+}
+
+/** The most of the viewer's conversation with an agent one read takes, newest first. */
+const REPLIES_READ = 30;
+
+/**
+ * What the viewer sent `agent` since `since` (ms), oldest first: the agent's own timeline keeps every
+ * message to and from it, and its home lets the other end read their conversation (`with`). Null where
+ * it couldn't be read; empty where there's none. A reply sent a moment ago may not be there yet: the
+ * Inbox carries it to the timeline after it's taken.
+ */
+export async function repliesTo(
+  s: Services,
+  agent: string,
+  since: number,
+): Promise<readonly Reply[] | null> {
+  const viewer = s.viewerId;
+  if (viewer === null) return [];
+  s.budget.spend("directory agents by login");
+  const found = (
+    await agentsByLogins(await s.directory(), [agent], "retired-too")
+  ).get(agent.toLowerCase());
+  if (found === undefined) return [];
+  const page = await onTenant(s, "tenant agent conversation", (a) =>
+    Tenant.agentTimeline(
+      a,
+      { tenantId: found.ownerId },
+      {
+        accountId: found.id,
+        with: viewer,
+        kinds: ["message"],
+        steering: false,
+        before: null,
+        limit: REPLIES_READ,
+      },
+    ),
+  );
+  if (page === null) return null;
+  return page.events
+    .flatMap((e) =>
+      e.kind === "message" && e.fromId === viewer && e.at >= since
+        ? [{ id: e.id, text: e.text, at: e.at }]
+        : [],
+    )
+    .toReversed();
 }
 
 /**

@@ -5,6 +5,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { makeWorld, principalSeal, runnerSeal, storeRunner } from "./replay.ts";
@@ -81,6 +82,33 @@ async function sessionOf(
 }
 
 describe("an agent's session on a person's own machine", () => {
+  it("counts an ended conversation resumed there as from when it began", async () => {
+    await makeWorld(SESSION_FIXTURES.start);
+    const first = await begin();
+    const from = (session: string) =>
+      runInDurableObject(
+        env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+        (_i, state) =>
+          SessionSql.selectFrom(state.storage.sql, {
+            accountId: AGENT,
+            id: session,
+          }),
+      );
+    const began = await from(first.session);
+    await new Promise((r) => setTimeout(r, 5));
+    const ended = await call(
+      AGENT,
+      await agent(),
+      "POST",
+      "/session/machine/end",
+      { session: first.session, how: "ended" },
+    );
+    expect(ended.status).toBeLessThan(300);
+    const again = await begin();
+    expect(again.session).not.toBe(first.session);
+    expect(await from(again.session)).toBe(began);
+  });
+
   it("keeps its transcript on the machine until the person says githost, then takes it for its chain alone", async () => {
     await makeWorld(SESSION_FIXTURES.start);
     const first = await begin();

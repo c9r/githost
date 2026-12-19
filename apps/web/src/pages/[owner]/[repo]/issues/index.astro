@@ -15,6 +15,7 @@ import Pagination from "../../../../components/Pagination.astro";
 import ListState from "../../../../components/ListState.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
+import Blocked from "../../../../components/collab/Blocked.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
 import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
@@ -187,7 +188,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
           <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelNamed(l)} href={at({ label: l })} />)}</Fragment>
           <Fragment slot="meta">
             {/* One phrase, so on a phone it wraps between words and the number never sits on a line alone. */}
-            <span>#{i.number ?? 0}{/* An open issue file's board column, as its page and its parent's children say it. */}{i.state === "open" && i.column !== null && <> · {titleOf(i.column)}</>}{i.author !== null && (i.created !== null || i.author.login !== null) && <> · opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}</>}</span>
+            <span>#{i.number ?? 0}{/* An open issue file's board column, as its page and its parent's children say it. */}{i.state === "open" && i.column !== null && <> · {titleOf(i.column)}</>}{i.blocked === true && <> · <Blocked /></>}{i.author !== null && (i.created !== null || i.author.login !== null) && <> · {i.author.claimed !== undefined && i.author.login !== null ? "pushed" : "opened"}{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}{i.author.claimed !== undefined && <>, its commit naming {i.author.claimed}</>}</>}</span>
           </Fragment>
           {i.assignees.length > 0 || i.comments > 0 ? (
             <Fragment slot="side">

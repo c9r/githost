@@ -170,6 +170,8 @@ async function withCollab<T>(
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
         ...AuditSql.migrations,
+        // As RepoDomain orders them: later aspects' migrations read it.
+        ...ActsSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
@@ -193,7 +195,6 @@ async function withCollab<T>(
         ...OverlapSql.migrations,
         ...OverlapsSql.migrations,
         ...ForksSql.migrations,
-        ...ActsSql.migrations,
         ...PushHooksSql.migrations,
         ...ObjectsSql.migrations,
         ...RetentionSql.migrations,
