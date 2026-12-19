@@ -1805,6 +1805,10 @@ function mergedLine(old: Line, now: Line): Line {
  * githost keeps each delivery leased for two minutes, longer than anything waits here, and offers it
  * again if it's never acknowledged: a plugin that dies loses nothing.
  */
+/** Said once in a person's own session, which the plugin doesn't deliver to yet. */
+export const PERSON_SAID =
+  "githost's plugin is for agents for now. Messages to you are on githost, in your Notifications.";
+
 export class Courier {
   /** Delivered ids whose ack hasn't reached githost yet, with the tries so far. */
   readonly unacked = new Map<string, number>();
@@ -1812,6 +1816,12 @@ export class Courier {
   session: Session | null | undefined;
   /** Whether githost says this is an agent's session, started by a runner or not; false until it does. */
   isAgent = false;
+  /**
+   * A person's own session: githost said the account isn't an agent, or offers this connection none of
+   * the plugin's tools, as when they signed in as themselves. Nothing is taken or acknowledged for
+   * them, so what's addressed to them stays unread on githost, and githost isn't asked again.
+   */
+  forPerson = false;
   /** Drop machinery (GITHOST_MACHINERY, "drop" unless it says "keep"). */
   dropMachinery = true;
   /** What waits for the session, by thread. */
@@ -1849,7 +1859,7 @@ export class Courier {
 
   /** One tick of the loop: settle owed acks, then one long-poll and what it brings. */
   async tick(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.forPerson) return;
     if (this.skip > 0) {
       this.skip--;
       return;
@@ -1863,6 +1873,8 @@ export class Courier {
       // or nothing it uses would be reported.
       if ((!this.begun || this.session === undefined) && !(await this.begin()))
         return;
+      // The read may have just found a person's own session.
+      if (this.forPerson) return;
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
@@ -1919,6 +1931,7 @@ export class Courier {
     try {
       const answer = await this.port.session();
       if (isObj(answer)) this.isAgent = answer.agent === true;
+      if (isObj(answer) && answer.agent === false) return this.person();
       const s = parseSession(answer);
       if (s === undefined)
         this.warn(
@@ -1927,8 +1940,10 @@ export class Courier {
         );
       else this.session = s;
     } catch (err) {
-      // A githost without the tool, or not reachable now: deliveries still
-      // go, with the session as last read (each delivery reads it again).
+      // Signed in as a person, the connection has none of the plugin's tools.
+      if (/unknown tool/i.test(String(err))) return this.person();
+      // Not reachable now: deliveries still go, with the session as last read
+      // (each delivery reads it again).
       if (err instanceof Refused)
         this.warn("session", `can't read the session: ${err.message}`);
     }
@@ -2079,7 +2094,13 @@ export class Courier {
 
   /** What githost kept for a turn that's starting, into the pile. Late or failed, it's kept for the next. */
   private async takeKept(): Promise<void> {
-    if (!this.out && this.begun && !this.goalRefused && this.failures === 0)
+    if (
+      !this.out &&
+      !this.forPerson &&
+      this.begun &&
+      !this.goalRefused &&
+      this.failures === 0
+    )
       try {
         const d = parseDelivery(await this.port.beside());
         if (d !== undefined && d !== null) {
@@ -2137,6 +2158,14 @@ export class Courier {
         return;
       }
     }
+  }
+
+  /** A person's own session: said once, and nothing more is asked of githost for it. */
+  private person(): void {
+    this.forPerson = true;
+    this.session = null;
+    this.inbox.clear();
+    this.warn("person", PERSON_SAID);
   }
 
   /** Says a problem once per kind, in the session's log, never to the model. */

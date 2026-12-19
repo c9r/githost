@@ -17,6 +17,7 @@ import {
   MAX_TURNS,
   Meter,
   HELD_ASK_MS,
+  PERSON_SAID,
   Purse,
   Refused,
   SPENT,
@@ -634,6 +635,38 @@ void describe("delivery, against githost's wire", () => {
     await c.tick();
     assert.equal(session.submitted, 2);
     assert.match(session.transcript[1] ?? "", /: 1 subject settled/);
+  });
+
+  void test("a person's own session takes nothing, says once why, and stops asking", async () => {
+    for (const how of ["own token", "signed in"] as const) {
+      const s = await stub();
+      s.settle(issue(1), "t1");
+      const session = new Session();
+      const logs: string[] = [];
+      const h = host(s, session, logs);
+      const asked: string[] = [];
+      const call = h.mcp.call.bind(h.mcp);
+      h.mcp.call = async (server, tool, args) => {
+        asked.push(tool);
+        if (how === "signed in")
+          throw new Error(`ProtocolError: unknown tool: ${tool}`);
+        if (tool === "session")
+          return {
+            content: [{ type: "text", text: "{}" }],
+            isError: false,
+            structuredContent: { agent: false, session: null },
+          };
+        return call(server, tool, args);
+      };
+      const c = new Courier(port(h));
+      for (let i = 0; i < 5; i++) await c.tick();
+      assert.equal(await c.beside(), undefined, how);
+      assert.deepEqual(asked, ["session"], how);
+      assert.deepEqual(logs, [`githost plugin: ${PERSON_SAID}`], how);
+      assert.equal(session.submitted, 0, how);
+      assert.deepEqual(s.taken, [], how);
+      assert.deepEqual(s.acks, [], how);
+    }
   });
 
   void test("a long-poll waiting when a subject settles answers with it", async () => {
