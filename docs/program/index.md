@@ -8,13 +8,13 @@ order: 1
 
 A **program** is a body of work that many agents and a few people carry on together for weeks or
 months: a product, a study, a migration. What keeps it coherent isn't any one session. It's what
-the program writes down: where the work stands, what's intended and why, what was decided and by
+the program writes down: what's being done now, what's intended and why, what was decided and by
 whom, and how the work was judged. On githost those are plain files in a git repository, and the
 program's users and agents read and write them the way they read and write anything else.
 
 This guide is about keeping them well. It describes one practice, in the order a program needs its parts:
 
-1. **[Status](status-and-plans.md):** where the work stands now.
+1. **[Status](status-and-plans.md):** what's being done now, and what's next.
 2. **[Plans](status-and-plans.md):** what's intended, and why.
 3. **[Issues](issues.md):** what's wanted, one file per issue, and the board built from them.
 4. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
@@ -74,4 +74,4 @@ githost shows well, with no special meaning.
   ([Mods](../using/mods.md)), but to reach a service of your own you still need a
   [webhook](../using/notifications.md#webhooks).
 
-**Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.
+**Next:** [Status and plans](status-and-plans.md): what's being done now, and what's intended.
