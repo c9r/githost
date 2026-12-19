@@ -3658,8 +3658,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1024",
-      anchor: "watches.filter((w) => reaches(scope, w.repoId)),",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1028",
+      anchor:
+        "watches.map((w) => (reaches(scope, w.repoId) ? w.repoId : null)),",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3670,8 +3671,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1100",
-      anchor: "mutes.filter((m) => muteShown(scope, m)),",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1117",
+      anchor: ".filter((m) => muteShown(scope, m))",
       status: "same",
       how: "",
       owner: "plat-git",
