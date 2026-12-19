@@ -47,3 +47,21 @@ export function wokenFromOf(
     href: `${at(`${repo.owner}/${repo.name}`, from.number)}#${anchor}${String(from.id)}`,
   };
 }
+
+/**
+ * How the woken line agrees with the state beside it. Asleep with a wake asked for since it fell
+ * asleep, the wake hasn't been taken yet; starting, its runner is taking it: either way it's waking.
+ * Running, it's running because of it. Asleep again, or ended, it was last woken then. Null: nothing
+ * woke it.
+ */
+export type WokenWhen = "waking" | "woken" | "last";
+export function wokenWhen(s: {
+  readonly state: string;
+  readonly since: number;
+  readonly wokenAt: number | null;
+}): WokenWhen | null {
+  if (s.wokenAt === null) return null;
+  if (s.state === "starting") return "waking";
+  if (s.state === "asleep") return s.wokenAt >= s.since ? "waking" : "last";
+  return s.state === "running" ? "woken" : "last";
+}
