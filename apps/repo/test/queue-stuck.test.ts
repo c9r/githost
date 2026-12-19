@@ -15,13 +15,13 @@ const HOUR_MS = 3_600_000;
 
 type Message =
   | { readonly type: "leaks/end"; readonly n: number }
-  | { readonly type: "leaks/note"; readonly n: number }
+  | { readonly type: "notes/note"; readonly n: number }
   | { readonly type: "leaks/later"; readonly n: number };
 
 const RETRY: Queue.Retry = { attempts: 3, baseMs: 1_000, capMs: 1_000 };
 const POLICIES: Queue.Policies<Message> = {
   "leaks/end": { kind: "must-not-be-lost", why: "a test's", cost: 1, retry: RETRY },
-  "leaks/note": { kind: "may-be-dropped", why: "a test's", cost: 1, retry: RETRY },
+  "notes/note": { kind: "may-be-dropped", why: "a test's", cost: 1, retry: RETRY },
   "leaks/later": { kind: "must-not-be-lost", why: "a test's", cost: 1, retry: RETRY },
 };
 
@@ -44,7 +44,7 @@ async function withQueue(
   );
 }
 
-/** One drain at `at`; leaks/end and leaks/note throw while `failing`. */
+/** One drain at `at`; leaks/end and notes/note throw while `failing`. */
 async function drainAt(
   context: Queue.Context,
   at: number,
@@ -86,7 +86,7 @@ describe("a must-not-be-lost message that fails every attempt", () => {
           priority: Queue.PRIORITY_FOREGROUND,
           scheduled: now,
         });
-        QueueSql.enqueue(context.sql, { type: "leaks/note", n: 2 } satisfies Message, {
+        QueueSql.enqueue(context.sql, { type: "notes/note", n: 2 } satisfies Message, {
           priority: Queue.PRIORITY_BACKGROUND,
           scheduled: now,
         });
@@ -105,7 +105,7 @@ describe("a must-not-be-lost message that fails every attempt", () => {
         const logged = errors.mock.calls.map((c) => String(c[0]));
         expect(logged.filter((l) => l.startsWith("STUCK"))).toHaveLength(1);
         expect(logged.filter((l) => l.startsWith("DROPPED"))).toHaveLength(1);
-        expect(logged.find((l) => l.startsWith("DROPPED"))).toContain("leaks/note");
+        expect(logged.find((l) => l.startsWith("DROPPED"))).toContain("notes/note");
 
         // Its lane is free: a lane-mate runs at once.
         QueueSql.enqueue(context.sql, { type: "leaks/later", n: 3 } satisfies Message, {
