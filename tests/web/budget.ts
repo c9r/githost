@@ -536,7 +536,8 @@ export function budgetRecorder(pagesDir: string) {
     worstCase() {
       phase = "after";
     },
-    report() {
+    /** `whole`: every check ran, so every page should have been requested. */
+    report(whole: boolean) {
       const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
       for (const f of files)
@@ -551,6 +552,7 @@ export function budgetRecorder(pagesDir: string) {
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
+          whole &&
           !max.has(f) &&
           f !== "404.astro" &&
           f !== "429.astro" &&
