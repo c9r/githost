@@ -17,11 +17,11 @@ const inArea = (v: string) => (/^\r?\n/.test(v) ? `\n${v}` : v);
 const signIn = `/signin?${new URLSearchParams({ next: kept.back })}`;
 ---
 <Layout title="Not saved">
-  <div class="stack-lg narrow-form">
+  <div class="stack-lg kept">
     <h1>Not saved</h1>
     <Flash variant="danger" title="Not done." focus>{kept.why}</Flash>
     {kept.signedOut && sends ? <p>What you wrote is below. <a href="/signin" target="_blank">Sign in in a new tab</a> with the same account, then come back here and send it.</p>
-      : sends ? <p>What you wrote is below. Change it if you need to, then send it again.</p>
+      : sends ? <p>What you wrote is below, to change and send again, or to copy.</p>
       : <p>What you wrote is below. Copy it, then {kept.signedOut ? <a href={signIn} target="_blank">sign in in a new tab</a> : <a href={kept.back} target="_blank">open the page in a new tab</a>} to use it there.{kept.secret && " The secret you typed isn't kept, so you'll need to type that again."}</p>}
     <form method="post" action={kept.action} class="stack">
       {sends && <input type="hidden" name={KEPT_AS} value={kept.sendAs} />}
@@ -36,3 +36,7 @@ const signIn = `/signin?${new URLSearchParams({ next: kept.back })}`;
     </form>
   </div>
 </Layout>
+
+<style>
+  .kept { max-width: 46rem; }
+</style>

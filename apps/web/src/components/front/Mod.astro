@@ -37,6 +37,12 @@ const CODE: Tokens[] = [
   .path a { color: var(--fg-accent); text-decoration: none; }
   .path strong { color: var(--fg-default); font-weight: var(--fw-semibold); }
   .mod :global(.fh) { position: static; }
+  /* The picture keeps its views' icons and its actions' spacing on a phone, where the app's file bar
+     drops them to fit its own buttons (FileHead.astro). */
+  @media (max-width: 47.99rem) {
+    .mod :global(.fh-views svg) { display: block; }
+    .mod :global(.fh-actions) { gap: var(--space-2); }
+  }
   /* No fade at the code's edge: it says there's more to scroll to, and a picture doesn't scroll. */
   .mod .body { mask-image: none; animation: none; }
   @media (max-width: 63.99rem) { .mod table.code { font-size: 0.72rem; } }

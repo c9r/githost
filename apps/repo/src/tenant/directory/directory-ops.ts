@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
 import * as MadeOps from "../reach/made-ops.ts";
+import * as ReachOps from "../reach/reach-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
@@ -415,20 +416,38 @@ function shownRepos(
 }
 
 /**
- * `GET /directory/repos/:repoId/agents`: which of `?ids=` have a role there, each by the rule that
- * ranks its requests. Being public gives none.
+ * The accounts an agent answers to, its maker first, up to the person or organization that started
+ * them: as its home here keeps it, or as this Tenant heard of it when an agent made it. Undefined
+ * where neither knows.
+ */
+const chainOf = (
+  context: Tenant.Context,
+  accountId: number,
+): readonly number[] | undefined =>
+  DirectorySql.selectChain(context.sql, accountId) ??
+  MadeOps.of(context, accountId)?.chain;
+
+/**
+ * `GET /directory/repos/:repoId/agents`: which of `?ids=` have a role there, judged as their requests
+ * are (reach-ops.ts judgedRank): no more than anyone in its chain has, so an agent whose person has
+ * lost the repository goes with them. Being public gives none. One whose chain isn't known here is
+ * ranked by its own role, as it was before chains were judged.
  */
 function agentsWithRole(
   context: Tenant.Context,
   repoId: number,
   params: URLSearchParams,
 ): Directory.WithRoleAnswer {
+  const options = { public: false, direct: true } as const;
   return {
-    agents: idsIn(params).filter(
-      (id) =>
-        MadeOps.rankOn(context, repoId, id, { public: false, direct: true }) >
-        0,
-    ),
+    agents: idsIn(params).filter((id) => {
+      const chain = chainOf(context, id);
+      return (
+        (chain === undefined
+          ? MadeOps.rankOn(context, repoId, id, options)
+          : ReachOps.judgedRank(context, repoId, [id, ...chain])) > 0
+      );
+    }),
   };
 }
 

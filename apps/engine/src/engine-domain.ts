@@ -11,6 +11,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Container, Fetcher, R2Bucket } from "@cloudflare/workers-types";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 import { importIssuerKeys } from "@githost/lib/claims";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { readPrivateRing } from "@githost/lib/claims-sign";
@@ -893,9 +894,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /** The uploads table (uploads.ts), checked once per wake; made by the first upload. */
   private readonly uploads: Schema;
+  /** The repository whose grants this object has served, for a start without a name. */
+  private served: string | undefined;
 
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
+    noteUnnamed("Engine", ctx.id);
     this.uploads = new Schema(ctx.storage, Uploads.migrations);
     const c = this.container();
     if (c?.running === true)
@@ -976,6 +980,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       .filter((j) => j.due <= now)
       .sort((a, b) => a.due - b.due)
       .slice(0, POLLS_PER_TURN);
+    // A job is kept only for a grant this object served, so it says whose repository this is.
+    this.served ??= due[0]?.repo;
     for (const job of due)
       try {
         await this.pollJob(job, now);
@@ -1084,12 +1090,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * engine-reader.ts.)
    */
   protected servesGrant(v: Verified): void {
-    if (v.claim.repo !== this.ctx.id.name)
+    if (!isNamed(this.env.EngineDomain, this.ctx.id, v.claim.repo))
       throw new HttpError({
         status: 403,
         type: "grant-repo",
         message: "The grant is for another repository",
       });
+    this.served = v.claim.repo;
   }
 
   /** POST /code/:action: the action's parameters, with the packs and the egress grants added. */
@@ -2229,7 +2236,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /** What this object's Container's egress is told at its start (egress.ts EgressProps). */
   protected egressProps(): EgressProps {
-    return { repo: this.ctx.id.name };
+    return { repo: this.ctx.id.name ?? this.served };
   }
 
   /** One request to the engine: sized, started, counted in flight until its body is read. */

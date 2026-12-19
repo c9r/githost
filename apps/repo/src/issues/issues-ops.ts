@@ -74,13 +74,13 @@ function isAuthor(acting: Issues.Acting, author: Repo.AccountId): boolean {
 function checkTitle(title: string): string {
   if (title.trim() === "") invalid("title cannot be blank");
   if (title.length > Issues.MAX_TITLE)
-    invalid("title is longer than " + String(Issues.MAX_TITLE));
+    invalid("title is longer than " + String(Issues.MAX_TITLE) + " characters");
   return title;
 }
 
 function checkBody(body: string): string {
   if (body.length > Issues.MAX_BODY)
-    invalid("body is longer than " + String(Issues.MAX_BODY));
+    invalid("body is longer than " + String(Issues.MAX_BODY) + " characters");
   return body;
 }
 

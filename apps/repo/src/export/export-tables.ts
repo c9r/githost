@@ -203,6 +203,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   watches: { account_id: "account" },
   watches_versions: { actor: "account" },
 
+  // Subscriptions: who watches the repository.
+  repo_subscriptions: { account_id: "account" },
+
   // Record: the state the record keeps that a rebuild from git doesn't recover.
   record_history: {},
   record_comment_ids: {},
@@ -228,6 +231,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // the repository's, and aren't in the export; the target's Projects add their items again.
   project_items:
     "memberships in this instance's Projects (project-items): the Projects aren't exported",
+  auto_add_projects:
+    "which of this instance's Projects add issues from here by themselves: the Projects aren't exported",
+  auto_add_waiting: "offers to those Projects in flight (project-items/offer)",
   folder_projects:
     "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
   // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through
@@ -419,6 +425,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
   overlap_branches:
     "derived: each open branch's paths, measured again by its pull request's next merge/compute",
+  overlaps_backfill:
+    "derived: whether this object queued its overlaps backfill",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",

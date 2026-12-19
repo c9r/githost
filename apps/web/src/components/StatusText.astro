@@ -1,18 +1,28 @@
 ---
 /**
  * A status's words as written, with the issues, pull requests and people it names linked, as a
- * comment's are (lib/status-refs.ts). One inline run, so it sits in whatever holds it.
+ * comment's are (lib/status-refs.ts). One inline run, so it sits in whatever holds it. What the links
+ * point to goes beside or under the words: components/statuses/StatusLinks.astro.
  *
- * @example <p class="said-words"><StatusText text={status.text} home={issue?.repo} /></p>
+ * @example <p class="said-words"><StatusText text={status.text} home={issue?.repo} links={links} /></p>
  */
-import { statusParts } from "../lib/status-refs.ts";
+import { partsBetween, shortRef, statusParts, type RefsNow } from "../lib/status-refs.ts";
 
 interface Props {
   text: string;
-  /** The repository a `#12` alone is in: the indexed issue's, when the viewer reads it. */
+  /** The repository of the issue it's indexed by, when the viewer reads it. */
   home?: string | null | undefined;
+  /** What the page's references point to (lib/status-links.ts): one with nothing to see stays words. */
+  links?: RefsNow | undefined;
+  /** Where an agent it names leads; its page, unless said. */
+  agentHref?: ((login: string) => string) | undefined;
+  /** Only the words from this character, and only up to that one: one status drawn in two parts. */
+  from?: number;
+  to?: number;
+  /** The repository the page belongs to, `owner/name`: its own references are `#12` alone. */
+  within?: string | undefined;
 }
-const { text, home = null } = Astro.props;
-const parts = statusParts(text, home);
+const { text, home = null, links, agentHref, from = 0, to = text.length, within } = Astro.props;
+const parts = partsBetween(statusParts(text, home, links, agentHref), from, to);
 ---
-{parts.map((p) => (p.href === undefined ? p.text : <a href={p.href}>{p.text}</a>))}
+{parts.map((p) => (p.href === undefined ? p.text : <a href={p.href}>{shortRef(p.text, within)}</a>))}

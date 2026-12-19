@@ -51,6 +51,7 @@ const EVER = [
   "replication",
   "repo",
   "repo-retention",
+  "repo-subscriptions",
   "reporter-login",
   "roots-log",
   "said",

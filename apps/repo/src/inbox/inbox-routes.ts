@@ -16,7 +16,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-/** Tenant calls a page of watches or mutes makes at most, each for up to 20 of one Tenant's repositories. */
+/** Tenant calls a page of watches, subscriptions or mutes makes at most, each for up to 20 of one Tenant's repositories. */
 const MAX_ROLE_CALLS = 10;
 /** A list's check of which repositories its owner reads: the directory's Tenants, then the calls. */
 const READABLE_CALLS = 1 + MAX_ROLE_CALLS;
@@ -123,7 +123,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary:
-      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&cursor=&limit=).",
+      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&ready=&cursor=&limit=).",
   },
   {
     aspect: "threads",
@@ -252,6 +252,15 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 1 + READABLE_CALLS,
     summary:
       "The principal's watches, paged: those of repositories they read now (the directory's Tenants, then at most 10 calls to them; the page ends where an eleventh would start).",
+  },
+  {
+    aspect: "subscriptions",
+    method: "GET",
+    path: "/subscriptions",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 1 + READABLE_CALLS,
+    summary:
+      "The repositories the principal watches and reads now, by id, paged (asked as GET /watches asks).",
   },
   {
     aspect: "decisions",

@@ -66,6 +66,7 @@ export default defineConfig({
             className: "FakeRunnerQueueDomain",
             useSQLite: true,
           },
+          KeysDomain: { className: "FakeKeysDomain", useSQLite: true },
         },
         d1Databases: ["signin", "directory"],
         r2Buckets: ["transcripts"],

@@ -24,7 +24,7 @@ import { WEBHOOK_EVENTS } from "@githost/github-shapes/webhooks";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import type { Sub } from "@githost/lib/claims";
-import * as OverlapSql from "../src/overlap/overlap-sql.ts";
+import * as OverlapsSql from "../src/overlaps/overlaps-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
@@ -2298,7 +2298,7 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
     });
   };
 
-  /** Pushes within the week, so the work is open (Overlap.OPEN_MS). */
+  /** Pushes within the week, so the work is open (Overlaps.OPEN_MS). */
   const NOW = Date.now() - 60_000;
   /** Branches that exist here, each at `oid`. */
   const branches = (w: World, names: readonly string[]): void => {
@@ -2321,14 +2321,19 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
     paths: readonly string[],
     by: number,
     at: number,
-  ): void =>
-    OverlapSql.upsertPaths(
-      w.access.context.sql,
+    pull: number | null = null,
+  ): boolean =>
+    OverlapsSql.putMeasure(w.access.context.sql, {
       ref,
-      paths,
-      { agentId: by, ownerId: null },
-      at,
-    );
+      baseRef: "main",
+      headOid: C1,
+      paths: [...paths].toSorted(),
+      wide: null,
+      pull,
+      pushedAt: at,
+      agentId: by,
+      ownerId: null,
+    });
 
   /** An open pull request from `flow` into main. */
   const pull = (w: World): number => {
@@ -2370,10 +2375,9 @@ describe("a push hook that hears the other work on its paths (program #360)", ()
       const n = pull(w);
       rows(w, "refs/heads/feat", ["src/a.ts", "src/c.ts"], FIXER, NOW + 100);
       rows(w, "refs/heads/ren", ["src/old.ts"], WRITER, NOW + 200);
-      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, NOW + 300);
-      // ada's own branch, which a landing from it overlaps whole, and a branch since deleted.
+      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, NOW + 300, n);
+      // ada's own branch, which a landing from it overlaps whole.
       rows(w, "refs/heads/mine", ["src/a.ts"], ADMIN, NOW + 400);
-      rows(w, "refs/heads/gone", ["src/a.ts"], WRITER, NOW + 500);
       w.changed.refs = [
         {
           ref: "refs/heads/main",
