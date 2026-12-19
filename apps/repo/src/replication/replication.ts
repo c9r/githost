@@ -27,6 +27,15 @@ interface Dest {
   readonly epoch: number;
 }
 
+/**
+ * A stored event this version can't read, such as one an earlier version wrote and this one no longer
+ * has. It's sent as it was stored: the destination refuses it and acks past it, so what follows arrives.
+ */
+interface Unread {
+  readonly seq: number;
+  readonly [field: string]: unknown;
+}
+
 /** How a delivery went: all acked, more to send now, or failed (retried with backoff). */
 type Delivered = "done" | "more" | "failed";
 
@@ -42,5 +51,5 @@ function destKey(d: Dest): string {
   return d.kind + ":" + String(d.id) + "@" + String(d.epoch);
 }
 
-export type { Body, Outgoing, Dest, DestKind, Delivered };
+export type { Body, Outgoing, Dest, DestKind, Delivered, Unread };
 export { MAX_DELIVER_BYTES, MAX_DELIVER_EVENTS, MAX_FEED_PAYLOAD, destKey };
