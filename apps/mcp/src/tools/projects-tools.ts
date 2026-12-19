@@ -145,12 +145,26 @@ const fieldBrief = (f: Projects.FieldVal) => ({
       }),
 });
 
-/** An item's values by field name, options and iterations by theirs. */
+/** A value as project_view gives it: the item's own, or one a built-in field reads off its content. */
+type ValueOut =
+  | string
+  | number
+  | readonly { readonly login: string; readonly review: string }[]
+  | readonly { readonly number: number; readonly state: string }[]
+  | { readonly completed: number; readonly total: number };
+
+/**
+ * An item's values by field name, options and iterations by theirs; and, for an issue or pull
+ * request, what its built-in fields read off it (as GitHub's fieldValueByName gives them): a pull
+ * request's Reviewers and an issue's Linked pull requests, its Milestone, Parent issue and Sub-issues
+ * progress, each under the field's name on this Project. Title, Assignees, Labels and Repository are
+ * the item's own keys already.
+ */
 function valuesOf(
   fields: readonly Projects.FieldVal[],
   item: Projects.ItemVal,
-): Record<string, string | number> {
-  const out: Record<string, string | number> = {};
+): Record<string, ValueOut> {
+  const out: Record<string, ValueOut> = {};
   for (const v of item.values) {
     const f = fields.find((x) => x.fieldId === v.fieldId);
     if (f === undefined) continue;
@@ -166,7 +180,49 @@ function valuesOf(
               : (f.iteration?.iterations.find((i) => i.id === v.iterationId)
                   ?.title ?? v.iterationId);
   }
+  const c = item.content;
+  if (c.type !== "Issue" && c.type !== "PullRequest") return out;
+  const facts = c.facts;
+  for (const f of fields) {
+    const v = builtIn(f.dataType, facts);
+    if (v !== undefined) out[f.name] = v;
+  }
   return out;
+}
+
+/** What a built-in field reads off an issue or pull request; undefined when it holds nothing. */
+function builtIn(
+  type: Projects.FieldVal["dataType"],
+  facts: Projects.ContentFacts,
+): ValueOut | undefined {
+  switch (type) {
+    case "REVIEWERS": {
+      const people = (facts.reviewers ?? []).map((r) => ({
+        login: r.person.login,
+        review: r.word,
+      }));
+      return people.length === 0 ? undefined : people;
+    }
+    case "LINKED_PULL_REQUESTS": {
+      const pulls = (facts.linkedPulls ?? []).map((p) => ({
+        number: p.number,
+        state: p.merged
+          ? "merged"
+          : p.draft && p.state === "open"
+            ? "draft"
+            : p.state,
+      }));
+      return pulls.length === 0 ? undefined : pulls;
+    }
+    case "MILESTONE":
+      return facts.milestone?.title;
+    case "PARENT_ISSUE":
+      return facts.parent === null ? undefined : facts.parent;
+    case "SUB_ISSUES_PROGRESS":
+      return facts.subIssues.total === 0 ? undefined : facts.subIssues;
+    default:
+      return undefined;
+  }
 }
 
 /** An item as an agent reads it: what it is, its state and people, and its values. */

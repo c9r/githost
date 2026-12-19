@@ -110,6 +110,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         repoId: null,
       }),
   },
+  repoAsksWhoAdministersARepository: {
+    f: F.repoAsksWhoAdministersARepository,
+    call: (a) => TenantClient.approvers(a, org, REPOS.orgRepo, null),
+  },
   aMemberAsksWhoCanBeAssigned: {
     f: F.aMemberAsksWhoCanBeAssigned,
     call: (a) => TenantClient.assignable(a, org, REPOS.orgRepo),

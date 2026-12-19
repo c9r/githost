@@ -425,6 +425,11 @@ async function runnerRoutes(
         holder: { agentId: 2 ** 40 + 1, until: Date.now() + 5 * 60_000 },
       }),
     );
+  // The start form asks whether the agent could run in a container: no Claude credential is kept.
+  if (method === "GET" && path === "/claude")
+    return json(
+      JSON.stringify({ containers: true, credential: { state: "none" } }),
+    );
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
   // ada's old laptop took itself off two hours ago (githostd leave).
@@ -663,6 +668,19 @@ async function agentRoutes(
   }
   // An agent's own Account (a<id>, id ≥ 2^40): revoke, and restore with a new token.
   const id = Number(at.name.slice(1));
+  // grace's, revoked by an administrator: it leaves quarry, which she owns alone, with no owner.
+  if (id === 102 && method === "POST" && path === "/revoke")
+    return json(
+      JSON.stringify({
+        accountId: 102,
+        revokedAt: Date.now(),
+        withoutOwner: {
+          organizations: [{ id: 122, login: "quarry" }],
+          more: false,
+          complete: true,
+        },
+      }),
+    );
   if (id < 2 ** 40) return undefined;
   const all = Object.values(owners).flatMap((p) => {
     const list: unknown = record(p).agents;
@@ -859,6 +877,9 @@ export default {
         : json(JSON.stringify(OAUTH_REQUEST));
     if (request.method === "GET" && path === "/service/signin/identities")
       return json(JSON.stringify(IDENTITIES));
+    // ada, who signs in to these pages, is a site administrator.
+    if (request.method === "GET" && path === "/service/site-admin")
+      return new Response(null, { status: 204 });
     if (request.method === "GET" && path === "/service/signin/settings")
       return json(JSON.stringify(SETTINGS));
     // An administrator's one-time sign-in link: grace's is made; nobody else is there.

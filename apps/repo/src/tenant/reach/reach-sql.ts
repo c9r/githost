@@ -1427,6 +1427,63 @@ function candidates(
     .map((r) => r.accountId);
 }
 
+/**
+ * The people who administer a repository outright, by id, at most `limit`: its owner, the person of an
+ * agent that owns it, the owning org's owners, and whoever holds admin here directly (not limited to
+ * some branches or paths) or through a team. Never `except`. Each source reads `limit` rows at most.
+ * An agent's id is past every person's (isAgentId), so `below` leaves agents out.
+ */
+function administrators(
+  sql: SqlStorage,
+  repoId: number,
+  except: number | null,
+  below: number,
+  limit: number,
+): number[] {
+  const from = (source: string, id: string): string =>
+    "SELECT id FROM (SELECT " +
+    id +
+    " AS id " +
+    source +
+    " AND " +
+    id +
+    " < ?2 AND " +
+    id +
+    " <> ?3 ORDER BY id LIMIT ?4)";
+  return sql
+    .exec<{ readonly id: number }>(
+      [
+        from(
+          "FROM repos r JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'User' WHERE r.repo_id = ?1",
+          "r.owner_id",
+        ),
+        from(
+          "FROM repos r JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'Bot' WHERE r.repo_id = ?1",
+          "o.owner_id",
+        ),
+        from(
+          "FROM members m WHERE m.role = 'owner' AND EXISTS (SELECT 1 FROM repos r JOIN accounts o " +
+            "ON o.account_id = r.owner_id AND o.kind = 'Organization' WHERE r.repo_id = ?1)",
+          "m.account_id",
+        ),
+        from(
+          "FROM access a WHERE a.repo_id = ?1 AND a.role = 'admin' AND a.refs IS NULL AND a.paths IS NULL",
+          "a.account_id",
+        ),
+        from(
+          "FROM team_grants g JOIN team_members tm ON tm.team_id = g.team_id WHERE g.repo_id = ?1 AND g.role = 'admin'",
+          "tm.account_id",
+        ),
+      ].join(" UNION ") + " ORDER BY id LIMIT ?4",
+      repoId,
+      below,
+      except ?? 0,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.id);
+}
+
 /** A place in the people order: a login lowered ('' before it's filled), then the account id. */
 type LoginKey = { readonly login: string; readonly accountId: number };
 
@@ -2316,6 +2373,7 @@ export {
   selectAccess,
   patterns,
   candidates,
+  administrators,
   loginsWindowEnd,
   peopleByLogin,
   loginsBetween,

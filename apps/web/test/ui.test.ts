@@ -191,6 +191,7 @@ const PAGES: readonly (readonly [
   ["/settings/agents?new=1", "Agents"],
   ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
+  ["/settings/instance/organizations", "Organizations with no owner"],
   // Home's heading is its answer: how the work is going (lib/home/answer.ts).
   ["/", "out of budget"],
   ["/repos", "Repositories"],
@@ -726,6 +727,11 @@ void describe("server rendering", () => {
       page,
       /given by you<span class="ah-key-when"[^>]*> · last used/,
     );
+    // And a way to give it another, in the repository its goal is in: Save a key, for this agent.
+    assert.match(
+      page,
+      /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/new\?agent=ada%2Fbuilder-1"[^>]*>Give it a key…<\/a><span class="ah-key-when"[^>]*> in acceptance\/atlas</,
+    );
     assert.match(
       page,
       /href="\/agents\/ada\/builder-1\?confirm=release#release"[^>]*>Revoke</,
@@ -735,6 +741,15 @@ void describe("server rendering", () => {
     ).text();
     assert.match(release, /Take your Claude login back from builder-1\?/);
     assert.match(release, /name="action" value="stop"/);
+    // Starting it asks for no key: with no credential kept, it says where to set the secret, in a tab of its own.
+    const start = await (
+      await get("/agents/ada/builder-1?tab=sessions&start")
+    ).text();
+    assert.match(
+      start,
+      /href="\/settings\/codespaces\/secrets\/new\?name=ANTHROPIC_API_KEY[^"]*"[^>]*target="_blank"/,
+    );
+    assert.doesNotMatch(start, /id="start-key"|name="key"/);
     // Its tokens and Revoke are under More, not a block on the overview; Revoke asks first.
     assert.doesNotMatch(page, /id="cred-h"/);
     assert.match(page, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
@@ -852,6 +867,36 @@ void describe("server rendering", () => {
     assert.match(
       new URL(cut.headers.get("location")!, base).searchParams.get("done")!,
       /grace is signed out everywhere: 2 credentials ended/,
+    );
+    // …and revokes her account, behind a confirmation that names quarry, which she owns alone, and
+    // says it can't be undone; then names an owner for quarry on the page that lists them.
+    assert.match(
+      graceCreds,
+      /Revoke this account[\s\S]*?href="\/grace\?confirm=revoke-person#credentials"/,
+    );
+    const asked = await (await get("/grace?confirm=revoke-person")).text();
+    assert.match(asked, /It leaves quarry with no owner who can act/);
+    assert.match(
+      asked,
+      /every agent those made, including agents made for an organization/,
+    );
+    assert.match(asked, /A person's account can't be restored/);
+    const revoke = await fetch(`${base}/grace`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "revoke-person" }),
+      headers: {
+        ...as(SESSION),
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(revoke.status, 303);
+    const after = new URL(revoke.headers.get("location")!, base);
+    assert.equal(after.pathname, "/settings/instance/organizations");
+    assert.match(
+      after.searchParams.get("done")!,
+      /grace is revoked, with every agent they made\. They can't sign in again\. It left 1 organization with no owner who can act/,
     );
     // Her own notes, which ada reads; her grants elsewhere are hers to see (gap person-repos).
     assert.match(grace, /Repositories<\/dt><dd[^>]*>1</);
@@ -6634,6 +6679,47 @@ void describe("server rendering", () => {
     assert.match(nobody.headers.get("location") ?? "", /failed=.*No\+such/);
     const ended = await links({ action: "unlink", login: "grace" });
     assert.match(ended.headers.get("location") ?? "", /done=Revoked\+the/);
+  });
+
+  void test("an administrator names an owner of an organization nobody can run", async () => {
+    const page = `${base}/settings/instance/organizations`;
+    const cookie = `githost_session=${SESSION}`;
+    const html = await (await fetch(page, { headers: { cookie } })).text();
+    assert.match(html, />orchard<\/a>/);
+    assert.doesNotMatch(html, />acceptance<\/a><\/p>/);
+    assert.doesNotMatch(html, /Some may be missing/);
+    const name = (login: string) =>
+      fetch(page, {
+        method: "POST",
+        body: new URLSearchParams({ org: "orchard", login }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const done = await name("grace");
+    assert.equal(done.status, 303);
+    assert.match(
+      done.headers.get("location") ?? "",
+      /done=grace\+is\+an\+owner\+of\+orchard/,
+    );
+    // Each refusal says why, with the name still typed.
+    for (const [login, why] of [
+      ["ines", /account is revoked/],
+      ["hopper", /has an owner who can sign in/],
+      ["nobody", /no person here called nobody/],
+      ["acceptance", /no person here called acceptance/],
+    ] as const) {
+      const r = await name(login);
+      assert.equal(r.status, 200, login);
+      const said = await r.text();
+      assert.match(said, why);
+      assert.match(said, new RegExp(`value="${login}"`));
+    }
+    const stranger = await fetch(page, { redirect: "manual" });
+    assert.notEqual(stranger.status, 200);
   });
 
   void test("sign-in never redirects off-site", async () => {
