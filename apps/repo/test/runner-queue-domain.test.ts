@@ -3352,6 +3352,27 @@ describe("a container runner", () => {
     expect(wrong.status).toBe(400);
   });
 
+  it("takes no report once its container is gone, until it's asked up again", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const report = (state: string) =>
+      ok(CN, "POST", "/report", seal, {
+        sessions: [],
+        folders: [],
+        machine: { state, since: 1, idle_timeout_minutes: 10 },
+      });
+    await report("Available");
+    // The engine's word that it's gone, then githostd's own last report arriving late, and a retry.
+    await ok(CN, "POST", "/ended", seal, {});
+    await report("ShuttingDown");
+    await report("Available");
+    expect(f.machines.map((m) => m.state).slice(-2)).toEqual([
+      "Available",
+      "Shutdown",
+    ]);
+  });
+
   it("says its machine failed when nobody asked it to end", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));

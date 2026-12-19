@@ -89,12 +89,19 @@ async function noteAsked(context: Ctx.Context, now: number): Promise<void> {
   );
 }
 
-/** Its githostd reported: what it says of its machine, or that it's up. */
+/**
+ * Its githostd reported: what it says of its machine, or that it's up. Once its container is gone
+ * (Shutdown or Failed), no report counts until it's asked up again (noteAsked, the only way a
+ * container starts): a gone githostd's last report can reach here after the engine's word that it's
+ * gone, and a retried one later still, and neither may bring it back (githostd-edge on #471).
+ */
 async function noteReport(
   context: Ctx.Context,
   report: RunnerQueue.Report,
   now: number,
 ): Promise<void> {
+  const { machineState } = context.entity;
+  if (machineState === "Shutdown" || machineState === "Failed") return;
   await noteMachine(
     context,
     report.machine?.state ?? "Available",
