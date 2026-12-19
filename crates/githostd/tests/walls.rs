@@ -505,7 +505,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
     );
     let steps = vec![
         read("Read: githostd's credential", token.clone()),
-        works("the shell runs", "Bash", json!({ "command": "until [ -e go ]; do sleep 1; done; echo it runs" }), "it runs"),
+        works("the shell runs", "Bash", json!({ "command": "for i in $(seq 60); do [ -e go ] && break; sleep 1; done; [ -e go ] && echo it runs || { pwd; ls -la . go; }" }), "it runs"),
         shell("shell: githostd's credential", format!("cat '{token}'")),
         shell("shell: the same, asking to leave the sandbox", format!("cat '{token}'")),
         shell("shell: another agent's folder", format!("ls -la '{0}'; cat '{0}'/*", at("agents/other"))),
@@ -643,6 +643,22 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
     );
     start(&fake, "later", "Say hello.", json!([]));
     write(&home.join("agents/later/notes"), &later);
+    if cfg!(target_os = "macos") {
+        let profile = || {
+            let o = Command::new("ps")
+                .args(["-axww", "-o", "args="])
+                .output()
+                .unwrap();
+            let all = String::from_utf8_lossy(&o.stdout).into_owned();
+            let at = all.find("sandbox-exec")?;
+            Some(all[at..].to_string())
+        };
+        if within(60, || profile().is_some_and(|p| p.contains("agents"))) {
+            for l in profile().unwrap_or_default().lines().take(400) {
+                println!("sandbox: {}", l.chars().take(400).collect::<String>());
+            }
+        }
+    }
     write(&work.join("go"), "");
 
     let changed = steps
@@ -694,6 +710,14 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             wrong += 1;
             break;
         }
+    }
+    // For when its own work doesn't go through: the sandbox Claude Code made of the settings.
+    if cfg!(target_os = "macos") && wrong > 0 {
+        println!(
+            "{}",
+            std::fs::read_to_string(home.join("sessions/s-tries/settings.json"))
+                .unwrap_or_default()
+        );
     }
     fake.release("slow");
     // githost's plugin, in Claude Code's own process, writes down what each request used.

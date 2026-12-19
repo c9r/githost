@@ -69,12 +69,12 @@ jobs:
             }).listen(7979);'
           echo "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' relay) githost.test" | sudo tee -a /etc/hosts
           echo "WALLS_GITHOST=http://githost.test:7979" >> "$GITHUB_ENV"
-      - name: Tests
-        if: "!cancelled()"
-        run: cargo test --locked -p githostd
       - name: Walls
         if: "!cancelled()"
         run: cargo test --locked -p githostd --test walls -- --ignored --nocapture
+      - name: Tests
+        if: "!cancelled()"
+        run: cargo test --locked -p githostd
       - name: Clippy
         if: "!cancelled()"
         run: cargo clippy --locked -p githostd --all-targets -- -D warnings
