@@ -159,6 +159,7 @@ function parsePatch(b: Json): Projects.ProjectPatch {
     title: strOrNull(b["title"], "title"),
     shortDescription: strOrNull(b["shortDescription"], "shortDescription"),
     readme: strOrNull(b["readme"], "readme"),
+    readmeWas: strOrNull(b["readmeWas"], "readmeWas"),
     public: boolOrNull(b["public"], "public"),
     closed: boolOrNull(b["closed"], "closed"),
     template: boolOrNull(b["template"], "template"),
@@ -238,11 +239,7 @@ function parseFieldPatch(b: Json): Projects.FieldPatch {
   };
 }
 
-function parseItemsQuery(url: URL): {
-  archived: Projects.Archived;
-  first: number;
-  after: string | undefined;
-} {
+function parseItemsQuery(url: URL): Projects.ItemsQuery {
   const a = url.searchParams.get("archived") ?? "no";
   if (a !== "no" && a !== "yes" && a !== "all")
     return contract("archived must be no, yes or all");
@@ -254,7 +251,17 @@ function parseItemsQuery(url: URL): {
     archived: a,
     first,
     after: url.searchParams.get("after") ?? undefined,
+    texts: url.searchParams.get("texts") === "1",
   };
+}
+
+/** GET /items/texts: `items`, comma-separated ids, at most a page's. */
+function parseTextItems(url: URL): number[] {
+  const raw = url.searchParams.get("items") ?? "";
+  const ids = raw === "" ? [] : raw.split(",").map(Number);
+  if (ids.length > Projects.MAX_PAGE || !ids.every(Number.isSafeInteger))
+    return contract(`items takes at most ${String(Projects.MAX_PAGE)} ids`);
+  return ids;
 }
 
 function parseItemAdd(b: Json): Projects.ItemAdd {
@@ -745,7 +752,11 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
   const first = f === null ? 30 : Number(f);
   if (!Number.isSafeInteger(first) || first < 1 || first > Projects.MAX_PAGE)
     return contract(`first must be 1 to ${String(Projects.MAX_PAGE)}`);
-  return { first, after: url.searchParams.get("after") };
+  return {
+    first,
+    after: url.searchParams.get("after"),
+    texts: url.searchParams.get("texts") === "1",
+  };
 }
 
 export {
@@ -768,6 +779,7 @@ export {
   parseItemAdd,
   parseItemPatch,
   parseItemsQuery,
+  parseTextItems,
   parsePatch,
   parsePosition,
 };
