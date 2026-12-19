@@ -1611,6 +1611,56 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
     );
 }
 
+/// What githost chose is what Claude Code is started on, over the runner's own setting. A wake keeps
+/// it, and a conversation resumed on another choice goes on with the new one.
+#[test]
+fn a_session_runs_on_the_model_and_effort_githost_chose() {
+    let fake = Fake::start();
+    fake.agent("mo", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "model": "claude-haiku-5-5", "effort": "low" }),
+        json!({}),
+    );
+    let ran_on = |n: usize| {
+        let all = std::fs::read_to_string(r.home.join("claude/fake/ran-on")).unwrap_or_default();
+        all.lines().nth(n).unwrap_or("not launched").to_string()
+    };
+    std::fs::create_dir_all(r.home.join("agents/mo")).unwrap();
+    std::fs::write(
+        r.home.join("agents/mo/.fake-claude.json"),
+        json!({ "idleMs": 800 }).to_string(),
+    )
+    .unwrap();
+    let chosen = |model: &str, effort: &str| json!({ "login": "mo", "name": "Mo", "email": "8+mo@noreply.githost.test", "budget": false, "model": model, "effort": effort });
+    let asleep = |session: &str| {
+        let path = format!("/api/runner/sessions/{session}/state");
+        fake.wait_call(30, |c| c.1 == path && c.2["state"] == "asleep");
+    };
+    fake.push_job(json!({ "id": "m1", "kind": "start", "agent": chosen("claude-sonnet-5-5", "medium"), "session": "s-mo-1" }));
+    let a = ack_of(&fake, "m1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let native = a["native_id"].as_str().unwrap().to_string();
+    assert_eq!(ran_on(0), "claude-sonnet-5-5 medium");
+    asleep("s-mo-1");
+    fake.push_job(json!({ "id": "m2", "kind": "wake", "agent": chosen("claude-sonnet-5-5", "medium"), "session": "s-mo-1" }));
+    assert_eq!(ack_of(&fake, "m2", 60)["ok"], true);
+    assert_eq!(ran_on(1), "claude-sonnet-5-5 medium");
+    fake.push_job(json!({ "id": "m3", "kind": "stop", "agent": { "login": "mo" }, "session": "s-mo-1", "by": "owner" }));
+    assert_eq!(ack_of(&fake, "m3", 60)["ok"], true);
+    fake.push_job(json!({ "id": "m4", "kind": "resume", "agent": chosen("claude-opus-5-5", "high"), "session": "s-mo-2", "resumes": "s-mo-1", "native_id": native, "by": "owner" }));
+    let a = ack_of(&fake, "m4", 60);
+    assert_eq!(a["resumed"], true, "{a}");
+    assert_eq!(ran_on(2), "claude-opus-5-5 high");
+    // Nothing chosen (an older githost): the runner's own setting.
+    fake.agent("no", "x");
+    fake.push_job(
+        json!({ "id": "m5", "kind": "start", "agent": { "login": "no" }, "session": "s-no-1" }),
+    );
+    assert_eq!(ack_of(&fake, "m5", 60)["ok"], true);
+    assert_eq!(ran_on(3), "claude-haiku-5-5 low");
+}
+
 /// A wake with nothing to say goes on in a copy that takes no turn and writes no file. The next
 /// wake resumes the conversation that has one: resumed by the empty copy's id, Claude Code makes
 /// another empty copy, which never takes the turn a waiting message needs (run.githost.ai, rr-e:

@@ -14,6 +14,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { credentialHash } from "@githost/lib/claims-cache";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
+import * as CommitsSave from "../src/commits/commits-save.ts";
 import type * as Commits from "../src/commits/commits.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { planClone } from "../src/packs/plan.ts";
@@ -50,6 +51,11 @@ interface World {
   readonly roots: Map<string, Rows>;
   /** Commits stored that no tip of this repository reaches. */
   readonly strangers: Set<string>;
+  /** Files by `<commit>:<path>`, as the engine's contents reads them. */
+  readonly files: Map<string, { oid: string; mode: string; text: Uint8Array }>;
+  /** The engine's merge3 answers, in turn, and what each was asked with. */
+  readonly merges: CodeActions["merge3"]["answer"][];
+  readonly merged: { params: Engine.Params; keys: readonly string[] }[];
 }
 
 function world(
@@ -60,9 +66,36 @@ function world(
   const tenant: string[] = [];
   const roots = new Map<string, Rows>();
   const strangers = new Set<string>();
+  const files: World["files"] = new Map();
+  const merges: CodeActions["merge3"]["answer"][] = [];
+  const merged: { params: Engine.Params; keys: readonly string[] }[] = [];
   const engine: Engine.Port = {
     ...noEngine,
     code<T>(granted: CodeGranted, action: CodeAction, params: Engine.Params) {
+      if (action === "contents") {
+        const path = String(params["path"]);
+        const f = files.get(String(params["commit"]) + ":" + path);
+        return Promise.resolve(
+          f === undefined
+            ? { ok: false, status: 404, message: "no such path" }
+            : {
+                ok: true,
+                value: {
+                  type: "file",
+                  oid: f.oid,
+                  mode: f.mode,
+                  content: btoa(String.fromCharCode(...f.text)),
+                } as T,
+              },
+        );
+      }
+      if (action === "merge3") {
+        merged.push({ params, keys: granted.scope.keys });
+        const next = merges.shift();
+        if (next === undefined)
+          return Promise.reject(new Error("an unexpected merge"));
+        return Promise.resolve({ ok: true, value: next as T });
+      }
       if (action === "reach") {
         const oid = String(params["oid"]);
         const found: CodeActions["reach"]["answer"] = {
@@ -129,6 +162,9 @@ function world(
     tenant,
     roots,
     strangers,
+    files,
+    merges,
+    merged,
     access: {
       ...base,
       context: {
@@ -1436,5 +1472,179 @@ describe("POST /record/projects", () => {
     expect(out.again.message).toBe(
       "projects/web-header already holds a status file (projects/web-header/STATUS.md)",
     );
+  });
+});
+
+describe("POST /commits/file: two people with one file open", () => {
+  const b64 = (t: string): string => btoa(t);
+
+  /** README.md as `one`, opened by both; then the other person's edit lands. */
+  async function opened(base: Repo.ContextAccess, theirs: string | null) {
+    const w = world(base);
+    const one = await first(w);
+    const blob = one.blobs["README.md"];
+    if (blob === undefined) throw new Error("no blob for README.md");
+    const two = await CommitsOps.commitFiles(w.access, owner(), {
+      branch: "main",
+      message: "Theirs\n",
+      edits: [
+        edit("README.md", theirs, blob),
+        ...(theirs === null ? [edit("KEPT.md", "kept\n", null)] : []),
+      ],
+    });
+    const now = two.blobs["README.md"];
+    if (theirs !== null && now !== undefined) {
+      w.roots.set(two.commit, [["README.md", 0o100644, now]]);
+      w.files.set(two.commit + ":README.md", {
+        oid: now,
+        mode: "100644",
+        text: enc.encode(theirs),
+      });
+    } else {
+      const kept = two.blobs["KEPT.md"];
+      if (kept === undefined) throw new Error("no blob for KEPT.md");
+      w.roots.set(two.commit, [["KEPT.md", 0o100644, kept]]);
+    }
+    return { w, blob, two, now };
+  }
+  const save = (
+    content: string,
+    base: string | null,
+    more: Partial<Commits.Save> = {},
+  ): Commits.Save => ({
+    branch: "main",
+    path: "README.md",
+    base,
+    content: enc.encode(content),
+    message: "Mine\n",
+    ...more,
+  });
+
+  it("edits to different lines both land, merged under a grant that lists the other's pack", async () => {
+    const out = await withCollab(async (base) => {
+      const { w, blob, now } = await opened(base, "# web\ntheirs\n");
+      w.merges.push({ merged: b64("mine\n# web\ntheirs\n") });
+      const saved = await CommitsSave.saveFile(
+        w.access,
+        owner(),
+        save("mine\n# web\n", blob),
+      );
+      const puts = w.calls
+        .filter((c) => c.startsWith("put "))
+        .map((c) => c.slice(4));
+      return { saved, blob, now, puts, asked: w.merged, tip: tipOf(w.access) };
+    });
+    expect(out.saved).toMatchObject({ saved: true, merged: true });
+    if (!out.saved.saved) throw new Error("not saved");
+    expect(out.tip).toBe(out.saved.commit);
+    expect(out.saved.blob).toBe(
+      await objectOid("blob", enc.encode("mine\n# web\ntheirs\n")),
+    );
+    expect(out.asked).toHaveLength(1);
+    expect(out.asked[0]?.params).toMatchObject({
+      base: out.blob,
+      theirs: out.now,
+      ours: b64("mine\n# web\n"),
+      // The base came from a browser: never read back unless this repository reaches it.
+      readable: expect.anything() as unknown,
+    });
+    expect(out.asked[0]?.keys).toContain(out.puts[1]);
+  });
+
+  it("edits to the same lines write nothing, and answer both edits", async () => {
+    const out = await withCollab(async (base) => {
+      const { w, blob, two, now } = await opened(base, "# theirs\n");
+      const passage = {
+        line: 1,
+        draftLine: 1,
+        draftLines: 1,
+        base: "# web\n",
+        theirs: "# theirs\n",
+        ours: "# mine\n",
+      };
+      w.merges.push({ draft: b64("# mine\n"), passages: [passage] });
+      const saved = await CommitsSave.saveFile(
+        w.access,
+        owner(),
+        save("# mine\n", blob),
+      );
+      return { saved, passage, now, theirs: two.commit, tip: tipOf(w.access) };
+    });
+    expect(out.tip).toBe(out.theirs);
+    expect(out.saved).toEqual({
+      saved: false,
+      path: "README.md",
+      reason: "changed",
+      current: { blob: out.now, content: "# theirs\n" },
+      draft: "# mine\n",
+      passages: [out.passage],
+    });
+  });
+
+  it("a file deleted while it was open, or no longer text, hands the text back and says which", async () => {
+    const gone = await withCollab(async (base) => {
+      const { w, blob, two } = await opened(base, null);
+      const saved = await CommitsSave.saveFile(
+        w.access,
+        owner(),
+        save("# mine\n", blob),
+      );
+      return { saved, same: tipOf(w.access) === two.commit };
+    });
+    expect(gone.same).toBe(true);
+    expect(gone.saved).toMatchObject({
+      saved: false,
+      reason: "gone",
+      current: null,
+      draft: "# mine\n",
+    });
+    const binary = await withCollab(async (base) => {
+      const { w, blob, two, now } = await opened(base, "# theirs\n");
+      if (now === undefined) throw new Error("no blob");
+      w.files.set(two.commit + ":README.md", {
+        oid: now,
+        mode: "100644",
+        text: Uint8Array.of(0xff, 0xfe),
+      });
+      return CommitsSave.saveFile(w.access, owner(), save("# mine\n", blob));
+    });
+    expect(binary).toMatchObject({ saved: false, reason: "binary" });
+  });
+
+  it("a rename moves the file, and never lands on another one", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const blob = one.blobs["README.md"];
+      if (blob === undefined) throw new Error("no blob for README.md");
+      const other = "c".repeat(40);
+      w.roots.set(one.commit, [
+        ["README.md", 0o100755, blob],
+        ["TAKEN.md", 0o100644, other],
+      ]);
+      w.files.set(one.commit + ":README.md", {
+        oid: blob,
+        mode: "100755",
+        text: enc.encode("# web\n"),
+      });
+      const onto = await refused(
+        CommitsSave.saveFile(
+          w.access,
+          owner(),
+          save("# web\n", blob, { path: "TAKEN.md", was: "README.md" }),
+        ),
+      );
+      const still = tipOf(w.access) === one.commit;
+      w.roots.set(one.commit, [["README.md", 0o100755, blob]]);
+      const saved = await CommitsSave.saveFile(
+        w.access,
+        owner(),
+        save("# web\n", blob, { path: "run.sh", was: "README.md" }),
+      );
+      return { onto, still, saved };
+    });
+    expect(out.onto).toMatchObject({ status: 409, type: "exists" });
+    expect(out.still).toBe(true);
+    expect(out.saved).toMatchObject({ saved: true, path: "run.sh" });
   });
 });

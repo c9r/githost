@@ -4,8 +4,10 @@
 // statement reads by a key or an index; the list is a page, and retention lets go PRUNE_SESSIONS
 // sessions a start.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import type { ModelChoice, RunsOn, RunsOnFrom } from "@githost/lib/agent-model";
 import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
+import modelChoice0001 from "../../migrations/model-choice/0001-model-choice.sql";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
@@ -54,13 +56,21 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
   // Columns of SessionState: an aspect of its own, after the table it adds to.
   { aspect: "session-stopped", version: 1, name: "stopped", sql: stopped0001 },
+  // Columns of Session: an aspect of its own, after the table it adds to.
+  {
+    aspect: "model-choice",
+    version: 1,
+    name: "model-choice",
+    sql: modelChoice0001,
+  },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
   "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
-  "remoteControlUrl, activity, activitySince, activityAt, metered";
+  "remoteControlUrl, activity, activitySince, activityAt, metered, " +
+  "model, effort, modelFrom, effortFrom";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -295,7 +305,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -314,6 +324,10 @@ function insertSession(
         ? null
         : JSON.stringify(def.cause),
       def.metered ? 1 : 0,
+      def.chosen?.model ?? null,
+      def.chosen?.effort ?? null,
+      typeof def.chosen?.model === "string" ? "chosen" : null,
+      typeof def.chosen?.effort === "string" ? "chosen" : null,
     )
     .toArray();
   const session = selectSession(sql, def);
@@ -830,6 +844,70 @@ function setRemoteControl(
   );
 }
 
+/** The model and effort chosen for the agent (migrations/session/0013), each null when nobody chose. */
+function selectModelChoice(sql: SqlStorage, accountId: number): ModelChoice {
+  return (
+    sql
+      .exec<{ model: string | null; effort: string | null }>(
+        "SELECT model, effort FROM ModelChoice WHERE accountId = ?",
+        accountId,
+      )
+      .toArray()[0] ?? { model: null, effort: null }
+  );
+}
+
+/** Keep what was chosen for the agent, by whom and when. */
+function setModelChoice(
+  sql: SqlStorage,
+  accountId: number,
+  choice: ModelChoice,
+  by: number,
+  now: number,
+): void {
+  sql.exec(
+    "INSERT INTO ModelChoice (accountId, model, effort, setBy, setAt) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT (accountId) DO UPDATE SET model = excluded.model, effort = excluded.effort, " +
+      "setBy = excluded.setBy, setAt = excluded.setAt",
+    accountId,
+    choice.model,
+    choice.effort,
+    by,
+    now,
+  );
+}
+
+/** Fill in what a starting session still has neither from a choice nor from a nearer source. */
+function fillRunsOn(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  runs: ModelChoice,
+  from: RunsOnFrom,
+): void {
+  sql.exec(
+    "UPDATE Session SET " +
+      "modelFrom = CASE WHEN model IS NULL AND ?1 IS NOT NULL THEN ?3 ELSE modelFrom END, " +
+      "effortFrom = CASE WHEN effort IS NULL AND ?2 IS NOT NULL THEN ?3 ELSE effortFrom END, " +
+      "model = coalesce(model, ?1), effort = coalesce(effort, ?2) " +
+      "WHERE accountId = ?4 AND id = ?5 AND state = 'starting'",
+    runs.model,
+    runs.effort,
+    from,
+    ref.accountId,
+    ref.id,
+  );
+}
+
+/** What the agent's newest session that says so runs, or ran, on; undefined when none does. */
+function selectRunsOn(sql: SqlStorage, accountId: number): RunsOn | undefined {
+  return sql
+    .exec<RunsOn & Record<string, string>>(
+      "SELECT model, effort FROM Session WHERE accountId = ? AND model IS NOT NULL " +
+        "AND effort IS NOT NULL ORDER BY startedAt DESC, id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+}
+
 /** Note a live session's Remote Control link: whether it's new to it. */
 function setRemoteControlUrl(
   sql: SqlStorage,
@@ -1069,6 +1147,10 @@ export type { SessionPrepare as Prepare };
 export {
   selectLastMetered,
   setActivity,
+  fillRunsOn,
+  selectModelChoice,
+  selectRunsOn,
+  setModelChoice,
   setRemoteControlUrl,
   deletePrepare,
   selectPrepare,

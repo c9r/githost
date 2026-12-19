@@ -142,6 +142,11 @@ pub struct EndedFolder {
     /// Its last session was launched with githost's plugin (`Session::plugin`).
     #[serde(default)]
     pub plugin: bool,
+    /// What its last session was told to run on (`api::Agent`): a resume on another names it.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -2265,6 +2270,9 @@ impl Runner {
             mcp,
             env: self.base_env(),
             remote_control: s.agent.remote_control,
+            model: s.agent.model.clone(),
+            effort: s.agent.effort.clone(),
+            rechosen: false,
         })
     }
 
@@ -2954,6 +2962,8 @@ impl Runner {
                             kept: true,
                             files_of: None,
                             plugin: false,
+                            model: None,
+                            effort: None,
                         }),
                     );
                 });
@@ -3554,13 +3564,17 @@ impl Runner {
         }
         self.at_capacity()?;
         self.check_disk()?;
-        let files_of = self
+        let (files_of, ran_on) = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ended
             .get(&job.agent.login)
-            .and_then(|e| e.files_of.clone());
+            .map(|e| (e.files_of.clone(), (e.model.clone(), e.effort.clone())))
+            .unwrap_or_default();
+        // Claude Code goes on with what the conversation began on, unless told otherwise.
+        let rechosen = (job.agent.model.is_some() && job.agent.model != ran_on.0)
+            || (job.agent.effort.is_some() && job.agent.effort != ran_on.1);
         let mut s = Session {
             session: session.clone(),
             agent: job.agent.clone(),
@@ -3614,7 +3628,8 @@ impl Runner {
             self.token_for(&session)?;
             self.keep_devcontainer(job, &workdir);
             let (behind, note) = self.plan_behind(&s, &job.repos)?;
-            let l = self.launch(&s, self.telling(&session, self.prompt(job)) + &note)?;
+            let mut l = self.launch(&s, self.telling(&session, self.prompt(job)) + &note)?;
+            l.rechosen = rechosen;
             let native = self.claude.wake(&s.native, &l)?;
             self.leave_behind(&session, behind);
             Ok::<_, String>(native)
@@ -3697,6 +3712,9 @@ impl Runner {
         self.check_sandbox()?;
         // As its owner has it now: turned on or off since it last ran.
         s.agent.remote_control = job.agent.remote_control;
+        // What it was started on, which a session taken back from githost doesn't know.
+        s.agent.model = job.agent.model.clone().or(s.agent.model);
+        s.agent.effort = job.agent.effort.clone().or(s.agent.effort);
         let plugin = self.resumes_with_plugin(s.plugin);
         if job.agent.budget && !plugin {
             return Err(format!(
@@ -3755,7 +3773,7 @@ impl Runner {
             }
             if let Some(x) = st.sessions.get_mut(&session) {
                 x.cut = false;
-                x.agent.remote_control = s.agent.remote_control;
+                x.agent = s.agent.clone();
                 x.native = native.clone();
                 x.state = "running".into();
                 x.launched_at = Some(now());
@@ -4049,6 +4067,8 @@ impl Runner {
                     kept: all_kept,
                     files_of: Some(s.files_of.clone().unwrap_or(s.session.clone())),
                     plugin: s.plugin,
+                    model: s.agent.model.clone(),
+                    effort: s.agent.effort.clone(),
                 },
             );
         });
