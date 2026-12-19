@@ -35,10 +35,10 @@ export interface Edge {
   /**
    * An edge against the graph's order: `to` deploys after this Worker, so on a fresh instance it doesn't
    * exist yet when this one deploys, and Cloudflare refuses a binding to a Worker that doesn't exist
-   * ([10143]). The deploy puts a placeholder up under `to`'s name first, which `to`'s own deploy
-   * replaces; removing the instance redeploys this Worker without the edge first, since Cloudflare
-   * refuses to delete either of two Workers bound to each other ([10142]). Only engine → api is one
-   * (config/check.ts holds it to that).
+   * ([10143]). So on a fresh instance this Worker goes up once without the edge, `to` after it, and
+   * this one again with the edge after `to` (scripts/selfhost/order.ts). Removing the instance puts this
+   * Worker up without the edge first, since Cloudflare refuses to delete either of two Workers bound to
+   * each other ([10142]). Only engine → api is one (config/check.ts holds it to that).
    */
   readonly against?: true | undefined;
 }
