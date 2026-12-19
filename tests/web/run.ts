@@ -7997,7 +7997,7 @@ jobs:
         body: { name: "boughs", private: false, auto_init: true },
       });
       const here = "/ada/boughs/branches";
-      const files = await b.get("/ada/boughs");
+      const files = await b.get("/ada/boughs/tree");
       const link = /<a href="([^"]*)" class="bpick-create/.exec(
         files.html,
       )?.[1];
@@ -8091,9 +8091,11 @@ jobs:
           !seen.html.includes('value="delete"'),
         `a reader is offered a write (${seen.status})`,
       );
+      const theirs = await out.get("/ada/boughs/tree");
       expect(
-        !(await out.get("/ada/boughs")).html.includes("bpick-create"),
-        "a reader's picker offers New branch",
+        theirs.html.includes("data-bpick") &&
+          !theirs.html.includes('class="bpick-create'),
+        "a reader's picker is missing, or offers New branch",
       );
     },
   );
