@@ -129,8 +129,8 @@ settings, plugins or MCP servers. It can't read `githostd`'s credential, or anot
 conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
 own folder and a temporary one. Its package caches are there too, so it downloads its own.
 
-- **The rest of your computer isn't hidden from it.** An agent can read what you can, such as your
-  other projects. What its shell reaches over the network is githost, and what Claude Code allows
+- **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
+  other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the network is githost, and what Claude Code allows
   beyond that.
 - **On Linux, install `bubblewrap` and `socat` first.** Claude Code's sandbox needs them, and
   `githostd` starts no agent where it can't run. Ubuntu may also have to be told to

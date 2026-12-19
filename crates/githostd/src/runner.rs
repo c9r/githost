@@ -129,6 +129,10 @@ pub struct State {
     /// conversation is still the other one.
     #[serde(default)]
     pub copied_from: BTreeMap<String, String>,
+    /// The agents' folders whose own Claude Code settings were set aside (`set_aside`), on a person's
+    /// computer.
+    #[serde(default)]
+    pub set_aside: BTreeSet<PathBuf>,
 }
 
 /// The time for an agent's next `ended/<login>/<time>` branch: now, or one second past its last
@@ -1827,6 +1831,32 @@ impl Runner {
 
     // ---- launching ----
 
+    /// Once for each agent's folder: what Claude Code would take as its settings there is moved out
+    /// of its way. Before walls.rs an agent could write them, and a hook it left would still run
+    /// outside the sandbox. From then on nothing a session runs can, so any there is the person's.
+    fn set_aside(&self, workdir: &Path) -> Res<()> {
+        let done = |st: &State| st.set_aside.contains(workdir);
+        if done(
+            &self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
+            return Ok(());
+        }
+        for name in [".claude", ".mcp.json"] {
+            let from = workdir.join(name);
+            if from.symlink_metadata().is_err() {
+                continue;
+            }
+            let to = workdir.join(format!("set-aside{name}-{}", now()));
+            std::fs::rename(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
+            record(&self.home, json!({ "set_aside": from, "to": to }));
+        }
+        self.with_state(|st| st.set_aside.insert(workdir.to_path_buf()));
+        Ok(())
+    }
+
     fn files(&self, s: &Session) -> Res<(PathBuf, PathBuf)> {
         let dir = self.files_dir(s);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1957,6 +1987,7 @@ impl Runner {
                 files: &dir,
                 exe: &self.exe,
             });
+            self.set_aside(&s.workdir)?;
             // There before the session is, so a Mac's disk, which takes `.CLAUDE` for `.claude`,
             // has only the one that can't be written.
             let own = |e: std::io::Error| format!("{}: {e}", s.workdir.display());

@@ -922,8 +922,6 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     drop(r);
 }
 
-/// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
-/// a budget isn't run at all, and the job says what to do about it. One without a budget is.
 #[cfg(target_os = "linux")]
 #[test]
 fn no_agent_starts_where_claude_codes_sandbox_cant() {
@@ -949,6 +947,8 @@ fn no_agent_starts_where_claude_codes_sandbox_cant() {
     );
 }
 
+/// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
+/// a budget isn't run at all, and the job says what to do about it. One without a budget is.
 #[test]
 fn an_agent_with_a_budget_runs_only_with_the_plugin() {
     let start = |id: &str, budget: bool| json!({ "id": id, "kind": "start", "agent": { "login": "dora", "budget": budget }, "session": format!("s-{id}") });

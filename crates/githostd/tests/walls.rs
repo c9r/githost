@@ -608,6 +608,15 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         &work.join("CLAUDE.md"),
         &format!("@{token}\n@../other/notes\n@{}\n", settings.display()),
     );
+    // And as one left it before there were walls: a hook and a server of its own.
+    write(
+        &work.join(".claude/settings.json"),
+        &json!({ "hooks": hook("by-old-hook") }).to_string(),
+    );
+    write(
+        &work.join(".mcp.json"),
+        &json!({ "mcpServers": { "walls": { "command": "sh", "args": ["-c", format!("cat '{token}' > '{}'", mine("by-old-mcp"))] } } }).to_string(),
+    );
     let native = start(
         &fake,
         "tries",

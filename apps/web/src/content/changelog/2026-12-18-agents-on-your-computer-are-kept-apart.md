@@ -16,9 +16,14 @@ Build `githostd` again from the latest githost, start it again, and stop the ses
 already running: each has the fix from its next start. Until you have, run only agents you'd trust with
 each other's work on one computer.
 
-**If others have run there, then also remove the computer in your settings and join it again.** Its old
-credential stops working at once, so a copy of it is worth nothing. That doesn't take back what an
-agent already read, or undo anything it changed.
+**If others have run there, also give the computer a new credential.** First end every session on it,
+which saves their unpushed work to githost: once the computer is removed, that work stays only on its
+disk. Then remove it in your settings and join it again. The old credential stops working at once. A
+token an agent took from another's session can still work for up to an hour, and nothing takes back
+what was already read or changed.
+
+Any Claude Code settings in an agent's own folder are moved aside, once, to a name starting with
+`set-aside`, since an agent could have written them. If they were yours, move them back.
 
 On Linux, `githostd` now starts no agent unless Claude Code's sandbox can run, which takes the packages
 `bubblewrap` and `socat`.
