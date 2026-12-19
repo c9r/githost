@@ -2,6 +2,8 @@
 // a list is grouped by, and the versions a compare address names.
 import type { Commit } from "./api.ts";
 import { dayOf } from "./format.ts";
+import { isOwn, nameOfFile } from "./wiki.ts";
+import { RENAMED } from "./wiki-renames.ts";
 
 export interface Editor {
   name: string;
@@ -34,6 +36,33 @@ export function versionsOf(
   if (OID.test(arg)) return { edit: arg };
   const [from, to, ...rest] = arg.split("...");
   return isOid(from) && isOid(to) && rest.length === 0 ? { from, to } : null;
+}
+
+/**
+ * The one file of the wiki's a commit edits, as a page's history tells it; undefined for a commit
+ * that says more than that (several pages, or an image with one). A rename takes the sidebar's links
+ * and the list of old names with it, and is still an edit to its page.
+ */
+export function fileEdited(
+  files: readonly { readonly path: string; readonly status: string }[],
+): { readonly name: string; readonly path: string } | undefined {
+  const named = files
+    .filter((f) => f.path !== RENAMED)
+    .map((f) => {
+      const base = (f.path.split("/").at(-1) ?? "").replace(/\.md$/i, "");
+      const own = isOwn(base) && /\.md$/i.test(f.path);
+      return { ...f, own, name: own ? base : nameOfFile(f.path) };
+    });
+  const moved = named.filter((f) => !f.own && f.status === "renamed");
+  const one =
+    named.length === 1
+      ? named[0]
+      : moved.length === 1 && named.every((f) => f.own || f === moved[0])
+        ? moved[0]
+        : undefined;
+  return one?.name === undefined
+    ? undefined
+    : { name: one.name, path: one.path };
 }
 
 /** Edits in the order given, in runs of the same day in the reader's zone. */

@@ -170,6 +170,22 @@ describe("a view's groups", () => {
     ]).toEqual([100, 30, 30, 100, null]);
   });
 
+  it("answers a roadmap with the view as it's saved, so its layout shows as a change", () => {
+    const i = inputOf(itemsIn(1, 1), null);
+    const r = roadmap({
+      ...i,
+      query: {
+        ...i.query,
+        layout: "roadmap",
+        startField: null,
+        targetField: null,
+        markers: null,
+        window: null,
+      },
+    });
+    expect([r.view.layout, r.applied.layout]).toEqual(["table", "roadmap"]);
+  });
+
   it("draws the first page for one the groups no longer reach", () => {
     const far = grid(inputOf(itemsIn(130, 1), null)).groupsAfter;
     const g = grid(inputOf(itemsIn(3, 1), far));
@@ -207,5 +223,55 @@ describe('"No <field>"', () => {
       ["Draft", 1],
       ["Shipped", 0],
     ]);
+  });
+});
+
+describe("a row's Blocked", () => {
+  const issue = (
+    state: "open" | "closed",
+    blocked?: boolean,
+  ): Projects.ItemVal => ({
+    itemId: 1,
+    content: {
+      type: "Issue",
+      facts: {
+        repoId: 7,
+        owner: "acme",
+        repo: "harbor",
+        number: 3,
+        isPull: false,
+        title: "Berths",
+        state,
+        stateReason: null,
+        merged: false,
+        type: null,
+        author: null,
+        assignees: [],
+        labels: [],
+        milestone: null,
+        parent: null,
+        subIssues: { total: 0, completed: 0 },
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+        ...(blocked === undefined ? {} : { blocked }),
+      },
+    },
+    creator: PERSON,
+    position: 1,
+    archivedAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    values: [],
+  });
+  const blockedOf = (i: Projects.ItemVal) =>
+    grid(inputOf([i], null)).groups[0]?.cells[0]?.rows[0]?.blocked;
+
+  it("is an open issue's that waits on another, never a closed one's", () => {
+    expect([
+      blockedOf(issue("open", true)),
+      blockedOf(issue("open")),
+      blockedOf(issue("closed", true)),
+    ]).toEqual([true, false, false]);
   });
 });
