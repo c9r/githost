@@ -242,6 +242,7 @@ const PARTS = [
   "settle",
   "fetch",
   "own-hosts",
+  "repo-hooks",
 ];
 // No part reads what an earlier one left: v3 makes its own repository's events.
 // search needs accounts no more: its old checks read accounts' 60 repositories (rita past search's
@@ -2629,6 +2630,8 @@ async function main() {
   // The conversation: @org/team mentions and GitHub-shaped comment webhooks (tests/api/conversation.ts).
   if (part("conversation"))
     await (await import("./conversation.ts")).run(helpers);
+  // A repository's own webhooks: labels, milestones, branch rules and collaborators (tests/api/repo-hooks.ts).
+  if (part("repo-hooks")) await (await import("./repo-hooks.ts")).run(helpers);
   // Retiring an agent: the four-level tree hands a worker's open work to its project lead (tests/api/retire.ts).
   if (part("retire")) await (await import("./retire.ts")).run(helpers);
   // An agent's goal: set, claimed, called and overruled (tests/api/goal.ts).
