@@ -239,7 +239,7 @@ function pageOf(
 /** The Link to the next page, when there is one. */
 function linkTo(
   url: URL,
-  key: "before" | "after",
+  key: "before" | "after" | "page",
   next: number | string | null,
 ): Record<string, string> {
   if (next === null) return {};
@@ -431,8 +431,10 @@ async function deleteRepoStatus(
 
 export type { Found, SignedIn };
 export {
+  collab,
   fail,
   find,
+  iso,
   linkTo,
   loginsOf,
   signedIn,
