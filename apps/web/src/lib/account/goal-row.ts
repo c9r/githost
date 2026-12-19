@@ -82,7 +82,12 @@ async function callGoal(s: Services, form: FormData): Promise<GoalActed> {
         return GoalClient.callGoal(
           await accessOf(s, on),
           { accountId: id },
-          { verdict, reason, version },
+          // auth hears a reason with every call; "Done" is the one the button says.
+          {
+            verdict,
+            reason: verdict === "done" && reason === "" ? "Done." : reason,
+            version,
+          },
         );
       }),
     () => ({ agent, called: "refused" }),
