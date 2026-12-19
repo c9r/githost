@@ -36,7 +36,13 @@ function change(
   remove: readonly number[] = [],
   now = T0 + 1,
 ): Issues.Val {
-  return IssuesDeps.changeBlockedBy(access, owner, number, { add, remove }, now);
+  return IssuesDeps.changeBlockedBy(
+    access,
+    owner,
+    number,
+    { add, remove },
+    now,
+  );
 }
 
 function setState(
@@ -162,8 +168,9 @@ describe("issue dependencies", () => {
   it("holds at most MAX_DEPENDENCIES each way", async () => {
     const out = await withCollab((access) => {
       const a = open(access, "a");
-      const others = Array.from({ length: Issues.MAX_DEPENDENCIES + 1 }, (_, i) =>
-        open(access, "b" + String(i)),
+      const others = Array.from(
+        { length: Issues.MAX_DEPENDENCIES + 1 },
+        (_, i) => open(access, "b" + String(i)),
       );
       const last = others.at(-1) ?? 0;
       change(access, a, others.slice(0, -1));

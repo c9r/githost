@@ -325,7 +325,7 @@ async function getParent(
   ).json<Issues.Val>();
 }
 
-/** `GET /issues/:n/family`: its parent and sub-issues, as links show them. */
+/** `GET /issues/:n/family`: its parent, sub-issues and dependencies, as links show them. */
 async function getFamily(
   access: CollabAccess,
   repoId: number,
@@ -388,17 +388,6 @@ async function moveSubIssue(
 }
 
 // dependencies
-
-/** `GET /issues/:n/dependencies`: what blocks it and what it blocks, as links show them. */
-async function getDependencies(
-  access: CollabAccess,
-  repoId: number,
-  number: number,
-): Promise<Issues.Dependencies> {
-  return (
-    await callRepo(access, repoId, "GET", issuePath(number) + "/dependencies")
-  ).json<Issues.Dependencies>();
-}
 
 /** `GET /issues/:n/dependencies/blocked_by` or `/blocking`: those issues, `limit` of them past `skip`. */
 async function listDependencies(
@@ -922,7 +911,6 @@ export {
   addSubIssue,
   removeSubIssue,
   moveSubIssue,
-  getDependencies,
   listDependencies,
   addBlockedBy,
   removeBlockedBy,

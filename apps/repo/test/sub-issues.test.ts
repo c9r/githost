@@ -75,8 +75,16 @@ describe("sub-issues", () => {
         parent: IssuesOps.mustIssue(access, p),
         sub: IssuesOps.mustIssue(access, a),
         order: order(access, p),
-        family: IssuesSql.selectFamily(access.context.sql, a),
-        parentFamily: IssuesSql.selectFamily(access.context.sql, p),
+        family: IssuesSql.selectFamily(
+          access.context.sql,
+          access.context.entity.repoId,
+          a,
+        ),
+        parentFamily: IssuesSql.selectFamily(
+          access.context.sql,
+          access.context.entity.repoId,
+          p,
+        ),
         types: eventTypes(access),
       };
     });
@@ -94,6 +102,8 @@ describe("sub-issues", () => {
         stateReason: null,
       },
       subIssues: [],
+      blockedBy: [],
+      blocking: [],
     });
     expect(out.parentFamily.parent).toBeNull();
     expect(out.parentFamily.subIssues.map((h) => [h.number, h.state])).toEqual([

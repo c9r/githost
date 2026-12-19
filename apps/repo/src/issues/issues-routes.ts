@@ -266,15 +266,6 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/:number(\\d+)/dependencies",
-    accepts: read,
-    subrequests: 3,
-    summary:
-      "What blocks the issue and what it blocks, the latest linked first, each as a link shows it (Issues.Dependencies), at most Issues.MAX_DEPENDENCIES each way: GraphQL's blockedBy and blocking in one read. An issue file has none.",
-  },
-  {
-    aspect: "issues",
-    method: "GET",
     path: "/issues/:number(\\d+)/dependencies/blocked_by",
     accepts: read,
     subrequests: 4,
@@ -324,7 +315,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 3,
     summary:
-      "The issue's parent and its sub-issues in their order, each as a link shows it (Issues.Family: number, title, state): GraphQL's parent and subIssues in one read. An issue file has neither here.",
+      "The issue's parent, its sub-issues in their order, and what blocks it and what it blocks (at most Issues.MAX_DEPENDENCIES each, the latest linked first), each as a link shows it (Issues.Family: number, title, state): GraphQL's parent, subIssues, blockedBy and blocking in one read. An issue file has none here.",
   },
   {
     aspect: "issues",

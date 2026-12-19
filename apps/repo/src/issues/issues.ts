@@ -236,8 +236,8 @@ interface IssueHead {
   readonly stateReason: IssueStateReason | null;
 }
 
-/** GET /issues/:n/family: its parent and its sub-issues in their order, as links show them. */
-interface IssueFamily {
+/** GET /issues/:n/family: its parent, its sub-issues in their order, and its dependencies, as links show them. */
+interface IssueFamily extends IssueDependencies {
   readonly parent: IssueHead | null;
   readonly subIssues: readonly IssueHead[];
 }
@@ -255,7 +255,7 @@ interface BlockedByChange {
   readonly remove: readonly number[];
 }
 
-/** GET /issues/:n/dependencies: what blocks it and what it blocks, the latest linked first. */
+/** What blocks it and what it blocks, the latest linked first. */
 interface IssueDependencies {
   readonly blockedBy: readonly IssueDependency[];
   readonly blocking: readonly IssueDependency[];

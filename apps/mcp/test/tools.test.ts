@@ -314,7 +314,12 @@ const ISSUE: Issues.Val = {
   mergedAt: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
-  dependencies: { blockedBy: 0, blocking: 0, totalBlockedBy: 0, totalBlocking: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
 };
 
@@ -3053,6 +3058,7 @@ describe("the issue tools", () => {
       repo: "mona/kiosk",
       title: 'Flaky "login" & more',
       parent: 4,
+      blocked_by: [5],
     };
     const w = fakeWorld({ repo: repoAnswer });
     const { token } = w.accounts.agent;
@@ -3082,7 +3088,7 @@ describe("the issue tools", () => {
       .find((c) => c.path.startsWith("/issues/similar"));
     const q = new URL("https://x" + String(asked?.path)).searchParams;
     expect([q.get("title"), q.get("except")]).toEqual([args.title, "8"]);
-    // Its most calls: the directory, the issue, its parent, the issues like it.
+    // Its most calls: the directory, the issue, its parent, its blockers, the issues like it.
     expect(w.repoCalls()).toHaveLength(
       ALL_TOOLS.find((t) => t.name === "open_issue")?.bound ?? 0,
     );

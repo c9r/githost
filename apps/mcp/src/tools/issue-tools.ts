@@ -174,7 +174,9 @@ function numbersOf(
   if (
     !Array.isArray(v) ||
     v.length > MAX_DEPENDENCIES ||
-    !v.every((n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0)
+    !v.every(
+      (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0,
+    )
   )
     return (
       key +

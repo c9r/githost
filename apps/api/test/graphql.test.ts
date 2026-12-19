@@ -176,6 +176,15 @@ function graphqlRepo(s: Sent): Answer | undefined {
       },
     };
   if (s.method === "GET" && /^\/issues\/\d+\/family$/.test(path)) {
+    const link = (number: number, state: "open" | "closed", at: number) => ({
+      repoId: 1,
+      number,
+      title: "Blocker " + String(number),
+      state,
+      stateReason: state === "closed" ? ("completed" as const) : null,
+      createdAt: 1000 - at,
+      addedAt: at,
+    });
     const family: Issues.Family = {
       parent: {
         number: 7,
@@ -192,24 +201,10 @@ function graphqlRepo(s: Sent): Answer | undefined {
         },
         { number: 9, title: "Another", state: "open", stateReason: null },
       ],
-    };
-    return { status: 200, body: family };
-  }
-  if (s.method === "GET" && /^\/issues\/\d+\/dependencies$/.test(path)) {
-    const link = (number: number, state: "open" | "closed", at: number) => ({
-      repoId: 1,
-      number,
-      title: "Blocker " + String(number),
-      state,
-      stateReason: state === "closed" ? ("completed" as const) : null,
-      createdAt: 1000 - at,
-      addedAt: at,
-    });
-    const found: Issues.Dependencies = {
       blockedBy: [link(8, "open", 20), link(9, "closed", 10)],
       blocking: [],
     };
-    return { status: 200, body: found };
+    return { status: 200, body: family };
   }
   // A page, or with `q` the picker and its total.
   const picker = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
@@ -402,7 +397,12 @@ const ITEM: Projects.ItemVal = {
       milestone: null,
       parent: null,
       subIssues: { total: 0, completed: 0 },
-      dependencies: { blockedBy: 0, blocking: 0, totalBlockedBy: 0, totalBlocking: 0 },
+      dependencies: {
+        blockedBy: 0,
+        blocking: 0,
+        totalBlockedBy: 0,
+        totalBlocking: 0,
+      },
       createdAt: 1,
       updatedAt: 1,
       closedAt: null,
@@ -1770,7 +1770,7 @@ describe("issue dependencies", () => {
       errors: [],
     });
     expect(
-      w.sent.filter((s) => s.to === "repo" && s.path.endsWith("/dependencies")),
+      w.sent.filter((s) => s.to === "repo" && s.path.endsWith("/family")),
     ).toHaveLength(1);
   });
 });

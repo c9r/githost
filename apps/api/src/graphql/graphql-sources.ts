@@ -45,12 +45,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "issueFamily",
     1,
-    "Repo GET /issues/:n/family: its parent and sub-issues (at most 100), each's number, title and state",
-  ),
-  S(
-    "issueDependencies",
-    1,
-    "Repo GET /issues/:n/dependencies: what blocks an issue and what it blocks (at most 50 each), each's number, title and state",
+    "Repo GET /issues/:n/family: its parent, its sub-issues (at most 100) and its dependencies (at most 50 each way), each's number, title and state",
   ),
   S(
     "changeBlockedBy",
@@ -209,7 +204,6 @@ const SOURCE: ReadonlyMap<string, GraphqlSource> = new Map(
 const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["issue", "issue"],
   ["family", "issueFamily"],
-  ["dependencies", "issueDependencies"],
   ["pullBase", "pull"],
   ["pull", "pull"],
   ["mergeQueue", "mergeQueue"],
@@ -255,9 +249,12 @@ const PROJECT_WHOLE: readonly string[] = [
 
 /** The level a field needs from its object (absent: free with the object). */
 const NEEDS: ReadonlyMap<string, string> = new Map([
-  ...fields("Issue", SHARED + " stateReason comments issueType issueDependenciesSummary", "issue"),
-  ...fields("Issue", "parent subIssues subIssuesSummary", "family"),
-  ...fields("Issue", "blockedBy blocking", "dependencies"),
+  ...fields(
+    "Issue",
+    SHARED + " stateReason comments issueType issueDependenciesSummary",
+    "issue",
+  ),
+  ...fields("Issue", "parent subIssues subIssuesSummary blockedBy blocking", "family"),
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
     "PullRequest",
@@ -306,7 +303,7 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   // A parent and sub-issues come as links show them (issueFamily): number, title and state.
   ["Issue.parent", ["issueHead"]],
   ["Issue.subIssues", ["issueHead"]],
-  // So do the issues at the other end of its dependencies (issueDependencies).
+  // So do the issues at the other end of its dependencies (issueFamily).
   ["Issue.blockedBy", ["issueHead"]],
   ["Issue.blocking", ["issueHead"]],
   ["PullRequest.commits", ["prHead"]],

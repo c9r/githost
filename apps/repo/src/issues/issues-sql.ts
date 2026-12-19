@@ -931,8 +931,12 @@ function selectSubIssues(
     .map((row) => fromIssueRow(sql, repoId, row));
 }
 
-/** `number`'s parent and sub-issues (at most MAX_SUB_ISSUES), as links show them: one read. */
-function selectFamily(sql: SqlStorage, number: number): Issues.Family {
+/** `number`'s parent, sub-issues (at most MAX_SUB_ISSUES) and dependencies, as links show them. */
+function selectFamily(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.Family {
   const rows = sql
     .exec<{
       readonly number: number;
@@ -959,6 +963,7 @@ function selectFamily(sql: SqlStorage, number: number): Issues.Family {
   return {
     parent: parent === undefined ? null : head(parent),
     subIssues: rows.filter((r) => r.isParent === 0).map(head),
+    ...selectDependencies(sql, repoId, number),
   };
 }
 
@@ -1005,7 +1010,8 @@ function countLink(
   blocking: number,
   delta: 1 | -1,
 ): void {
-  const open = "(SELECT COUNT(*) FROM issues o WHERE o.number = ?3 AND o.state = 'open')";
+  const open =
+    "(SELECT COUNT(*) FROM issues o WHERE o.number = ?3 AND o.state = 'open')";
   sql
     .exec(
       "UPDATE issues SET blocked_by_total = blocked_by_total + ?1, " +

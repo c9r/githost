@@ -331,9 +331,6 @@ async function routeFile(
       await RecordNumbers.read(access, f);
       return json({ items: [], next: null });
     // Nor dependencies: those are numbered issues'.
-    case "GET /issues/:number(\\d+)/dependencies":
-      await RecordNumbers.read(access, f);
-      return json({ blockedBy: [], blocking: [] } satisfies Issues.Dependencies);
     case "GET /issues/:number(\\d+)/dependencies/blocked_by":
     case "GET /issues/:number(\\d+)/dependencies/blocking":
       await RecordNumbers.read(access, f);
@@ -344,7 +341,12 @@ async function routeFile(
       return RecordNumbers.notOfAFile(f, "it has no dependencies");
     case "GET /issues/:number(\\d+)/family":
       await RecordNumbers.read(access, f);
-      return json({ parent: null, subIssues: [] } satisfies Issues.Family);
+      return json({
+        parent: null,
+        subIssues: [],
+        blockedBy: [],
+        blocking: [],
+      } satisfies Issues.Family);
     case "GET /issues/:number(\\d+)/parent":
       await RecordNumbers.read(access, f);
       throw new HttpError({
@@ -775,11 +777,6 @@ async function routeIssues(
         next: items.length > limit ? String(skip + limit) : null,
       });
     }
-    case "GET /issues/:number(\\d+)/dependencies": {
-      await can(access, issueAction("issues:read", "pulls:read"));
-      IssuesOps.mustIssue(access, number());
-      return json(IssuesSql.selectDependencies(sql, repoId, number()));
-    }
     case "GET /issues/:number(\\d+)/dependencies/blocked_by":
     case "GET /issues/:number(\\d+)/dependencies/blocking": {
       await can(access, issueAction("issues:read", "pulls:read"));
@@ -836,7 +833,7 @@ async function routeIssues(
     case "GET /issues/:number(\\d+)/family": {
       await can(access, issueAction("issues:read", "pulls:read"));
       IssuesOps.mustIssue(access, number());
-      return json(IssuesSql.selectFamily(sql, number()));
+      return json(IssuesSql.selectFamily(sql, repoId, number()));
     }
     case "GET /issues/:number(\\d+)/parent": {
       await can(access, issueAction("issues:read", "pulls:read"));

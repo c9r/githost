@@ -1248,7 +1248,7 @@ class IssueNode extends Conversation {
   private async headOf(): Promise<Issues.Head> {
     return this.head ?? (await this.shared()).value;
   }
-  /** Its parent and sub-issues (issueFamily). */
+  /** Its parent, sub-issues and dependencies (issueFamily). */
   private family(): Promise<Issues.Family> {
     return this.ctx.data.family(this.scope, this.number);
   }
@@ -1305,21 +1305,20 @@ class IssueNode extends Conversation {
       percentCompleted: total === 0 ? 0 : Math.floor((completed * 100) / total),
     };
   }
-  /** What blocks it, as links show them: all of them in the one dependencies read, at most 50. */
+  /** What blocks it, as links show them: all of them in the one family read, at most 50. */
   async blockedBy(
     a: PageArgs & DependencyOrder,
   ): Promise<Connection<IssueNode>> {
-    return this.linked(a, (await this.dependencies()).blockedBy);
+    return this.linked(a, (await this.family()).blockedBy);
   }
   /** What it blocks, the same way. */
-  async blocking(a: PageArgs & DependencyOrder): Promise<Connection<IssueNode>> {
-    return this.linked(a, (await this.dependencies()).blocking);
+  async blocking(
+    a: PageArgs & DependencyOrder,
+  ): Promise<Connection<IssueNode>> {
+    return this.linked(a, (await this.family()).blocking);
   }
   async issueDependenciesSummary(): Promise<Issues.DependencyCounts> {
     return (await this.shared()).value.dependencies;
-  }
-  private dependencies(): Promise<Issues.Dependencies> {
-    return this.ctx.data.dependencies(this.scope, this.number);
   }
   private linked(
     a: PageArgs & DependencyOrder,
@@ -2303,7 +2302,7 @@ interface BlockedByInput {
 /** addBlockedBy and removeBlockedBy: one write on the blocked issue; both are one repository's. */
 async function changeBlockedBy(
   ctx: GraphqlContext,
-  i: BlockedByInput,
+  i: Input<BlockedByInput>["input"],
   how: "add" | "remove",
 ) {
   const s = conversationOf(ctx, i.issueId, ["Issue"]);
@@ -2316,7 +2315,9 @@ async function changeBlockedBy(
   const j = await ctx.data
     .changeBlockedBy(s.scope, s.number, by.number, how)
     .catch(
-      mutationFail(how === "add" ? "add the dependency" : "remove the dependency"),
+      mutationFail(
+        how === "add" ? "add the dependency" : "remove the dependency",
+      ),
     );
   return {
     clientMutationId: mutationId(i),
