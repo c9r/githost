@@ -1477,7 +1477,8 @@ function pending(
  * token's scope, still at the token it carried, is delivered; a goal, a message or a watch's answer heard is read. An
  * agent has seen what the delivery said, whether or not it opens the subject (it may read the file
  * with git): the next change rings, and says only what came since. One that folded in between the
- * take and this acknowledgment is due at once. A person's thread waits until they read it.
+ * take and this acknowledgment is due at once. A person's thread waits until they read it, a
+ * message's too.
  * Idempotent: an unknown id changes nothing.
  */
 function ack(
@@ -1523,7 +1524,9 @@ function ack(
         MentionsOps.hear(context, r.key, t, session);
       if (r.repoId === null || isAnswer(r.reason)) {
         SlotsSql.heard(sql, r.key);
-        ThreadsSql.readKeys(sql, [r.key], t);
+        // A person's stays unread until they open it on githost: their session was shown it, or
+        // only counted it (githost#287).
+        if (agent) ThreadsSql.readKeys(sql, [r.key], t);
       }
       if (
         home !== undefined &&

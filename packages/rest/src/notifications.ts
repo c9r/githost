@@ -483,12 +483,75 @@ async function ownAgentsOnly(
             (r) => r.id,
           ),
         );
+  // The person's own words beside their agents' are theirs too; anyone else's drop the line.
+  own.add(person);
   const kept = d.threads.filter(
-    (t) => t.actor !== null && authorsOf(t).every((id) => own.has(id)),
+    (t) =>
+      t.actor !== null && authorsOf(t).every((id) => own.has(id)),
   );
   return {
-    taken: { ...taken, delivery: { ...d, threads: kept } },
+    taken: {
+      ...taken,
+      delivery: { ...d, threads: kept.map((t) => structureOnly(t, person)) },
+    },
     others: d.threads.length - kept.length,
+  };
+}
+
+/** What a change says without quoting anyone: kept on a person's line. */
+const STRUCTURE: ReadonlySet<string> = new Set([
+  "assigned",
+  "review_requested",
+  "comments",
+  "mentioned",
+  "wrote",
+  "message",
+  "edited",
+  "state",
+  "draft",
+  "reviewed",
+  "head",
+  "range",
+]);
+
+/**
+ * A kept line as a person's session may have it: their agents' words and its structure, nothing
+ * else anyone wrote. A subject's title can be a stranger's (an issue they opened that the agent
+ * commented on), so a line names its subject by number; a message's is its sender's own. A file's
+ * path, and a watch's, and a page named by words, are kept only in a repository the person owns,
+ * since anyone can name a file or a tag.
+ * A reference's title, a goal and who put a merge down go, and with them the summary that could
+ * quote them. The repository's `owner/name` stays: a name can't carry an instruction.
+ */
+function structureOnly(t: Thread, person: number): Thread {
+  const items = t.change?.items ?? [];
+  const plain = items.filter((c) => STRUCTURE.has(c.kind));
+  const theirs = t.repo !== null && t.repo.tenantId === person;
+  const path = theirs ? t.subject.path : undefined;
+  const title =
+    t.subject.type === "Message"
+      ? t.subject.title
+      : t.subject.number !== undefined
+        ? "#" + String(t.subject.number)
+        : (path ?? "");
+  // A page named by anything but a number (a file, a tag) is named by words: off their own
+  // repositories, the line points at their notifications instead.
+  const url =
+    theirs || t.subject.type === "Message" || t.subject.number !== undefined
+      ? t.subject.url
+      : "/notifications";
+  return {
+    ...t,
+    subject: { ...t.subject, title, path, url },
+    watch: t.watch === null || theirs ? t.watch : { ...t.watch, paths: [] },
+    change:
+      t.change === null
+        ? null
+        : {
+            ...t.change,
+            items: plain,
+            text: plain.length === items.length ? t.change.text : "",
+          },
   };
 }
 
