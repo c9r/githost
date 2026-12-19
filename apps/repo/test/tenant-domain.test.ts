@@ -13,7 +13,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
-import { BLOCK_SIZE, blockOf } from "@githost/directory/read";
+import { AGENT_IDS, BLOCK_SIZE, blockOf } from "@githost/directory/read";
 import * as Audit from "@githost/lib/audit";
 import * as AuditActs from "../src/tenant/audit-acts.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -51,6 +51,7 @@ import {
   ORG_AGENT_GRANT,
   TENANT_FIXTURES,
 } from "./fixtures/tenant.ts";
+import roleGivers0001 from "../migrations/role-givers/0001-role-givers.sql";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -11435,6 +11436,314 @@ describe("an agent an agent made", () => {
     expect(await counted(WORKER, [A.agent, A.person], REPOS.personRepo)).toBe(
       A.agent,
     );
+  });
+
+  /** Whom `id` counts as in a required review there; null, itself. */
+  const countedOn = async (
+    object: string,
+    repoId: number,
+    id: number,
+    chain: readonly number[],
+    homeId: number,
+  ): Promise<number | null> =>
+    Reach.countsAsOf(
+      Reflect.get(
+        Object(
+          await ok(
+            object,
+            "GET",
+            "/reach/role?repoId=" +
+              String(repoId) +
+              "&accountId=" +
+              String(id) +
+              "&chain=" +
+              chain.join(",") +
+              "&homeId=" +
+              String(homeId),
+            repoSvc("authorize"),
+          ),
+        ),
+        "countsAs",
+      ),
+    )?.accountId ?? null;
+
+  const unlimited = (scopes: Reach.AgentGrant["scopes"]): Reach.AgentGrant => ({
+    scopes,
+    repos: "all",
+    refs: null,
+    paths: null,
+    expiresAt: null,
+    makesRepos: false,
+  });
+
+  it("counts an organization's agent as its maker too, until a person gives it a role", async () => {
+    const id = WORKER + 40;
+    const chain = [A.orgAgent, A.person];
+    await deliver(org, { kind: "account", id }, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: id,
+        login: "org/worker",
+        kind: "Bot",
+        ownerId: A.org,
+        name: "worker",
+      },
+      grantEvent(2, id, 0, unlimited({ contents: "write" })),
+      { type: "account/chain", seq: 3, at: 0, accountId: id, chain },
+    ]);
+    const counted = (): Promise<number | null> =>
+      countedOn(org, REPOS.orgRepo, id, chain, A.org);
+    expect(await counted()).toBe(A.orgAgent);
+    // Its maker, which a person made, counts as itself.
+    expect(
+      await countedOn(org, REPOS.orgRepo, A.orgAgent, [A.person], A.org),
+    ).toBe(null);
+    await give(org, REPOS.orgRepo, id, "write");
+    expect(await counted()).toBe(null);
+  });
+
+  it("counts as its maker still when an agent of its own tree gave it the role, and as itself when another's did", async () => {
+    await desk();
+    const SIBLING = WORKER + 41;
+    const OTHER_LEAD = WORKER + 42;
+    const chain = [A.agent, A.person];
+    await made(WORKER, chain);
+    await made(SIBLING, chain);
+    await made(OTHER_LEAD, [A.person]);
+    await give(home, DESK, A.agent, "admin");
+    await give(home, DESK, OTHER_LEAD, "admin");
+    const admin = unlimited({ administration: "write", metadata: "read" });
+    for (const [id, seq] of [
+      [A.agent, 3],
+      [SIBLING, 4],
+      [WORKER, 4],
+      [OTHER_LEAD, 4],
+    ] as const)
+      await deliver(home, { kind: "account", id }, [
+        grantEvent(seq, id, 9, admin),
+      ]);
+    const givenBy = async (
+      id: number,
+      above: readonly number[],
+    ): Promise<void> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...principal("agent", 9),
+          id,
+          login: "mona/giver-" + String(id),
+          chain: [...above],
+        },
+      });
+      const res = await env.TenantDomain.getByName(home).fetch(
+        "https://tenant.local/reach/access/" +
+          String(DESK) +
+          "/" +
+          String(WORKER),
+        {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ role: "write", refs: null, paths: null }),
+        },
+      );
+      expect([id, res.status, await res.json()]).toEqual([
+        id,
+        200,
+        expect.anything(),
+      ]);
+    };
+    const counted = (): Promise<number | null> =>
+      countedOn(home, DESK, WORKER, chain, A.person);
+    for (const [id, above] of [
+      // Itself first, while it's an administrator as its maker is.
+      [WORKER, chain],
+      [A.agent, [A.person]],
+      [SIBLING, chain],
+    ] as const) {
+      await givenBy(id, above);
+      expect([id, await counted()]).toEqual([id, A.agent]);
+    }
+    await givenBy(OTHER_LEAD, [A.person]);
+    expect(await counted()).toBe(null);
+  });
+
+  it("finds who gave the roles that stand, whatever earlier code left, and changes no role", async () => {
+    await desk();
+    const chain = [A.agent, A.person];
+    const SIBLING = WORKER + 50;
+    const UNKNOWN = WORKER + 51;
+    const CHAINLESS = WORKER + 52;
+    const OTHER_LEAD = WORKER + 53;
+    await made(WORKER, chain);
+    await made(SIBLING, chain);
+    await made(CHAINLESS, chain);
+    await made(OTHER_LEAD, [A.person]);
+    const agent = (
+      id: number,
+      above: readonly number[],
+      owner: number = A.person,
+    ): Audit.By => ({ kind: "agent", id, owner, chain: above });
+    const person: Audit.By = {
+      kind: "user",
+      id: A.person,
+      owner: null,
+      chain: [],
+    };
+    // Each row as some writer left it: what its last entry says of the giver, and the root it's given.
+    const shapes: readonly {
+      readonly what: string;
+      readonly by: readonly (Audit.By | null | "unlogged")[];
+      readonly root: number | null;
+    }[] = [
+      { what: "a person gave it", by: [person], root: null },
+      {
+        what: "nobody named: there when the log began",
+        by: [null],
+        root: null,
+      },
+      { what: "no entry at all", by: ["unlogged"], root: null },
+      {
+        what: "its maker gave it",
+        by: [agent(A.agent, [A.person])],
+        root: A.agent,
+      },
+      { what: "a sibling gave it", by: [agent(SIBLING, chain)], root: A.agent },
+      {
+        what: "another lead did",
+        by: [agent(OTHER_LEAD, [A.person])],
+        root: OTHER_LEAD,
+      },
+      {
+        what: "a giver with no account here",
+        by: [agent(UNKNOWN, chain)],
+        root: A.agent,
+      },
+      {
+        what: "acting for an agent, which names no chain",
+        by: [{ kind: "account", id: SIBLING, owner: null, chain: [] }],
+        root: A.agent,
+      },
+      {
+        what: "no chain in the entry or here",
+        by: [{ kind: "account", id: UNKNOWN, owner: null, chain: [] }],
+        root: UNKNOWN,
+      },
+      {
+        what: "acting for an agent whose chain here isn't a list",
+        by: [{ kind: "account", id: CHAINLESS, owner: null, chain: [] }],
+        root: CHAINLESS,
+      },
+      {
+        what: "an agent, then a person",
+        by: [agent(A.agent, [A.person]), person],
+        root: null,
+      },
+      {
+        what: "a person, then an agent",
+        by: [person, agent(A.agent, [A.person])],
+        root: A.agent,
+      },
+    ];
+    const first = WORKER + 60;
+    for (const i of shapes.keys()) await made(first + i, chain);
+    const { before, after, people } = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const rows = (): unknown[] =>
+          sql
+            .exec(
+              "SELECT repo_id, account_id, role, refs, paths FROM access ORDER BY repo_id, account_id",
+            )
+            .toArray();
+        const trigger = sql
+          .exec<{ sql: string }>(
+            "SELECT sql FROM sqlite_master WHERE name = 'audit_access_ai'",
+          )
+          .one().sql;
+        sql.exec(
+          "UPDATE accounts SET chain = '{}' WHERE account_id = ?",
+          CHAINLESS,
+        );
+        shapes.forEach(({ by }, i) => {
+          by.forEach((giver, turn) => {
+            const write = (): void => {
+              sql.exec(
+                "INSERT INTO access (repo_id, account_id, role) VALUES (?, ?, ?) " +
+                  "ON CONFLICT (repo_id, account_id) DO UPDATE SET role = excluded.role",
+                DESK,
+                first + i,
+                turn === 0 ? "write" : "admin",
+              );
+            };
+            if (giver === "unlogged") {
+              sql.exec("DROP TRIGGER audit_access_ai");
+              write();
+              sql.exec(trigger);
+              return;
+            }
+            AuditSql.act(
+              state.storage,
+              {
+                actor: { by: giver, through: null, login: null },
+                now: Date.now(),
+              },
+              write,
+            );
+          });
+        });
+        // An entry copied from another object names other rows, and is never read for these.
+        sql.exec(
+          "INSERT INTO audit_log (origin, origin_seq, entry) SELECT 'elsewhere', seq, " +
+            "json_set(entry, '$.by', json(?)) FROM audit_log WHERE origin IS NULL AND " +
+            "json_extract(entry, '$.who.id') = ?",
+          JSON.stringify(agent(A.agent, [A.person])),
+          first,
+        );
+        const standing = rows();
+        sql.exec("ALTER TABLE access DROP COLUMN giver_root");
+        sql.exec(roleGivers0001);
+        return {
+          before: standing,
+          after: rows(),
+          people: sql
+            .exec(
+              "SELECT 1 FROM access WHERE account_id < ? AND giver_root IS NOT NULL",
+              AGENT_IDS,
+            )
+            .toArray(),
+        };
+      },
+    );
+    expect(after).toEqual(before);
+    expect(people).toEqual([]);
+    const roots = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ root: number | null }>(
+            "SELECT giver_root AS root FROM access WHERE repo_id = ? AND account_id >= ? ORDER BY account_id",
+            DESK,
+            first,
+          )
+          .toArray()
+          .map((r) => r.root),
+    );
+    expect(shapes.map((s, i) => [s.what, roots[i]])).toEqual(
+      shapes.map((s) => [s.what, s.root]),
+    );
+    // In a required review: its maker's where its own tree gave the role, else its own as before.
+    for (const [i, s] of shapes.entries())
+      expect([
+        s.what,
+        await countedOn(home, DESK, first + i, chain, A.person),
+      ]).toEqual([s.what, s.root === A.agent ? A.agent : null]);
   });
 
   it("leaves the lists when it's retired", async () => {

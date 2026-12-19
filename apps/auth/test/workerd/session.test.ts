@@ -4209,7 +4209,7 @@ describe("the owner's list", () => {
     const until = Date.now() + 500;
     await move(moveOf(id, 2, "asleep", { until }));
     expect(await lastRun()).toMatchObject({
-      stopped: { cause: "claude-limit" },
+      stopped: { cause: "limit" },
     });
     // The limit resets, and githost's own wake is refused: the budget is what holds it now.
     await new Promise((resolve) => setTimeout(resolve, 600));

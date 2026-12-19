@@ -262,11 +262,13 @@ describe("POST /objects", () => {
       };
     });
     for (const steps of [out.readable, out.visible]) {
-      // The ids themselves, then a SEARCH by index for each root query: no SCAN of a root table.
+      // The ids themselves, then a SEARCH by index or key for each root query: no SCAN of a root table.
       expect(steps[0]).toMatch(/^SCAN j\b/);
       expect(steps.slice(1).length).toBeGreaterThan(0);
       for (const step of steps.slice(1))
-        expect(step).toMatch(/^SEARCH \w+ USING (COVERING )?INDEX /);
+        expect(step).toMatch(
+          /^SEARCH \w+ USING ((COVERING )?INDEX |INTEGER PRIMARY KEY )/,
+        );
     }
   });
 

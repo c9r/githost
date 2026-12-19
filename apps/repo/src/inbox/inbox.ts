@@ -539,7 +539,7 @@ interface Mute {
    * (`<repoId>|<Type>|<id>`, as `Issue|12`), so a list can name it without another read.
    */
   readonly target: string;
-  /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
+  /** The repository it's in (a repository mute's own id); null for an account notice's subject, and in a list when its owner doesn't read it now. */
   readonly repoId: number | null;
   readonly until: number | null;
   readonly createdAt: number;

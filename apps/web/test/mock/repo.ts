@@ -1499,6 +1499,7 @@ const pull = (
     closedAt: o.merged === true ? o.at : null,
     mergedAt: o.merged === true ? o.at : null,
   }),
+  headCopy: null,
   maintainerCanModify: true,
   merged:
     o.merged === true
