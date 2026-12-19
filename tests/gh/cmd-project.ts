@@ -465,8 +465,8 @@ export default async function project(t: GhCtx) {
             projectsV2: { nodes: { template: boolean }[] };
           };
         }>(
-          "query($o:String!,$n:Int!){organization(login:$o){projectV2(number:$n){template} projectsV2(first:5){nodes{template}}}}",
-          ["-F", `o=${org}`, "-F", `n=${number}`],
+          "query($login:String!,$number:Int!){organization(login:$login){projectV2(number:$number){template} projectsV2(first:5){nodes{template}}}}",
+          ["-F", `login=${org}`, "-F", `number=${number}`],
         );
         return [
           read.organization.projectV2.template,
@@ -504,8 +504,8 @@ export default async function project(t: GhCtx) {
       const p = mustMade();
       expect(draftItem !== undefined, "earlier checks failed");
       const { repository } = await graphql<{ repository: { id: string } }>(
-        "query($o:String!,$r:String!){repository(owner:$o,name:$r){id}}",
-        ["-F", `o=${login}`, "-F", `r=proj-${R}`],
+        "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}",
+        ["-F", `owner=${login}`, "-F", `name=proj-${R}`],
       );
       const got = await graphql<{
         convertProjectV2DraftIssueItemToIssue: {

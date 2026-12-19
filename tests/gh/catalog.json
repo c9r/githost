@@ -887,7 +887,9 @@
         "gh project item-add",
         "gh project delete",
         "gh project item-create",
-        "gh project item-list"
+        "gh project item-list",
+        "gh project copy",
+        "gh project mark-template"
       ],
       "query": "query UserOrgOwner($login:String!){user(login: $login){login,id},organization(login: $login){login,id}}",
       "variables": {
@@ -937,7 +939,9 @@
         "gh project field-create",
         "gh project item-add",
         "gh project delete",
-        "gh project item-create"
+        "gh project item-create",
+        "gh project copy",
+        "gh project mark-template"
       ],
       "query": "query UserProject($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$login:String!$number:Int!){user(login: $login){projectV2(number: $number){number,url,shortDescription,public,closed,title,id,readme,owner{__typename,... on User{login},... on Organization{login}},fields(first: $firstFields, after: $afterFields){totalCount,nodes{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},pageInfo{endCursor,hasNextPage}},items(first: $firstItems, after: $afterItems){pageInfo{endCursor,hasNextPage},totalCount,nodes{content{__typename,... on DraftIssue{id,body,title},... on PullRequest{body,title,number,url,repository{nameWithOwner}},... on Issue{body,title,number,url,repository{nameWithOwner}}},id,fieldValues(first: 100){nodes{__typename,... on ProjectV2ItemFieldDateValue{date,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldIterationValue{title,startDate,duration,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},iterationId},... on ProjectV2ItemFieldLabelValue{labels(first: 10){nodes{name}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldNumberValue{number,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldSingleSelectValue{name,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldTextValue{text,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldMilestoneValue{milestone{title,description,dueOn},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldPullRequestValue{pullRequests(first:10){nodes{url}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldRepositoryValue{repository{url},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldUserValue{users(first: 10){nodes{login}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldReviewerValue{reviewers(first: 10){nodes{__typename,... on Team{name},... on User{login}}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}}}}}}},login}}",
       "variables": {
@@ -1308,6 +1312,123 @@
         "limit": 30,
         "q": "( Feature ) repo:acceptance/pr-ghmxtkas6k state:open type:pr",
         "type": "ISSUE"
+      }
+    },
+    {
+      "operation": "CopyProjectV2",
+      "sha256": "8d8803d7d1e78be6",
+      "commands": [
+        "gh project copy"
+      ],
+      "query": "mutation CopyProjectV2($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$input:CopyProjectV2Input!){copyProjectV2(input:$input){projectV2{number,url,shortDescription,public,closed,title,id,readme,items(first: $firstItems, after: $afterItems){totalCount},fields(first: $firstFields, after: $afterFields){totalCount},owner{__typename,... on User{login},... on Organization{login}}}}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "input": {
+          "projectId": "PVT_MQ",
+          "ownerId": "VV8y",
+          "title": "Copy ghmxtqh8a3",
+          "includeDraftIssues": true
+        }
+      }
+    },
+    {
+      "operation": "OrgProject",
+      "sha256": "34316144deb4f988",
+      "commands": [
+        "gh project mark-template"
+      ],
+      "query": "query OrgProject($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$login:String!$number:Int!){organization(login: $login){projectV2(number: $number){number,url,shortDescription,public,closed,title,id,readme,owner{__typename,... on User{login},... on Organization{login}},fields(first: $firstFields, after: $afterFields){totalCount,nodes{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},pageInfo{endCursor,hasNextPage}},items(first: $firstItems, after: $afterItems){pageInfo{endCursor,hasNextPage},totalCount,nodes{content{__typename,... on DraftIssue{id,body,title},... on PullRequest{body,title,number,url,repository{nameWithOwner}},... on Issue{body,title,number,url,repository{nameWithOwner}}},id,fieldValues(first: 100){nodes{__typename,... on ProjectV2ItemFieldDateValue{date,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldIterationValue{title,startDate,duration,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}},iterationId},... on ProjectV2ItemFieldLabelValue{labels(first: 10){nodes{name}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldNumberValue{number,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldSingleSelectValue{name,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldTextValue{text,field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldMilestoneValue{milestone{title,description,dueOn},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldPullRequestValue{pullRequests(first:10){nodes{url}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldRepositoryValue{repository{url},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldUserValue{users(first: 10){nodes{login}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}},... on ProjectV2ItemFieldReviewerValue{reviewers(first: 10){nodes{__typename,... on Team{name},... on User{login}}},field{__typename,... on ProjectV2Field{id,name,dataType},... on ProjectV2IterationField{id,name,dataType},... on ProjectV2SingleSelectField{id,name,dataType,options{id,name}}}}}}}}},login}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "login": "tmpl-ghmxtqh8a3",
+        "number": 1
+      }
+    },
+    {
+      "operation": "MarkProjectTemplate",
+      "sha256": "729dd3c64f08af84",
+      "commands": [
+        "gh project mark-template"
+      ],
+      "query": "mutation MarkProjectTemplate($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$input:MarkProjectV2AsTemplateInput!){markProjectV2AsTemplate(input:$input){projectV2{number,url,shortDescription,public,closed,title,id,readme,items(first: $firstItems, after: $afterItems){totalCount},fields(first: $firstFields, after: $afterFields){totalCount},owner{__typename,... on User{login},... on Organization{login}}}}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "input": {
+          "projectId": "PVT_Mw"
+        }
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "abc31c6ea64c44aa",
+      "commands": [
+        "gh api"
+      ],
+      "query": "query($login:String!,$number:Int!){organization(login:$login){projectV2(number:$number){template} projectsV2(first:5){nodes{template}}}}",
+      "variables": {
+        "login": "tmpl-ghmxtqh8a3",
+        "number": 1
+      }
+    },
+    {
+      "operation": "UnmarkProjectTemplate",
+      "sha256": "81c5ce351584960d",
+      "commands": [
+        "gh project mark-template"
+      ],
+      "query": "mutation UnmarkProjectTemplate($afterFields:String$afterItems:String$firstFields:Int!$firstItems:Int!$input:UnmarkProjectV2AsTemplateInput!){unmarkProjectV2AsTemplate(input:$input){projectV2{number,url,shortDescription,public,closed,title,id,readme,items(first: $firstItems, after: $afterItems){totalCount},fields(first: $firstFields, after: $afterFields){totalCount},owner{__typename,... on User{login},... on Organization{login}}}}}",
+      "variables": {
+        "afterFields": null,
+        "afterItems": null,
+        "firstFields": 0,
+        "firstItems": 0,
+        "input": {
+          "projectId": "PVT_Mw"
+        }
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "7590e55cb7ce0239",
+      "commands": [
+        "gh api"
+      ],
+      "query": "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}",
+      "variables": {
+        "name": "proj-ghmxtqh8a3",
+        "owner": "gwen"
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "771d52ce4d011d53",
+      "commands": [
+        "gh api"
+      ],
+      "query": "mutation($i:ID!,$r:ID!){convertProjectV2DraftIssueItemToIssue(input:{itemId:$i,repositoryId:$r}){item{id type content{... on Issue{number title}}}}}",
+      "variables": {
+        "i": "PVTI_MToy",
+        "r": "R_MTpnd2VuL3Byb2otZ2hteHRxaDhhMw"
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "0f3a6b8ebb1d356b",
+      "commands": [
+        "gh api"
+      ],
+      "query": "query($p:ID!){node(id:$p){... on ProjectV2{workflow(number:3){enabled} workflows(first:10){nodes{name}}}}}",
+      "variables": {
+        "p": "PVT_MQ"
       }
     }
   ],

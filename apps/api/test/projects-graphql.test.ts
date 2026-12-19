@@ -21,6 +21,12 @@ const MOST: Readonly<Record<string, number>> = {
   UserProjects: 3,
   // account (1), projectByNumber: the directory and the Project's GET / with its fields (2).
   UserProject: 3,
+  OrgProject: 3,
+  // The new owner by id (1), the Project's POST /copy (1), then the copy's counts: its items (1) and fields (1).
+  CopyProjectV2: 4,
+  // The Project's one write, then its counts as a copy's.
+  MarkProjectTemplate: 3,
+  UnmarkProjectTemplate: 3,
   // As UserProject, and a page of items (1).
   UserProjectWithFields: 4,
   UserProjectWithItems: 4,

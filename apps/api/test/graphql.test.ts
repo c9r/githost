@@ -473,6 +473,23 @@ function graphqlProject(s: Sent): Answer | undefined {
     });
   if (path === "/items") return ok({ ...FRAMED, item: ITEM }, 201);
   if (path === "/drafts") return ok({ ...FRAMED, item: DRAFT }, 201);
+  if (path === "/copy") return ok(PROJECT, 201);
+  if (path === "/workflows")
+    return ok({
+      ...FRAMED,
+      role: "admin",
+      workflows: [
+        {
+          number: 3,
+          kind: "item_closed",
+          name: "Item closed",
+          enabled: true,
+          optionId: null,
+          updatedAt: null,
+        },
+      ],
+    } satisfies Projects.FramedWorkflows);
+  if (path.endsWith("/convert")) return ok({ ...FRAMED, item: ITEM }, 201);
   if (path.startsWith("/links/")) return { status: 204, body: null };
   if (path.startsWith("/items/") && s.method === "DELETE")
     return { status: 204, body: null };
@@ -618,14 +635,22 @@ function pinned(x: unknown): unknown {
 }
 
 /** A gh text's variables, pointed at acceptance/pin: its repository names and node ids. */
-function onPin(v: Record<string, unknown>): Record<string, unknown> {
+function onPin(
+  query: string,
+  v: Record<string, unknown>,
+): Record<string, unknown> {
+  // A text that asks an organization alone asks acceptance; mona is a person.
+  const login =
+    query.includes("organization(login:") && !query.includes("user(login:")
+      ? PIN.owner
+      : "mona";
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(v)) {
     if (k === "owner") out[k] = PIN.owner;
     else if (k === "repo" || k === "name") out[k] = PIN.name;
     else if (k === "pr_number" || k === "number") out[k] = PULL.issue.number;
     // gh project's owner, and an issue's URL (resource), on acceptance/pin's host.
-    else if (k === "login") out[k] = "mona";
+    else if (k === "login") out[k] = login;
     else if (k === "url")
       out[k] = "http://localhost:7800/acceptance/pin/issues/1";
     else out[k] = pinned(x);
@@ -647,7 +672,7 @@ describe("gh's recorded GraphQL texts", () => {
       expect(p.errors.map((e) => e.message)).toEqual([]);
       expect(p.subrequests).toBeLessThanOrEqual(GRAPHQL_SUBREQUESTS);
       const w = world();
-      const r = await gql(w, g.query, onPin(g.variables));
+      const r = await gql(w, g.query, onPin(g.query, g.variables));
       expect(r.status).toBe(200);
       bounded(r);
       // Answered on acceptance/pin's data, with nothing refused; gh asks a login as a user and as

@@ -4577,6 +4577,16 @@ const FAKE_PROJECT_ROW = {
   updated_at: 1,
 } as const;
 
+/** acceptance's one Project: an organization's. */
+const FAKE_ORG_PROJECT_ROW = {
+  ...FAKE_PROJECT_ROW,
+  id: 8,
+  owner_id: 1,
+  login: "acceptance",
+  type: "Organization",
+} as const;
+const FAKE_PROJECT_ROWS = [FAKE_PROJECT_ROW, FAKE_ORG_PROJECT_ROW];
+
 const WRITER_ID = DIRECTORY.agents[0].id;
 const READER_ID = DIRECTORY.agents[1].id;
 const SCOUT_ID = DIRECTORY.agents[2].id;
@@ -4717,21 +4727,23 @@ function directoryRows(
         asked: a.login,
       }));
   }
-  // GitHub's Projects (project-reads.ts): mona's Project 7, number 1, by number and as a page.
+  // GitHub's Projects (project-reads.ts): mona's Project 7 and acceptance's 8, each number 1, by number and as a page.
   if (sql.includes("JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ?"))
-    return lc(params[0]) === "mona" ? [FAKE_PROJECT_ROW] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => p.login === lc(params[0]));
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.owner_id = ?",
     )
   )
-    return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => p.owner_id === params[0]).map(
+      (p) => ({ ...p, total: 1 }),
+    );
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",
     )
   )
-    return params.includes(7) ? [FAKE_PROJECT_ROW] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
