@@ -168,6 +168,16 @@ export function relative(ms: number, now = Date.now()): string {
   return momentDay(ms, now);
 }
 
+/** How long something has gone on since `ms`: "for 14 h", and past a month "since Nov 10". */
+export function lasting(ms: number, now = Date.now()): string {
+  const r = relative(ms, now);
+  return r.endsWith(" ago")
+    ? `for ${r.slice(0, -" ago".length)}`
+    : r === "just now"
+      ? r
+      : `since ${r}`;
+}
+
 /** relative(), in words ("10 days ago", "3 hours ago"): beside a written-out date, where "10 d ago" looks clipped. */
 export function relativeWords(ms: number, now = Date.now()): string {
   const ahead = ms > now;

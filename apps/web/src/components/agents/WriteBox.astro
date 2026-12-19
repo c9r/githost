@@ -29,10 +29,12 @@ interface Props {
   action: string;
   /** The tab shown first: the page's `?write=`, Message unless it says comment. */
   tab?: "message" | "comment";
+  /** Why what's written waits, a sentence, where nothing would read it now. */
+  waits?: string | null;
   /** Inside the "On" card: no sheet of its own. */
   inCard?: boolean;
 }
-const { to, title, login, short, action, tab = "message", inCard = false } = Astro.props;
+const { to, title, login, short, action, tab = "message", waits = null, inCard = false } = Astro.props;
 const thread = to?.kind === "thread" ? to : null;
 const repos = to?.kind === "open" ? to.repos : [];
 const canComment = to !== null && (thread !== null || repos.length > 0);
@@ -92,6 +94,7 @@ const isMessage = shown === "message";
             ) : <>Assigned to {short}.</>}
           </span>
         )}
+        {waits !== null && <> {waits}</>}
         <span class="write-keys"> ⌘ or Ctrl + Enter sends.</span>
       </span>
     </div>

@@ -147,7 +147,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       )}
     </header>
     {state === "unheard" && (
-      <Flash variant="danger" title="Unreachable.">
+      <Flash variant="danger" title="Not getting messages.">
         It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
       </Flash>
     )}

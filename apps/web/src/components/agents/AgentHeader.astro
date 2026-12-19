@@ -124,13 +124,14 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
         <span class="ah-state">
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
           {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
-          {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && !sameHand && <>by {who(state.by)} · </>}<Time at={state.at} /></span>}
+          {state.at !== null && <slot name="since"><span>{state.by !== null && !sameHand && <>by {who(state.by)} · </>}<Time at={state.at} format={state.live ? "lasting" : "relative"} /></span></slot>}
+          {state.unheard !== undefined && <span class="ah-unheard">not getting messages <Time at={state.unheard} format="lasting" /></span>}
         </span>
       </p>
       <p class="ah-line ah-from">
         {sameHand ? <span class="ah-sep">started and ended by <a href={whoHref(state.by!)}>{who(state.by!)}</a></span> : newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{who(forWhom)}</a></span>}
-        {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
+        {org !== null && !login.startsWith(`${org}/`) && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
       </p>
       {usesLine !== null && !gone && <p class="ah-uses">{usesLine}</p>}
       {revoked && !retired && (
@@ -142,7 +143,7 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
         <div class="ah-spend" id="budget">
           <p><span class="ah-usd">{usd(budget.spent)}</span><span class="ah-of">{budget.budget !== null ? ` of ${usd(budget.budget)}` : " spent"}</span></p>
           {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span>{givenShare > 0 && <span class="given" style={`--spent: ${givenShare}`}></span>}</div>}
-          {limited && budget.allotted > 0 && <p class="ah-given">{usd(budget.allotted)} with the agents it started · {usd(left)} left</p>}
+          {limited && budget.allotted > 0 && <p class="ah-given"><slot name="given">{usd(budget.allotted)} given to the agents it started · {usd(left)} left</slot></p>}
         </div>
       )}
       {hasActs && (
@@ -156,13 +157,12 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
           <Button type="submit" size="sm" name="action" value="wake" icon="play">Wake</Button>
         </form>
       )}
-      {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
           <slot name="acts" />
           <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
             <ul class="menu-list">
               {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
               {steer && !halted && running && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
-              {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
+              {canFund && limited && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
               {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
               {steer && !halted && <li><a href={`${here}?confirm=stop#stop`} class="ah-danger"><Icon name="stop" />Stop…</a></li>}
               {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
@@ -218,6 +218,7 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
   .ah-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   .ah-state { display: inline-flex; align-items: baseline; gap: var(--space-2); }
   .ah-state-link { text-decoration: none; }
+  .ah-unheard { color: var(--fg-attention); }
   /* Who started it, for whom, where: a middle dot between the facts that never starts a line. Each
      fact is pulled left over its dot, and the line clips what's pulled past its edge, so the first
      fact of every line shows no dot. */

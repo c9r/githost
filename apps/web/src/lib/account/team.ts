@@ -29,7 +29,6 @@ import type { AgentsOwner } from "./agents";
 import { issuePath, pullPath } from "../format";
 import { goalsRead } from "./tree";
 import { compactOf, type ShownCompact } from "./people-index";
-import { UNHEARD } from "./agent-state";
 
 /** Agents the page reads of the tree: auth's most. */
 export const TEAM_READ = 100;
@@ -256,8 +255,8 @@ export function conditionOf(a: Agents.Listed): Condition {
     return {
       state: c.state,
       label: null,
-      // The shared word (agent-state.ts), as the agent page and the tree say it.
-      why: UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1),
+      // After its name, as a sentence: "lead isn't getting messages" (agent-state.ts UNHEARD).
+      why: "isn't getting messages",
       chosen: false,
       since: c.since,
       session,

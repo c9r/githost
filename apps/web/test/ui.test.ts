@@ -4652,10 +4652,10 @@ void describe("server rendering", () => {
     assert.match(ended, /couldn(&#39;|')t be kept/);
     assert.match(ended, /githost refused the push/);
     assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
-    // Waiting on someone reads as attention, never danger: asleep, unreachable, out of budget.
+    // Waiting on someone reads as attention, never danger: asleep, not getting messages, out of budget.
     for (const [path, word] of [
       ["/agents/ada/builder-1/sessions/s3", "Asleep"],
-      ["/agents/ada/builder-1/sessions/s4", "Unreachable"],
+      ["/agents/ada/builder-1/sessions/s4", "Not getting messages"],
       ["/agents/acceptance/scout/sessions/s5", "Waiting for budget"],
     ] as const) {
       const waiting = await (await get(path)).text();
@@ -4687,6 +4687,13 @@ void describe("server rendering", () => {
       )
     ).text();
     assert.match(stateOf(stale), />Out of budget</);
+    // Out of budget has its card, as Stopped has, with the one act; the box says what's written waits.
+    assert.match(stale, /id="spent-h"[^>]*>Out of budget<\/h2>/);
+    assert.match(
+      stale,
+      /href="[^"]*fund=1#fund"[^>]*>Fund…/|#38;)?fund=1#fund"[^>]*>(?:<[^>]+>)*Fund…|href="[^"]*fund=1#fund"[^>]*>Fund…/,
+    );
+    assert.match(stale, /scout reads it once it(?:'|&#39;)s funded\./);
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
       await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")
