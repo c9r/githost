@@ -564,6 +564,16 @@ void describe("server rendering", () => {
       /href="\/agents\/ada\/builder-1\?confirm=revoke#revoke"/,
     );
     assert.doesNotMatch(page, /name="action" value="(rotate|revoke)"/);
+    // The agents it started, whoever spoke last first: each with its words, or that they aren't
+    // ada's to read, its state, and what it spent.
+    const team = page.slice(page.indexOf('id="started-h"'));
+    assert.ok(team.indexOf("ledger-bot") < team.indexOf("helper"));
+    assert.match(team, /Adding up the month for/);
+    assert.match(team, /\$4\.50<span class="muted"[^>]*> of \$20\.00/);
+    assert.match(
+      team,
+      /helper<\/a>[\s\S]*?You can(?:'|&#39;)t read its statuses\.[\s\S]*?>Stopped</,
+    );
     // The confirm names the agents revoking it revokes too, and the way back.
     const confirm = await (
       await get("/agents/ada/builder-1?confirm=revoke")
@@ -571,7 +581,7 @@ void describe("server rendering", () => {
     assert.match(confirm, /Revoke builder-1 and the 2 agents it made\?/);
     assert.match(
       confirm,
-      /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
+      /ledger-bot and helper\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
     );
     // Its button says what it does: builder-1 and the two it made.
     assert.match(confirm, /Revoke all 3/);
