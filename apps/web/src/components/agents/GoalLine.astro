@@ -1,0 +1,75 @@
+---
+/**
+ * What an agent is for, at the top of its page: its goal's sentence on one quiet line, never louder
+ * than what it says (its status, under it). Pressing it opens the goal whole where it is: the
+ * sentence uncut, the issue that carries it, who set it and when, and the brief, where the viewer
+ * may read it. With no goal known, the page says nothing here (never "no goal": one not yet reported
+ * reads the same).
+ *
+ * The brief is Markdown, shown as written: rendering it is a call to the engine the page has no
+ * room for.
+ *
+ * @example <GoalLine goal={{ sentence: "Radius search ships", body: "", issue: { repository: "ines/maps", number: 12 }, setBy: "ines", setAt: 0 }} viewer="ines" />
+ */
+import Time from "../Time.astro";
+import type { AgentProfile } from "../../lib/account/profile";
+import { blobPath, issuePath, profilePath } from "../../lib/format";
+
+interface Props {
+  goal: NonNullable<AgentProfile["goal"]>;
+  /** The signed-in viewer's login, who reads "you" for themself. */
+  viewer: string | null;
+}
+const { goal, viewer } = Astro.props;
+/** About one line at 1440 and two at 390: a sentence past it is cut, and shown whole when opened. */
+const CUT = 120;
+const sentence = goal.sentence.trim();
+const cut = sentence.length > CUT ? `${sentence.slice(0, CUT - 1).trimEnd()}…` : null;
+const issue = goal.issue;
+const issueHref = issue === null ? null : "number" in issue ? issuePath(issue.repository, issue.number) : blobPath(issue.repository, "HEAD", issue.path);
+const issueText = issue === null ? null : "number" in issue ? `${issue.repository}#${issue.number}` : `${issue.repository}/${issue.path}`;
+const body = goal.body?.trim() ?? "";
+---
+<details class="goal-line">
+  <summary>
+    <span class="goal-label">Goal</span>
+    <span class="goal-sentence">{cut ?? sentence}</span>
+  </summary>
+  <div class="goal-whole">
+    {cut !== null && <p class="goal-full">{sentence}</p>}
+    <p class="goal-meta">
+      {issueHref !== null && <><a href={issueHref}>{issueText}</a> · </>}
+      Set by {goal.setBy === viewer ? "you" : <a href={profilePath(goal.setBy)}>{goal.setBy}</a>} <Time at={goal.setAt} />
+    </p>
+    {body !== "" && <div class="goal-body">{body}</div>}
+  </div>
+</details>
+<style>
+  .goal-line { padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
+  .goal-line > summary {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+    cursor: pointer;
+    list-style: none;
+  }
+  .goal-line > summary::-webkit-details-marker { display: none; }
+  .goal-label { flex: none; font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .goal-sentence { min-width: 0; text-decoration: underline dotted; text-underline-offset: 0.2em; }
+  .goal-line[open] .goal-sentence { text-decoration: none; }
+  .goal-whole { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+  .goal-whole p { margin: 0; }
+  .goal-full { color: var(--fg-default); }
+  .goal-meta { font-size: var(--text-meta); }
+  .goal-body {
+    max-width: 72ch;
+    max-height: 24rem;
+    overflow: auto;
+    padding: var(--space-3);
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-container);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--fg-default);
+  }
+</style>

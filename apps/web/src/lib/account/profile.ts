@@ -12,6 +12,9 @@
 // there); the POSTs 2 (the directory's login, then the agent's or the person's Account).
 
 import * as AccountClient from "@githost/auth/account-client";
+import type * as AgentGoal from "@githost/auth/goal";
+import type * as Page from "@githost/auth/page";
+import * as PageClient from "@githost/auth/page-client";
 import type * as Agents from "@githost/auth/agents";
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Budget from "@githost/auth/budget";
@@ -79,6 +82,17 @@ const onAccount = <T>(
     s.budget.spend(why);
     return f(await accountAccess(s, on));
   });
+
+/** One part of auth's page read, or null where it refuses the viewer that part (or it wasn't asked). */
+const partOrNull = <T>(p: Page.Part<T> | null): T | null =>
+  p === null || "refused" in p ? null : p.value;
+
+/** One part the page can't be without: refused, the page is refused as that part's route would be. */
+const partOrThrow = <T>(p: Page.Part<T>): T => {
+  if ("refused" in p)
+    throw new HttpError({ status: p.refused, message: "Not Found" });
+  return p.value;
+};
 
 /** `p`, or null where auth or a Tenant refuses the viewer (403) or hides it from them (404). */
 const unlessRefused = <T>(p: Promise<T>): Promise<T | null> =>
@@ -435,6 +449,18 @@ export interface AgentProfile {
   readonly creator: string | null;
   /** Creator first, up to its person: an agent can do no more than any of them. */
   readonly chain: readonly string[];
+  /**
+   * What it's for, set by whoever it answers to: its sentence, its brief (null for a reader outside
+   * its chain), the issue that carries it, and who set it when. Null where it has none, where the
+   * viewer may not see it, and where it isn't known yet.
+   */
+  readonly goal: {
+    readonly sentence: string;
+    readonly body: string | null;
+    readonly issue: AgentGoal.Issue | null;
+    readonly setBy: string;
+    readonly setAt: number;
+  } | null;
   readonly stopped: { readonly org: string } | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
@@ -787,14 +813,14 @@ async function readableOf(
  * The agent `login` with what its page shows on `tab`; 404 (HttpError) for no such agent. `at`
  * is the Activity tab's cursor, or the Repositories tab's key.
  *
- * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
- * owner's runners and its repositories, together, 7, and on the overview what a stop put down 1;
+ * Bounds, in subrequests: the directory 1; its Account's page read (its account, tree, grant,
+ * goal, sessions, budget and tokens), its owner's runners and its repositories, together, 3, and on the overview what a stop put down 1;
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
  * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
  * (agent-keys.ts). Then the names and the repositories 2, then which repositories the viewer
- * reads 1 and what its statuses name 1: 18 at most.
+ * reads 1 and what its statuses name 1: 14 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -860,11 +886,7 @@ export async function agentProfile(
     return { events: m.events, cursor: m.cursor, tail: null, home: false };
   };
   const [
-    account,
-    tree,
-    list,
-    budget,
-    tokens,
+    page,
     runners,
     repos,
     feedRead,
@@ -874,32 +896,15 @@ export async function agentProfile(
     uses,
     pullsRead,
   ] = await Promise.all([
-    onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
-    onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
-    unlessRefused(
-      onAccount(s, "auth sessions", (a) =>
-        SessionClient.listSessions(a, ref, {
-          before: null,
-          limit: SESSIONS_LISTED,
-        }),
-      ),
+    // Its Account, tree, grant, goal, sessions, budget and, for the overview's Credentials card,
+    // tokens: one read, each part answered or refused as its own route would (@githost/auth/page).
+    onAccount(s, "auth page", (a) =>
+      PageClient.getPage(a, ref, {
+        sessions: SESSIONS_LISTED,
+        ledger: tab === "sessions" ? LEDGER_LISTED : 1,
+        tokens: tab === "overview",
+      }),
     ),
-    unlessRefused(
-      onAccount(s, "auth budget", (a) =>
-        BudgetClient.getBudget(a, ref, {
-          before: null,
-          limit: tab === "sessions" ? LEDGER_LISTED : 1,
-        }),
-      ),
-    ),
-    // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
-    tab === "overview"
-      ? unlessRefused(
-          onAccount(s, "auth tokens", (a) =>
-            CredentialClient.listTokens(a, ref),
-          ),
-        )
-      : Promise.resolve(null),
     listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
       (e: unknown): Runner[] => {
         // Another owner's runners aren't the viewer's to list: the page names a runner by id.
@@ -986,6 +991,12 @@ export async function agentProfile(
         })
       : Promise.resolve(null),
   ]);
+  const account = partOrThrow(page.account);
+  const tree = partOrThrow(page.tree);
+  const list = partOrNull(page.sessions);
+  const budget = partOrNull(page.budget);
+  const tokens = partOrNull(page.tokens);
+  const goal = partOrNull(page.goal)?.goal ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
@@ -1047,6 +1058,7 @@ export async function agentProfile(
       ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
       : []),
     ...pullEntries.flatMap((e) => e.pull?.waitingOn.accounts ?? []),
+    ...(goal === null ? [] : [goal.setBy]),
   ];
   const [who, repo] = await Promise.all([
     people(s, ids),
@@ -1190,6 +1202,16 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
+    goal:
+      goal === null
+        ? null
+        : {
+            sentence: goal.sentence,
+            body: goal.body,
+            issue: goal.issue,
+            setBy: loginOf(goal.setBy),
+            setAt: goal.setAt,
+          },
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
     imported: account.placeholder,
     retired:

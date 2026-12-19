@@ -567,6 +567,13 @@ void describe("server rendering", () => {
     // Words to it: a message by default, or a comment on atlas#3, where its status says the work is.
     assert.match(on, /role="tab"[^>]*aria-selected="true"[^>]*>Message</);
     assert.match(on, /role="tab"[^>]*>Comment on #3</);
+    // What it's for, one quiet line at the top, set by the viewer; opened, its issue and its brief.
+    assert.match(
+      page,
+      /class="goal-sentence"[^>]*>Atlas(?:'|&#39;)s index loads in under a second</,
+    );
+    assert.match(page, /Set by you/);
+    assert.match(page, /class="goal-body"[^>]*>Measure first\.\nThen fix/);
     // Who else reads a message: everyone above it, by name, the viewer left out.
     assert.match(
       on,
