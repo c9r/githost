@@ -2750,8 +2750,9 @@ describe("its items follow their issues", () => {
       }),
     );
     expect(count).toBe(open);
-    // Each item's row and the step past its last value, and each value: not the archived ones.
-    expect(read.read).toBeLessThanOrEqual(open * (2 + 2) + 1);
+    // Each item's row and the step past its last value, and each value: not the archived ones. And a
+    // look at which fields have values going (valueGone).
+    expect(read.read).toBeLessThanOrEqual(open * (2 + 2) + 5);
     const plan = await runInDurableObject(P, (_o, state: DurableObjectState) =>
       state.storage.sql
         .exec<{ detail: string }>(

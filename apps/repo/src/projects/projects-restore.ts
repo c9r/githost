@@ -516,6 +516,7 @@ async function commit(
         // triggers that count them too: set them from the items. One without it gets them when
         // `build` runs 0011, which fills them the same way.
         if (had.has("projects/11")) ProjectsSql.recountItems(sql);
+        ProjectsSql.dropGoneValues(sql);
         sql.exec("DROP TABLE _r_rows");
         sql.exec("DROP TABLE _r_people");
         return put;
