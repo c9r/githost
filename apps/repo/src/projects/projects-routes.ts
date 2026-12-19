@@ -250,6 +250,41 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/insights",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Insights: GitHub's Insights (current charts), one chart drawn from the items (`chart`, a saved chart's number, else the first or the default by Status), with unsaved `layout`, `xField`, `groupField`, `sumField` (empty: none) and `filter`; and every saved chart. Redacted before filtering. The Tenant (1), whatever the items.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/charts",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ChartSave {name, layout, xField, groupField, sumField, filter} (a writer's) → 201 {number}. 422 for a field that can't go there, or past MAX_CHARTS. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/charts/:chartNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Part of a Projects.ChartSave (a writer's; present and null clears groupField, sumField or filter) → {number}. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/charts/:chartNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary: "A chart deleted (a writer's) → 204. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/items/:itemId(\\d+)/convert",
     accepts: WRITE,
@@ -291,6 +326,51 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "The item goes, with its values (a writer's). 204; from a folder's Project, 403 unless the person's paths cover its folder (the path rule). The Tenant (1), an issue's Repo forgetting the membership first (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/workflows/auto-archive",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.AutoArchiveSave {enabled, filter} (an admin's) → Projects.FramedWorkflows: GitHub's auto-archive, run by the object's alarm, at once and then every six hours. 422 for an empty filter, one that doesn't apply whole, or @me. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/workflows/auto-add",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "Projects.AutoAddSave {repoId, owner, repo, filter, enabled} (an admin's who reads the repository) → 201 Projects.FramedWorkflows: its issues and pull requests the filter takes are added as they open or change. 422 past MAX_AUTO_ADDS, or for a filter that doesn't apply whole. The Tenant (1), the repository (1, 2 when made off).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/workflows/auto-add/:autoAddNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.AutoAddPatch {filter, enabled} (an admin's; on, one who reads the repository) → Projects.FramedWorkflows. The Tenant (1), the repository (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/workflows/auto-add/:autoAddNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "An auto-add deleted (an admin's) → Projects.FramedWorkflows; what it added stays. The Tenant (1), the repository (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/offer",
+    accepts: [FACTS],
+    subrequests: 2,
+    summary:
+      "Projects.FactsTold, from a repository this Project adds from (S(repo, project-facts)) → Projects.OfferAnswer: the item it's added as, or already is, or null where no auto-add's filter takes it. The directory's logins (1), its counts (1).",
   },
   {
     aspect: "projects",
@@ -353,6 +433,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.Grid: a board's or a table's one read (projects-grid.ts). The view, with the query's unsaved overrides (filter, sortBy, groupBy, verticalGroupBy), its items filtered, grouped by columns and paged per cell, \"No <field>\" first; or one cell's next page. The Tenant (1), whatever the items, groups or cells.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/access",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedAccess (an admin's): every collaborator with their role, and the base role on the Project. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/base-role",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "{role: none | read | write | admin} (an admin's, an organization's Project): what every member may do here, recorded in the audit log → Projects.FramedAccess. 422 on a person's Project. The Tenant (1).",
   },
   {
     aspect: "projects",

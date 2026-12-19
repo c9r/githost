@@ -1,0 +1,17 @@
+---
+// A Project's insights (target URL `/orgs/<org>/projects/<n>/insights`), GitHub's: charts of
+// its items, drawn from the query or as saved (lib/projects/project-insights.ts). Its forms post
+// here and redirect back.
+import ProjectInsights from "../../../../../components/projects/ProjectInsights.astro";
+import { insightsPage, insightsWrite } from "../../../../../lib/projects/project-insights";
+
+const route = { kind: "orgs" as const, owner: Astro.params.org ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await insightsWrite(Astro.locals.services, route, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await insightsPage(Astro.locals.services, route, Astro.url);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectInsights page={page} url={Astro.url} />

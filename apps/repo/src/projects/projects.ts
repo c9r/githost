@@ -497,10 +497,139 @@ interface WorkflowPatch {
   readonly optionId: string | null;
 }
 
+/** GitHub's auto-archive: items its filter matches are archived, checked every ARCHIVE_EVERY. */
+interface AutoArchiveVal {
+  readonly enabled: boolean;
+  readonly filter: string;
+  readonly updatedAt: number | null;
+}
+
+/** PUT /workflows/auto-archive. */
+interface AutoArchiveSave {
+  readonly enabled: boolean;
+  readonly filter: string;
+}
+
+/** Auto-archive before anyone sets it: GitHub's filter, off. */
+const AUTO_ARCHIVE_DEFAULT: AutoArchiveVal = {
+  enabled: false,
+  filter: "is:closed updated:<@today-2w",
+  updatedAt: null,
+};
+
+/** How often auto-archive looks, and the most it archives at a time (the rest at once after). */
+const ARCHIVE_EVERY = 6 * 60 * 60 * 1000;
+const MAX_ARCHIVE_PASS = 500;
+
+/**
+ * GitHub's auto-add: a repository's issues and pull requests its filter matches are added as they
+ * open or change (an empty filter takes them all). What's there already isn't added.
+ */
+interface AutoAddVal {
+  readonly number: number;
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly filter: string;
+  readonly enabled: boolean;
+  /** Who last set it: the creator of what it adds. */
+  readonly by: ProjectPerson;
+  readonly updatedAt: number;
+}
+
+/** POST /workflows/auto-add: the repository as the front resolved it. */
+interface AutoAddSave {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly filter: string;
+  readonly enabled: boolean;
+}
+
+/** PATCH /workflows/auto-add/:n; null leaves either as it is. */
+interface AutoAddPatch {
+  readonly filter: string | null;
+  readonly enabled: boolean | null;
+}
+
+/** The most auto-adds a Project keeps (GitHub's Enterprise limit). */
+const MAX_AUTO_ADDS = 20;
+
+/** PUT /items/offer's answer: the item added (or already here), or null where no filter takes it. */
+interface OfferAnswer {
+  readonly itemId: number | null;
+  readonly status: ItemStatus;
+}
+
 /** GET /workflows: every workflow in order, with the Project, its fields and the caller's role. */
 type FramedWorkflows = Framed & {
   readonly role: ProjectRole;
   readonly workflows: readonly WorkflowVal[];
+  readonly autoArchive: AutoArchiveVal;
+  /** Only those whose repository the caller reads. */
+  readonly autoAdds: readonly AutoAddVal[];
+};
+
+/** GitHub's Insights chart layouts (current charts). */
+type ChartLayout = "bar" | "column" | "stacked_bar" | "stacked_column" | "line";
+
+const CHART_LAYOUTS: readonly ChartLayout[] = [
+  "column",
+  "bar",
+  "stacked_column",
+  "stacked_bar",
+  "line",
+];
+
+/** A chart: a field across X, optionally one it's grouped by, items counted or a number field summed. */
+interface ChartVal {
+  /** Its number in the Project, from 1; 0 for the chart a Project shows before any is saved. */
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ChartLayout;
+  readonly xField: number;
+  readonly groupField: number | null;
+  /** The number field summed; null counts items. */
+  readonly sumField: number | null;
+  readonly filter: string | null;
+}
+
+/** POST /charts, PATCH /charts/:n: a chart as saved. */
+type ChartSave = Omit<ChartVal, "number">;
+
+/** GET /insights: one chart's read, the saved one (`chart`) or the query's unsaved changes. */
+interface InsightsQuery {
+  readonly chart: number | null;
+  readonly layout: ChartLayout | null;
+  readonly xField: number | null;
+  /** `{field: null}` drops the grouping; null leaves the chart's. */
+  readonly groupField: { readonly field: number | null } | null;
+  readonly sumField: { readonly field: number | null } | null;
+  /** Empty drops the filter; null leaves the chart's. */
+  readonly filter: string | null;
+}
+
+/** The most charts a Project keeps, and the most X values or groups a chart draws (the rest are "and more"). */
+const MAX_CHARTS = 20;
+const MAX_CHART_KEYS = 50;
+
+/** A chart's read: its X values and groups in order, each cell's count or sum, and the charts' list. */
+type Insights = Framed & {
+  readonly role: ProjectRole;
+  readonly charts: readonly ChartVal[];
+  /** The chart as drawn, the query's changes applied. */
+  readonly chart: ChartVal;
+  readonly x: readonly Heading[];
+  /** One heading for an ungrouped chart: everything. */
+  readonly groups: readonly Heading[];
+  /** values[x][group]. */
+  readonly values: readonly (readonly number[])[];
+  /** X values or groups past MAX_CHART_KEYS, left out. */
+  readonly more: { readonly x: number; readonly groups: number };
+  readonly total: number;
+  /** Items in repositories the caller doesn't read: in no count, and said beside the chart. */
+  readonly unread: number;
+  readonly filterErrors: readonly FilterError[];
 };
 
 /** POST /drafts. */
@@ -596,6 +725,8 @@ interface ProjectTemplate {
     readonly enabled: boolean;
     readonly optionId: string | null;
   }[];
+  /** Null where nobody has set it. Auto-adds aren't copied, as GitHub doesn't copy them. */
+  readonly autoArchive: AutoArchiveSave | null;
   readonly drafts: readonly TemplateDraft[];
 }
 
@@ -771,6 +902,9 @@ type FramedViews = Framed & { readonly views: readonly ViewVal[] };
 type FramedCollaborators = Framed & {
   readonly collaborators: readonly Collaborator[];
 };
+
+/** GET /access: who has a role here, and what the organization's members get (project.baseRole). */
+type FramedAccess = FramedCollaborators & { readonly role: ProjectRole };
 
 /** The most views a Project has (GitHub's 50). */
 const MAX_VIEWS = 50;
@@ -1153,6 +1287,12 @@ interface ProjectAccess {
 }
 
 export type {
+  AutoAddPatch,
+  AutoAddSave,
+  AutoAddVal,
+  AutoArchiveSave,
+  AutoArchiveVal,
+  OfferAnswer,
   CellKey,
   RepoPermission,
   FilterError,
@@ -1181,6 +1321,7 @@ export type {
   FramedView,
   FramedViews,
   FramedCollaborators,
+  FramedAccess,
   RoadmapMarker,
   RoadmapSettings,
   RoadmapZoom,
@@ -1199,6 +1340,11 @@ export type {
   ItemsQuery,
   ItemTexts,
   DraftAdd,
+  ChartLayout,
+  ChartSave,
+  ChartVal,
+  Insights,
+  InsightsQuery,
   ProjectCopy,
   ProjectTemplate,
   TemplateDraft,
@@ -1255,6 +1401,13 @@ export type {
 };
 export {
   WORKFLOWS,
+  ARCHIVE_EVERY,
+  AUTO_ARCHIVE_DEFAULT,
+  MAX_ARCHIVE_PASS,
+  MAX_AUTO_ADDS,
+  CHART_LAYOUTS,
+  MAX_CHARTS,
+  MAX_CHART_KEYS,
   MAX_COPIED_DRAFTS,
   MAX_GROUPS,
   MAX_GROUP_ROWS,
