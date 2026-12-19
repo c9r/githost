@@ -4,6 +4,7 @@
 // (POST /code/:action) in the engine's shapes. A caller with no seal is refused the view as repo
 // refuses a private repository (404). Its types are stripped before Miniflare loads it, so it
 // imports nothing but the runtime and types.
+import { isAgentId } from "@githost/directory/read";
 import type * as Audit from "@githost/lib/audit";
 import type { Listing } from "@githost/repo/tenant";
 
@@ -4801,11 +4802,11 @@ const TENANTS: Record<
             .filter(
               (p) => (p.limitedBy?.role === null ? null : p.role) === role,
             )
-            .sort(
-              (a, b) =>
-                Number(a.accountId >= 2 ** 40) -
-                  Number(b.accountId >= 2 ** 40) || a.accountId - b.accountId,
-            );
+            .sort((a, b) => {
+              const kind =
+                Number(isAgentId(a.accountId)) - Number(isAgentId(b.accountId));
+              return kind !== 0 ? kind : a.accountId - b.accountId;
+            });
           return people.length === 0 ? [] : [{ role, people, next: null }];
         }),
         shutOut: answer.shutOut,

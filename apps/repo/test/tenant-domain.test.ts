@@ -3229,18 +3229,12 @@ describe("lists", () => {
     // Members' groups: highest role first, and within one people before agents, whatever their logins.
     const byRole = (who: Account, q = ""): Promise<unknown> =>
       ok(o, "GET", "/reach/people/by-role?repoId=" + repo + q, as(who));
-    const groups = (a: unknown): unknown[] => {
-      const g: unknown = Reflect.get(Object(a), "groups");
-      return Array.isArray(g)
-        ? g.map((x: unknown) => ({
-            role: Reflect.get(Object(x), "role"),
-            ids: (Reflect.get(Object(x), "people") as unknown[]).map((p) =>
-              Reflect.get(Object(p), "accountId"),
-            ),
-            next: Reflect.get(Object(x), "next"),
-          }))
-        : [];
-    };
+    const groups = (a: unknown) =>
+      (a as Reach.PeopleByRoleAnswer).groups.map((g) => ({
+        role: g.role,
+        ids: g.people.map((p) => p.accountId),
+        next: g.next,
+      }));
     expect(groups(await byRole("member"))).toEqual([
       { role: "admin", ids: [A.person, A.orgAgent], next: null },
       { role: "write", ids: [A.member], next: null },
