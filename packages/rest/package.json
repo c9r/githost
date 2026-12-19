@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./deployments": "./src/deployments.ts",
     "./releases": "./src/releases.ts",
     "./forks": "./src/forks.ts",
     "./deps": "./src/deps.ts",
