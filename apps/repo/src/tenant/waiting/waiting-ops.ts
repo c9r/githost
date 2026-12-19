@@ -13,6 +13,8 @@ const ASKED_MS = 24 * 3600_000;
 /** The newest open pull requests and messages looked at. */
 const MAX_PULLS = 5;
 const MAX_MESSAGES = 8;
+/** The unanswered mentions read: enough to say whether an agent is among those asked. */
+const MAX_ASKED = 8;
 
 /** What someone writes on an issue or pull request. */
 const WRITES: ReadonlySet<string> = new Set([
@@ -87,8 +89,7 @@ function waiting(access: Tenant.ContextAccess, now: number): Waiting.Waiting {
     ...WaitingSql.selectOpenPulls(sql, id, MAX_PULLS).flatMap(pending),
     ...spoken(WaitingSql.selectSpoken(sql, id, since, MAX_MESSAGES)),
   ];
-  const asked = WaitingSql.selectAsked(sql, id, since);
-  if (asked !== undefined)
+  for (const asked of WaitingSql.selectAsked(sql, id, since, MAX_ASKED))
     facts.push({ on: "mention", person: !isAgentId(asked) });
   // One of each kind, and people's alone only if every one of that kind is.
   const byKind = new Map<Waiting.On, boolean>();

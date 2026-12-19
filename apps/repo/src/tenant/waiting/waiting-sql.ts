@@ -56,19 +56,22 @@ function drop(sql: SqlStorage, repoId: number, number: number | null): void {
   );
 }
 
-/** Someone the agent mentioned since `since` who hasn't written there; undefined for nobody. */
+/** Whom the agent mentioned since `since` and who haven't written there: at most `limit` of them. */
 function selectAsked(
   sql: SqlStorage,
   askerId: number,
   since: number,
-): number | undefined {
+  limit: number,
+): number[] {
   return sql
     .exec<{ readonly accountId: number }>(
-      "SELECT account_id AS accountId FROM mention_asked WHERE asker_id = ? AND at >= ? LIMIT 1",
+      "SELECT account_id AS accountId FROM mention_asked WHERE asker_id = ? AND at >= ? LIMIT ?",
       askerId,
       since,
+      limit,
     )
-    .toArray()[0]?.accountId;
+    .toArray()
+    .map((r) => r.accountId);
 }
 
 /** Retention's page: at most `limit` of those asked before `cutoff`. How many went. */
