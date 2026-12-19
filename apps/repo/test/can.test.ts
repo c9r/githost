@@ -282,6 +282,7 @@ async function decideCounted(
         directory: {
           claimWiki: () => Promise.reject(new Error("unused")),
           settle: () => Promise.reject(new Error("unused")),
+          wikiOf: async () => null,
           markDeleted: async () => {},
           restore: async () => {},
           release: async () => {},
@@ -1599,6 +1600,7 @@ describe("can: path grants", () => {
           directory: {
             claimWiki: () => Promise.reject(new Error("unused")),
             settle: () => Promise.reject(new Error("unused")),
+            wikiOf: async () => null,
             markDeleted: async () => {},
             restore: async () => {},
             release: async () => {},

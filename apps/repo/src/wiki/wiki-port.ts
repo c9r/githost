@@ -46,6 +46,14 @@ function wikiPort(env: Env): WikiPort {
       });
       if (!res.ok) throw await fromHttpErrorResponse(res);
     },
+    async purge(wikiId, parentId) {
+      const res = await ask(env, wikiId, "/wiki/purge", {
+        method: "POST",
+        body: JSON.stringify({ parentId }),
+      });
+      if (!res.ok && res.status !== 410) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+    },
     async state(parentId) {
       const res = await ask(env, parentId, "/wiki/state", { method: "GET" });
       if (res.status === 404) {
