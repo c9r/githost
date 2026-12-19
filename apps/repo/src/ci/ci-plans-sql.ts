@@ -9,8 +9,11 @@ import type * as Plans from "./ci-plans.ts";
 
 /** A recorded error's most characters. */
 const MAX_ERROR = 500;
-/** How often hearing from a job is written down: it reports every 30 s, its log more. */
-const SEEN_EVERY_MS = 60_000;
+/**
+ * How often hearing from a job is written down: it reports every 30 s, its log more. The pump ends a job
+ * not heard from in 15 minutes by what's written, so one is given at least 10 minutes of silence.
+ */
+const SEEN_EVERY_MS = 5 * 60_000;
 
 interface StepMessage {
   readonly type: "ci/step";

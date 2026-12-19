@@ -147,11 +147,10 @@ function scopeWords(v: object): string {
       .filter(([, l]) => l === level)
       .map(([name]) => name.replace(/_/g, " "))
       .join(", ");
-  return (
-    ["write", "read"]
-      .flatMap((l) => (at(l) === "" ? [] : [`${l} ${at(l)}`]))
-      .join("; ") || "none"
-  );
+  const levels = ["write", "read"].filter((l) => at(l) !== "");
+  return levels.length === 0
+    ? "none"
+    : levels.map((l) => `${l} ${at(l)}`).join("; ");
 }
 
 /** The repositories a grant reaches: every one, or how many, since the entry keeps only their ids. */

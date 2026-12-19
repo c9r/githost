@@ -81,7 +81,7 @@ async function viewOut(
   );
 }
 
-function actOut(act: Goal.Act, login: LoginOf) {
+function actOut(act: Goal.ActShown, login: LoginOf) {
   const base = {
     id: act.seq,
     event: act.kind,
