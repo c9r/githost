@@ -366,6 +366,8 @@ describe("the counts kept on the issue row (migrations/issues/0021-counts.sql)",
         T0 + 1,
       );
       const keys1 = IssuesSql.selectSubKeys(access.context.sql, p);
+      // GraphQL's subIssues and subIssuesSummary count the family read: this repository's own only.
+      const family = IssuesSql.selectFamily(access.context.sql, me, p);
       IssuesSubs.moveSubIssue(
         access,
         owner,
@@ -475,7 +477,10 @@ describe("the counts kept on the issue row (migrations/issues/0021-counts.sql)",
       { repoId: null, number: out.a },
     ]);
     // The kept count covers this repository's own (access-set): one elsewhere isn't in it.
-    expect(out.again.subIssues.total).toBe(1);
+    // Neither REST's sub_issues_summary nor GraphQL's subIssuesSummary counts one elsewhere (access-set):
+    // a count that did would tell a public parent's readers a private issue exists, and whether it's closed.
+    expect(out.again.subIssues).toEqual({ total: 1, completed: 0 });
+    expect(out.family.subIssues.map((h) => h.number)).toEqual([out.a]);
     expect(out.tooDeep).toMatch(/at most 8 levels/);
     expect(out.byReader).toBe(403);
     expect(out.took).toEqual({ below: 1 });
