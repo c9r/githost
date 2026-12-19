@@ -448,6 +448,24 @@ async function routeIssues(
         ),
       );
     }
+    case "GET /issues/similar": {
+      await allows(access, "issues:read");
+      const title = url.searchParams.get("title") ?? "";
+      if (title.trim() === "" || title.length > Issues.MAX_TITLE)
+        throw new HttpError({
+          status: 400,
+          type: "contract",
+          message:
+            "title must have 1 to " + String(Issues.MAX_TITLE) + " characters",
+        });
+      return json(
+        await RecordNumbers.similar(
+          access,
+          title,
+          Parse.queryInt(url, "except"),
+        ),
+      );
+    }
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
       const answer = await can(access, "issues:write");

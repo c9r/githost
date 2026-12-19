@@ -176,40 +176,24 @@ describe("SessionDomain", () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
-  it("holds a view's binding until it expires", async () => {
+  it("a session nobody opened answers 404 and builds no schema", async () => {
     const ref = { sessionId: Session.newSessionId() };
-    const access = await accessFor(PERSON);
-    await SessionClient.open(access, ref, {
-      clientName: "c",
-      drawsViews: true,
-    });
-    const now = Date.now();
-    await SessionClient.putBinding(
-      access,
-      { ...ref, bindingId: "b1" },
-      {
-        use: "view-mark-seen",
-        payload: '{"thing":"x"}',
-        expiresAt: now + 60_000,
-      },
-    );
-    expect(
-      await SessionClient.binding(access, { ...ref, bindingId: "b1" }),
-    ).toMatchObject({
-      use: "view-mark-seen",
-      payload: '{"thing":"x"}',
-    });
-    await SessionClient.putBinding(
-      access,
-      { ...ref, bindingId: "b2" },
-      { use: "view-mark-seen", payload: "{}", expiresAt: now - 1 },
-    );
     await expect(
-      SessionClient.binding(access, { ...ref, bindingId: "b2" }),
-    ).rejects.toMatchObject({ status: 404, type: "binding-not-found" });
+      SessionClient.seen(await accessFor(PERSON), ref),
+    ).rejects.toMatchObject({ status: 404, type: "session-not-found" });
+    const left = await runInDurableObject(
+      env.SessionDomain.getByName(ref.sessionId),
+      (o: SessionDomain) =>
+        o.ctx.storage.sql
+          .exec<{ readonly n: number }>(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'",
+          )
+          .one().n,
+    );
+    expect(left).toBe(0);
   });
 
-  it("its alarm sweeps expired bindings, then deletes the session 30 days after it was last seen", async () => {
+  it("its alarm deletes the session 30 days after it was last seen", async () => {
     const ref = { sessionId: Session.newSessionId() };
     const access = await accessFor(PERSON);
     await SessionClient.open(access, ref, {
@@ -221,21 +205,13 @@ describe("SessionDomain", () => {
       o.ctx.storage.getAlarm(),
     );
     expect(armed).not.toBeNull();
-    await SessionClient.putBinding(
-      access,
-      { ...ref, bindingId: "old" },
-      { use: "view-mark-seen", payload: "{}", expiresAt: Date.now() - 1 },
-    );
-    // Not idle yet: the alarm sweeps the expired binding and keeps the session.
+    // Not idle yet: the alarm keeps the session.
     expect(await runDurableObjectAlarm(stub)).toBe(true);
-    const left = await runInDurableObject(stub, (o: SessionDomain) => ({
-      session: SessionSql.select(o.ctx.storage.sql),
-      bindings: o.ctx.storage.sql
-        .exec<{ readonly n: number }>("SELECT COUNT(*) AS n FROM view_binding")
-        .one().n,
-    }));
-    expect(left.session).toBeDefined();
-    expect(left.bindings).toBe(0);
+    expect(
+      await runInDurableObject(stub, (o: SessionDomain) =>
+        SessionSql.select(o.ctx.storage.sql),
+      ),
+    ).toBeDefined();
     // Idle for 30 days: the alarm deletes it whole.
     await runInDurableObject(stub, async (o: SessionDomain) => {
       o.ctx.storage.sql.exec(

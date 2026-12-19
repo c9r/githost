@@ -1698,10 +1698,15 @@ void describe("engine clients", () => {
     });
     assert.equal(gone.status, 200, await gone.clone().text());
     assert.equal(record(await gone.json()).headMissing, true);
-    // The target's own pack is never the source's.
-    const self = await adopt(none, [], [key], "push", undefined, [key]);
-    assert.equal(self.status, 403);
-    await self.body?.cancel();
+    // A pack of the target's that it no longer lists (it repacked) and the source still does: read
+    // as the source's, and stored again, since the target's listed packs don't hold it.
+    const again = `${TARGET}/1700000000008-0000-adopt.pack`;
+    const old = await adopt(again, [], [key], "push", undefined, [key]);
+    assert.equal(old.status, 200, await old.clone().text());
+    const reread = record(await old.json());
+    assert.equal(reread.headMissing, false);
+    assert.equal(reread.objects, v.objects);
+    assert.ok((await bucket.head(`packs/${again}`)) !== null, "stored again");
     // A source pack the grant doesn't name, and a grant that writes nothing, are refused.
     const outside = await adopt(none, [], [`${REPO}/1-unnamed.pack`]);
     assert.equal(outside.status, 403);

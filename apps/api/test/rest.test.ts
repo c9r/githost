@@ -70,6 +70,31 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(repo.map((s) => s.authorization)).toEqual([null]);
   });
 
+  it("names the media type param the caller asked for, as GitHub's X-GitHub-Media-Type does", async () => {
+    const w = fakeWorld();
+    for (const [accept, want] of [
+      ["application/vnd.github+json", "github.v3; format=json"],
+      ["application/vnd.github.v3+json", "github.v3; format=json"],
+      [
+        "application/vnd.github.html+json",
+        "github.v3; param=html; format=json",
+      ],
+      [
+        "application/vnd.github.v3.full+json",
+        "github.v3; param=full; format=json",
+      ],
+      [
+        "application/vnd.github.mercy-preview+json",
+        "github.mercy-preview; format=json",
+      ],
+    ] as const) {
+      const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+        headers: { accept },
+      });
+      expect(r.headers.get("x-github-media-type"), accept).toBe(want);
+    }
+  });
+
   it("answers a stranger, charged to its address, with the repository and its ETag", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin");

@@ -37,7 +37,6 @@ import * as Can from "./can.ts";
 import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
-import * as WikiTell from "../wiki/wiki-tell.ts";
 import { overLimit } from "./over-limit.ts";
 
 /** A repository's name: no leading dot (so not `.` or `..`) and no `.git` suffix, which git URLs strip. */
@@ -238,6 +237,7 @@ async function editRepo(
   now: number,
 ): Promise<Repo.Val> {
   const { subject, act } = await can(access, "members:admin");
+  notAWiki(access.context);
   if (edit.name !== undefined && !validName(edit.name))
     return invalid("name", "Invalid repository name");
   if (edit.defaultBranch !== undefined && edit.defaultBranch.length === 0)
@@ -289,9 +289,7 @@ async function editRepo(
         "the owner already has a repository named " + edit.name,
       );
   }
-  const before = context.entity.visibility;
-  const { hasWiki: hadWiki, archived: wasArchived } = context.entity.settings;
-  const edited = AuditActs.byCaller(access, { now }, () => {
+  return AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
     if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, act, now);
     const after = RepoSql.update(context.sql, current, edit, now);
@@ -320,28 +318,18 @@ async function editRepo(
       now,
       { act: ActsSql.put(context.sql, act) },
     );
-    // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts).
-    if (current.visibility === "public" && after.visibility !== "public")
-      enqueueBeaconPurge(context, now);
+    // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts), its
+    // wiki's too. A public one's wiki turned off: the wiki's alone.
+    if (current.visibility === "public") {
+      if (after.visibility !== "public") enqueueBeaconPurge(context, now);
+      else if (current.settings.hasWiki && !after.settings.hasWiki)
+        enqueueWikiBeaconPurge(context, now);
+    }
     context.entity = after;
     return after;
   });
-  // Less may be done now (made private or internal, its wiki turned off, or archived, when nothing
-  // is written): its wiki hears before the answer (1).
-  if (
-    narrows(before, edited.visibility) ||
-    (hadWiki && !edited.settings.hasWiki) ||
-    (!wasArchived && edited.settings.archived)
-  )
-    await WikiTell.tellBeforeAnswer(context);
-  return edited;
 }
 
-/** Whether going from `from` to `to` leaves fewer readers. */
-const narrows = (from: Repo.Visibility, to: Repo.Visibility): boolean =>
-  from === "public" ? to !== "public" : from === "internal" && to === "private";
-
-/**
 /**
  * DELETE /: part 1 of the delete saga (program notebooks/repo-domain-sagas.md; the window, undo.md).
  * In one transaction: the tombstone (`deleted`, restorable for RESTORE_WINDOW_DAYS), the job row,
@@ -354,6 +342,7 @@ async function removeRepo(
 ): Promise<void> {
   const { subject, act } = await can(access, "members:admin");
   const { context } = access;
+  notAWiki(context);
   // The acceptance battery's repositories stay, as on main: the battery writes there.
   if (context.entity.ownerId === ACCEPTANCE_ORG_ID)
     return invalid("repository", "acceptance repositories can't be deleted");
@@ -398,8 +387,6 @@ async function removeRepo(
     const after = RepoSql.select(context.sql);
     if (after !== undefined) context.entity = after;
   });
-  // Deleted: its wiki hears before the answer (1), and is read by no one from then.
-  await WikiTell.tellBeforeAnswer(context);
 }
 
 const actorOf = (subject: Can.Subject): Repo.Actor | null =>
@@ -602,6 +589,7 @@ async function transferRepo(
   now: number,
 ): Promise<Repo.Val> {
   const { context } = access;
+  notAWiki(context);
   const before = liveRow(context);
   // A stale or repeated transfer is a no-op, answered with the row as it stands.
   if (before.ownerId !== t.from || t.generation <= before.generation)
@@ -762,6 +750,30 @@ function enqueueBeaconPurge(context: Repo.Context, now: number): void {
     { type: "repo/beacon-purge", since: now, attempt: 0 },
     { priority: Queue.PRIORITY_BACKGROUND },
   );
+  enqueueWikiBeaconPurge(context, now);
+}
+
+/** The same for its wiki alone, if it has one: who reads a wiki is the repository's to change. */
+function enqueueWikiBeaconPurge(context: Repo.Context, now: number): void {
+  const { wikiId } = context.entity;
+  if (wikiId === null) return;
+  QueueSql.enqueue(
+    context.sql,
+    { type: "repo/beacon-purge", since: now, attempt: 0, repoId: wikiId },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/**
+ * A wiki's name, owner, visibility, settings and deletion are its repository's (wiki/wiki-ops.ts
+ * follow), so they're changed there: 422 in the wiki. Asked after can(), so it tells a stranger nothing.
+ */
+function notAWiki(context: Repo.Context): void {
+  if (context.entity.wikiOf !== null)
+    return invalid(
+      "repository",
+      "a wiki changes with its repository: change that",
+    );
 }
 
 /** In the transfer's transaction: its saga row and `repo/transfer`. A repeated generation is kept. */
@@ -792,7 +804,6 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
 export type { ConstructContext };
 export {
   constructRepo,
-  enqueueBeaconPurge,
   validName,
   viewRepo,
   editRepo,
