@@ -692,6 +692,11 @@ void describe("server rendering", () => {
       page,
       /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./,
     );
+    // What its grant lets it start agents on (#236), beside what it may use.
+    assert.match(
+      page,
+      /class="ah-uses"[^>]*>Can start agents on Sonnet 5\.5 and Haiku 5\.5, up to high effort\./,
+    );
     assert.match(
       page,
       /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas"[^>]*>Change<\/a>/,
@@ -5077,6 +5082,14 @@ void describe("server rendering", () => {
       ["admin", "write", "read"],
     );
     assert.doesNotMatch(page, /pp-role/);
+    // An agent's row says it's one, as the issue timeline does; a person's doesn't.
+    const rowOf = (login: string) =>
+      new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(page)?.[0] ?? "";
+    assert.match(
+      rowOf("acceptance/triage"),
+      /class="[^"]*kind-label[^"]*"[^>]*>agent</,
+    );
+    assert.doesNotMatch(rowOf("ada"), /kind-label/);
     // An org's agent whose grant holds it below the role it was added with says both, and which won.
     const triage =
       /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";

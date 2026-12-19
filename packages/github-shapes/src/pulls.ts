@@ -481,7 +481,7 @@ export function pullShape(
     body: textOrNull(i.body),
     labels: i.labels.map((l) => labelShape(s, l)),
     milestone: i.milestone === null ? null : milestoneShape(s, i.milestone),
-    active_lock_reason: null,
+    active_lock_reason: i.locked ? (i.lockReason ?? null) : null,
     created_at: iso(i.createdAt),
     updated_at: iso(i.updatedAt),
     closed_at: iso(i.closedAt),

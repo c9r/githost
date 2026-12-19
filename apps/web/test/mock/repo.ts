@@ -4390,6 +4390,7 @@ const SPOKEN: readonly Listing.Listed[] = [
       setAt: now - 30 * H,
       claim: { at: now - H, evidence: [] },
       lastCall: null,
+      version: 3,
     },
     run: { state: "running", since: now - 3 * H, session: "s1" },
     status: {
@@ -4415,6 +4416,7 @@ const SPOKEN: readonly Listing.Listed[] = [
         reason: "Two refunds are still missing.",
         evidence: [],
       },
+      version: 2,
     },
 
     creatorId: BUILDER,
