@@ -682,7 +682,7 @@ function deliver(
           event,
           base.event,
           change,
-          NotifyState.actorChange(event.type),
+          NotifyState.actorChange(event.type, event.actor.accountId === named),
           null,
         ),
       },
