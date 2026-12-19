@@ -111,12 +111,16 @@ export async function run(t: Helpers, push: PushService): Promise<void> {
   await check(
     "edits: the line a reference made follows its sentence, edited and then deleted",
     async () => {
-      const named = await issue();
-      await ok(
-        "PUT",
-        `/api/v3/repos/${repo}/issues/${String(named)}/subscription`,
-        { ...as(agent), body: { subscribed: true } },
-      );
+      // The agent is subscribed to it by a mention, heard and done with first.
+      const named = (
+        await ok<{ number: number }>("POST", `/api/v3/repos/${repo}/issues`, {
+          ...as(own),
+          body: { title: "The cron", body: `@${agent.login} watch this.` },
+        })
+      ).number;
+      await rest(SETTLED_MS);
+      const mentioned = await take();
+      if (mentioned !== null) await ack(mentioned);
       const n = String(named);
       const at = await comment(await issue(), `OLD-SECRET breaks #${n}.`);
       await rest(SETTLED_MS);
