@@ -203,6 +203,12 @@ function options(v: unknown): Projects.OptionSave[] | null {
   return Array.isArray(v) ? v.map(option) : contract("options must be a list");
 }
 
+/** PATCH /fields/:id/option: an option whole, its id among them. */
+function parseOptionPatch(b: Json): Projects.OptionPatch {
+  const o = option(b);
+  return { ...o, id: o.id ?? contract("id must name an option") };
+}
+
 function iteration(v: unknown): Projects.IterationSave | null {
   if (v === undefined || v === null) return null;
   if (!isObject(v)) return contract("iteration must be an object");
@@ -641,6 +647,19 @@ function columns(v: unknown): Projects.ColumnSettings {
   };
 }
 
+/** PATCH /views/:n/column: `limit` null for none; what's absent stays. */
+function parseColumnPatch(b: Json): Projects.ColumnPatch {
+  const limit = b["limit"];
+  return {
+    key: str(b["key"], "key"),
+    limit:
+      limit === undefined || limit === null || typeof limit === "number"
+        ? limit
+        : contract("limit must be a number"),
+    hidden: boolOrNull(b["hidden"], "hidden") ?? undefined,
+  };
+}
+
 function parseViewCreate(b: Json): Projects.ViewCreate {
   return {
     name: str(b["name"], "name"),
@@ -966,6 +985,7 @@ export {
   parseViewItemsQuery,
   parseViewCreate,
   parseViewPatch,
+  parseColumnPatch,
   parseCreate,
   parseDraftAdd,
   parseItemConvert,
@@ -979,6 +999,7 @@ export {
   parseCopy,
   parseFieldCreate,
   parseFieldPatch,
+  parseOptionPatch,
   parseArchiveQuery,
   parseArchiveSet,
   parseFactsTold,

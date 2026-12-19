@@ -202,6 +202,9 @@ interface IterationSave {
   }[];
 }
 
+/** PATCH /fields/:id/option: one option, named by its id; the field's others stay as they are. */
+type OptionPatch = FieldOption;
+
 /** A field changed (PATCH /fields/:id): its name, and a single select's options or an iteration's settings, replaced. */
 interface FieldPatch {
   readonly name: string | null;
@@ -919,6 +922,16 @@ interface ViewCreate {
   readonly columns: ColumnSettings | null;
 }
 
+/**
+ * PATCH /views/:n/column: one column of a board, the others left as they are (two people setting two
+ * columns both keep theirs). `limit` null takes its limit away; what's undefined stays.
+ */
+interface ColumnPatch {
+  readonly key: string;
+  readonly limit: number | null | undefined;
+  readonly hidden: boolean | undefined;
+}
+
 /** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
 interface ViewPatch {
   readonly name: string | null;
@@ -1430,6 +1443,8 @@ export type {
   FieldIteration,
   FieldOption,
   FieldPatch,
+  ColumnPatch,
+  OptionPatch,
   FieldType,
   FieldVal,
   Framed,

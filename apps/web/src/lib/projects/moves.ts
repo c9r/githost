@@ -11,6 +11,7 @@
 import type {
   FieldVal,
   ItemVal,
+  OptionColor,
   ValueSet,
   ViewLayout,
 } from "@githost/repo/projects";
@@ -249,7 +250,48 @@ export type ViewForm =
       readonly view: number;
       /** The view it goes after; null for first. */
       readonly after: number | null;
-    };
+    }
+  | ColumnForm
+  | OptionForm;
+
+/** A board column's limit (null for none), or whether the view hides it: the column `key` of the field `fieldId`. */
+export interface ColumnForm {
+  readonly op: "view-column";
+  readonly fieldId: number;
+  readonly key: string;
+  /** What the board calls it, for the outcome to say. */
+  readonly name: string;
+  readonly set:
+    | { readonly limit: number | null }
+    | { readonly hidden: boolean };
+}
+
+/** A column's own details: its option's name, color and description, in every view of the Project. */
+export interface OptionForm {
+  readonly op: "view-option";
+  readonly fieldId: number;
+  readonly key: string;
+  readonly name: string;
+  readonly color: OptionColor;
+  readonly description: string;
+}
+
+/** An option's colors, in the order a form offers them (projects.ts COLORS; this file imports types only). */
+export const OPTION_COLORS: readonly OptionColor[] = [
+  "GRAY",
+  "BLUE",
+  "GREEN",
+  "YELLOW",
+  "ORANGE",
+  "RED",
+  "PINK",
+  "PURPLE",
+];
+/** The highest limit a column takes (projects-ops.ts MAX_COLUMN_LIMIT). */
+export const MAX_COLUMN_LIMIT = 1000;
+/** The longest name and description the form gives an option. */
+export const MAX_OPTION_NAME = 100;
+export const MAX_OPTION_DESCRIPTION = 256;
 
 /** Items archived (`op=archive`, one `item` each), or brought back (`op=restore`), in one write. */
 export interface ArchiveForm {
@@ -331,6 +373,46 @@ function keySetsOf(
   return [...new Map(out.map((k) => [k.fieldId, k])).values()];
 }
 
+/** A board column's write, as its menu posts it. */
+function columnFormOf(
+  op: "view-column" | "view-option",
+  get: (k: string) => string,
+): ViewForm | { readonly bad: string } {
+  const fieldId = id(get("field"));
+  const key = get("key");
+  if (fieldId === undefined || key === "")
+    return { bad: "the form names no column" };
+  if (op === "view-option") {
+    const name = get("name").trim();
+    const description = get("description").trim();
+    const color = OPTION_COLORS.find((c) => c === get("color"));
+    if (name === "") return { bad: "a column needs a name" };
+    if (name.length > MAX_OPTION_NAME)
+      return {
+        bad: `a column's name is at most ${MAX_OPTION_NAME} characters`,
+      };
+    if (description.length > MAX_OPTION_DESCRIPTION)
+      return {
+        bad: `a column's description is at most ${MAX_OPTION_DESCRIPTION} characters`,
+      };
+    if (color === undefined) return { bad: "choose one of the colors" };
+    return { op, fieldId, key, name, color, description };
+  }
+  const called = get("name").trim().slice(0, MAX_OPTION_NAME);
+  const name = called === "" ? "That column" : called;
+  const hidden = get("hidden");
+  if (hidden !== "")
+    return { op, fieldId, key, name, set: { hidden: hidden === "1" } };
+  const raw = get("limit").trim();
+  const limit = raw === "" ? null : Number(raw);
+  if (
+    limit !== null &&
+    !(Number.isSafeInteger(limit) && limit >= 1 && limit <= MAX_COLUMN_LIMIT)
+  )
+    return { bad: `a limit is a whole number from 1 to ${MAX_COLUMN_LIMIT}` };
+  return { op, fieldId, key, name, set: { limit } };
+}
+
 /** A view's write, as its form posts it. */
 function viewFormOf(
   op: string,
@@ -354,6 +436,8 @@ function viewFormOf(
       after: after === "0" ? null : Number(after),
     };
   }
+  if (op === "view-column" || op === "view-option")
+    return columnFormOf(op, get);
   if (op === "view-new") {
     const layout = get("layout");
     return layout === "table" || layout === "board" || layout === "roadmap"

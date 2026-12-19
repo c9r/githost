@@ -2,7 +2,8 @@
 /**
  * A Project view as a board (VIEWS.md LayoutProps): the Grid's columns side by side, each with its
  * option's color, its name, its count (and its advisory limit, in attention when over it), its
- * description as a tooltip; hidden columns are left out and counted after the last. Swimlanes when
+ * description as a tooltip, and, for someone who may write, its menu (ColumnMenu); hidden columns are
+ * left out and counted after the last, each with Show (HiddenColumns). Swimlanes when
  * the view groups its rows: each group a section, its heading first (an assignee's mark, an
  * iteration's dates), then its cells under the same columns. Each cell holds its first page of
  * cards (ItemCard) and, past it, a Load more that reloads the page with that cell's next page.
@@ -26,8 +27,6 @@ import { movesOf, steerOf, type Steer } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
 import { fieldsById, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
-import { plural } from "../../lib/format";
-import Icon from "../Icon.astro";
 import GroupPages from "./GroupPages.astro";
 import HeadingName from "./HeadingName.astro";
 import SumWords from "./SumWords.astro";
@@ -35,6 +34,8 @@ import ItemCard from "./ItemCard.astro";
 import { paneHref } from "../../lib/projects/item-pane";
 import OptionDot from "./OptionDot.astro";
 import Count from "./ColumnCount.astro";
+import ColumnMenu from "./ColumnMenu.astro";
+import HiddenColumns from "./HiddenColumns.astro";
 import AddItem from "./AddItem.astro";
 
 type Props = LayoutProps<Grid>;
@@ -86,11 +87,11 @@ const boardData =
       <div class="pj-heads">
         {shown.map((c, ci) => (
           <div class="pj-head">
-            <p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
+            <div class="pj-col-top"><p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
               {c.color !== null && <OptionDot color={c.color} />}
               <span class="pj-col-name">{c.name}</span>
               <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
-            </p>
+            </p>{moves?.field !== undefined && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
             {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
           </div>
         ))}
@@ -142,11 +143,11 @@ const boardData =
         return (
           <section class="pj-slot" id={`pj-colbox-${ci}`} aria-labelledby={id}>
             <div class="pj-col" data-pj-drop={moves === undefined ? undefined : ""}>
-              <h2 id={id} class="pj-col-h" title={described(c) ? (c.description ?? undefined) : undefined}>
+              <div class="pj-col-top"><h2 id={id} class="pj-col-h" title={described(c) ? (c.description ?? undefined) : undefined}>
                 {c.color !== null && <OptionDot color={c.color} />}
                 <span class="pj-col-name">{c.name}</span>
                 <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
-              </h2>
+              </h2>{moves?.field !== undefined && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
               {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
               {rows.length === 0 && moves === undefined ? (
                 <div class="pj-none" aria-hidden="true"></div>
@@ -173,16 +174,13 @@ const boardData =
       })}
       {hidden.length > 0 && (
         <div class="pj-slot pj-hidden">
-          <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}</p>
-          <ul class="small muted">
-            {hidden.map((c) => <li>{c.name}{c.count > 0 && <> <span class="pj-count">{c.count}</span></>}</li>)}
-          </ul>
+          <HiddenColumns columns={hidden} field={moves?.field} action={moves?.action} />
         </div>
       )}
     </div>
   )}
   {laned && hidden.length > 0 && (
-    <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}: {hidden.map((c) => (c.count > 0 ? `${c.name} ${c.count}` : c.name)).join(", ")}</p>
+    <HiddenColumns columns={hidden} field={moves?.field} action={moves?.action} across />
   )}
   <GroupPages read={grid} href={href} />
 </div>
@@ -200,6 +198,9 @@ const boardData =
   .pj-col-h:has(:global(.pj-sum)) { flex-wrap: wrap; row-gap: 0; }
   .pj-col-h:has(:global(.pj-sum)) .pj-col-name { max-width: calc(100% - 5rem); }
   .pj-col-name { min-width: 0; }
+  /* The name and its menu on one line; the menu keeps to the name's first line when that wraps. */
+  .pj-col-top { display: flex; align-items: flex-start; gap: var(--space-1); min-width: 0; }
+  .pj-col-top > .pj-col-h { flex: 1 1 auto; }
   .pj-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pj-col-desc { margin: calc(-1 * var(--space-2)) 0 0; padding-inline: var(--head-inset); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pj-col > p.small { margin: 0; padding-inline: var(--head-inset); }
@@ -209,8 +210,6 @@ const boardData =
   .pj-gap { padding: var(--space-1) var(--head-inset); border-block: 1px dashed var(--border-default); }
   /* Hidden columns: a quiet rail after the last, counted. */
   .pj-cols > .pj-hidden { flex: 0 0 auto; min-width: 0; padding: var(--space-2) var(--space-1); }
-  .pj-hidden-h { display: flex; align-items: center; gap: var(--space-1); min-height: 32px; margin: 0; }
-  .pj-hidden ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; white-space: nowrap; }
   /* Swimlanes: the heads and each lane share the lanes' columns (subgrid). Where the columns fit the
      room (design-head), the page scrolls: the column heads stick to the viewport's top, and every lane
      follows in the page, none hiding the next. Where they don't fit, the lanes are one scroll box, so

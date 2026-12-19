@@ -1661,6 +1661,81 @@ describe("its fields and items", () => {
     expect((await call(P, owner, "GET", "/views/99/items")).status).toBe(404);
   });
 
+  it("changes one column of a board and one option of its field, and leaves the others", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Columns");
+    const P = projectOf(p.id);
+    const { fields } = await ok(
+      call<Projects.Framed>(P, owner, "GET", "/fields"),
+    );
+    const status = fields.find((f) => f.name === "Status");
+    const [todo, doing, done] = status?.options ?? [];
+    if (!status || !todo || !doing || !done) throw new Error("no Status");
+    const column = (body: unknown) =>
+      call<Projects.FramedView>(P, owner, "PATCH", "/views/1/column", body);
+    await ok(column({ key: doing.id, limit: 3 }));
+    await ok(column({ key: done.id, hidden: true }));
+    await ok(column({ key: todo.id, limit: 9 }));
+    const { view } = await ok(column({ key: todo.id, limit: null }));
+    expect(view.columns).toEqual({
+      limits: { [doing.id]: 3 },
+      hidden: [done.id],
+    });
+    expect(
+      (await ok(column({ key: done.id, hidden: false }))).view.columns,
+    ).toEqual({ limits: { [doing.id]: 3 }, hidden: [] });
+    expect((await column({ key: done.id, limit: 0 })).status).toBe(422);
+    expect((await column({ key: done.id, limit: "3" })).status).toBe(400);
+    expect((await column({ limit: 3 })).status).toBe(400);
+
+    // An item done stays done when Done is renamed; the other options are as they were.
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "One" }),
+    );
+    const { item: set } = await ok(
+      call<Projects.FramedItem>(
+        P,
+        owner,
+        "PATCH",
+        "/items/" + String(item.itemId),
+        { named: [{ field: "Status", value: "Done" }] },
+      ),
+    );
+    const option = (body: unknown) =>
+      call<Projects.FramedField>(
+        P,
+        owner,
+        "PATCH",
+        "/fields/" + String(status.fieldId) + "/option",
+        body,
+      );
+    const shipped = {
+      id: done.id,
+      name: "Shipped",
+      color: "PINK",
+      description: "Live",
+    };
+    expect((await ok(option(shipped))).field.options).toEqual([
+      todo,
+      doing,
+      shipped,
+    ]);
+    expect(
+      (
+        await ok(
+          call<Projects.FramedItem>(
+            P,
+            owner,
+            "GET",
+            "/items/" + String(item.itemId),
+          ),
+        )
+      ).item.values,
+    ).toEqual(set.values);
+    expect((await option({ ...shipped, name: todo.name })).status).toBe(422);
+    expect((await option({ ...shipped, id: "gone" })).status).toBe(404);
+  });
+
   it("archives several items in one write, lists the latest archived first, and brings them back in place", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Archive");

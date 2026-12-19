@@ -55,6 +55,7 @@ import {
   type AddBatchForm,
   type AddForm,
   type ArchiveForm,
+  type ColumnForm,
   type FieldForm,
   type KeySet,
   type MoveForm,
@@ -651,6 +652,17 @@ function copyOf(
   };
 }
 
+/** What a column's write did. */
+function columnSaid(name: string, set: ColumnForm["set"]): string {
+  if ("hidden" in set)
+    return set.hidden
+      ? `Hid the column “${name}”. Its items are as they were, and Show brings it back, after the last column.`
+      : `“${name}” shows again.`;
+  return set.limit === null
+    ? `“${name}” has no limit now.`
+    : `“${name}” has a limit of ${set.limit}.`;
+}
+
 /** A view's write, made: where it lands (a view's path), and what it says there. */
 async function viewWrite(
   s: Services,
@@ -728,6 +740,27 @@ async function viewWrite(
       first === undefined ? projectPath : at(first.number),
       `Deleted the view “${view.name}”. Its items are as they were.`,
     );
+  }
+  if (form.op === "view-column") {
+    await onProject(s, "project column", (a) =>
+      ProjectsClient.patchColumn(a, projectId, n, {
+        key: form.key,
+        limit: "limit" in form.set ? form.set.limit : undefined,
+        hidden: "hidden" in form.set ? form.set.hidden : undefined,
+      }),
+    );
+    return said(href.with({}), columnSaid(form.name, form.set));
+  }
+  if (form.op === "view-option") {
+    await onProject(s, "project option", (a) =>
+      ProjectsClient.patchOption(a, projectId, form.fieldId, {
+        id: form.key,
+        name: form.name,
+        color: form.color,
+        description: form.description,
+      }),
+    );
+    return said(href.with({}), `Saved the column “${form.name}”.`);
   }
   const { view: v } = await onProject(s, "project view", (a) =>
     ProjectsClient.view(a, projectId, n),

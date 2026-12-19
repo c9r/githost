@@ -1088,6 +1088,32 @@ async function patchField(
   return withField(ctx, fieldId);
 }
 
+/**
+ * One option's name, color and description. Never the whole list: an option someone added meanwhile,
+ * and the values items have of it, would go with a list that doesn't name it.
+ */
+async function patchOption(
+  ctx: ProjectContext,
+  fieldId: number,
+  o: Projects.OptionPatch,
+): Promise<WithField> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectField(ctx.sql, fieldId) ?? notFound();
+  if (had.dataType !== "SINGLE_SELECT")
+    invalid(`${had.name} isn't a single select`);
+  if (!had.options.some((h) => h.id === o.id)) notFound();
+  ProjectsSql.setOptions(
+    ctx.sql,
+    fieldId,
+    optionsOf(
+      had.options.map((h) => (h.id === o.id ? o : h)),
+      had.options,
+    ),
+  );
+  ProjectsSql.touchField(ctx.sql, fieldId, ctx.now);
+  return withField(ctx, fieldId);
+}
+
 async function deleteField(
   ctx: ProjectContext,
   fieldId: number,
@@ -2792,6 +2818,30 @@ function sweepRetired(
   }
 }
 
+/** One column's limit, and whether it's hidden, on a view: a writer's. */
+async function patchColumn(
+  ctx: ProjectContext,
+  number: number,
+  c: Projects.ColumnPatch,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  const limits = new Map(Object.entries(had.columns.limits));
+  if (c.limit === null) limits.delete(c.key);
+  else if (c.limit !== undefined) limits.set(c.key, c.limit);
+  const hidden = new Set(had.columns.hidden);
+  if (c.hidden === true) hidden.add(c.key);
+  else if (c.hidden === false) hidden.delete(c.key);
+  const v = checkView(ProjectsSql.selectFields(ctx.sql), {
+    ...had,
+    columns: { limits: Object.fromEntries(limits), hidden: [...hidden] },
+    updatedAt: ctx.now,
+  });
+  ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view: v };
+}
+
 /**
  * updateProjectV2Collaborators: an admin's. Each set gives a person or an agent a role on this
  * Project, or takes it away ("none"); the answer is every collaborator after it.
@@ -3250,6 +3300,7 @@ export {
   createView,
   deleteView,
   patchView,
+  patchColumn,
   viewOne,
   views,
   ItemConflict,
@@ -3291,6 +3342,7 @@ export {
   patch,
   patchField,
   fieldUse,
+  patchOption,
   patchItem,
   remove,
   setArchived,
