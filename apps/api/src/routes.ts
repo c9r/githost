@@ -122,6 +122,96 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/admin/projects",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?limit (≤500)&after (an id): every Project on the instance, by id, from the directory's primary (1), after the caller and auth's site-admin (1). 200 [{id, owner, number}], a full page linking the next.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/export",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A snapshot of the Project started, after auth's site-admin (1): the Project on S(api, admin) (1). A backup token's is recorded in its administrator's audit log (auth, 1). 201 the manifest; 404 no such Project.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/projects/:id/export/:export",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The open snapshot's manifest, after auth's site-admin (1): the Project (1). 404 when it's gone.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/projects/:id/export/:export/tables/:table",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?after=: a page of a table at the snapshot's moment {columns, rows, next}, after auth's site-admin (1): the Project (1).",
+  },
+  {
+    aspect: "admin",
+    method: "DELETE",
+    path: "/api/admin/projects/:id/export/:export",
+    accepts: [raw, INSTANCE_EXPORT],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The snapshot ended, after auth's site-admin (1): the Project (1). 204.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{manifest}: a backup's Project begun again under its owner and number, after auth's site-admin (1): RepoService on S(api, admin) (1). 201 {id, restore}; 404 no such owner; 409 the number is taken, or an export from a newer githost.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/restore/:restore/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{columns, rows}: a page of the backup staged, after auth's site-admin (1): the Project (1). {staged}.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/restore/:restore/commit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The staged rows made the Project, private, after auth's site-admin (1): the Project (1). {rows, repositories}.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/projects/:id/restore/:restore/repositories/:repo",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One repository told its issues that are items there, and linked again, after auth's site-admin (1): the Project (1). 204.",
+  },
+  {
+    aspect: "admin",
+    method: "DELETE",
+    path: "/api/admin/projects/:id/restore/:restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The restore over, after auth's site-admin (1): the Project (1), which gives its number back if it wasn't committed. 204.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/admin/export/accounts",
     accepts: [raw, INSTANCE_EXPORT],
     subrequests: CALLER_CALLS + 3,
