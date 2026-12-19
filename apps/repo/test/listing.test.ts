@@ -21,6 +21,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
+import { TENANT_ROUTES } from "../src/tenant/tenant-routes.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type * as Listing from "../src/tenant/listing/listing.ts";
 import * as StatusSql from "../src/tenant/status/status-sql.ts";
@@ -34,6 +35,7 @@ import * as SpendSql from "../src/tenant/listing/spend-sql.ts";
 import { applyDirectory } from "./directory.ts";
 import { ACCOUNTS } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { declared, rowsOf } from "./rows-of.ts";
 import { testSeal } from "./seal.ts";
 
 const A = ACCOUNTS;
@@ -898,6 +900,13 @@ describe("the owner's listing row", () => {
       incidents: await ok("GET", "/agents/incidents", seal),
       spend: await ok("GET", "/agents/spend?at=" + at.join(","), seal),
     });
+    // Within the rows it declares.
+    const used = await rowsOf(env.TenantDomain.getByName(T), () =>
+      ok("GET", "/agents/home?at=" + at.join(","), seal),
+    );
+    const most = declared(TENANT_ROUTES, "GET", "/agents/home");
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBeLessThanOrEqual(most.written);
     expect(
       (await call("GET", "/agents/spend?at=" + String(at[0] ?? 0), seal))
         .status,

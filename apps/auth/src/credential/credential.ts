@@ -721,7 +721,13 @@ export type {
   CredentialEnded as Ended,
   CredentialTokenList as TokenList,
 };
+/** What a backup token started an export of: a repository or a Project by id, or (null) the accounts. */
+type ExportedByToken =
+  | { readonly repository: number | null }
+  | { readonly project: number };
+
 export type {
+  ExportedByToken,
   TokenKind as Kind,
   StoredTokenKind as StoredKind,
   VerifiedTokenKind as VerifiedKind,

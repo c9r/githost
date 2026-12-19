@@ -25,6 +25,8 @@ interface ListedPage {
 
 /** The most issues one ask of `projectsOf` names. */
 export const PROJECTS_OF_MAX = 20;
+/** The most memberships one ask of `projectsOf` reads, so its rows don't grow with how many Projects an issue is on. */
+export const PROJECTS_OF_ROWS = 200;
 
 /** A Project and the asked issues it holds, as `projectsOf` answers. */
 interface ProjectHolding {

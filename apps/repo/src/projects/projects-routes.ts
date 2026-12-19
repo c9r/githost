@@ -38,6 +38,31 @@ function underMcp(opened: OpenedClaims | undefined) {
   return purpose === "projects" && acting.kind === "on" ? acting : undefined;
 }
 
+/** api for a site administrator, or for the instance's backup acting as one: a Project's export and restore. */
+const ADMIN = service(["api"], "admin");
+
+// A Project's export and restore touch the whole Project, so their rows are bounded by its limits,
+// not by a page: what backing a Project up costs. Written here for the same reason as MAX_TEXT_REPOS.
+const MAX_ITEMS: typeof Projects.MAX_ITEMS = 50_000;
+const MAX_FIELDS: typeof Projects.MAX_FIELDS = 50;
+const MAX_STANDING_REPOS: typeof Projects.MAX_STANDING_REPOS = 1000;
+/** export.ts's PAGE_ROWS: a table's page, and twice it a restore's staged page. */
+const PAGE_ROWS = 5000;
+/**
+ * The rows a Project holds at its limits: each item with a value in every field, its kept-from-archive
+ * row and its number, and 10,000 for the small tables (fields, their options and iterations, views,
+ * collaborators, workflows, charts, auto-adds).
+ */
+const PROJECT_ROWS = MAX_ITEMS * (MAX_FIELDS + 3) + 10_000;
+/** Rows one written row costs at most, its indexes' entries counted: an item and its three indexes. */
+const PER_ROW = 4;
+/** The accounts its rows can name: each item's creator, author and at most 10 assignees. */
+const PROJECT_PEOPLE = MAX_ITEMS * 12;
+/** The repositories they can name: each item's, and those it's linked to. */
+const PROJECT_REPOS = MAX_ITEMS + MAX_STANDING_REPOS;
+/** Schema rows an export or a restore makes or drops: a table, its index and triggers, per table. */
+const SCHEMA_ROWS = 500;
+
 const READ = [anonymous, principal, MCP];
 const WRITE = [principal, MCP];
 
@@ -509,6 +534,128 @@ const PROJECTS_ROUTES: readonly Route[] = [
       "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
     rows: { read: 180, written: 0 },
   },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/export",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "A snapshot of the Project started for the instance's backup, any open one replaced (projects-export.ts). 201 its manifest. The directory: the repositories it's linked to (1), its owner's login (1).",
+    rows: {
+      read: PROJECT_ROWS + 4 * MAX_ITEMS + 100,
+      written: PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/export/:export",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary: "The open snapshot's manifest, held longer. 404 once it's gone.",
+    rows: { read: 2, written: 2 },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/export/:export/tables/:table",
+    accepts: [ADMIN],
+    subrequests: 1,
+    summary:
+      "?after=: a page of a table at the snapshot's moment {columns, rows, next}; `people` and `repositories` name the accounts and repositories its rows hold, from the directory (1).",
+    rows: { read: 2 * PAGE_ROWS + 10, written: 2 },
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/export/:export",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary: "The snapshot ended. 204.",
+    rows: {
+      read: 2 * PROJECT_ROWS + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+      written: 2 * PROJECT_ROWS + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore",
+    accepts: [ADMIN],
+    subrequests: 0,
+    summary:
+      "{id, owner, manifest}, from RepoService once the directory has numbered it (projects-service.ts): a restore begun in this new object (projects-restore.ts). 201 {id}; 409 for a Project that's made already, or an export this githost can't restore.",
+    rows: { read: 10, written: 20 },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/tables/:table",
+    accepts: [ADMIN],
+    subrequests: 3,
+    summary:
+      "{columns, rows}: a page staged, its ids made this instance's → {staged}. The directory, for a page of `people` (3) or of `repositories` (1).",
+    rows: {
+      read: PROJECT_PEOPLE + PROJECT_REPOS + 2 * PAGE_ROWS + 20,
+      written: 2 * PAGE_ROWS + 10,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/commit",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "The staged rows made the Project, private → {rows, repositories}. The directory's row (1) and counts (1).",
+    rows: {
+      read: 2 * PROJECT_ROWS + PROJECT_PEOPLE + PROJECT_REPOS + 100,
+      written:
+        PROJECT_ROWS * (PER_ROW + 1) +
+        PROJECT_PEOPLE +
+        PROJECT_REPOS +
+        SCHEMA_ROWS,
+    },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/restore/:restore/repositories/:repoId(\\d+)",
+    accepts: [ADMIN],
+    subrequests: 2,
+    summary:
+      "One repository restored with it told its issues that are items here (1), and linked again if it was (the directory, 1). 204.",
+    rows: { read: 4 * MAX_ITEMS + 50, written: 0 },
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/restore/:restore",
+    accepts: [ADMIN],
+    subrequests: 1,
+    summary:
+      "The restore over. One not committed gives its number back (the directory, 1) and the object is emptied. 204.",
+    rows: {
+      read:
+        PROJECT_ROWS * PER_ROW + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+      written:
+        PROJECT_ROWS * PER_ROW + PROJECT_PEOPLE + PROJECT_REPOS + SCHEMA_ROWS,
+    },
+  },
 ];
 
-export { CONSTRUCT, PROJECTS_ROUTES, underMcp };
+/** RepoService's, before a restored Project has an object (projects-service.ts). */
+const PROJECTS_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/projects/restore",
+    accepts: [ADMIN],
+    subrequests: 4,
+    summary:
+      "{manifest}: a backup's Project numbered in the directory as it was, under the owner's login (2), and its restore begun in its new object (1); the number given back if that refuses (1). 201 {id, restore}; 404 no such owner; 409 the number is taken.",
+  },
+];
+
+export { CONSTRUCT, PROJECTS_ROUTES, PROJECTS_SERVICE_ROUTES, underMcp };
