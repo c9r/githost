@@ -4194,7 +4194,7 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
         "&chain=",
       as("person"),
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
   });
 });
 
