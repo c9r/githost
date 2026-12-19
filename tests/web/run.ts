@@ -8981,6 +8981,7 @@ jobs:
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
+        paths: "",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -9013,6 +9014,7 @@ jobs:
         login: "nobody-here",
         permission: "push",
         patterns: "",
+        paths: "",
       });
       expect(
         bad.status === 200 && bad.html.includes("didn"),

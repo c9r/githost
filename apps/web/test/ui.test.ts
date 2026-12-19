@@ -5090,6 +5090,11 @@ void describe("server rendering", () => {
       ),
       /done=Saved\./,
     );
+    // A form without a field it sets changes nothing: read as empty, it would clear it.
+    assert.match(
+      where(await post("/acceptance/atlas/settings", { action: "about" })),
+      /failed=That form had no description or default branch, so nothing changed\./,
+    );
     // Pull requests: how they merge, as atlas's settings say; at least one way stays allowed.
     assert.match(atlas, /<h2 id="pulls-h"[^>]*>Pull requests<\/h2>/);
     assert.match(atlas, /name="squash" checked/);
@@ -5477,6 +5482,7 @@ void describe("server rendering", () => {
           login: "ada/builder-1",
           permission: "push",
           patterns: "",
+          paths: "",
         }),
       ),
       /done=ada\/builder-1 can now reach the repository as Write\./,
@@ -5488,9 +5494,21 @@ void describe("server rendering", () => {
           login: "hopper",
           permission: "push",
           patterns: "refs/heads/hopper/*",
+          paths: "",
         }),
       ),
       /done=hopper is invited as Write\. They can reach the repository once they accept\. Their pushes are limited from then\./,
+    );
+    // A role sent without its limits isn't taken as having none.
+    assert.match(
+      where(
+        await post({
+          action: "change",
+          login: "acceptance/scout",
+          permission: "push",
+        }),
+      ),
+      /failed=That form had no branches or folders, so nothing changed\./,
     );
     assert.match(
       where(await post({ action: "remove", login: "acceptance/scout" })),
