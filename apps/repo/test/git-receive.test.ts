@@ -2241,12 +2241,13 @@ describe("RepoService POST /git/receive", () => {
         "refs/heads/geo",
       ])
         s.exec(
-          "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, login) VALUES (?, ?, ?, ?, NULL, ?, 'octo/mapper')",
+          "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES (?, ?, ?, ?, NULL, ?, ?)",
           ref,
           ZERO_OID,
           C,
           OTHER_ID,
           Date.now(),
+          ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
         );
       const page = (work: boolean | undefined) =>
         RefsSql.selectLog(s, { before: null, limit: 6, work }).map(
