@@ -315,6 +315,8 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       inset-inline-end: calc(var(--sheet-inset) - var(--space-2));
       padding: 0;
     }
+    /* A finger's wider button, as one icon: the row holds three, and the card is 358px. */
+    .tools-in :global(.btn) { inline-size: var(--control-sm); padding-inline: 0; justify-content: center; }
     /* Room for both, so History stays in one column where a card has no Compare (the default). */
     .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
     :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
