@@ -345,6 +345,8 @@ export interface IssueEvent {
   milestone?: { number: number; title?: string };
   /** The other issue: a sub-issue, the parent, one that blocks this, or one this blocks. */
   related?: { number: number };
+  /** The link's other issue is in another repository: the page says so, without naming it. */
+  elsewhere?: boolean;
   /** issue_type_added, _changed and _removed: the type's name now, and before. */
   issue_type?: { name: string | null; from: string | null };
   state_reason?: string | null;

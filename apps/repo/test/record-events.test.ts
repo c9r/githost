@@ -28,6 +28,7 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { T0, withCollab } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
@@ -276,10 +277,7 @@ async function raised(
             JSON.parse(q.payload) as PushHooksEvents.EventMessage,
           ),
         ),
-      outgoing: sql
-        .exec<{ body: string }>("SELECT event AS body FROM replication_out")
-        .toArray()
-        .map((r) => r.body),
+      outgoing: ReplicationOps.pending(context).map((r) => r.event),
       events: events.map(({ event, by }) => [
         event.type,
         event.actor?.accountId ?? null,

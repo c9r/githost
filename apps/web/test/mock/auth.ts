@@ -65,6 +65,9 @@ export class AccountDomain {
           headers: { "content-type": "application/json", "retry-after": "5" },
         },
       );
+    // ada decides on her own secrets and the acceptance org's.
+    if (request.method === "POST" && path === "/codespaces/claim")
+      return json(JSON.stringify({ token: "codespaces-claim", by: 101 }));
     if (request.method === "POST" && path === "/verify")
       return json(
         this.name === `a${2 ** 40 + 1}`
@@ -79,14 +82,60 @@ export class AccountDomain {
               ? this.env.VERIFIED_BY_TOKEN
               : this.env.VERIFIED,
       );
-    // An answer to builder-1's goal goes through; any other agent's is refused.
-    if (request.method === "POST" && path === "/goal/calls")
+    // ledger-bot's goal, with its brief: a change must keep that brief, and a next goal has none.
+    // Anything else, the sentence the test has refused, or any other agent's, is refused.
+    if (path === "/goal" && this.name === `a${String(2 ** 40 + 5)}`) {
+      if (request.method === "GET")
+        return json(
+          JSON.stringify({
+            goal: {
+              sentence: "The March ledger balances",
+              body: "Both refunds count.",
+              issue: null,
+              state: "working",
+              stateAt: 1,
+              setBy: 2 ** 40 + 1,
+              setAt: Date.UTC(2026, 11, 1),
+              version: 2,
+              claim: null,
+            },
+            lastCall: null,
+            mayCall: true,
+          }),
+        );
+      const sent = (await request.json()) as {
+        goal: { sentence: string; body: string; issue: unknown };
+      };
+      if (
+        request.method === "PUT" &&
+        sent.goal.sentence !== "Refused, as the test asks" &&
+        (sent.goal.body === "Both refunds count." || sent.goal.body === "")
+      )
+        return json(
+          JSON.stringify({ goal: null, lastCall: null, mayCall: false }),
+        );
+    }
+    if (request.method === "PUT" && path === "/goal")
+      return new Response(JSON.stringify({ message: "Not yours to set" }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    // An answer to builder-1's goal goes through, with a reason as auth requires of every call (Done's
+    // too); any other agent's is refused.
+    if (request.method === "POST" && path === "/goal/calls") {
+      const { reason } = (await request.json()) as { reason?: unknown };
+      if (typeof reason !== "string" || reason.trim() === "")
+        return new Response(JSON.stringify({ message: "reason: why" }), {
+          status: 422,
+          headers: { "content-type": "application/json" },
+        });
       return this.name === `a${2 ** 40 + 1}`
         ? json(JSON.stringify({ goal: null, lastCall: null, mayCall: false }))
         : new Response(JSON.stringify({ message: "Not yours to call" }), {
             status: 403,
             headers: { "content-type": "application/json" },
           });
+    }
     // builder-1's grant, as ada reads it: it may start agents on Sonnet 5.5 and Haiku 5.5, up to high
     // effort (#236). Every other Account's isn't the mock's to answer.
     if (
