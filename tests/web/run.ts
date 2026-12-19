@@ -160,9 +160,34 @@ const pageChecks = ((): Set<string> | undefined => {
 })();
 /** Whether only some checks run, so one may not have done what a later one counts on. */
 const filtered = only.length > 0 || pageChecks !== undefined;
+/**
+ * Setup some checks share, made by whichever of them runs first, so that each can run alone
+ * (WEB_ONLY, WEB_FOR) and a whole run makes it once. If it fails, every check that needs it fails
+ * with its error.
+ */
+function once(make: () => Promise<void>): () => Promise<void> {
+  let made: Promise<void> | undefined;
+  return () => (made ??= make());
+}
+/** Whether the check named `name` runs. */
+function selected(name: string): boolean {
+  if (only.length > 0 && !only.some((s) => name.includes(s))) return false;
+  return pageChecks === undefined || pageChecks.has(name);
+}
+/** Whether any check whose name starts with `prefix` (and goes on with what isn't known yet) runs. */
+function selectsSome(prefix: string): boolean {
+  if (
+    only.length > 0 &&
+    !only.some((s) => prefix.includes(s) || s.startsWith(prefix))
+  )
+    return false;
+  return (
+    pageChecks === undefined ||
+    [...pageChecks].some((n) => n.startsWith(prefix))
+  );
+}
 async function check(name: string, fn: () => void | Promise<void>) {
-  if (only.length > 0 && !only.some((s) => name.includes(s))) return;
-  if (pageChecks !== undefined && !pageChecks.has(name)) return;
+  if (!selected(name)) return;
   const t = Date.now();
   budget.checking(name);
   try {
@@ -1097,23 +1122,26 @@ jobs:
     );
   });
 
-  await check(
-    "sign-in with a human's token sets a session and returns to `next`",
-    async () => {
-      const r = await b.post("/signin?next=%2Freviews", {
-        name: "ada",
-        token: ada.token,
-      });
-      expect(
-        r.status === 303 && r.location === "/reviews",
-        `got ${r.status} ${r.location}`,
-      );
-      expect(
-        b.cookie !== "" && !b.cookie.includes(ada.token),
-        "session cookie set, and it isn't the long-lived token",
-      );
-    },
-  );
+  // Every check from here on reads as ada in this browser, which that check signs in. Left out
+  // (WEB_ONLY, WEB_FOR), sign in here instead.
+  const signIn =
+    "sign-in with a human's token sets a session and returns to `next`";
+  if (!selected(signIn))
+    await b.post("/signin", { name: "ada", token: ada.token });
+  await check(signIn, async () => {
+    const r = await b.post("/signin?next=%2Freviews", {
+      name: "ada",
+      token: ada.token,
+    });
+    expect(
+      r.status === 303 && r.location === "/reviews",
+      `got ${r.status} ${r.location}`,
+    );
+    expect(
+      b.cookie !== "" && !b.cookie.includes(ada.token),
+      "session cookie set, and it isn't the long-lived token",
+    );
+  });
 
   await check(
     "signed in, the docs' header is the app's own (bell and avatar)",
@@ -1205,8 +1233,6 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
-  // The sign-in check above signed this browser in, unless WEB_ONLY or WEB_FOR left that check out.
-  if (filtered) await b.post("/signin", { name: "ada", token: ada.token });
   {
     const started = await b.post("/acceptance/atlas/wiki/_new", {
       action: "save",
@@ -2615,7 +2641,9 @@ jobs:
     },
   );
   const liveJob = { job: undefined as FakeJob | undefined };
-  await check("Actions: runs played a job at a time", async () => {
+  // The runs the Actions checks and the subrequests check read. A check that needs them awaits
+  // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
+  const seedCi = once(async () => {
     const main = must(commits[0], "atlas's first commit").oid;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
@@ -2707,6 +2735,7 @@ jobs:
     });
     Object.assign(ci, { done, live, main });
   });
+  await check("Actions: runs played a job at a time", seedCi);
 
   const ciPages = (): PageChecks => [
     [
@@ -2762,7 +2791,11 @@ jobs:
       "no Actions tab",
     );
   });
-  // `ci` is filled in (Object.assign) only once its seeding check passes: presence, read with `in`.
+  // These checks are named for the runs' ids, so they're known only once the runs are played; when
+  // some of them are picked to run alone, play the runs first. `ci` is filled in (Object.assign) only
+  // once its seeding passes: presence, read with `in`.
+  if (selectsSome("page /acceptance/atlas/actions"))
+    await seedCi().catch(() => undefined);
   for (const [path, texts] of "done" in ci ? ciPages() : []) {
     await check(`page ${path} renders CI and is axe-clean`, async () => {
       const r = await b.get(path);
@@ -2779,6 +2812,7 @@ jobs:
   await check(
     "Actions: a reader sees runs but no re-run or cancel",
     async () => {
+      await seedCi();
       const c = browser();
       await c.post("/signin", {
         name: AGENT_LOGIN("critic"),
@@ -2810,6 +2844,7 @@ jobs:
   await check(
     "Actions: re-run failed jobs and cancel through the run page's forms",
     async () => {
+      await seedCi();
       const before = runner.jobs.length;
       const p = await b.post(
         `/acceptance/atlas/actions/runs/${ci.done.runId}`,
@@ -2860,17 +2895,24 @@ jobs:
     },
   );
 
+  // critic's fork of atlas, which this Actions check and the code search checks use: made by the
+  // first of them that runs. An owned agent forks into its owner's account: read where it landed
+  // from the answer.
+  const forked = { name: "" };
+  const atlasFork = once(async () => {
+    forked.name = (
+      await api<{ full_name: string }>("POST", `${V3}/forks`, {
+        auth: `Bearer ${critic.token}`,
+        body: { name: "atlas-fork" },
+      })
+    ).full_name;
+  });
   await check(
     "Actions: a fork's run waits for approval; the PR and the run page offer Approve to writers only, and it's axe-clean",
     async () => {
       // critic reads atlas: her fork and her pull request from it are an outside contribution.
-      // An owned agent forks into its owner's account: read where it landed from the answer.
-      const fork = (
-        await api<{ full_name: string }>("POST", `${V3}/forks`, {
-          auth: `Bearer ${critic.token}`,
-          body: { name: "atlas-fork" },
-        })
-      ).full_name;
+      await atlasFork();
+      const fork = forked.name;
       const forkOwner = fork.split("/")[0] ?? "";
       const fremote = `${BASE.replace("://", `://critic:${encodeURIComponent(critic.token)}@`)}/${fork}.git`;
       const fw = join(tmp, "web-fork");
@@ -3145,6 +3187,7 @@ jobs:
   await check(
     "search: Code results with highlighted matches once the default branch is indexed, axe-clean",
     async () => {
+      await atlasFork();
       const atlas = await api<{ default_branch: string }>(
         "GET",
         "/api/v3/repos/acceptance/atlas",
@@ -3236,6 +3279,7 @@ jobs:
   await check(
     "search: code in two repositories, the second named with repo:, and fork:only",
     async () => {
+      await atlasFork();
       const both =
         "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork&type=code";
       const forks =
@@ -4106,13 +4150,18 @@ jobs:
     },
   );
 
+  // The organization guild, which the org checks and the subrequests check use: made by the first
+  // of them that runs. An administrator names only themselves an organization's owner; only people
+  // are members.
+  const guild = once(async () => {
+    await api("POST", "/api/orgs", {
+      body: { login: "guild", owners: ["ada"] },
+    });
+  });
   await check(
     "accounts: an org lists its members to members only; Your organizations is in the avatar menu",
     async () => {
-      // An administrator names only themselves an organization's owner; only people are members.
-      await api("POST", "/api/orgs", {
-        body: { login: "guild", owners: ["ada"] },
-      });
+      await guild();
       const people = await b.get("/orgs/guild/people");
       expect(people.status === 200, `/orgs/guild/people: ${people.status}`);
       expect(
@@ -10996,6 +11045,7 @@ jobs:
   await check(
     "an org, as on GitHub (owners): Settings' Member privileges sets base permissions; People invites, makes owner, removes via Confirm; Teams makes a team, whose page adds a member and a repository and deletes it; axe-clean",
     async () => {
+      await guild();
       const page = "/orgs/guild/settings";
       const privileges = `${page}/member-privileges`;
       const peoplePage = "/orgs/guild/people";
@@ -11332,6 +11382,7 @@ jobs:
   await check(
     "an org's agents: everyone in it reads what they said on its Agents tab; its owner creates, revokes and restores one in its settings; a member can't; an outsider is told the tab is its members'; axe-clean",
     async () => {
+      await guild();
       const page = "/orgs/guild/agents";
       const manage = "/orgs/guild/settings/agents";
       // The Agents tab, beside People and Teams, for members: what guild's agents said, and for its
@@ -11910,6 +11961,7 @@ jobs:
   await check(
     "runners and sessions: register a runner (credential once), start an agent on it, its Sessions tab and session page (transcript, acts), stop it, the runner's page, remove it; an org's runners; axe-clean",
     async () => {
+      await guild();
       const list = "/settings/runners";
       for (const path of [list, `${list}?new=1`]) {
         const r = await b.get(path);
@@ -14706,6 +14758,8 @@ jobs:
   await check(
     "subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data",
     async () => {
+      await seedCi();
+      await guild();
       // The worst case: more repositories than a page lists, many issues, a long pull request
       // timeline that notifies ada, a branch with a long history, then every URL again.
       for (let i = 0; i < 105; i++)
