@@ -654,8 +654,11 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
             Some(all[at..].to_string())
         };
         if within(60, || profile().is_some_and(|p| p.contains("agents"))) {
-            for l in profile().unwrap_or_default().lines().take(400) {
-                println!("sandbox: {}", l.chars().take(400).collect::<String>());
+            let p = profile().unwrap_or_default();
+            let p = p.lines().next().unwrap_or_default().replace("\\012", "\n");
+            println!("sandbox: {} bytes in all", p.len());
+            for l in p.lines().filter(|l| l.contains("walls-")) {
+                println!("sandbox: {l}");
             }
         }
     }

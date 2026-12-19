@@ -233,39 +233,19 @@ fn literal(s: &str) -> String {
         .collect()
 }
 
-/// The letters in an agent's name and Claude Code's folder names, as ranges.
-const LETTERS: [(char, char); 5] = [('A', 'Z'), ('a', 'z'), ('0', '9'), ('.', '.'), ('_', '_')];
+/// The letters in an agent's name, a session's id and Claude Code's folder names. `-` is last, where
+/// a set takes it for itself.
+const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ._-";
 
 /// A set of every letter but `c`, in either case, as a Mac's disk takes either. It says what's in it,
-/// since Claude Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them.
+/// since Claude Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them; and one by one, since
+/// in a Mac's sandbox a range (`[a-r]`) takes in letters that aren't in it.
 fn others(c: char) -> String {
-    let mut out = String::from("[");
-    for (from, to) in LETTERS {
-        let mut run: Option<(char, char)> = None;
-        for l in from..=to {
-            if l.eq_ignore_ascii_case(&c) {
-                push_run(&mut out, run.take());
-            } else {
-                run = Some((run.map_or(l, |r| r.0), l));
-            }
-        }
-        push_run(&mut out, run);
-    }
-    // Last, where it's itself and not a range.
-    if c != '-' {
-        out.push('-');
-    }
-    out + "]"
-}
-
-fn push_run(out: &mut String, run: Option<(char, char)>) {
-    if let Some((a, b)) = run {
-        out.push(a);
-        if b > a {
-            out.push('-');
-            out.push(b);
-        }
-    }
+    let letters: String = LETTERS
+        .chars()
+        .filter(|l| !l.eq_ignore_ascii_case(&c))
+        .collect();
+    format!("[{letters}]")
 }
 
 /// Patterns for the names that differ from `name` at one of its letters.
@@ -657,21 +637,10 @@ mod tests {
                 '?' if n.next().is_none() => return false,
                 '?' => {}
                 '[' => {
-                    let set: Vec<char> = p.by_ref().take_while(|c| *c != ']').collect();
-                    let Some(c) = n.next() else { return false };
-                    let mut i = 0;
-                    let mut found = false;
-                    while i < set.len() {
-                        if i + 2 < set.len() && set[i + 1] == '-' {
-                            found |= (set[i]..=set[i + 2]).contains(&c);
-                            i += 3;
-                        } else {
-                            found |= set[i] == c;
-                            i += 1;
-                        }
-                    }
-                    if !found {
-                        return false;
+                    let set: String = p.by_ref().take_while(|c| *c != ']').collect();
+                    match n.next() {
+                        Some(c) if set.contains(c) => {}
+                        _ => return false,
                     }
                 }
                 '\\' if p.next() != n.next() => return false,
@@ -698,7 +667,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(others('b'), "[AC-Zac-z0-9._-]");
+        assert!(!others('b').contains(['b', 'B']) && others('b').ends_with("-]"));
     }
 
     #[test]
