@@ -36,6 +36,8 @@ type AuditWhy =
   | "already-there"
   /** A site administrator's restore from a backup. */
   | "restored"
+  /** Nobody who could act owned the organization, so a site administrator named an owner. */
+  | "no-owner"
   /** An organization's first owner, with the organization. */
   | "organization-made"
   /** A repository's makers, with the repository. */

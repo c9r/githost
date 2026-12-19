@@ -338,6 +338,34 @@ const takeDelivery: Tool = {
   },
 };
 
+const waitingDelivery: Tool = {
+  name: "waiting_delivery",
+  title: "What's waiting",
+  description:
+    "For githost's plugin, in a person's session: what a take beside a turn would hand over now, read and not leased, so every session they have open can say what waits. A person's holds only their own agents' lines, the rest counted in `elsewhere`. Lines that need their repositories checked first wait for the take.",
+  inputSchema: object({}, []),
+  annotations: { title: "What's waiting", ...READ },
+  purpose: INBOX_PURPOSE,
+  // The Inbox's read, for a person which senders are their own agents, then the names.
+  bound: 3,
+  write: false,
+  async handler(_a, ctx) {
+    const answer = await ctx.call("repo", (token) =>
+      InboxClient.waiting(
+        { InboxDomain: ctx.bindings.InboxDomain, token },
+        inboxOf(ctx),
+      ),
+    );
+    return toolResult(false, {
+      ...(await namedDelivery(
+        { directory: ctx.directory, origin: ctx.links },
+        answer,
+        inboxOf(ctx).accountId,
+      )),
+    });
+  },
+};
+
 /** The most recipients of one `send`, as the gateway took: a directory batch, then one Inbox call each. */
 const MAX_TO = 5;
 /** A message's most bytes: what belongs on the record goes in an issue or a file. */
@@ -609,5 +637,6 @@ export {
   receipts,
   send,
   takeDelivery,
+  waitingDelivery,
   watches,
 };

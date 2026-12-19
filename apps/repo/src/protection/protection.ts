@@ -76,6 +76,8 @@ interface ProtectionRules {
 }
 
 interface ProtectionVal extends ProtectionRef {
+  /** Its number in this repository, 1, 2, … never used again: its ruleset id with the repository's. */
+  readonly number: number;
   readonly rule: ProtectionRule;
   /** True for a protected pattern no one has configured: the migrated rule. */
   readonly migrated: boolean;
@@ -100,6 +102,11 @@ interface ProtectionRuleWrite {
   readonly bypass: readonly Repo.AccountId[];
   readonly bypassTeams: readonly string[];
   readonly mergeQueue: ProtectionQueueConfig | null;
+  /**
+   * The protected pattern this rule was until now, when the write moves it to another (GitHub's
+   * ruleset update of its conditions): it keeps its number, so its ruleset id stays.
+   */
+  readonly from?: string | undefined;
 }
 
 /** What can() and the push path need of a rule. */

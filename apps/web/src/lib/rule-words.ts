@@ -6,7 +6,7 @@ import type * as Protection from "@githost/repo/protection";
 export function ruleWords(rule: Protection.Rule): string[] {
   const out: string[] = [];
   const r = rule.reviews;
-  if (rule.lock) out.push("Nothing changes it: it's locked.");
+  if (rule.lock) out.push("The branch is locked: nothing can be pushed to it.");
   if (r !== null) {
     out.push(
       r.count === 0
@@ -33,7 +33,7 @@ export function ruleWords(rule: Protection.Rule): string[] {
   if (rule.mergeQueue !== null)
     out.push("Merges go through the merge queue, in order.");
   if (!rule.forcePushes) out.push("Force pushes are refused.");
-  if (!rule.deletions) out.push("Deleting it is refused.");
+  if (!rule.deletions) out.push("Deleting the branch is refused.");
   return out;
 }
 

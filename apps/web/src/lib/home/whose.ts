@@ -1,6 +1,8 @@
 // Whose words Home reads, as a rule with no reads, so tests run it as it is: which Tenants it reads
 // as whom (./agents.ts).
 
+import { isYours } from "../ready-list.ts";
+
 /** The orgs a person reads, owned first (every agent's words), then the rest (the agents they made). */
 export function orgReads(
   sources: readonly {
@@ -52,11 +54,8 @@ export function agentsOwned(
   ownerOf: (id: number) => string | undefined,
   owners: readonly string[],
 ): number[] {
-  const own = new Set(owners);
-  return authors.filter((id) => {
-    const owner = ownerOf(id);
-    return owner !== undefined && own.has(owner);
-  });
+  const own = new Set(owners.map((o) => o.toLowerCase()));
+  return authors.filter((id) => isYours(ownerOf(id), own));
 }
 
 /**
