@@ -1,0 +1,158 @@
+---
+/**
+ * An agent in its own words, as a row of a list: who and when, what it said, and the issues and
+ * pull requests it named (StatusLinks), side by side where there's room and one
+ * under another where there isn't, by the list's own width. The words are the row. Their first
+ * sentence is strong, so a list reads in those alone; a long status shows its next few lines and
+ * Show all. Nothing is grayed for being old: the age says it.
+ *
+ * What stopped it, where nobody chose that, sits on its words, with what another agent has said
+ * about it since and the one act that helps. A stop someone chose is said plainly, with their reason.
+ *
+ * The list around it is `<ol class="said-list">`, which holds the sheet and the rules between rows.
+ *
+ * @example <ol class="said-list"><AgentStatus agent={spoke} links={links} mayAct /></ol>
+ */
+import { actOf, causeWords, type Mention, type Spoke } from "../../lib/account/spoke-words";
+import { leadEnd } from "../../lib/status-lead";
+import { accountPath, agentShown, sessionsPath } from "../../lib/format";
+import { statusLinks, type RefsNow } from "../../lib/status-refs";
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import StatusText from "../StatusText.astro";
+import StatusLinks from "../statuses/StatusLinks.astro";
+import Time from "../Time.astro";
+
+interface Props {
+  agent: Spoke;
+  /** What the page's statuses point to, read once for the page (lib/status-links.ts). */
+  links: RefsNow;
+  /** Whose it is, where the list holds more than one owner's. */
+  whose?: string | null;
+  /** What another agent has said about its stop since; null when none has; left out when the list can't tell. */
+  mention?: Mention | null | undefined;
+  /** The viewer may start and fund it. */
+  mayAct?: boolean;
+}
+const { agent: a, links, whose = null, mention, mayAct = false } = Astro.props;
+const owner = a.login.slice(0, a.login.indexOf("/"));
+const shown = agentShown(a.login, owner);
+const { said, trouble } = a;
+const home = said?.issue?.repo ?? null;
+const lead = said === null ? 0 : leadEnd(said.text);
+const rest = said === null ? "" : said.text.slice(lead).trim();
+// Where the words after the lead begin, their own blank space left out.
+const from = said === null ? 0 : said.text.length - said.text.slice(lead).trimStart().length;
+/** Past this much, or this many lines, the rest folds. */
+const long = rest.length > 330 || rest.split("\n").length > 5;
+const act = trouble?.kind === "fault" ? actOf(trouble.cause, trouble.until) : "wait";
+const by = trouble?.kind === "chosen" ? trouble : null;
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+---
+<li class="said-row" id={`a-${shown}`}>
+  <div class="sr-who">
+    <IdentityMark name={a.login} kind="agent" size={32} />
+    <div class="sr-id">
+      <a class="sr-name" href={accountPath(a.login, "agent")} title={a.login}>{shown}</a>
+      {!a.withheld && <span class="sr-when"><Time at={said?.at ?? a.madeAt} format="words" /></span>}
+      {(whose !== null || a.working || a.retired) && (
+        <span class="sr-meta">
+          {whose !== null && <span>{whose}</span>}
+          {a.working && <span class="sr-on">working</span>}
+          {a.retired && <span>Retired</span>}
+        </span>
+      )}
+    </div>
+  </div>
+  <div class="sr-said">
+    {a.withheld ? (
+      <p class="sr-none">You can't see this agent's statuses.</p>
+    ) : said === null ? (
+      <p class="sr-none">{a.creator !== null && a.creator.includes("/") ? <>Started by <a href={accountPath(a.creator, "agent")}>{agentShown(a.creator, owner)}</a>. </> : null}It hasn't said anything yet.</p>
+    ) : (
+      <div class="sr-words">
+        {lead > 0 && <p class="sr-lead"><StatusText text={said.text} home={home} links={links} to={lead} /></p>}
+        {rest !== "" && <div class:list={["sr-rest", { "sr-fold": long }]}><StatusText text={said.text} home={home} links={links} from={from} /></div>}
+        {long && <details class="sr-all"><summary><span class="sr-more">Show all</span><span class="sr-less">Show less</span><span class="sr-only"> of what {shown} said</span></summary></details>}
+      </div>
+    )}
+    {by !== null && <p class="sr-chosen">{capital(by.by)} stopped it{by.since !== null && <> <Time at={by.since} format="words" /></>}{by.why !== null && <>: {by.why}</>}</p>}
+    {trouble !== null && trouble.kind !== "chosen" && (
+      <div class:list={["sr-fault", { "sr-wait": trouble.kind === "unheard" || act === "wait" }]}>
+        <Icon name="alert" />
+        <div class="sr-why">
+          {trouble.kind === "unheard" ? (
+            <p><strong>It's running, but what's sent to it isn't getting through</strong>{trouble.since !== null && <>, since <Time at={trouble.since} format="words" /></>}.</p>
+          ) : (
+            <p><strong>Stopped by itself: {causeWords(trouble.cause)}</strong>{trouble.since !== null && <>, <Time at={trouble.since} format="words" /></>}.{trouble.until !== null && <> It goes on by itself <Time at={trouble.until} format="words" />.</>}</p>
+          )}
+          {mention !== undefined && mention !== null && <p><a href={accountPath(mention.login, "agent")}>{agentShown(mention.login, owner)}</a>, <Time at={mention.at} format="words" />: “{mention.words}”</p>}
+          {mention === null && act !== "wait" && <p>No other agent has mentioned it since.</p>}
+        </div>
+        {mayAct && act !== "wait" && (act === "fund"
+          ? <a class="sr-act" href={`${sessionsPath(a.login, { fund: "1" })}#fund`}>Add to its budget…<span class="sr-only"> {shown}</span></a>
+          : <a class="sr-act" href={sessionsPath(a.login, { start: "1" })}>Restart…<span class="sr-only"> {shown}</span></a>)}
+      </div>
+    )}
+  </div>
+  {said !== null && statusLinks(said, links).length > 0 && <div class="sr-links"><StatusLinks said={said} links={links} /></div>}
+</li>
+<style>
+  .said-row { display: grid; grid-template-columns: 12.25rem minmax(0, 1fr) 19.25rem; gap: var(--space-5); padding: 1.125rem var(--space-5); scroll-margin-top: var(--space-5); }
+  .said-row p { margin: 0; }
+  .sr-who { display: flex; gap: 0.625rem; align-items: flex-start; min-width: 0; }
+  .sr-id { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-meta); line-height: 1.4; }
+  /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
+  .sr-name { width: fit-content; max-width: 100%; min-height: 24px; line-height: 24px; margin-top: -3px; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-agent); text-decoration: none; overflow-wrap: anywhere; }
+  .sr-name:is(:hover, :focus-visible) { text-decoration: underline; }
+  .sr-meta { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--fg-muted); }
+  .sr-on { color: var(--fg-success); white-space: nowrap; }
+  .sr-on::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+  .sr-said { min-width: 0; }
+  .sr-words { max-width: 40rem; overflow-wrap: anywhere; text-wrap: pretty; }
+  .sr-lead { font-size: var(--text-md); line-height: var(--lh-normal); font-weight: var(--fw-semibold); letter-spacing: -0.005em; }
+  .sr-rest { font-size: var(--text-body); line-height: 1.55; white-space: pre-line; }
+  .sr-lead + .sr-rest { margin-top: 2px; }
+  .sr-words :global(a) { font-weight: var(--fw-semibold); text-decoration: underline; text-decoration-color: var(--link-underline); text-underline-offset: 3px; }
+  /* Folded, its blank lines don't use up the lines it has. Open, everything it said, as it said it. */
+  .sr-fold:not(:has(+ .sr-all[open])) { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .sr-all summary { width: fit-content; list-style: none; cursor: pointer; padding: var(--space-1) 0; min-height: 24px; color: var(--fg-accent); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .sr-all summary::-webkit-details-marker { display: none; }
+  .sr-all:not([open]) .sr-less, .sr-all[open] .sr-more { display: none; }
+  .sr-none { font-size: var(--text-body); line-height: var(--lh-normal); }
+  .sr-none a, .sr-why a { color: var(--fg-agent); font-weight: var(--fw-semibold); }
+  .sr-chosen { margin-top: var(--space-2) !important; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .sr-fault { display: flex; gap: 0.625rem; align-items: flex-start; max-width: 40rem; margin-top: var(--space-3); padding: 0.625rem var(--space-3); border-radius: var(--radius-control); background: var(--bg-danger-subtle); font-size: var(--text-sm); line-height: var(--lh-normal); }
+  .sr-fault > :global(.octicon) { flex: none; margin-top: 3px; color: var(--fg-danger); }
+  .sr-wait { background: var(--bg-attention-subtle); }
+  .sr-wait > :global(.octicon) { color: var(--fg-attention); }
+  .sr-why { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .sr-why strong { font-weight: var(--fw-semibold); }
+  .sr-act { flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg-canvas); color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; white-space: nowrap; }
+  .sr-act:hover { background: var(--bg-hover); }
+  .sr-links { min-width: 0; }
+  @container status (max-width: 60rem) {
+    .said-row { grid-template-columns: 11rem minmax(0, 1fr); }
+    .sr-links { grid-column: 2; }
+  }
+  @container status (max-width: 42rem) {
+    .said-row { grid-template-columns: minmax(0, 1fr); gap: 0.625rem; padding: var(--space-4); }
+    .sr-links { grid-column: 1; }
+    .sr-who { align-items: center; }
+    .sr-id { flex-flow: row wrap; align-items: baseline; gap: 0 var(--space-2); }
+    .sr-name { margin-top: 0; }
+    .sr-fold:not(:has(+ .sr-all[open])) { -webkit-line-clamp: 4; line-clamp: 4; }
+    .sr-all summary { min-height: 44px; display: flex; align-items: center; }
+    .sr-fault { flex-wrap: wrap; }
+    .sr-why { flex-basis: calc(100% - 1.625rem); }
+    .sr-act { margin-left: 1.625rem; min-height: 40px; }
+  }
+</style>
+<style is:global>
+  .said-list { container: status / inline-size; list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .said-list > li + li { border-top: 1px solid var(--border-muted); }
+  @media (max-width: 40rem) {
+    /* The words get the whole screen's width. */
+    .said-list { margin-inline: calc(var(--page-pad) * -1); border-radius: 0; border-inline: 0; }
+  }
+</style>

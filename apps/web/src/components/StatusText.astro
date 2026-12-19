@@ -6,7 +6,7 @@
  *
  * @example <p class="said-words"><StatusText text={status.text} home={issue?.repo} links={links} /></p>
  */
-import { statusParts, type RefsNow } from "../lib/status-refs.ts";
+import { partsBetween, statusParts, type RefsNow } from "../lib/status-refs.ts";
 
 interface Props {
   text: string;
@@ -14,8 +14,11 @@ interface Props {
   home?: string | null | undefined;
   /** What the page's references point to (lib/status-links.ts): one with nothing to see stays words. */
   links?: RefsNow | undefined;
+  /** Only the words from this character, and only up to that one: one status drawn in two parts. */
+  from?: number;
+  to?: number;
 }
-const { text, home = null, links } = Astro.props;
-const parts = statusParts(text, home, links);
+const { text, home = null, links, from = 0, to = text.length } = Astro.props;
+const parts = partsBetween(statusParts(text, home, links), from, to);
 ---
 {parts.map((p) => (p.href === undefined ? p.text : <a href={p.href}>{p.text}</a>))}

@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  partsBetween,
   statusLinks,
   statusParts,
   statusRefs,
@@ -110,4 +111,20 @@ void test("each is listed once, the issue it's indexed by too when its words don
     statusLinks(said, new Map()).map((l) => [l.repo + l.short, l.now]),
     [["ada/maps roads.md", null]],
   );
+});
+
+void test("a status drawn in two parts keeps every word and every link, once", () => {
+  const text = "Merged geo/atlas#12, as asked. Next is #9 with @mona.";
+  const parts = statusParts(text, "geo/atlas");
+  const said = (from: number, to: number) =>
+    partsBetween(parts, from, to)
+      .map((p) => p.text)
+      .join("");
+  for (let cut = 0; cut <= text.length; cut++)
+    assert.equal(said(0, cut) + said(cut, text.length), text, String(cut));
+  assert.deepEqual(partsBetween(parts, 0, 30), [
+    { text: "Merged " },
+    { text: "geo/atlas#12", href: "/geo/atlas/issues/12" },
+    { text: ", as asked." },
+  ]);
 });
