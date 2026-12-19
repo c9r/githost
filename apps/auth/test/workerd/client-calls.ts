@@ -663,6 +663,8 @@ const CALLS = {
     f: Fixture<Session.ModelBody, unknown>,
     sent: Sent[],
   ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/model": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getSessionModel(account(f, sent), refOf(f)),
   "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (

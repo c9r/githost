@@ -68,7 +68,9 @@ starts a group:
 ## Find a page
 
 **Search the wiki**, over the list of pages, finds pages by any words in them, and shows the lines that match. The same
-search is the **Wiki** tab of the repository's search. Narrow it with `"an exact phrase"`, `NOT` and `OR`.
+search is the **Wiki** tab of the repository's search. A word finds its other forms too: "deploying" finds "deploy". Narrow
+it with `"an exact phrase"`, `NOT` and `OR`, and end a word with `*` to find words that start with it, such as `deploy*`.
+A page is found a few seconds after it's saved.
 
 ## When two people edit at once
 

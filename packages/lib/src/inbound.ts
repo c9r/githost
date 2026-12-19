@@ -145,6 +145,13 @@ interface InboundSessionMovedMessage {
 }
 
 /**
+ * A moved session's `why` that undoes a renewal: its runner never said it ended the old session (a
+ * lapsed lease, a boot given up, a renewal refused first). So the old session goes back from the
+ * stopping its renew put it in, to the state moved to: what it was, or asleep if no machine is up.
+ */
+const NOT_RENEWED = "not renewed: its renewal didn't start";
+
+/**
  * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
  * past each, so a disk that fills is heard about while there's room to act. Account tells the agent and
  * whoever made it.
@@ -511,6 +518,7 @@ export type {
   InboundModStartPerson as ModStartPerson,
 };
 export {
+  NOT_RENEWED,
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
   MEMBER_LEFT_QUEUE,

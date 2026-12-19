@@ -75,11 +75,12 @@ const stateHref = (state: string): string => {
           <legend>Issues and pull requests in {p.found}{p.more && <span class="small muted"> · the latest {ADD_LISTED}; search to find others</span>}</legend>
           <ul class="pjr-rows">
             {p.rows.map((r) => (
-              <li>
+              <li class:list={{ "pjr-is": r.already }}>
                 <label>
-                  <input type="checkbox" name="n" value={r.number} />
+                  {r.already ? <input type="checkbox" checked disabled aria-describedby={`pjr-already-${r.number}`} /> : <input type="checkbox" name="n" value={r.number} />}
                   <ItemState row={{ type: r.pull ? "PullRequest" : "Issue", state: r.state === "open" ? "open" : "closed", stateReason: null, merged: r.state === "merged", draft: r.draft }} />
                   <span class="pjr-t"><TitleText text={r.title} /> <span class="pjr-n">#{r.number}</span></span>
+                  {r.already && <span id={`pjr-already-${r.number}`} class="pjr-already small muted">Already added</span>}
                 </label>
               </li>
             ))}
@@ -103,11 +104,14 @@ const stateHref = (state: string): string => {
   .pjr-rows li + li { border-top: 1px solid var(--border-default); }
   .pjr-rows label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: var(--space-2) var(--space-3); cursor: pointer; overflow-wrap: anywhere; }
   .pjr-rows label:hover { background: var(--bg-hover); }
+  .pjr-is label { cursor: default; }
+  .pjr-is label:hover { background: none; }
+  .pjr-is .pjr-t { color: var(--fg-muted); }
   .pjr-rows input { align-self: center; margin: 0; }
   .pjr-n { color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pjr-rows label > :global(.pj-state) { align-self: center; }
   /* Open, Closed and All: a segmented choice above the list, plainly something to change. */
-  .pjr-states { display: inline-flex; justify-self: start; width: fit-content; border: 1px solid var(--border-default); border-radius: var(--radius-control); overflow: hidden; }
+  .pjr-states { display: flex; justify-self: start; width: fit-content; border: 1px solid var(--border-default); border-radius: var(--radius-control); overflow: hidden; }
   .pjr-states a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); color: var(--fg-default); text-decoration: none; font-size: var(--text-sm); }
   .pjr-states a + a { border-inline-start: 1px solid var(--border-default); }
   .pjr-states a:hover { background: var(--bg-hover); }

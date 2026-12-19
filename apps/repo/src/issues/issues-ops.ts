@@ -20,6 +20,7 @@ import {
   RESTORE_WINDOW_MS,
   sweepVersions,
 } from "@githost/lib/versions";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -535,6 +536,7 @@ function setState(
     closedBy: closing ? (acting?.actor ?? null) : null,
     updatedAt: now,
   });
+  DefaultChecksOps.itemChanged(access.context, row.number, now);
   // A pull request closed or merged: merged, its overlaps row goes; either way the pull requests its
   // check named are checked again.
   if (closing && row.isPull !== 0) {
@@ -966,6 +968,7 @@ function applyIssueEdit(
         title,
         updatedAt: now,
       });
+      DefaultChecksOps.itemChanged(context, row.number, now);
       happened(
         access,
         acting,
@@ -2287,15 +2290,32 @@ function readIssuePage(
   const repoId = context.entity.repoId;
   const row = mustIssueRow(access, number);
   const issue = mustIssue(access, number);
+  const timeline = IssuesSql.selectTimelineWindow(
+    sql,
+    repoId,
+    number,
+    sliceOf(params),
+  );
+  const comments = [
+    ...timeline.head,
+    ...(timeline.middle?.items ?? []),
+    ...timeline.tail,
+  ].flatMap((t) => (t.kind === "comment" ? [t.comment.commentId] : []));
   return {
     issue,
-    viewer: viewerOf(access, acting, row),
-    timeline: IssuesSql.selectTimelineWindow(
-      sql,
-      repoId,
-      number,
-      sliceOf(params),
-    ),
+    viewer: {
+      ...viewerOf(access, acting, row),
+      reacted:
+        acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              sql,
+              "issue-comment",
+              comments,
+              acting.actor.accountId,
+            ),
+    },
+    timeline,
     labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
     milestones: IssuesSql.selectMilestonePicker(
       sql,

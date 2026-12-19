@@ -59,11 +59,11 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
                   {r.pushedAt !== null ? <span>Pushed <Time at={r.pushedAt} />{r.lastPush !== null && r.lastPush.by !== null && <> by <Who name={r.lastPush.by.name} kind={r.lastPush.by.kind} forWhom={r.lastPush.by.forWhom} size={16} /></>}</span> : <span>Nothing pushed yet</span>}
                 </p>
               </div>
-              <p class="rp-side">
-                {r.openPulls > 0
-                  ? <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openPulls, "open pull request")}</a>
-                  : <span class="rp-none">No open pull requests</span>}
-              </p>
+              {r.openPulls > 0 && (
+                <p class="rp-side">
+                  <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openPulls, "open pull request")}</a>
+                </p>
+              )}
             </li>
           ))}
         </ul>
@@ -153,14 +153,17 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   .rp-meta :global(.who a) {
     line-height: 24px;
   }
-  /* What it is, in its own words: one line, the rest in an ellipsis. */
+  /* What it is, in its own words: up to two lines, the rest in an ellipsis. */
   .rp-desc {
     margin: 0;
     font-size: var(--text-sm);
     color: var(--fg-default);
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .rp-side {
     font-size: var(--text-meta);
@@ -182,9 +185,6 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   .rp-open:is(:hover, :focus-visible) {
     color: var(--fg-accent);
     text-decoration: underline;
-  }
-  .rp-none {
-    color: var(--fg-subtle);
   }
   .rp-recent {
     display: flex;
