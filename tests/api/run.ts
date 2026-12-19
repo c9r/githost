@@ -1255,14 +1255,21 @@ async function main() {
           ),
           "a push event for an internal ref",
         );
-        // Paging back: the newest two, then the two before them.
-        const page = await feed(`${q}&limit=2`, rita);
-        const back = await feed(
-          `${q}&limit=2&before=${enc(must(page.older ?? undefined, "older"))}`,
-          rita,
-        );
+        // Paging back, two at a time, to the newest four. A page leaves out what GitHub has no event
+        // for after it's read, so it can be short or empty while older goes on.
+        const back: string[] = [];
+        for (let at: string | null | undefined, n = 0; n < 50; n++) {
+          const page: SysFeed = await feed(
+            `${q}&limit=2${at == null ? "" : `&before=${enc(at)}`}`,
+            rita,
+          );
+          expect(page.events.length <= 2, "a page holds at most its limit");
+          back.unshift(...page.events.map((e) => e.id));
+          at = page.older;
+          if (back.length >= 4 || at == null) break;
+        }
         eq(
-          [...back.events, ...page.events].map((e) => e.id),
+          back.slice(-4),
           all.events.slice(-4).map((e) => e.id),
           "paged back",
         );

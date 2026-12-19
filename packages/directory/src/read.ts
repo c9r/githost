@@ -231,6 +231,24 @@ export function repoByNameQuery(owner: string, name: string): Query<RepoRow[]> {
   };
 }
 
+/**
+ * Whether `owner/name` (as repoByName finds it) is a repository's wiki, which GitHub's REST doesn't
+ * answer as a repository. Asked only for a name ending `.wiki`: an ordinary repository may still have
+ * one it took before wikis. One subrequest.
+ */
+export async function isWikiNamed(
+  r: Reads,
+  owner: string,
+  name: string,
+): Promise<boolean> {
+  const named = repoByNameQuery(owner, name);
+  const rows = await query<{ wiki_of: number | null }>(r, {
+    sql: `SELECT w.wiki_of FROM repos w WHERE w.id = (SELECT id FROM (${named.sql}))`,
+    params: named.params,
+  });
+  return (rows[0]?.wiki_of ?? null) !== null;
+}
+
 export async function repoByName(
   r: Reads,
   owner: string,

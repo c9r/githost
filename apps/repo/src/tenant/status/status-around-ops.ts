@@ -235,4 +235,4 @@ function beside(
   };
 }
 
-export { around, beside, since };
+export { around, beside, requireSelf, since };

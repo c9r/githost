@@ -20,6 +20,7 @@
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
 import type { DurableObjectState, Fetcher } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -122,6 +123,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
 
   constructor(ctx: DurableObjectState, env: EngineEnv) {
     super(ctx, env);
+    noteUnnamed("Container", ctx.id);
     const { container } = ctx;
     if (container === undefined) return;
     const { kv } = ctx.storage;
@@ -269,7 +271,9 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       await ctx.storage.setAlarm(Date.now() + FORGET_AFTER_MS);
       return;
     }
-    const { name } = ctx.id;
+    const name =
+      ctx.id.name ??
+      ctx.storage.kv.get<ContainerLife.Record>(RECORD)?.of.runnerId;
     if (name === undefined) throw new Error("ContainerDomain: no name");
     const { objects } = await env.folders.list({
       prefix: prefixOf(name),
@@ -431,7 +435,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     if (
       part("kind") !== "agent" ||
       typeof runnerId !== "string" ||
-      runnerId !== this.ctx.id.name ||
+      !isNamed(this.env.ContainerDomain, this.ctx.id, runnerId) ||
       !isId(ownerId) ||
       !isId(agentId)
     )

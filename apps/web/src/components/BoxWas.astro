@@ -1,0 +1,15 @@
+---
+/**
+ * Beside a checkbox, what it showed when the form opened. An unticked box isn't sent, so without this a
+ * form that lost the box would read as switching it off; with it, one nobody touched can be left as it
+ * is stored. Read by lib/form-fields.ts `box`.
+ *
+ * @example <BoxWas name="strict" on={strict} />
+ */
+interface Props {
+  name: string;
+  on: boolean;
+}
+const { name, on } = Astro.props;
+---
+<input type="hidden" name={`${name}_was`} value={on ? "on" : "off"} />

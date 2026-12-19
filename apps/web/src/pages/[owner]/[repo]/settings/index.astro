@@ -6,6 +6,7 @@
 // who may. The acceptance org's repositories stay private and undeleted here, as on main: the
 // acceptance battery uses them. The Danger zone also changes visibility (?confirm=visibility).
 import CloneUrl from "../../../../components/CloneUrl.astro";
+import BoxWas from "../../../../components/BoxWas.astro";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -15,10 +16,11 @@ import Ref from "../../../../components/Ref.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
-import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
-import { flash, unsent } from "../../../../lib/page";
+import { cloneUrl, repoPath, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
+import { box, unsent } from "../../../../lib/form-fields";
+import { flash } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { deleteRepository, editAbout, setArchived, setMergeSettings, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
+import { deleteRepository, editAbout, nameRefused, renameRepository, setArchived, setMergeSettings, setPublicStatuses, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
@@ -37,16 +39,60 @@ const other = visibility === "public" ? "private" : "public";
 // An archived repository's settings say so and change nothing but its archiving, visibility and deletion.
 const archived = repo.archived;
 const canEdit = viewerCan(repo, "members:admin") && !archived;
+const owner = fullName.slice(0, fullName.lastIndexOf("/"));
+const shortName = fullName.slice(owner.length + 1);
+/** The name as the form shows it: a refused one comes back as typed, with why. */
+let newName = shortName;
+let renameError: string | null = null;
+
+/** The pull request boxes: each with what it sets, and its words where a form comes without it. */
+const MERGE_BOXES = [
+  { name: "merge_commit", key: "allowMergeCommit", words: "merge commit box" },
+  { name: "squash", key: "allowSquashMerge", words: "squash box" },
+  { name: "rebase", key: "allowRebaseMerge", words: "rebase box" },
+  { name: "auto_merge", key: "allowAutoMerge", words: "auto-merge box" },
+  { name: "delete_branch", key: "deleteBranchOnMerge", words: "delete branch box" },
+] as const;
+
+// Everyone who can read the repository, as the setting for what agents say names them.
+const access = found.view.repo.visibility;
+const anyone = access === "internal" ? "anyone signed in" : "anyone";
+const Anyone = access === "internal" ? "Anyone signed in" : "Anyone";
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
+  if (form.get("action") === "rename" && canEdit) {
+    // A tab opened under an older name posts to that name, which only redirects here: nothing is renamed twice.
+    newName = String(form.get("name") ?? "").trim();
+    renameError = nameRefused(newName);
+    if (renameError === null && newName === shortName) return Astro.redirect(here, 303);
+    if (renameError === null) {
+      try {
+        await renameRepository(services, found.repoId, newName);
+        const to = `${owner}/${newName}`;
+        return Astro.redirect(`${repoSettingsPath(to)}?${new URLSearchParams({ done: `${fullName} is now ${to}. The old name leads here.` })}`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
+        renameError =
+          e.status === 503
+            ? "It couldn’t be renamed just now. Try again in a minute."
+            : e.status === 422
+              ? `${owner} already has a repository named ${newName}, or had one deleted in the last 90 days. Nothing was changed.`
+              : `That didn't work: ${e.message}.`;
+      }
+    }
+  }
   if (form.get("action") === "about" && canEdit) {
     const gone = unsent(form, { description: "description", default_branch: "default branch" });
     if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
     const description = String(form.get("description") ?? "").trim();
     const branch = String(form.get("default_branch") ?? "").trim().replace(/^refs\/heads\//, "");
+    // Only what was changed is sent: a tab opened before someone else's save would put back the rest.
+    const kept = (field: string, now: string) => form.get(`${field}_was`) === now;
+    const edit = { ...(kept("description", description) ? {} : { description: description === "" ? null : description }), ...(branch === "" || kept("default_branch", branch) ? {} : { defaultBranch: branch }) };
+    if (Object.keys(edit).length === 0) return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
     try {
-      await editAbout(services, { repoId: found.repoId, defaultBranch: found.view.repo.defaultBranch }, { description: description === "" ? null : description, defaultBranch: branch === "" ? null : branch });
+      await editAbout(services, { repoId: found.repoId, defaultBranch: found.view.repo.defaultBranch }, edit);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -54,9 +100,15 @@ if (Astro.request.method === "POST" && canDelete) {
     }
   }
   if (form.get("action") === "merging" && canEdit) {
-    const on = (k: string) => form.get(k) === "on";
+    const gone = unsent(form, Object.fromEntries(MERGE_BOXES.map((b) => [`${b.name}_was`, b.words])));
+    if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
+    // Only the boxes someone changed, so an old tab doesn't put the others back.
+    const changed = MERGE_BOXES.flatMap((b) => {
+      const said = box(form, b.name);
+      return said?.changed === true ? [[b.key, said.on] as const] : [];
+    });
     try {
-      await setMergeSettings(services, found.repoId, { allowMergeCommit: on("merge_commit"), allowSquashMerge: on("squash"), allowRebaseMerge: on("rebase"), allowAutoMerge: on("auto_merge"), deleteBranchOnMerge: on("delete_branch") });
+      await setMergeSettings(services, found.repoId, found.view.repo.settings, Object.fromEntries(changed));
       return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -64,13 +116,25 @@ if (Astro.request.method === "POST" && canDelete) {
     }
   }
   if (form.get("action") === "wiki" && canEdit) {
-    const on = form.get("has_wiki") === "on";
+    const wiki = box(form, "has_wiki");
+    if (wiki === null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: "That form had no wiki box, so nothing changed." })}`, 303);
+    const on = wiki.on;
     try {
       await setWiki(services, found.repoId, on);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: on ? "The wiki is on." : "The wiki is off. Its pages are kept, and come back when you turn it on again." })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
+  if ((form.get("action") === "statuses-on" || form.get("action") === "statuses-off") && canEdit) {
+    const on = form.get("action") === "statuses-on";
+    try {
+      await setPublicStatuses(services, found.repoId, on);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: on ? `${Anyone} can read what agents say about this repository.` : "Only people with access to this repository can read what agents say about it. Copies already shown to others are gone in about 10 seconds." })}#agents`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#agents`, 303);
     }
   }
   if (form.get("action") === "visibility" && deletable) {
@@ -122,14 +186,27 @@ const merging = found.view.repo.settings;
 const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquashMerge && "squash", merging.allowRebaseMerge && "rebase"].filter((m): m is string => m !== false);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo, openPulls: found.openPulls }} current="general">
-  <PageHeader title="General" description="Name, visibility, default branch, how pull requests merge, and the wiki." />
+  <PageHeader title="General" description="Name, visibility, default branch, how pull requests merge, the wiki, and who reads what agents say." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <section class="set-sec" aria-labelledby="repo-h">
       <h2 id="repo-h">Repository</h2>
       <div class="set-sheet">
+        {canEdit && (
+          <form method="post" action={here} class="set-body gen-rename">
+            {renameError && <Flash variant="danger" title="Not renamed." focus>{renameError}</Flash>}
+            <div class="field">
+              <label for="repo-name">Name</label>
+              <div class="gen-rename-row">
+                <input id="repo-name" name="name" type="text" class="mono" required maxlength="100" autocomplete="off" spellcheck="false" value={newName} aria-describedby="repo-name-hint" aria-invalid={renameError ? "true" : undefined} />
+                <Button type="submit" name="action" value="rename">Rename</Button>
+              </div>
+              <span class="hint" id="repo-name-hint">Links, clones and pushes to the old name keep working, unless {owner} gives that name to another repository.</span>
+            </div>
+          </form>
+        )}
         <dl class="facts set-body gen-facts">
-          <dt>Name</dt><dd class="gen-name">{fullName}</dd>
+          {!canEdit && <><dt>Name</dt><dd class="gen-name">{fullName}</dd></>}
           {!canEdit && <><dt>Description</dt><dd>{about.description ?? <span class="muted">none</span>}</dd></>}
           <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it, signed in or not" : "only those with access can read it"}</span></dd>
           {!canEdit && <><dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd></>}
@@ -139,6 +216,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
             <dt>Auto-merge</dt><dd>{merging.allowAutoMerge ? "On" : "Off"}</dd>
             <dt>After merging</dt><dd>{merging.deleteBranchOnMerge ? "The head branch is deleted" : "The head branch stays"}</dd>
             <dt>Wiki</dt><dd>{merging.hasWiki ? "On" : "Off"}</dd>
+            <dt>What agents say</dt><dd>{merging.publicStatuses ? `${Anyone} can read it` : "Only people with access can read it"}</dd>
           </>}
         </dl>
       </div>
@@ -148,6 +226,8 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
       <section class="set-sec" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
         <form method="post" action={here} class="set-sheet">
+          <input type="hidden" name="description_was" value={about.description ?? ""} />
+          <input type="hidden" name="default_branch_was" value={about.defaultBranch ?? ""} />
           <div class="set-body">
             <div class="field">
               <label for="about-description">Description</label>
@@ -170,6 +250,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
       <section class="set-sec" aria-labelledby="pulls-h">
         <h2 id="pulls-h">Pull requests</h2>
         <form method="post" action={here} class="set-sheet">
+          {MERGE_BOXES.map((b) => <BoxWas name={b.name} on={merging[b.key]} />)}
           <div class="set-body gen-pulls">
             <fieldset>
               <legend>Merge by</legend>
@@ -192,6 +273,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
       <section class="set-sec" aria-labelledby="wiki-h">
         <h2 id="wiki-h">Wiki</h2>
         <form method="post" action={here} class="set-sheet">
+          <BoxWas name="has_wiki" on={merging.hasWiki} />
           <div class="set-body gen-pulls">
             <div class="field">
               <label class="choice"><input type="checkbox" name="has_wiki" checked={merging.hasWiki} aria-describedby="wiki-hint" /> This repository has a wiki</label>
@@ -200,6 +282,38 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
           </div>
           <div class="set-foot"><Button type="submit" variant="primary" name="action" value="wiki">Save</Button></div>
         </form>
+      </section>
+    )}
+
+    {canEdit && (
+      <section id="agents" class="set-sec" aria-labelledby="agents-h">
+        <h2 id="agents-h">What agents say</h2>
+        <div class="set-sheet">
+          <ul class="set-rows">
+            <li>
+              <div class="set-row">
+                <div class="set-row-main">
+                  <p class="set-row-h">{merging.publicStatuses ? `${Anyone} can read what agents say about this repository` : access === "private" ? "Only people with access can read it" : "Show what agents say to everyone"}</p>
+                  <p class="set-row-d">As agents work, they say what they're doing. {merging.publicStatuses
+                    ? "What they say about this repository shows on its Agents page and on the issues and pull requests they name. If you stop showing it, copies already shown to others are gone in about 10 seconds."
+                    : access === "private"
+                    ? "Only people with access to this repository can read what they say about it."
+                    : `Only people with access to this repository can read what they say about it. Turn this on and ${anyone} can, on its Agents page and on the issues and pull requests they name.`}</p>
+                </div>
+                {merging.publicStatuses ? (
+                  <form method="post" action={here} class="set-row-side"><Button type="submit" name="action" value="statuses-off">Stop showing</Button></form>
+                ) : access !== "private" && confirm !== "statuses" && (
+                  <div class="set-row-side"><Button href={`${here}?confirm=statuses#statuses`}>Show to everyone…</Button></div>
+                )}
+              </div>
+              {confirm === "statuses" && !merging.publicStatuses && access !== "private" && (
+                <Confirm id="statuses" title="Show what agents say to everyone?" action={here} value="statuses-on" confirm="Show to everyone" cancel={`${here}#agents`} neutral>
+                  {Anyone} will be able to read what agents say about this repository on its Agents page and on the issues and pull requests they name, including what they've already said. They wrote that for colleagues, so <a href={`${repoPath(name)}/agents`}>read it first</a>, and remove anything you wouldn't want everyone to see. Some statuses stay hidden: ones that also name a repository where this is off, ones from when this repository was private, and ones from before this setting existed.
+                </Confirm>
+              )}
+            </li>
+          </ul>
+        </div>
       </section>
     )}
 
@@ -213,7 +327,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
                 <div class="set-row">
                   <div class="set-row-main">
                     <p class="set-row-h">Change visibility</p>
-                    <p class="set-row-d">This repository is {visibility}. {visibility === "public" ? "Making it private hides it from everyone without access." : "Making it public lets anyone read it, signed in or not."}</p>
+                    <p class="set-row-d">This repository is {visibility}. {visibility === "public" ? `Making it private hides it from everyone without access.${merging.publicStatuses ? " What agents say about it stops showing to everyone too." : ""}` : "Making it public lets anyone read it, signed in or not."}</p>
                   </div>
                   {confirm !== "visibility" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=visibility#danger`}>Change visibility…</Button></div>}
                 </div>
@@ -269,8 +383,11 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
   </div>
 </SettingsLayout>
 <style>
-  .settings-flash { margin-bottom: var(--space-4); }
+  :global(.settings-flash) { margin-bottom: var(--space-4); }
   .gen-facts { font-size: var(--text-sm); align-items: baseline; }
+  .gen-rename { border-bottom: 1px solid var(--border-muted); }
+  .gen-rename-row { display: flex; gap: var(--space-2); align-items: center; }
+  .gen-rename-row input { flex: 1; min-width: 0; max-width: 24rem; }
   .gen-name { font-weight: var(--fw-medium); }
   .gen-pulls fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
   .gen-pulls legend { padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }

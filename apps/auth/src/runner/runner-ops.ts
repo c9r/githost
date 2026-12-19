@@ -20,6 +20,7 @@
 // them the account row and the runner rows are read afresh, and the writes run in the synchronous
 // stretch that follows.
 import { HttpError } from "@githost/lib/http-error";
+import * as CodespacesClaudeClient from "@githost/repo/codespaces-claude-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -461,23 +462,71 @@ function pickContainer(
 }
 
 /**
+ * Whether the agent's model calls would have a credential, decided as api decides each one (runner-protocol.ts
+ * claude()), so a start never says yes to an agent whose first call is refused: the owner's Codespaces secret that's
+ * for this agent; a secret that isn't for it is a no, whatever else there is; then the old key, or the operator's
+ * token. One call, to the owner's keys object. It not answering is said as that, never as there being none.
+ */
+async function credentialFor(
+  access: Account.ContextAccess,
+  agentId: number,
+): Promise<{
+  readonly has: boolean;
+  readonly notChosen?: string | undefined;
+}> {
+  const { context, rid } = access;
+  const { accountId } = context.entity;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "codespaces-claude",
+    aud: ["repo"],
+    acting: { for: accountId },
+    rid,
+  });
+  let secret: Awaited<ReturnType<typeof CodespacesClaudeClient.kept>>;
+  try {
+    secret = await CodespacesClaudeClient.kept(
+      { KeysDomain: context.env.KeysDomain, token },
+      { accountId },
+      { agentId },
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) throw error;
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message:
+        "githost couldn't check for a Claude credential for this agent, so it didn't start. Try again shortly",
+    });
+  }
+  if (secret.kept) return { has: true };
+  if (secret.notChosen !== undefined)
+    return { has: false, notChosen: secret.notChosen };
+  return {
+    has:
+      ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
+      Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId),
+  };
+}
+
+/**
  * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
  * otherwise). A named runner is answered as it stands if it's here and not removed, and `by` may start
  * agents on it (Runner.mayStartOn): a computer takes whoever registered it, those on its list, and an
  * agent of this owner's whose own session runs on it. `githost` (CONTAINER_RUNNER) is the agent's
  * own container, or a refusal saying why there's none. None named is the agent's own container when
- * this instance runs them (AGENT_CONTAINERS) and the owner has given a Claude key for it to run on:
+ * this instance runs them (AGENT_CONTAINERS) and there's a Claude credential for it to run on (credentialFor, 1):
  * a computer runs what's started there by name, never by default, so an owner's computer doesn't
  * quietly take every agent started by one running on it. Else the computer `by`'s session runs on
  * while it has room, so helpers start beside the agent that starts them; else one of the owner's
  * computers `by` may start on (Runner.choose). A revoked owner, or one with neither, answers none.
  */
-function pickRunner(
+async function pickRunner(
   access: Account.ContextAccess,
   body: Runner.PickBody,
   now: number,
-): Runner.Pick {
+): Promise<Runner.Pick> {
   const { caller, context } = access;
   if (
     caller.kind !== "claims" ||
@@ -486,6 +535,22 @@ function pickRunner(
     caller.opened.claims.acting.id !== body.agentId
   )
     throw forbidden("A pick is for the agent the start acts for");
+  // Asked only where the answer could be the container; a computer named runs on the Claude signed in there.
+  const contained =
+    body.runner === Runner.CONTAINER_RUNNER ||
+    // A resumed or renewed session names the agent's own container by its id.
+    (body.runner !== null &&
+      RunnerSql.selectByAgent(
+        context.sql,
+        context.entity.accountId,
+        body.agentId,
+      )?.id === body.runner);
+  const credential =
+    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
+    (body.runner === null || contained)
+      ? await credentialFor(access, body.agentId)
+      : undefined;
+  // Everything below is read after the await.
   const agent = AgentsSql.selectOwned(context.sql, body.agentId);
   if (agent === undefined || !agent.made || agent.revokedAt !== null)
     throw new HttpError({
@@ -496,23 +561,11 @@ function pickRunner(
   if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
     return { picked: false, why: "none" };
   const { accountId } = context.entity;
-  const container =
-    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
-    (ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
-      Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId));
-  if (body.runner === Runner.CONTAINER_RUNNER)
+  const container = credential?.has === true;
+  if (contained)
     return container
       ? pickContainer(context, body, now)
-      : {
-          picked: false,
-          why: "no-container",
-          because: Claude.containersOn(context.env.AGENT_CONTAINERS)
-            ? "no-key"
-            : "off",
-          owner: context.entity.login,
-          ownerType:
-            context.entity.type === "Organization" ? "Organization" : "User",
-        };
+      : noContainer(context, credential);
   const loads = RunnerSql.selectLoads(context.sql, accountId);
   const beside = RunnerSql.selectPlacement(
     context.sql,
@@ -538,19 +591,38 @@ function pickRunner(
   if (body.runner === null) {
     const allowed = loads.filter(may);
     const first = loads[0];
+    // No computer either: the secret they have, not "set one".
+    if (first === undefined && credential?.notChosen !== undefined)
+      return noContainer(context, credential);
     return allowed.length === 0 && first !== undefined
       ? notAllowed(context, first.runner)
       : Runner.choose(allowed, now);
   }
-  // A resumed or renewed session's runner may be the agent's own container.
-  const own = RunnerSql.selectByAgent(context.sql, accountId, body.agentId);
-  if (own !== undefined && own.id === body.runner && own.revokedAt === null)
-    return pickContainer(context, body, now);
   const named = loads.find((load) => load.runner.id === body.runner);
   if (named === undefined) return { picked: false, why: "none" };
   return may(named)
     ? Runner.pickedOf(named, now)
     : notAllowed(context, named.runner);
+}
+
+/** A start refused in githost's container, saying why; `credential` is undefined where this instance runs none. */
+function noContainer(
+  context: Account.Context,
+  credential: { readonly notChosen?: string | undefined } | undefined,
+): Runner.Pick {
+  const because =
+    credential === undefined
+      ? { because: "off" as const }
+      : credential.notChosen === undefined
+        ? { because: "no-key" as const }
+        : { because: "not-chosen" as const, secret: credential.notChosen };
+  return {
+    picked: false,
+    why: "no-container",
+    ...because,
+    owner: context.entity.login,
+    ownerType: context.entity.type === "Organization" ? "Organization" : "User",
+  };
 }
 
 /** A start refused on a computer, saying whose it is and who can allow it. */
