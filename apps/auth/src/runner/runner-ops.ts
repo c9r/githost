@@ -20,6 +20,9 @@
 // them the account row and the runner rows are read afresh, and the writes run in the synchronous
 // stretch that follows.
 import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import * as CodespacesClaudeClient from "@githost/repo/codespaces-claude-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type * as Account from "../account/account.ts";
@@ -36,6 +39,7 @@ import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import { signService } from "../sign.ts";
 import * as Runner from "./runner.ts";
+import type * as RunnerActor from "./runner-actor.ts";
 import * as RunnerSql from "./runner-sql.ts";
 
 const invalid = (message: string): HttpError =>
@@ -335,13 +339,93 @@ async function removeRunner(
   await requireRunnerRole(access, "owner");
   const entity = requireLiveOwner(access.context);
   requireComputer(access.context, { accountId: entity.accountId, id });
-  const runner = RunnerSql.revoke(
-    access.context.sql,
+  const runner = revokeRow(
+    access.context,
     { accountId: entity.accountId, id },
     now,
     "owner",
   );
   if (runner === undefined) throw noSuchRunner();
+}
+
+/**
+ * Revoke a live runner's row, and queue its RunnerQueue's revoke (runner/removed) in the same
+ * transaction: every path that removes a runner comes through here, so its queue always hears of it,
+ * whatever becomes of the caller that revokes the queue itself after. Undefined, and nothing queued,
+ * when there's no such live runner.
+ */
+function revokeRow(
+  context: Account.Context,
+  ref: Runner.Ref,
+  now: number,
+  by: Runner.RevokedBy,
+): Runner.Val | undefined {
+  return context.storage.transactionSync(() => {
+    const runner = RunnerSql.revoke(context.sql, ref, now, by);
+    if (runner !== undefined) queueRemoved(context, { runnerId: runner.id });
+    return runner;
+  });
+}
+
+/** Queue a removed runner's queue revoke, now or after `scheduled`. */
+function queueRemoved(
+  context: Account.Context,
+  ref: { readonly runnerId: string },
+  attempt?: number,
+  scheduled?: number,
+): void {
+  const message: RunnerActor.RemovedMessage = {
+    type: "runner/removed",
+    runnerId: ref.runnerId,
+    ...(attempt === undefined ? {} : { attempt }),
+  };
+  QueueSql.enqueue(context.sql, message, {
+    priority: Queue.PRIORITY_FOREGROUND,
+    scheduled,
+  });
+}
+
+/**
+ * The runner/removed message: revoke the removed runner's RunnerQueue (1), on a service seal from auth
+ * (`runner-removed`) acting for this account, its owner. The revoke closes the computer's socket and
+ * the queue hands it nothing more; it's idempotent, so a repeat is harmless. Never throws: a queue that
+ * isn't there (404) has nothing to close; anything else is tried again by a successor, with backoff
+ * up to Runner.REMOVED_RETRY_CAP_MS, until the queue has it.
+ */
+async function closeQueue(
+  context: Account.Context,
+  message: RunnerActor.RemovedMessage,
+): Promise<void> {
+  const ref = { runnerId: message.runnerId };
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "runner-removed",
+      aud: ["repo"],
+      acting: { for: context.entity.accountId },
+      rid: crypto.randomUUID(),
+    });
+    await RunnerQueueClient.revoke(
+      { RunnerQueueDomain: context.env.RunnerQueueDomain, token },
+      ref,
+    );
+    return;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) {
+      console.error("runner/removed: no queue to close", error);
+      return;
+    }
+    console.error("runner/removed: failed", error);
+  }
+  const attempt = message.attempt ?? 0;
+  context.storage.transactionSync(() =>
+    queueRemoved(
+      context,
+      ref,
+      attempt + 1,
+      Date.now() + Runner.removedRetryMs(attempt),
+    ),
+  );
 }
 
 /**
@@ -402,7 +486,7 @@ async function leaveRunner(
     context,
     RunnerSql.selectByHash(context.sql, hash),
   );
-  if (RunnerSql.revoke(context.sql, runner, now, "self") === undefined)
+  if (revokeRow(context, runner, now, "self") === undefined)
     throw badCredentials();
 }
 
@@ -779,6 +863,7 @@ async function changeAllowed(
 
 export {
   changeAllowed,
+  closeQueue,
   listAllowed,
   containerAgentOf,
   getRunner,
