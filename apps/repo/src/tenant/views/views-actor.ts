@@ -1,6 +1,6 @@
 // The views aspect's queued work: one delivery per home at a time, under the cursor's due_at mark
 // (views-ops.ts scheduleDelivery).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
 import * as AgentReachOps from "./agent-reach-ops.ts";
 import * as ViewsOps from "./views-ops.ts";
@@ -51,6 +51,8 @@ async function receiveViewsMessage(
       );
     case "views/agent-reach":
       return AgentReachOps.write(access.context, Date.now());
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
