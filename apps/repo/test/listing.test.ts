@@ -13,6 +13,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
+import { AGENT_IDS } from "@githost/directory/read";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -1304,6 +1305,114 @@ describe("the owner's listing row", () => {
         await personSeal(),
       ),
     ).toEqual({ agents: [], next: null, total: 0 });
+  });
+
+  it("lists agents by when each spoke whichever range their ids are from, and an agent reads all those below it", async () => {
+    // Agents' ids started at 2^40 (LEGACY_AGENT_IDS) and now start at 2^30: one team holds both.
+    const NEW = AGENT_IDS + 500;
+    const row = (id: number, name: string, chain: number[], at: number) =>
+      within((sql) => {
+        ListingSql.insert(sql, A.person, {
+          accountId: id,
+          login: "mona/" + name,
+          name,
+          at: 1,
+        });
+        ListingSql.setChain(sql, A.person, id, chain);
+        ListingSql.setStatus(
+          sql,
+          id,
+          { id: at, text: name + " spoke", issue: null, at },
+          at,
+        );
+      });
+    const tell = (id: number, name: string, chain: number[]) =>
+      deliver(id, [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 1,
+          accountId: id,
+          login: "mona/" + name,
+          kind: "Bot",
+          ownerId: A.person,
+          name,
+        },
+        { type: "account/chain", seq: 2, at: 2, accountId: id, chain },
+      ]);
+    const team: [number, string, number[], number][] = [
+      [AGENT, "old-lead", [A.person], 10],
+      [NEW, "new-head", [AGENT, A.person], 40],
+      [CHILD, "old-head", [AGENT, A.person], 30],
+      [NEW + 1, "new-worker", [NEW, AGENT, A.person], 20],
+      [CHILD + 1, "old-worker", [NEW, AGENT, A.person], 50],
+      [NEW + 2, "new-other", [A.person], 60],
+    ];
+    for (const [id, name, chain] of team) await tell(id, name, chain);
+    for (const [id, name, chain, at] of team) await row(id, name, chain, at);
+    await deliver(AGENT, [
+      {
+        type: "account/grant",
+        seq: 3,
+        at: 3,
+        accountId: AGENT,
+        version: 3,
+        grant: null,
+        stopped: null,
+      },
+    ]);
+    const page = async (more: string, seal: Promise<string>) => {
+      const res = await call(
+        "GET",
+        "/agents/listing?sort=status" + more,
+        await seal,
+      );
+      expect(res.status).toBe(200);
+      return res.json<Listing.Page>();
+    };
+    const ids = (p: Listing.Page) => p.agents.map((a) => a.accountId);
+    const all = [NEW + 2, CHILD + 1, NEW, CHILD, NEW + 1, AGENT];
+    expect(ids(await page("", personSeal()))).toEqual(all);
+    // A page at a time, across both ranges.
+    const walked: number[] = [];
+    for (let after = ""; ;) {
+      const p = await page("&limit=1" + after, personSeal());
+      walked.push(...ids(p));
+      if (p.next === null) break;
+      after = "&after=" + p.next;
+    }
+    expect(walked).toEqual(all);
+    // Those one made: an old agent's, and a new one's.
+    const madeBy = async (id: number) =>
+      ids(await page("&creator=" + String(id), personSeal()));
+    expect(await madeBy(AGENT)).toEqual([NEW, CHILD]);
+    expect(await madeBy(NEW)).toEqual([CHILD + 1, NEW + 1]);
+    // The lead reads the words of every agent below it, its agents' agents too; another's are withheld.
+    const lead = testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "agent",
+        id: AGENT,
+        login: "mona/old-lead",
+        owner: A.person,
+        chain: [A.person],
+        token: null,
+        credential: { kind: "token", id: "t-agent", expiresAt: null },
+        session: null,
+        grantVersion: 3,
+      },
+    });
+    expect(
+      (await page("", lead)).agents.map((a) => [a.login, a.statusWithheld]),
+    ).toEqual([
+      ["new-other", true],
+      ["old-worker", false],
+      ["new-head", false],
+      ["old-head", false],
+      ["new-worker", false],
+      ["old-lead", false],
+    ]);
   });
 
   it("keeps a retired agent's last words among the others', for whoever read them before", async () => {
