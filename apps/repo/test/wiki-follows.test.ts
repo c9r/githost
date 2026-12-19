@@ -9,6 +9,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type { Principal, Sub } from "@githost/lib/claims";
 import { beforeEach, describe, expect, it } from "vitest";
+import * as PacksActor from "../src/packs/packs-actor.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -43,7 +44,13 @@ const roleKey = (repoId: number, accountId: number): string =>
 let tells = false;
 let answers = true;
 
+/** Whose storage stopped counting, in order; and the packs each repository has. */
+const gone: number[] = [];
+const packs = new Map<string, string[]>();
+
 beforeEach(() => {
+  gone.length = 0;
+  packs.clear();
   roles.clear();
   tells = false;
   answers = true;
@@ -87,7 +94,37 @@ async function wire(repoId: number): Promise<void> {
           grant: null,
         }),
         reserve: async () => ({ ok: true, reservationId: "r" }),
-        settle: () => Promise.resolve(),
+        settle: async (_tenant, x) => {
+          if (x.gone === true) gone.push(x.repoId);
+        },
+        // Nothing of the owner's is kept here: it takes what it's sent.
+        deliver: async (_tenant, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
+        audit: () => Promise.resolve(),
+        unlist: () => Promise.resolve(),
+      },
+      engine: {
+        ...real.engine,
+        listPacks: async (repo, _cursor, kind) => ({
+          objects:
+            kind === undefined
+              ? (packs.get(repo) ?? []).map((key) => ({
+                  key,
+                  uploaded: 0,
+                  size: 1,
+                }))
+              : [],
+          cursor: null,
+        }),
+        deletePacks: async (repo, keys) => {
+          packs.set(
+            repo,
+            (packs.get(repo) ?? []).filter((k) => !keys.includes(k)),
+          );
+          return keys.length;
+        },
       },
       wikis: {
         construct: (wikiId, body) => wikis.construct(wikiId, body),
@@ -95,6 +132,7 @@ async function wire(repoId: number): Promise<void> {
           tells
             ? wikis.sync(wikiId, s)
             : Promise.reject(new Error("not told, by this test")),
+        purge: (wikiId, parentId) => wikis.purge(wikiId, parentId),
         state: (parentId) =>
           answers
             ? wikis.state(parentId)
@@ -152,9 +190,12 @@ interface Pair {
 }
 
 /** A repository of acme's with a wiki, both wired. */
-async function withWiki(visibility: Repo.Visibility): Promise<Pair> {
+async function withWiki(
+  visibility: Repo.Visibility,
+  named?: string,
+): Promise<Pair> {
   const repoId = next++;
-  const name = "follows-" + String(repoId);
+  const name = named ?? "follows-" + String(repoId);
   await addRepo(env.directory, {
     ownerId: OWNER.id,
     owner: "acme",
@@ -382,5 +423,146 @@ describe("a wiki follows its repository", () => {
       await status(OTHER, p.wikiId, "PATCH", "/", { visibility: "public" }),
     ).toBe(404);
     expect(CLOSED).toContain(await status(null, p.wikiId));
+  });
+
+  /** Its queue run until it's done, with every wait over but the restore window's end. */
+  const drain = async (repoId: number): Promise<void> => {
+    for (let i = 0; i < 12; i++)
+      await runInDurableObject(
+        domain(repoId),
+        async (instance: RepoDomain, state: DurableObjectState) => {
+          const q = state.storage.sql;
+          if (
+            q
+              .exec("SELECT 1 FROM sqlite_master WHERE name = 'actor_queue'")
+              .toArray().length === 0
+          )
+            return;
+          q.exec(
+            "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL WHERE type != 'repo/purge'",
+          );
+          q.exec(
+            "UPDATE repo_deletion SET purged_at = purged_at - ?",
+            PacksActor.PURGE_GRACE_MS,
+          );
+          await instance.alarm();
+        },
+      );
+  };
+
+  /** The directory's rows for both, by id. */
+  const listed = async (p: Pair) =>
+    (
+      await env.directory
+        .prepare("SELECT id, state FROM repos WHERE id IN (?, ?) ORDER BY id")
+        .bind(p.repoId, p.wikiId)
+        .all<{ id: number; state: string }>()
+    ).results.map((r) => [r.id, r.state]);
+
+  const exists = (repoId: number): Promise<boolean> =>
+    sql(
+      repoId,
+      (s) =>
+        s.exec("SELECT 1 FROM sqlite_master WHERE name = 'repo'").toArray()
+          .length > 0,
+    );
+
+  it("is listed as deleted and as ready again with its repository", async () => {
+    const p = await withWiki("private");
+    expect(await listed(p)).toEqual([
+      [p.repoId, "ready"],
+      [p.wikiId, "ready"],
+    ]);
+    expect(await status(OWNER, p.repoId, "DELETE")).toBe(204);
+    await drain(p.repoId);
+    expect(await listed(p)).toEqual([
+      [p.repoId, "deleted"],
+      [p.wikiId, "deleted"],
+    ]);
+    expect(await status(OWNER, p.repoId, "POST", "/restore")).toBe(200);
+    await drain(p.repoId);
+    expect(await listed(p)).toEqual([
+      [p.repoId, "ready"],
+      [p.wikiId, "ready"],
+    ]);
+  });
+
+  it("is purged with its repository: its packs, its object and its name", async () => {
+    const p = await withWiki("private");
+    const key = (id: number): string => `r${String(id)}/a.pack`;
+    for (const id of [p.repoId, p.wikiId])
+      packs.set("r" + String(id), [key(id)]);
+    const name = "follows-" + String(p.repoId);
+    expect(await status(OWNER, p.repoId, "DELETE")).toBe(204);
+    await drain(p.repoId);
+    // Deleted, not purged: the wiki keeps everything, as its repository does.
+    await drain(p.wikiId);
+    expect(await exists(p.wikiId)).toBe(true);
+    expect(packs.get("r" + String(p.wikiId))).toEqual([key(p.wikiId)]);
+    // As a make that died before the repository wrote down which its wiki is: the directory knows.
+    await sql(p.repoId, (s) => {
+      s.exec("UPDATE repo SET wiki_id = NULL");
+    });
+    expect(await status(OWNER, p.repoId, "POST", "/purge", {})).toBe(202);
+    await drain(p.repoId);
+    await drain(p.wikiId);
+    expect(await exists(p.repoId)).toBe(false);
+    expect(await exists(p.wikiId)).toBe(false);
+    expect(await status(OWNER, p.repoId)).toBe(404);
+    expect(await status(OWNER, p.wikiId)).toBe(404);
+    expect([...packs.values()]).toEqual([[], []]);
+    expect(gone.toSorted((a, b) => a - b)).toEqual([p.repoId, p.wikiId]);
+    expect(await listed(p)).toEqual([]);
+    // A new repository by the name has a wiki of its own.
+    const again = await withWiki("private", name);
+    expect(again.wikiId).not.toBe(p.wikiId);
+    expect(await status(OWNER, again.wikiId)).toBe(200);
+  });
+
+  it("is purged with its repository though it was deleted by itself, its own window still open", async () => {
+    const p = await withWiki("private");
+    // As a wiki deleted when one could be: its own deletion row, restorable for a long time yet.
+    await sql(p.wikiId, (s) => {
+      s.exec(
+        "INSERT INTO repo_deletion (repo_id, started_at, restorable_until, by_id, last_seq) VALUES (?, 1, ?, NULL, 0)",
+        p.wikiId,
+        Date.now() + 90 * 86_400_000,
+      );
+    });
+    expect(await status(OWNER, p.repoId, "DELETE")).toBe(204);
+    await drain(p.repoId);
+    expect(await status(OWNER, p.repoId, "POST", "/purge", {})).toBe(202);
+    await drain(p.repoId);
+    await drain(p.wikiId);
+    expect(await exists(p.wikiId)).toBe(false);
+    // Told again, as by a step that ran twice: it's gone, which the repository takes as done.
+    await wikiPort(env).purge(p.wikiId, p.repoId);
+  });
+
+  it("a purge is taken from its own repository only", async () => {
+    const p = await withWiki("private");
+    const purge = async (who: Sub, iss: "auth" | "repo", parentId: number) => {
+      const res = await domain(p.wikiId).fetch("https://repo/wiki/purge", {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss,
+              key:
+                iss === "repo" ? TEST_KEYS.repoPrivate : TEST_KEYS.authPrivate,
+              sub: who,
+            })),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ parentId }),
+      });
+      await res.body?.cancel();
+      return res.status;
+    };
+    const between: Sub = { kind: "service", purpose: "wiki", anonymous: true };
+    expect([401, 403]).toContain(await purge(OWNER, "auth", p.repoId));
+    expect(await purge(between, "repo", p.repoId + 1000)).toBe(422);
+    expect(await status(OWNER, p.wikiId)).toBe(200);
   });
 });

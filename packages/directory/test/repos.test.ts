@@ -326,6 +326,23 @@ void describe("deleted repositories (the restore window)", () => {
     );
   });
 
+  void it("takes a repository's wiki with it, and lists the repository alone", async () => {
+    const { w, octo } = await fresh();
+    const id = await ready(w, octo, "cat");
+    const claim = await claimWiki(w, id);
+    assert.ok(claim !== undefined);
+    const wiki = claim.id;
+    await settleRepo(w, wiki);
+    assert.equal(await markDeleted(w, id, 1000, octo), true);
+    assert.equal(await repoByName(w.reads, "octo", "cat.wiki"), undefined);
+    assert.deepEqual(
+      (await deletedRepos(w.reads, octo, undefined, 10)).items.map((r) => r.id),
+      [id],
+    );
+    assert.equal(await restoreRepo(w, id), true);
+    assert.equal((await repoByName(w.reads, "octo", "cat.wiki"))?.id, wiki);
+  });
+
   void it("doesn't count deleted ones against the plan, and the sweep leaves them alone", async () => {
     const { w, octo } = await fresh();
     const id = await ready(w, octo, "one");
