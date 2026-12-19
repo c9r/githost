@@ -117,8 +117,10 @@ import {
   checkSignedIn,
   guardSignIn,
   rollBack,
+  rolledBackWhy,
   wayBack,
   type Before,
+  type RolledBack,
 } from "./selfhost/token-guard.ts";
 import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
@@ -1584,7 +1586,7 @@ else
           ? s.versions[0]!.id
           : undefined,
     });
-const rollBackTo = async (workers: readonly string[]): Promise<string[]> =>
+const rollBackTo = async (workers: readonly string[]): Promise<RolledBack> =>
   rollBack(
     workers.map((w) => before.get(w) ?? { worker: w, version: undefined }),
     async (args) => {
@@ -1661,13 +1663,13 @@ if (guardToken !== undefined) {
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
     say(
-      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so ${only === undefined ? "every Worker" : workerName(only)} went back.${asked}` })}`,
+      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `${rolledBackWhy(`Sign-in stopped working during the changeover (${failing.name}, ${failing.detail})`, back)}${asked}` })}`,
     );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
-        ...back.map((l) => `  ${l}`),
+        ...back.lines.map((l) => `  ${l}`),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
@@ -1985,7 +1987,7 @@ async function resume(): Promise<void> {
         [
           `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
           "Rolled back, the last uploaded first:",
-          ...back.map((l) => `  ${l}`),
+          ...back.lines.map((l) => `  ${l}`),
         ].join("\n"),
       );
     }
@@ -2006,7 +2008,7 @@ async function resume(): Promise<void> {
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
-        ...back.map((l) => `  ${l}`),
+        ...back.lines.map((l) => `  ${l}`),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
