@@ -768,6 +768,47 @@ describe("the Inbox's edge", () => {
     expect(fake.calls).toContain("roles");
   });
 
+  it("lists what's ready however many newer threads there are, with the account's notices and no messages", async () => {
+    const name = await fresh("person");
+    await deliver(
+      name,
+      delivery(501, { event: "ready-review", reason: "review_requested" }),
+    );
+    await settle(name);
+    await deliver(
+      name,
+      delivery(502, {
+        event: "ready-notice",
+        reason: "account",
+        repo: null,
+        actor: null,
+        subject: {
+          type: "AccountNotice",
+          title: "A budget is spent",
+          url: "/settings/billing",
+        },
+      }),
+    );
+    await settle(name);
+    for (const n of [503, 504, 505]) {
+      await deliver(
+        name,
+        delivery(n, { event: "ready-" + String(n), reason: "subscribed" }),
+      );
+      await settle(name);
+    }
+    const titles = async (query: string) =>
+      (await threadsOf(name, "person", query)).threads.map(
+        (t) => t.subject.title,
+      );
+    // Newest first, two to a page: what's ready isn't on the first page of the whole list.
+    expect(await titles("?limit=2")).toEqual(["Issue 505", "Issue 504"]);
+    expect(await titles("?ready=true&limit=2")).toEqual([
+      "A budget is spent",
+      "Issue 501",
+    ]);
+  });
+
   it("takes a message from anyone, its own account and a stranger included, as a Message thread", async () => {
     const name = inboxName("person");
     // The directory names person a person: a message reaches them, from their own agents or anyone.

@@ -46,7 +46,7 @@ const lines = said.slice(0, SHOWN).map((x) => {
               <span class="on-it-words">{x.text}</span>
             </summary>
             <div class="on-it-whole">
-              <p><StatusText text={x.text} home={repo} /></p>
+              <p><StatusText text={x.text} home={repo} within={repo} /></p>
               <p class="on-it-page"><a href={x.href}>{x.shown}'s page</a></p>
             </div>
           </details>

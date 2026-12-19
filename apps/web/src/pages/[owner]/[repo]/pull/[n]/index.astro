@@ -35,7 +35,7 @@ import { abilities, askedToRebase, branchProtected, checksFailing, kindOf, ms, o
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
-import * as OverlapClient from "@githost/repo/overlap-client";
+import * as OverlapsClient from "@githost/repo/overlaps-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { assignable } from "../../../../../lib/repo/assignable";
 import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, requiredChecksOf, reactionsOf, readableNames, reviewIds as reviewerIds, reviewOf, sourceRepoIds, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
@@ -98,7 +98,7 @@ const data = await load(Astro, async () => {
     menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones),
     onRepo(s, "repo pull", (a) => PullsClient.get(a, found.repoId, num)),
     // Who else is changing its files is for people signed in: repo answers no stranger.
-    me === null ? { groups: [], more: false } : onRepo(s, "repo overlaps", (a) => OverlapClient.overlapsOfPull(a, found.repoId, num)),
+    me === null ? { groups: [], more: false } : onRepo(s, "repo overlaps", (a) => OverlapsClient.overlapsOfPull(a, found.repoId, num)),
     // The head's checks; none shown to a viewer who may not read them.
     readChecks(s, found.repoId, page.pull.head.oid, undefined).catch((e: unknown) => {
       if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return null;
