@@ -114,6 +114,7 @@ export const team = (): TeamAgent[] =>
         session: null,
       },
       said,
+      withheld: false,
       spent: m.spent,
       budget: null,
       revoked: false,

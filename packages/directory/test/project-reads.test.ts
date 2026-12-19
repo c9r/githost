@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { reads, type Reads } from "../src/d1.ts";
-import { listedProjects } from "../src/project-reads.ts";
+import { linkChoices, listedProjects } from "../src/project-reads.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
 import { SqliteD1 } from "./sqlite-d1.ts";
 
@@ -200,5 +200,56 @@ void describe("an owner's Projects", () => {
       "Secret plans",
       "Elsewhere",
     ]);
+  });
+});
+
+void describe("what Link a project offers", () => {
+  const repo = { id: 10, ownerId: 3 };
+  const inside = { viewerId: undefined, insideOf: 3 };
+  const found = async (
+    r: Reads,
+    seen: Parameters<typeof linkChoices>[2],
+    query = "",
+    first = 30,
+  ) => {
+    const { projects, more } = await linkChoices(r, repo, seen, {
+      query,
+      first,
+    });
+    return {
+      titles: projects.map((p) => (p.linked ? "* " : "") + p.title),
+      more,
+    };
+  };
+
+  void it("the linked ones first, closed ones too, then the owner's other open ones", async () => {
+    assert.deepEqual(await found(fresh(), inside), {
+      titles: [
+        "* Secret plans",
+        "* Old road",
+        "* Launch",
+        "* Roadmap",
+        "Elsewhere",
+      ],
+      more: false,
+    });
+  });
+
+  void it("never a private one the caller can't see, linked or not", async () => {
+    assert.deepEqual((await found(fresh(), stranger)).titles, [
+      "* Old road",
+      "* Launch",
+      "* Roadmap",
+      "Elsewhere",
+    ]);
+  });
+
+  void it("by title, and says when there are more", async () => {
+    const r = fresh();
+    assert.deepEqual((await found(r, inside, "ELSE")).titles, ["Elsewhere"]);
+    assert.deepEqual(await found(r, inside, "", 2), {
+      titles: ["* Secret plans", "* Old road"],
+      more: true,
+    });
   });
 });

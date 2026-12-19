@@ -22,11 +22,11 @@ import ViewBar from "./ViewBar.astro";
 import ProjectFlash from "./ProjectFlash.astro";
 import ProjectDrag from "./ProjectDrag.astro";
 import ItemPane from "./ItemPane.astro";
-import { itemAction, reposOf } from "../../lib/projects/item-pane";
+import { itemAction, reposOf, type Pane } from "../../lib/projects/item-pane";
 import { flash } from "../../lib/page";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
-import type { FramedItem, Grid } from "@githost/repo/projects";
+import type { Grid } from "@githost/repo/projects";
 import { orgPath, profilePath } from "../../lib/format";
 
 interface Props {
@@ -34,7 +34,7 @@ interface Props {
   /** The Project's path, `/orgs/:org/projects/:n` or `/users/:user/projects/:n`. */
   base: string;
   /** The item open in the panel, read beside the view; undefined for none. */
-  pane?: FramedItem | undefined;
+  pane?: Pane | undefined;
 }
 const { page: p, base, pane } = Astro.props;
 // The panel's convert suggests the repositories the view's items come from.

@@ -2,7 +2,7 @@
 // what doesn't parse reported while the rest applies.
 import { describe, expect, it } from "vitest";
 import * as ProjectsFilter from "../src/projects/projects-filter.ts";
-import type * as Projects from "../src/projects/projects.ts";
+import * as Projects from "../src/projects/projects.ts";
 
 const NOW = Date.parse("2026-12-16T12:00:00Z");
 const DAY = 86_400_000;
@@ -83,7 +83,6 @@ function issue(
         number: itemId,
         isPull: false,
         title: "Issue " + String(itemId),
-        body: "",
         state: "open",
         stateReason: null,
         merged: false,
@@ -200,5 +199,23 @@ describe("a view's filter", () => {
       "is:weird",
       "updated:soon",
     ]);
+  });
+});
+
+describe("a page whose texts will be asked for", () => {
+  const from = (repoId: number, itemId: number) => issue(itemId, { repoId });
+
+  it("ends before its items come from more repositories than one read takes", () => {
+    const most = Projects.MAX_TEXT_REPOS;
+    const each = Array.from({ length: most + 5 }, (_, i) => from(i + 1, i + 1));
+    expect(Projects.withinTextRepos(each)).toEqual(each.slice(0, most));
+    // Another item of a repository already counted still fits.
+    const again = [...each.slice(0, most), from(1, 900), from(999, 901)];
+    expect(Projects.withinTextRepos(again)).toEqual(again.slice(0, most + 1));
+  });
+
+  it("is whole when they come from few", () => {
+    const few = Array.from({ length: 100 }, (_, i) => from((i % 3) + 1, i + 1));
+    expect(Projects.withinTextRepos(few)).toEqual(few);
   });
 });

@@ -6,4 +6,5 @@ pub mod git;
 pub mod job;
 pub mod log;
 pub mod one;
+pub mod pulse;
 pub use githost_workflow as workflow;
