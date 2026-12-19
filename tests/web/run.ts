@@ -12563,9 +12563,14 @@ jobs:
         await b.post(one, { action: "remove", id, name: "web box" }),
         "remove the runner",
       );
+      // Gone from the live list, and said under Removed, by whom.
+      const after = (await b.get(list)).html;
+      const removedAt = after.indexOf('id="removed-h"');
       expect(
-        !(await b.get(list)).html.includes("web box"),
-        "the removed runner is still listed",
+        removedAt > 0 &&
+          !after.slice(0, removedAt).includes("web box") &&
+          /web box[\s\S]*?Removed by /.test(after.slice(removedAt)),
+        "the removed runner is still listed, or isn't said under Removed",
       );
 
       const org = "/orgs/guild/settings/runners";

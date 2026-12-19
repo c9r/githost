@@ -21,13 +21,38 @@ interface Access {
 const VIEW_READ =
   "name layout filter groupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name}}} sortByFields(first:5){nodes{direction field{... on ProjectV2Field{name}}}} sliceByField{... on ProjectV2SingleSelectField{name}} fieldSums{count fields{... on ProjectV2Field{name}}} roadmap{zoom targetField{... on ProjectV2Field{name}}}";
 
-/** Make the Project; its actions. */
+/** The person's Project, as the round uses it. */
+export interface Projects {
+  /** What the round does to it, each action held whole. */
+  readonly actions: readonly Action[];
+  /**
+   * Add `items` drafts, each with a Priority, Points and a Due date: the open items a view reads grow
+   * as a real Project's do, so what grows with them shows on the grown repository.
+   */
+  readonly grow: (items: number) => Promise<void>;
+}
+
+/**
+ * How many mutations one GraphQL document carries. A request may make at most 11 subrequests; 12
+ * drafts added made 15, about one a mutation and three besides, and a value set may make more.
+ */
+const MUTATIONS = 6;
+
+/** `items` in runs of at most `size`. */
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size)
+    out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** Make the Project; its actions, and how it grows. */
 export async function projectActions({
   me,
   repo,
   rest,
   tool,
-}: Access): Promise<readonly Action[]> {
+}: Access): Promise<Projects> {
   /** One GraphQL call as the person: what it answered at `path`, or a throw naming its errors. */
   const gql = async (query: string, ...path: string[]): Promise<unknown> => {
     const answer = await rest("POST", "/api/graphql", me.token, { query });
@@ -128,8 +153,9 @@ export async function projectActions({
   // which every run lists. An action §4 doesn't price (a batch add) is held the same way. What it
   // cost is the rows suite's own measurement (GitHub, 2026-12-19, after the Project's wake reads
   // its fields, options, iterations and views once each), on the grown repository after every
-  // round: by then the round has added a date field each pass and three issues each batch, so an
-  // item has more values to read than in rows-actions.ts's fresh Project. A Project has at most
+  // round: by then the round has added a date field each pass, three issues each batch and 288
+  // drafts with values, so an item has more values to read than in rows-actions.ts's fresh Project,
+  // and a use that grows with open items shows. A Project has at most
   // MAX_FIELDS (50) fields, so that stops. An MCP call's whole cost also includes the person's standing at the Tenant and the
   // rate charge at the Account, about 7 rows read.
   const LIST = { read: 100, written: 0 };
@@ -141,7 +167,39 @@ export async function projectActions({
   // §4 prices a draft added, and a view saved, through MCP whole: the act and the 7 rows every Project
   // act pays besides (the person's standing at the Tenant, the rate charge), at most 40 read.
   const MCP_WHOLE = 40;
-  return [
+  // Grown through GraphQL, several mutations a document: MCP's own rate limit stops a person adding
+  // hundreds of items one call at a time, and a document's subrequests are bounded, so MUTATIONS a
+  // document.
+  let grown = 0;
+  let options: { id: string; name: string }[] | undefined;
+  const grow = async (n: number): Promise<void> => {
+    options ??= (await gql(
+      `{node(id:"${priority}"){... on ProjectV2SingleSelectField{options{id name}}}}`,
+      "node",
+      "options",
+    )) as { id: string; name: string }[];
+    const first = grown + 1;
+    grown += n;
+    const steps = Array.from({ length: n }, (_, k) => first + k);
+    const added = new Map<number, string>();
+    for (const part of chunks(steps, MUTATIONS)) {
+      const data = await gql(
+        `mutation{${part.map((g) => `a${String(g)}:addProjectV2DraftIssue(input:{projectId:"${projectId}",title:"Grown ${String(g)}"}){projectItem{id}}`).join(" ")}}`,
+      );
+      for (const g of part)
+        added.set(g, String(field(data, `a${String(g)}`, "projectItem", "id")));
+    }
+    const set = (g: number, f: "p" | "n" | "d", value: string): string =>
+      `${f}${String(g)}:updateProjectV2ItemFieldValue(input:{projectId:"${projectId}",itemId:"${String(added.get(g))}",fieldId:"${f === "p" ? priority : f === "n" ? points : due}",value:{${value}}}){projectV2Item{id}}`;
+    const sets = steps.flatMap((g) => [
+      set(g, "p", `singleSelectOptionId:"${String(options?.[g % 2]?.id)}"`),
+      set(g, "n", `number:${String(g % 13)}`),
+      set(g, "d", `date:"2027-0${String(1 + (g % 9))}-1${String(g % 10)}"`),
+    ]);
+    for (const part of chunks(sets, MUTATIONS))
+      await gql(`mutation{${part.join(" ")}}`);
+  };
+  const actions: readonly Action[] = [
     {
       name: "projects: MCP projects, a person's",
       rows: LIST,
@@ -191,7 +249,7 @@ export async function projectActions({
     },
     {
       name: "projects: MCP project_add_item, three of a repository's issues at once",
-      rows: { read: 107, written: 27 },
+      rows: { read: 119, written: 32 },
       act: () =>
         tool(me, "project_add_item", {
           ...at,
@@ -275,4 +333,5 @@ export async function projectActions({
         ),
     },
   ];
+  return { actions, grow };
 }
