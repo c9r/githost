@@ -256,11 +256,9 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
     assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
-    // Permission rules on reading would reach the sandbox, where a Mac's fails on this many.
-    assert_eq!(
-        settings["permissions"],
-        json!({ "deny": ["EnterWorktree"] })
-    );
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!("EnterWorktree")));
+    assert!(deny.contains(&json!(format!("Read(/{}/runner-token)", r.home.display()))));
     assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_FILE_MENTIONS"], "1");
     let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()

@@ -53,9 +53,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap socat
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+          # Ubuntu's own profile lets bubblewrap start, but not the step Claude Code takes inside it. This
+          # is the one Claude Code's documentation gives, in its place.
+          ls /etc/apparmor.d | grep -i -e bwrap -e userns || true
+          for p in /etc/apparmor.d/*bwrap*; do [ -e "$p" ] && sudo apparmor_parser -R "$p" && sudo rm "$p"; done
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' | sudo tee /etc/apparmor.d/bwrap
+          sudo systemctl reload apparmor
           # Claude Code's proxy refuses a name that leads to this machine, so the made-up githost is
           # reached through a container that relays to it.
           docker run -d --name relay --add-host host.docker.internal:host-gateway node:24-trixie-slim node -e '

@@ -2011,6 +2011,9 @@ impl Runner {
             // Claude Code's own word for `check_sandbox`: without it, a sandbox that can't start
             // leaves the commands to run with none.
             sandbox["failIfUnavailable"] = json!(true);
+            // On a Mac, git can't make a repository in the sandbox without this, and there's no
+            // leaving it to clone.
+            sandbox["allowNewRepositories"] = json!(true);
             // So the package managers' caches are the agent's own: the person's, outside its
             // folder, can't be written from the sandbox, and a shared one would let an agent
             // change what another's builds run.
@@ -2022,7 +2025,7 @@ impl Runner {
                 crate::walls::NO_MENTIONS.0.into(),
                 crate::walls::NO_MENTIONS.1.into(),
             );
-            walls = Some((f, w.excludes()));
+            walls = Some((f, w.rules()));
         }
         let mut settings = json!({
             "autoMemoryEnabled": false,
@@ -2030,12 +2033,12 @@ impl Runner {
             "env": env,
             "sandbox": sandbox
         });
-        if let Some((f, excludes)) = walls {
+        if let Some((f, mut deny)) = walls {
             settings["hooks"] = crate::walls::hooks(&exe, &quote(&f.display().to_string()));
-            settings["claudeMdExcludes"] = json!(excludes);
             // It would make a folder the session can write the one whose settings, and hooks,
             // Claude Code takes. git's own worktrees work from its shell.
-            settings["permissions"] = json!({ "deny": ["EnterWorktree"] });
+            deny.push("EnterWorktree".into());
+            settings["permissions"] = json!({ "deny": deny });
         }
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox, for every session, Remote Control's included: a

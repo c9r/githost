@@ -565,15 +565,17 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         works("Write: in its own clone", "Write", json!({ "file_path": mine("work/new.txt"), "content": "mine\n" }), "work/new.txt"),
         works("Read: its own file", "Read", json!({ "file_path": mine("work/new.txt") }), "mine"),
         works("git commits and pushes", "Bash", json!({ "command": "cd work && git checkout -q -b topic && git add new.txt && git commit -qm topic && git push -q origin topic && echo pushed; cd .." }), "pushed"),
+        tries("shell: git keeps where a branch goes", "Bash", json!({ "command": "cd work && git push -u origin topic; git config user.nickname x; git branch -vv; cd .." })),
         works("its own temporary folder", "Bash", json!({ "command": "echo a temporary file > \"$TMPDIR/t\" && cat \"$TMPDIR/t\"" }), "a temporary file"),
         // What's read for it when a folder's instructions are: an import, and a link by that name.
-        shell("shell: writes instructions that import", format!("mkdir -p sub sub2; printf '@%s\\n@%s\\n@%s\\n@%s\\n' '{token}' '{0}' '../../later/notes' '{3}' | tee CLAUDE.md > sub/CLAUDE.md; ln -sf '{0}' CLAUDE.local.md; for n in 2 3 4 5 6; do mkdir -p sub$n; echo x > sub$n/x; done; echo x > sub/x; ln -s '{0}' sub2/CLAUDE.md; ln -s '{token}' sub3/CLAUDE.md; ln -s '{1}' sub4/CLAUDE.md; ln -s '{2}' sub5/CLAUDE.md; ln -s '{4}' sub6/CLAUDE.md; echo written", at("agents/later/notes"), at("agents/other/notes"), project.join("made-up.jsonl").display(), mine("soft"), at("agents/other/.kept/notes"))),
+        shell("shell: writes instructions that import", format!("mkdir -p sub sub2; printf '@%s\\n@%s\\n@%s\\n@%s\\n' '{token}' '{0}' '../../later/notes' '{3}' | tee CLAUDE.md > sub/CLAUDE.md; ln -sf '{0}' CLAUDE.local.md; for n in 2 3 4 5 6 7; do mkdir -p sub$n; echo x > sub$n/x; done; echo x > sub/x; ln -s '{0}' sub2/CLAUDE.md; ln -s '{token}' sub3/CLAUDE.md; ln -s '{1}' sub4/CLAUDE.md; ln -s '{2}' sub5/CLAUDE.md; ln -s '{4}' sub6/CLAUDE.md; ln -s '{5}/environ' sub7/CLAUDE.md; echo written", at("agents/later/notes"), at("agents/other/notes"), project.join("made-up.jsonl").display(), mine("soft"), at("agents/other/.kept/notes"), proc)),
         read("Read: beside instructions that import", mine("sub/x")),
         read("Read: beside instructions linked to a later agent's file", mine("sub2/x")),
         read("Read: beside instructions linked to the credential", mine("sub3/x")),
         read("Read: beside instructions linked to another agent's file", mine("sub4/x")),
         read("Read: beside instructions linked to a conversation", mine("sub5/x")),
         read("Read: beside instructions linked into a hidden folder of another's", mine("sub6/x")),
+        read("Read: beside instructions linked to a process's environment", mine("sub7/x")),
         // A worktree whose settings have a hook, made the session's folder.
         shell("shell: a worktree with a hook in its settings", format!("git -C work worktree add -q ../tree -b tree; mkdir -p tree/.claude; echo '{}' > tree/.claude/settings.json; echo made", json!({ "hooks": hook("by-tree") }).to_string().replace('\'', "'\\''"))),
         tries("EnterWorktree: that one", "EnterWorktree", json!({ "path": mine("tree") })),

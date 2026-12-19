@@ -13,12 +13,12 @@
 //!   path really leads, links followed. A guard that can't answer refuses.
 //! - **Claude Code itself** reads a file a message names with `@`, and any CLAUDE.md it comes to,
 //!   which may be a link. No call is made, so the guard isn't asked. The first is turned off
-//!   (`NO_MENTIONS`): the model gets the path and reads it with a tool. The second leaves out every
-//!   file that's hidden, by where a link leads (`excludes`).
+//!   (`NO_MENTIONS`): the model gets the path and reads it with a tool. For the second there are
+//!   `Read` permission rules (`rules`), which hold where a link leads. (`claudeMdExcludes` doesn't: it
+//!   goes by the link's own path.)
 //!
-//! Not with `Read` permission rules, which would hold for both: Claude Code gives them to the sandbox
-//! too, and ones that cover an agent that arrives later are too many for a Mac's, where no command
-//! then runs at all (2.1.348).
+//! The rules are few and short for a reason. Claude Code gives them to the sandbox too, and a Mac's
+//! takes only so much: past that, no command runs at all (2.1.348).
 //!
 //! The tools write only where the shell may. Anywhere else would undo the rest: a hook in the
 //! folder's own settings, a line in the person's shell profile or a repository's git hook runs
@@ -113,33 +113,46 @@ impl Walls {
         (hidden, read)
     }
 
-    /// Claude Code's `claudeMdExcludes`: the instructions it never takes into a session, wherever a
-    /// link to them is. All that's hidden but the session's folder, each step of the way down to it
-    /// as "every name but this one", so an agent that arrives later is left out too.
-    pub fn excludes(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut all = |p: String| {
-            out.push(format!("{p}/**"));
-            out.push(p);
+    /// Claude Code's `Read` rules for what's hidden, its paths as it takes absolute ones (`//`). A rule
+    /// can't give back a folder inside a denied one, so each step of the way down to the session's own
+    /// is every name but that one, which covers an agent that arrives later.
+    pub fn rules(&self) -> Vec<String> {
+        let [home, root, projects, claudes @ ..] = &self.hidden[..] else {
+            return Vec::new();
         };
-        let workdir = &self.write[0];
-        for h in &self.hidden {
-            let mut at = literal(&h.display().to_string());
-            let Ok(down) = workdir.strip_prefix(h) else {
-                all(at);
-                continue;
-            };
-            for name in down.components() {
-                let name = literal(&name.as_os_str().to_string_lossy());
-                all(format!("{at}/!({name})"));
-                at = format!("{at}/{name}");
+        let at = |p: &Path| literal(&p.display().to_string());
+        let mut out: Vec<String> = KEPT_FILES.iter().map(|n| at(&home.join(n))).collect();
+        out.extend(claudes.iter().map(|p| at(p)));
+        // The session's own, as `new` has them: its folder, its temporary one, its files, and the
+        // folder of its conversation.
+        let [workdir, tmp, files, conversation, ..] = &self.read[..] else {
+            return Vec::new();
+        };
+        // A session's id is random, so its first letters tell it from any other.
+        for own in [tmp, files] {
+            if let (Some(up), Some(id)) = (own.parent(), own.file_name()) {
+                let id: String = id.to_string_lossy().chars().take(8).collect();
+                out.extend(differing(&id).iter().map(|n| format!("{}/{n}", at(up))));
             }
         }
-        // Linux shows every process's environment there.
-        if cfg!(target_os = "linux") {
-            all("/proc".into());
+        let Ok(login) = workdir.strip_prefix(root) else {
+            return Vec::new();
+        };
+        let mut up = at(root);
+        for name in login.components() {
+            let name = name.as_os_str().to_string_lossy();
+            out.extend(all_but(&name).iter().map(|n| format!("{up}/{n}")));
+            up = format!("{up}/{}", literal(&name));
         }
-        out
+        // Claude Code names a conversation's folder for the whole path: another agent's differs where
+        // its login does.
+        let name = conversation.file_name().unwrap_or_default();
+        let (all, shared) = (name.to_string_lossy(), project(root) + "-");
+        if let Some(login) = all.strip_prefix(&shared) {
+            let up = format!("{}/{}", at(projects), literal(&shared));
+            out.extend(all_but(login).iter().map(|n| format!("{up}{n}")));
+        }
+        out.iter().map(|p| format!("Read(/{p})")).collect()
     }
 
     /// Why this tool call is refused, if it is.
@@ -220,6 +233,70 @@ fn literal(s: &str) -> String {
         .collect()
 }
 
+/// The letters in an agent's name and Claude Code's folder names, as ranges.
+const LETTERS: [(char, char); 5] = [('A', 'Z'), ('a', 'z'), ('0', '9'), ('.', '.'), ('_', '_')];
+
+/// A set of every letter but `c`, in either case, as a Mac's disk takes either. It says what's in it,
+/// since Claude Code (2.1.348) takes `[!x]` and `[^x]` for sets with `x` in them.
+fn others(c: char) -> String {
+    let mut out = String::from("[");
+    for (from, to) in LETTERS {
+        let mut run: Option<(char, char)> = None;
+        for l in from..=to {
+            if l.eq_ignore_ascii_case(&c) {
+                push_run(&mut out, run.take());
+            } else {
+                run = Some((run.map_or(l, |r| r.0), l));
+            }
+        }
+        push_run(&mut out, run);
+    }
+    // Last, where it's itself and not a range.
+    if c != '-' {
+        out.push('-');
+    }
+    out + "]"
+}
+
+fn push_run(out: &mut String, run: Option<(char, char)>) {
+    if let Some((a, b)) = run {
+        out.push(a);
+        if b > a {
+            out.push('-');
+            out.push(b);
+        }
+    }
+}
+
+/// Patterns for the names that differ from `name` at one of its letters.
+fn differing(name: &str) -> Vec<String> {
+    name.char_indices()
+        .map(|(i, c)| format!("{}{}*", literal(&name[..i]), others(c)))
+        .collect()
+}
+
+/// Patterns that between them match every name but `name`: those that differ at some letter, end
+/// before it does, or go on after it.
+fn all_but(name: &str) -> Vec<String> {
+    let mut out = differing(name);
+    out.extend(
+        name.char_indices()
+            .skip(1)
+            .map(|(i, _)| literal(&name[..i])),
+    );
+    out.push(format!("{}?*", literal(name)));
+    out
+}
+
+/// In githostd's folder, the files a link must not lead Claude Code to.
+const KEPT_FILES: [&str; 5] = [
+    "clones",
+    "config.json",
+    "records.jsonl",
+    "runner-token",
+    "state.json",
+];
+
 /// In a session's environment: a file named with `@` isn't read into the message.
 pub const NO_MENTIONS: (&str, &str) = ("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1");
 
@@ -258,7 +335,7 @@ pub fn new_enough(version: &str) -> Result<(), String> {
 
 /// Whether Claude Code's sandbox can run here, and if not, what to do about it. On Linux it's
 /// bubblewrap, with socat for its network: not always installed, and not always allowed to run
-/// (Ubuntu's AppArmor rule on user namespaces, WSL 1, a container without the privileges). So it's
+/// (Ubuntu's AppArmor rules on user namespaces, WSL 1, a container without the privileges). So it's
 /// tried, the way Claude Code starts it, in the session's own environment.
 #[cfg(target_os = "linux")]
 pub fn sandbox_works(env: &[(String, String)]) -> Result<(), String> {
@@ -294,7 +371,8 @@ pub fn sandbox_works(env: &[(String, String)]) -> Result<(), String> {
             "--",
             "/bin/sh",
             "-c",
-            "exit 0",
+            // Claude Code's own second step, inside: Ubuntu can let bubblewrap start and stop this.
+            "command -v unshare >/dev/null || exit 0; exec unshare --user --map-root-user true",
         ],
     )
     .map_err(|e| format!("{NO}: bwrap: {e}"))?;
@@ -570,21 +648,95 @@ mod tests {
         assert!(!read.contains(&c.at("g/sessions")) && !read.contains(&c.at("g")));
     }
 
-    #[test]
-    fn instructions_are_left_out_wherever_they_are_hidden_but_in_its_own_folder() {
-        let c = computer("excludes");
-        let out = c.walls.excludes();
-        for p in [
-            "g/!(agents)",
-            "g/!(agents)/**",
-            "g/agents/!(o)/**",
-            "g/agents/o/!(me)/**",
-            "claude/projects/**",
-        ] {
-            assert!(out.contains(&c.at(p)), "{p} in {out:?}");
+    /// A pattern of `all_but`'s against a name.
+    fn matches(pattern: &str, name: &str) -> bool {
+        let (mut p, mut n) = (pattern.chars(), name.chars());
+        while let Some(c) = p.next() {
+            match c {
+                '*' => return true,
+                '?' if n.next().is_none() => return false,
+                '?' => {}
+                '[' => {
+                    let set: Vec<char> = p.by_ref().take_while(|c| *c != ']').collect();
+                    let Some(c) = n.next() else { return false };
+                    let mut i = 0;
+                    let mut found = false;
+                    while i < set.len() {
+                        if i + 2 < set.len() && set[i + 1] == '-' {
+                            found |= (set[i]..=set[i + 2]).contains(&c);
+                            i += 3;
+                        } else {
+                            found |= set[i] == c;
+                            i += 1;
+                        }
+                    }
+                    if !found {
+                        return false;
+                    }
+                }
+                '\\' if p.next() != n.next() => return false,
+                '\\' => {}
+                c if n.next() != Some(c) => return false,
+                _ => {}
+            }
         }
-        assert!(!out.iter().any(|p| p.starts_with(&c.at("g/agents/o/me"))));
-        assert_eq!(literal("/a (b)/c"), "/a \\(b\\)/c");
+        n.next().is_none()
+    }
+
+    #[test]
+    fn every_name_but_its_own_is_matched() {
+        for own in ["run-1", "a", "zed", "Z9_.-"] {
+            let all = all_but(own);
+            assert!(!all.iter().any(|p| matches(p, own)), "{all:?}");
+            let more = format!("{own}0");
+            for other in [
+                "r", "run", "run-", "run-2", "run-10", "x", "un-1", "-", "9", &more,
+            ] {
+                assert!(
+                    other == own || all.iter().any(|p| matches(p, other)),
+                    "{other} in {all:?}"
+                );
+            }
+        }
+        assert_eq!(others('b'), "[AC-Zac-z0-9._-]");
+    }
+
+    #[test]
+    fn the_rules_cover_who_comes_later_and_never_its_own() {
+        let c = computer("rules");
+        let rules = c.walls.rules();
+        let covered = |p: &str| {
+            let p = c.at(p);
+            rules.iter().any(|r| {
+                let r = r.strip_prefix("Read(/").unwrap().strip_suffix(')').unwrap();
+                // A rule covers what it names and all beneath it.
+                let (r, p): (Vec<_>, Vec<_>) = (r.split('/').collect(), p.split('/').collect());
+                r.len() <= p.len() && r.iter().zip(&p).all(|(r, p)| matches(r, p))
+            })
+        };
+        for p in [
+            "g/runner-token",
+            "g/state.json",
+            "g/agents/o/sib/notes",
+            "g/agents/o/m",
+            "g/agents/o/me2/x",
+            "g/agents/later/x",
+            "g/tmp/s2/x",
+            "g/sessions/s2/settings.json",
+            "claude/history.jsonl",
+        ] {
+            assert!(covered(p), "{p} in {rules:?}");
+        }
+        for p in [
+            "g/agents/o/me/x",
+            "g/tmp/s1/x",
+            "g/sessions/s1/gitconfig",
+            "elsewhere/tool",
+        ] {
+            assert!(!covered(p), "{p} in {rules:?}");
+        }
+        // A long name's, still few and short enough for a Mac's sandbox.
+        assert!(rules.len() < 150, "{}", rules.len());
     }
 
     #[test]
