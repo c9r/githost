@@ -132,8 +132,16 @@ every update applied, 409 otherwise; a pack with missing objects is 422, and not
 
 If you may only read a repository, fork it and push to your fork:
 `POST /api/v3/repos/<owner>/<repo>/forks`. Forking copies nothing, so it's instant at any size.
-Keep it current with `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`, and
-propose changes back with a pull request.
+Propose changes back with a pull request.
+
+A fork's **Overview** and **Code** pages say what it was forked from, and how many commits the branch
+is ahead of and behind the original. **Sync fork** there brings the branch up to date, for whoever
+may push to it. If both changed the same lines, nothing changes and the page says so: merge it by hand.
+From the API, it's `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`.
+The counts show once you're signed in. If you can't read the original, its name doesn't show.
+
+A repository lists the forks of it you can read at `/<owner>/<repo>/forks`, linked from the side of
+its Overview.
 
 A pull request from your fork gives its head to the base repository, as on GitHub: deleting the
 fork doesn't take it back, and the base keeps `refs/pull/<n>/head`. It copies the commits soon after
