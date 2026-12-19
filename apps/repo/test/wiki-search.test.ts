@@ -181,8 +181,19 @@ async function commit(
   w.tip = to;
 }
 
-const ask = (w: World, query: string): Promise<Response> =>
-  domain(w).fetch("https://repo/wiki/search?" + query);
+/** A search signed out, as a front asks for one: its seal names nobody. */
+const ask = async (w: World, query: string): Promise<Response> =>
+  domain(w).fetch("https://repo/wiki/search?" + query, {
+    headers: {
+      authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "api",
+          key: TEST_KEYS.apiPrivate,
+          sub: { kind: "service", purpose: "collab", anonymous: true },
+        })),
+    },
+  });
 
 async function search(w: World, q: string): Promise<Wiki.Found> {
   const res = await ask(w, new URLSearchParams({ q }).toString());

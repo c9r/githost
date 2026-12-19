@@ -1,7 +1,8 @@
 -- A wiki's pages by what they say (wiki/wiki-index-ops.ts; program#442): one row a page, as the
 -- default branch has it, and its full-text index, which knows a word's forms ("deploying" finds
 -- "deploy"). Derived from git: a search brings it up to the branch's tip before it reads it, so it's
--- never exported, and a wiki from before it needs no backfill.
+-- never exported, and a wiki from before it needs no backfill. An aspect of its own: the wiki aspect
+-- only adds to the repository's row, so a restore rebuilds it with that row.
 CREATE TABLE IF NOT EXISTS wiki_pages (
   id INTEGER PRIMARY KEY,
   path TEXT NOT NULL UNIQUE,
