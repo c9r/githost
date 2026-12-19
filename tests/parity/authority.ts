@@ -3356,7 +3356,7 @@ export const area: Area = {
       check:
         "readersOf: an @org/team mention expands to the team's members only when the mention's actor is a member of the org (or a site admin), on any route that notifies (issue/PR bodies, comments).",
       system: "apps/repo/src/tenant/reach/reach-ops.ts:703",
-      anchor: "if (ReachSql.selectMember(context.sql, actorId) === undefined)",
+      anchor: "ReachSql.selectMember(context.sql, actorId) === undefined",
       status: "same",
       how: "",
       owner: "plat-git",
