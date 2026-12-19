@@ -2,7 +2,7 @@
 // workerd's Durable Object SQL gives them.
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import { explainable, planKinds } from "../src/query-plan.ts";
+import { explainable, planKinds, singleRowTables } from "../src/query-plan.ts";
 
 void describe("planKinds", () => {
   void it("finds nothing where an index does the work", () => {
@@ -73,5 +73,31 @@ void describe("explainable", () => {
     strictEqual(explainable("DELETE FROM t; DROP TABLE t"), undefined);
     strictEqual(explainable("CREATE INDEX t_b ON t (b)"), undefined);
     strictEqual(explainable("PRAGMA table_info(t)"), undefined);
+  });
+});
+
+void describe("singleRowTables", () => {
+  void it("names the tables whose key is held to one value, and a scan of one is none", () => {
+    const single = singleRowTables([
+      {
+        name: "fill",
+        sql: "CREATE TABLE fill (\n  id INTEGER PRIMARY KEY CHECK (id = 1),\n  after INTEGER\n) STRICT",
+      },
+      {
+        name: "net",
+        sql: 'CREATE TABLE net (one INTEGER PRIMARY KEY CHECK ("one" = 1), n INTEGER)',
+      },
+      {
+        name: "repo",
+        sql: "CREATE TABLE repo (repo_id INTEGER PRIMARY KEY, name TEXT)",
+      },
+      {
+        name: "kinds",
+        sql: "CREATE TABLE kinds (id INTEGER PRIMARY KEY, k TEXT CHECK (k IN ('a')))",
+      },
+    ]);
+    deepStrictEqual([...single].sort(), ["fill", "net"]);
+    deepStrictEqual(planKinds(["SCAN fill"], single), []);
+    deepStrictEqual(planKinds(["SCAN repo"], single), ["scan"]);
   });
 });

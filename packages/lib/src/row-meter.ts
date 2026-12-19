@@ -39,7 +39,12 @@
 // so a missing entry point shows rather than hides.
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { tracing } from "cloudflare:workers";
-import { explainable, type PlanKind, planKinds } from "./query-plan.ts";
+import {
+  explainable,
+  type PlanKind,
+  planKinds,
+  singleRowTables,
+} from "./query-plan.ts";
 import {
   type Meter,
   type RowCounts,
@@ -106,6 +111,7 @@ function plan(
             typeof r === "object" && r !== null ? Reflect.get(r, "detail") : "",
           ),
         ),
+        singleRowTables(schema(sql).filter((e) => e.type === "table")),
       );
     } catch {
       kinds = [];
@@ -141,7 +147,22 @@ function scalar(
 
 /** The tables whose writes reach a full-text index: each FTS5 table, and each table a trigger copies into one. */
 function fedTables(sql: object): ReadonlySet<string> {
-  if (rawExec === undefined) return new Set();
+  const entries = schema(sql);
+  const fts = entries
+    .filter((e) => e.type === "table" && /\busing\s+fts5\b/i.test(e.sql))
+    .map((e) => e.name);
+  const fed = new Set(fts);
+  for (const e of entries)
+    if (e.type === "trigger" && fts.some((f) => mentions(e.sql, f)))
+      fed.add(e.table);
+  return fed;
+}
+
+/** The object's tables and triggers as its schema declares them, read through the unpatched exec. */
+function schema(
+  sql: object,
+): { type: string; name: string; table: string; sql: string }[] {
+  if (rawExec === undefined) return [];
   let rows: unknown = [];
   try {
     const cursor: unknown = Reflect.apply(rawExec, sql, [
@@ -156,9 +177,9 @@ function fedTables(sql: object): ReadonlySet<string> {
           )
         : [];
   } catch {
-    return new Set();
+    return [];
   }
-  const entries = (Array.isArray(rows) ? rows : []).map((r: unknown) => {
+  return (Array.isArray(rows) ? rows : []).map((r: unknown) => {
     const get = (k: string): string =>
       typeof r === "object" && r !== null ? String(Reflect.get(r, k)) : "";
     return {
@@ -168,14 +189,6 @@ function fedTables(sql: object): ReadonlySet<string> {
       sql: get("sql"),
     };
   });
-  const fts = entries
-    .filter((e) => e.type === "table" && /\busing\s+fts5\b/i.test(e.sql))
-    .map((e) => e.name);
-  const fed = new Set(fts);
-  for (const e of entries)
-    if (e.type === "trigger" && fts.some((f) => mentions(e.sql, f)))
-      fed.add(e.table);
-  return fed;
 }
 
 /** Whether `query` names `table` as a word (quoted or not). */
