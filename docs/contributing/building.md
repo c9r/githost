@@ -39,14 +39,16 @@ A request that succeeds logs nothing, in the gateway or the engine, except an MC
 
 ## What the gate runs
 
-`node scripts/gate.ts` (`pnpm gate:quick`) runs the suites your change can make fail, and no others. It reads the files the change touches against its base (`GATE_BASE`, otherwise `origin/main`: the commits since then, plus staged, unstaged and untracked files) and maps each file to the suites it can reach (`scripts/gate-reach.ts`). The suites it skips pass as "skipped (the change doesn't reach it)", and its first line says which suites it chose. tsc, fmt, lint and the preflight scans run for every change.
+`node scripts/gate.ts` (`pnpm gate:quick`) checks your change and no more, in a couple of minutes on an ordinary day. Landing a branch and opening a pull request run the same thing. It compares with `GATE_BASE`, otherwise `origin/main`, and counts what you haven't committed. `node scripts/check.ts --list` shows what it would run.
 
-- A stylesheet or page reaches the web UI's suites: unit, web, ui and signin. It doesn't reach the git battery, the API suites or the engine's cargo tests.
-- `unit` is each package's own tests. On other machines (`--plan`) it runs only for the packages your change can reach: the one it's in and those that depend on it. A page runs the web UI's alone, and a test file only its own package's.
-- The gateway reaches everything served. The engine and wire crates reach that, plus cargo. A suite's own tests reach that suite.
-- Prose (`README.md`, `CHANGELOG.md`) and CI files reach no suite.
-- The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve-system.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
+- **Format and lint** of the files you touched, and **types** of the packages they're in and of the packages that import them.
+- **The tests that bear on it** (`scripts/bearing.ts`). For each file you changed, that's the test files nearest to it by imports, and those named for its part of the code: `apps/repo/src/merge/` has `merge.test.ts` and `merge-path.test.ts`. A file that more than 12 test files are equally near to is a shared helper, so only the tests named for it run, and the output says so.
+- A change to styles, words or docs runs no tests.
+- **Where a miss would reach stored data, or stop everyone's build, a little more:** `apps/repo` brings its alarm budgets and its export's list of tables, a migration brings the queries run on the real schema, and `crates/` brings clippy and the crate's own tests.
+- The Workers' config checks run when config changes.
 
-On githost, `.github/workflows/gate.yml` runs the gate as `--plan` cuts it into machines: on a pull request, what its change reaches; in the merge queue, typecheck, lint and format on the merged result; on main, every suite, with nobody waiting on it. A red on main lists the commits since its last green run, in the run's summary.
+It can't see a test that reaches your change over HTTP without importing it, and it runs none of the suites that serve githost. So main can go red on something your change did. That's expected: every suite runs on main each night, and on the tip now and then, and a red there is fixed on main. If your change is mainly about one of those suites, run it yourself: `node scripts/gate.ts --only billing`.
 
-`--all` runs every suite whatever changed, as the nightly run on main does. `--only a,b` runs the suites it names. When you add a suite or a directory, add its rule to `scripts/gate-reach.ts`. Its test, `tests/build/gate-reach.test.ts`, shows the shape.
+On githost, `.github/workflows/gate.yml` runs this on a pull request; typecheck, lint and format on the merged result in the merge queue; and on a push to main, typecheck, lint and format whole, and the unit tests that bear on what it pushed, 20 files at most (`scripts/affected.ts`). A red on main lists the commits since that run, in its summary.
+
+`--all` runs every suite, as the nightly run on main does. `--only a,b` runs the suites it names.

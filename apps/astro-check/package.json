@@ -2,12 +2,12 @@
   "name": "@githost/astro-check",
   "private": true,
   "type": "module",
-  "description": "Type-checks apps/web's .astro files with astro check, on its own TypeScript 6 until tsc can read .astro (TypeScript 7.1's content mappers).",
+  "description": "Type-checks apps/web's .astro files with the language server's checker, on its own TypeScript 6 until tsc can read .astro (TypeScript 7.1's content mappers).",
   "scripts": {
     "typecheck": "node check.ts"
   },
   "devDependencies": {
-    "@astrojs/check": "catalog:",
+    "@astrojs/language-server": "catalog:",
     "astro": "catalog:",
     "typescript": "catalog:typescript6"
   }
