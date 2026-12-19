@@ -389,6 +389,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         },
       );
     }
+    // A codespace's stop, as a container's queue answers it: asked down, so it's going.
+    if (request.method === "POST" && url.pathname === "/machine/down")
+      return Response.json({ stopping: true });
     return new Response(null, { status: 204 });
   }
 }
