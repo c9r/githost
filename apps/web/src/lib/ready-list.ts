@@ -110,7 +110,10 @@ export function isReady(e: Listed, viewer: number | null): boolean {
     pull.mergeable !== "conflicting" &&
     pull.failingRequired.length === 0 &&
     pull.waitingOn.kind !== "author" &&
-    (pull.myVerdict === null || !pull.myVerdict.current)
+    // Their own approval doesn't take it off: one that waits on a merger is theirs to merge after it.
+    (pull.waitingOn.kind === "merger" ||
+      pull.myVerdict === null ||
+      !pull.myVerdict.current)
   );
 }
 
