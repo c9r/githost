@@ -99,7 +99,16 @@ function field(
   position: number,
   options: readonly Projects.FieldOption[] = [],
 ): Projects.FieldVal {
-  return { fieldId, name, dataType, position, options, iteration: null };
+  return {
+    fieldId,
+    name,
+    dataType,
+    position,
+    options,
+    iteration: null,
+    createdAt: 0,
+    updatedAt: 0,
+  };
 }
 
 /** The schema's states in its order, the closed one last: an option's id is the state value itself. */
@@ -167,10 +176,10 @@ function itemsOf(input: FileBoardInput): Projects.ItemVal[] {
   const closed = input.schema.closed;
   const files = input.files
     .filter((f): f is FileFacts & { number: number } => f.number !== null)
-    .sort(
-      (a, b) =>
-        (a.rank ?? "\uffff").localeCompare(b.rank ?? "\uffff") ||
-        a.path.localeCompare(b.path),
+    .sort((a, b) =>
+      (a.rank ?? "\uffff").localeCompare(b.rank ?? "\uffff") !== 0
+        ? (a.rank ?? "\uffff").localeCompare(b.rank ?? "\uffff")
+        : a.path.localeCompare(b.path),
     );
   return files.map((f, position) => {
     const at = f.changedAt ?? 0;
@@ -293,7 +302,7 @@ function viewOf(
         : [
             {
               fieldId: sortField,
-              direction: v.sort?.startsWith("-") ? "desc" : "asc",
+              direction: v.sort?.startsWith("-") === true ? "desc" : "asc",
             },
           ],
     // A board's columns are its states; its group is the lanes. A table's or roadmap's group is its groups.

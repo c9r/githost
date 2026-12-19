@@ -137,7 +137,9 @@ describe("a file board as a Project", () => {
 
   it("draws a board's columns by state with their counts, lanes by assignee, and the schema's limit", () => {
     const g = drawn(views[0]!);
+    // As on a Project's board, "No Status" comes first, here empty.
     expect(g.columns.map((c) => [c.name, c.count])).toEqual([
+      ["No Status", 0],
       ["todo", 1],
       ["doing", 1],
       ["done", 1],
