@@ -267,6 +267,7 @@ describe("closes #n", () => {
           registration: {
             tree: "f".repeat(40),
             bundle: "e".repeat(40),
+            permissions: null,
             hooks: [
               {
                 module: "register.ts",

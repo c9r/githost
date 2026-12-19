@@ -493,8 +493,10 @@ async function addBatch(
   s.budget.spend("directory repo by name");
   const found = await repoByName(await s.directory(), form.owner, form.repo);
   if (found === undefined)
+    // Said as projects-api says an item it can't read, so a private repository's name tells
+    // nobody it exists.
     return refused(
-      `Nothing was added: there's no repository ${form.owner}/${form.repo} you can see.`,
+      `Nothing was added: ${items(form.numbers.length)} couldn't be found, or you can't read ${form.numbers.length === 1 ? "it" : "them"}.`,
     );
   const done = await onProject(s, "project items add", (a) =>
     ProjectsClient.addItems(a, projectId, {

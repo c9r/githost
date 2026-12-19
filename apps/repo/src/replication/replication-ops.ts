@@ -30,6 +30,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import type * as DefaultChecks from "../default-checks/default-checks.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
 import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
@@ -171,7 +172,7 @@ function sendsOf(
   NotifyRecord.record({ sql, entity: repo }, event, {
     put(dest, item) {
       const to = inboxAccount(dest);
-      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      // Only an account has an inbox: NOBODY (0) and githost's bots (JOB_ID, MODS_ID) are told nothing.
       if (to > 0) sends.push({ to, item });
     },
   });
@@ -262,7 +263,7 @@ function inboxOutbox(
   return {
     put(dest, item) {
       const accountId = inboxAccount(dest);
-      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      // Only an account has an inbox: NOBODY (0) and githost's bots (JOB_ID, MODS_ID) are told nothing.
       if (accountId <= 0) return;
       put(context, { to: accountId, item }, now);
     },
@@ -285,6 +286,24 @@ function inboxAccount(dest: string): number {
  */
 function recordFacts(context: Recording, now: number): void {
   put(context, { to: "tenant", read: "facts" }, now);
+}
+
+/** Whether the default branch passes changed (DefaultChecksOps), in the caller's transaction, with no event. */
+function recordChecks(
+  context: Recording,
+  value: DefaultChecks.Val,
+  now: number,
+): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined) return;
+  put(
+    context,
+    {
+      to: "tenant",
+      item: { type: "repo/checks", repoId: repo.repoId, checks: value },
+    },
+    now,
+  );
 }
 
 /**
@@ -868,6 +887,7 @@ export {
   holdUnsent,
   inboxOutbox,
   pending,
+  recordChecks,
   recordFacts,
   recordMakers,
   recordReview,

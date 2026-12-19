@@ -54,12 +54,13 @@ const MORE_TO_SHOW = 2;
 export const CEILINGS: Record<string, number> = {
   // A person's public profile, for a stranger: the page-view limit, the account, its public view and
   // its Tenant's repositories, plus the edge cache.
+  "-/diff-view.ts": 2, // the shell's 2; a diff's whitespace switch remembers the choice in a cookie and redirects
   "-/machine/[op].ts": 5, // the agent by its login, then its Account, which carries the call to its machine (2)
   "-/profile/[...name].astro": 6,
   // What an open page polls: the shell's 2, then its reads; a tail that's refused reads the head (+1).
   "-/read/activity/[...name].ts": 7, // the login, then the tail (3)
   "-/read/events.ts": 6, // the tail (3)
-  "-/read/pick.ts": 4, // Add item's # picker by words: the repository, then its issues, plus the shell's 2
+  "-/read/pick.ts": 5, // Add item's # picker by words: the repository and whether the viewer may read it (2), then its issues, plus the shell's 2
   "-/read/reach.ts": 7, // the repository and the agent (one batch), its Account, the names (one batch), the viewer's role, the goal's title, plus the shell's 2
   "-/read/session.ts": 10, // the agent, its tree, the session, its budget, its activity (4)
   "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
@@ -85,7 +86,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/blob/[...path].ts": 5, // GitHub's address: the repository (2) and the refs it starts with (1), plus the shell's fixed calls; a commit or HEAD asks nothing
   "[owner]/[repo]/tree/[...path].ts": 5,
   "[owner]/[repo]/edit.astro": 10, // the repository (2), then the branch's tip and the file (2); a post saves instead (1) and asks who else did when the edits overlap (1); a preview renders (≤3); plus the shell's fixed calls
-  "[owner]/[repo]/upload.astro": 11, // the repository (2), then the branch's tip and the folder (2); a post reads the folder as it was opened (1) and commits (1), and only when it's refused the tip and folder again (2); plus the shell's fixed calls
+  "[owner]/[repo]/upload.astro": 12, // the repository (2), then the branch's tip and the folder (2); a post reads the folder as it was opened (1) and commits (1), and only when it's refused the tip and folder again (2) and who changed the file meanwhile (1); plus the shell's fixed calls
   "[owner]/[repo]/agents.astro": 8, // the repository (2), what agents said and their merged pull requests (2), the names (1), what the words point to (1), plus the shell's 2
   "[owner]/[repo]/branches.astro": 12, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name; a new branch's post +2 (the source's tip, the ref), with the lists again when it's refused
   "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
@@ -128,7 +129,7 @@ export const CEILINGS: Record<string, number> = {
   // drawn from the same board read. Elsewhere, the older address: a 301.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/issues/[n].astro": 11, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
+  "[owner]/[repo]/issues/[n].astro": 13, // +2 a refused relationship, drawn with what was typed: the title search that found it (repo reads reviews) and its refused write; repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
   "[owner]/[repo]/issues/index.astro": 11,
   "[owner]/[repo]/issues/new.astro": 8,
   "[owner]/[repo]/activity.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
@@ -143,10 +144,11 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].astro": 11, // at most: the shell's 2, the repository (2), the check run (1), then its annotations, the person who reported it and its summary and text rendered (at most 5), and the pull requests holding its commit (1)
   "[owner]/[repo]/invitations.astro": 5, // the caller's pending repository invitations (one call); answering is one more, then a redirect
-  "[owner]/[repo]/search.astro": 9, // the repository (2), and a code or commit search (1 a repository it names, 5 at most) or an issue search (3), plus the shell's fixed calls
+  "[owner]/[repo]/search.astro": 9, // the repository (2), and a code or commit search (1 a repository it names, 5 at most) or an issue search (3) or a wiki's (2: its name, its index), plus the shell's fixed calls
   "[owner]/[repo]/settings/access.astro": 11, // +1 pending invitations, to those who manage access
   "[owner]/[repo]/compare/[...spec].ts": 2, // a redirect: the shell's
   "[owner]/[repo]/releases/download/[...path].ts": 6, // the shell's 2, the repository (2), its release, the stream
+  "[owner]/[repo]/branches.json.ts": 4, // the branch picker's search: the code read (1), with the shell's 2 and its claim
   "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
   "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
@@ -154,12 +156,14 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   "[owner]/[repo]/settings/keys/index.astro": 8, // the keys, whether workflows have secrets, agents' asks and the names, plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/asks/[id].astro": 9, // the keys, workflow secrets, the asks and the names (keysList), plus the shell's; answering or declining one more
+  "[owner]/[repo]/settings/security_analysis.astro": 5, // the shell's and the repository's, then a save of push protection
+  "[owner]/[repo]/security/secret-scanning/unblock-secret/[placeholder].astro": 6, // the shell's and the repository's, the placeholder, and taking its bypass
   "[owner]/[repo]/settings/mirror.astro": 9, // the mirror, then the keys and the names (or, with none, the keys to choose from), plus the shell's; a change one more
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
   "[owner]/[repo]/settings/keys/[number].astro": 10, // the key and its names; giving it, the agent by login and the write; and once that's refused, the agents to choose from and their names
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 6,
-  "[owner]/[repo]/wiki/[...page].astro": 12, // a wiki page (lib/wiki.ts): the repository (2), its wiki's (2), the wiki's file list (1: where the page's file is), then at once the page rendered, _Sidebar.md, _Footer.md rendered and the page's last edit (4), plus the shell's fixed calls; a save that overlaps: the first five, the save and whose the other was (7); one edit: the first five, its history, then the page before and after, rendered, and _Sidebar.md (9); two versions compared: those, and the edit the older one was (10); undoing one: the first five, the edit, the page before and after, and the save (9); a page that isn't there: the first five, _Renamed.md, _Sidebar.md, the file's history, the latest edits and commit search for the deletion, and its files (11); renaming one: the first five, the save, the page read back if it was merged, _Sidebar.md, _Renamed.md, and the move (10)
+  "[owner]/[repo]/wiki/[...page].astro": 13, // a wiki page (lib/wiki.ts): the repository (2), its wiki's (2), the wiki's file list (1: where the page's file is), then at once the page rendered, _Sidebar.md, _Footer.md rendered and the page's last edit (4), plus the shell's fixed calls (2); the worst case is a page deleted from a folder, below; a save that overlaps: the first five, the save and whose the other was (7); one edit: the first five, its history, then the page before and after, rendered, and _Sidebar.md (9); two versions compared: those, and the edit the older one was (10); undoing one: the first five, the edit, the page before and after, and the save (9); a page that isn't there (no footer, as it shows under a page's text): the first five, _Renamed.md, _Sidebar.md, then at once the file's history at the root, the latest edits and commit search for its deletion, then, for a page that was in a folder, the deletion's files to find its path (11); renaming one: the first five, the save, the page read back if it was merged, _Sidebar.md, _Renamed.md, and the move (10)
   "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 5,
   "agents/[...name].astro": 21, // what its statuses name (1), so 21 is web's limit (lib/budget.ts) until the owner's Claude login is no longer read here and it goes back to 20; what it may use, its keys and its owner's Claude login (+2); the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview the agents it started, and, stopped, what the stop put down (+2)
@@ -181,7 +185,8 @@ export const CEILINGS: Record<string, number> = {
   "notifications/index.astro": 14, // the shell's 2, the page's threads (2, or 4 for one repository's), what's ready on the first page (2 or 4) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
   "notifications/new.astro": 4, // the shell's 2; sending, the agent by name (1) and its Inbox (1), then a redirect
   "notifications/[id].astro": 10, // the shell's, the thread, marking it read, your replies to an agent (the directory, its timeline), the reader's organizations for someone else's agent (2); a reply sends instead of reading (POST /api/v3/users/:login/messages)
-  "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
+  "orgs/[org]/agents.astro": 15, // the org (who you are in it: 2), what its agents last said (4; again from the newest for a refused cursor, which then reads no stops), for its owners what stopped by itself (6), the titles of what the page names (1), plus the shell's 2 (lib/account/spoke.ts)
+  "orgs/[org]/settings/agents.astro": 10, // the org (who you are in it) and its agents, Settings' own (whether the host has plans, for its Billing link), plus the shell's fixed calls; an action is one write in place of a read
   "orgs/[org]/people.astro": 11, // the org (3), the shell's 2; a member reads a page of members and their names (2); an owner, members and invitations named in one call (4) and how many owners (1); an owner's change is the Tenant's write (inviting names the invitee first), then a redirect
   // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
   // number (1), then the Project's. /projects/:n asks its views (1) for the first, and redirects. A
@@ -201,10 +206,10 @@ export const CEILINGS: Record<string, number> = {
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 9,
-  "orgs/[org]/projects/[n]/views/[v]/add.astro": 5, // the Project, then the repository and its issues (or recent repositories), plus the shell's 2
+  "orgs/[org]/projects/[n]/views/[v]/add.astro": 7, // the Project, then the repository and whether the viewer may read it, its issues and which are already items (or recent repositories), plus the shell's 2
   "users/[user]/projects/[n]/index.astro": 4,
   "users/[user]/projects/[n]/views/[v].astro": 9,
-  "users/[user]/projects/[n]/views/[v]/add.astro": 5, // the Project, then the repository and its issues (or recent repositories), plus the shell's 2
+  "users/[user]/projects/[n]/views/[v]/add.astro": 7, // the Project, then the repository and whether the viewer may read it, its issues and which are already items (or recent repositories), plus the shell's 2
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed
@@ -426,7 +431,22 @@ export function budgetRecorder(pagesDir: string) {
   const byUrl = new Map<string, number>(); // "METHOD url" → most seen, before the worst case
   let phase = "before";
   const grew: string[] = [];
+  /** Page file → the checks that requested it (tests/web/pages.json): what a change to a page should run. */
+  const checks = new Map<string, Set<string>>();
+  let checking = "";
   return {
+    /** The check now running, whose requests are its own; "" between checks (the suite's setup). */
+    checking(name: string) {
+      checking = name;
+    },
+    /** Each page file requested within a check, and by which checks, sorted: tests/web/pages.json. */
+    pages(): Record<string, string[]> {
+      return Object.fromEntries(
+        [...checks.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([f, names]) => [f, [...names].sort()]),
+      );
+    },
     record(
       method: string,
       url: string,
@@ -441,6 +461,15 @@ export function budgetRecorder(pagesDir: string) {
         url === "/acceptance/repos"
       )
         return;
+      // Its page, for the map of which checks request which pages: the worst-case pass requests every
+      // page again from one check, so only what checks request before it counts.
+      if (checking !== "" && phase === "before") {
+        const page = docsMiss(url, res.status)
+          ? "-/docs-missing.astro"
+          : match(url);
+        if (page !== null)
+          checks.set(page, (checks.get(page) ?? new Set()).add(checking));
+      }
       let h = res.headers.get(HEADER);
       const asset = match(url);
       if (

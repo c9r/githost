@@ -205,6 +205,12 @@ function Message({
           </span>
           <When at={r.at} />
         </div>
+        {r.goal !== null && (
+          <div className="tx-brief-goal">
+            <span className="tx-brief-label">Its goal</span>
+            <Words text={r.goal} html={r.goalHtml} />
+          </div>
+        )}
         {r.text !== "" && <Words text={r.text} html={r.html} />}
       </li>
     );

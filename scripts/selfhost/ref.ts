@@ -189,15 +189,79 @@ export function oneWayMigrations(
   readable: readonly { path: string; why: string }[] = [],
 ): string[] {
   const have = pathsIn(git, without);
-  return migrationsIn(git, sha)
-    .filter((p) => !have.has(p) && !readable.some((r) => r.path === p))
-    .filter((p) => {
-      const r = git(["show", `${sha}:${p}`]);
-      if (r.code !== 0)
-        throw new Error(`git show ${sha.slice(0, 12)}:${p} failed: ${r.err}`);
-      return !onlyAdds(r.out);
-    })
-    .sort();
+  const judged = (p: string) => readable.some((r) => r.path === p);
+  const had = new Set(codeMigrationsIn(git, without));
+  return [
+    ...migrationsIn(git, sha)
+      .filter((p) => !have.has(p) && !judged(p))
+      .filter((p) => {
+        const r = git(["show", `${sha}:${p}`]);
+        if (r.code !== 0)
+          throw new Error(`git show ${sha.slice(0, 12)}:${p} failed: ${r.err}`);
+        return !onlyAdds(r.out);
+      }),
+    // A code migration's run can do anything, and nothing reads it here: one-way until someone has judged it.
+    ...codeMigrationsIn(git, sha).filter((p) => !had.has(p) && !judged(p)),
+  ].sort();
+}
+
+/**
+ * The code migrations in `sha`'s tree: the entries of an aspect's list (`*-sql.ts`) with a `run` in place of
+ * `sql` (packages/lib/src/migrate.ts), each as `<file>#<aspect>/<version>-<name>`, or `<file>#<the line>` when
+ * the entry isn't on one line. `baseline(...)` entries are left out: each is an aspect's frozen version 1, from
+ * before versions began, so none is ever new.
+ */
+export function codeMigrationsIn(git: Git, sha: string): string[] {
+  const r = git([
+    "grep",
+    "-n",
+    "-A6",
+    "-E",
+    "aspect:",
+    sha,
+    "--",
+    "apps/*-sql.ts",
+    "packages/*-sql.ts",
+  ]);
+  // 1: nothing matched.
+  if (r.code === 1) return [];
+  if (r.code !== 0)
+    throw new Error(`git grep at ${sha.slice(0, 12)} failed: ${r.err}`);
+  // Each line as `<sha>:<file>:<n>:<text>` (a match) or `<sha>:<file>-<n>-<text>` (its context).
+  const lines = new Map<string, Map<number, string>>();
+  const starts: { file: string; n: number }[] = [];
+  for (const l of r.out.split("\n")) {
+    const m = /^[^:]+:(.+?)([:-])(\d+)\2(.*)$/.exec(l);
+    if (m === null) continue;
+    const [, file = "", sep, n, text = ""] = m;
+    const at = Number(n);
+    let f = lines.get(file);
+    if (f === undefined) lines.set(file, (f = new Map<number, string>()));
+    f.set(at, text);
+    if (sep === ":") starts.push({ file, n: at });
+  }
+  const found = new Set<string>();
+  for (const { file, n } of starts) {
+    const f = lines.get(file)!;
+    let entry = "";
+    for (let i = n; f.has(i); i++) {
+      entry += ` ${f.get(i)!}`;
+      if (entry.includes("}")) break;
+    }
+    entry = entry.slice(
+      0,
+      entry.indexOf("}") < 0 ? undefined : entry.indexOf("}"),
+    );
+    if (!/\brun\s*:/.test(entry) || /\bsql\s*:/.test(entry)) continue;
+    const m =
+      /aspect:\s*"([^"]+)"[\s\S]*?version:\s*(\d+)[\s\S]*?name:\s*"([^"]+)"/.exec(
+        entry,
+      );
+    found.add(
+      `${file}#${m === null ? entry.trim() : `${m[1]}/${m[2]}-${m[3]}`}`,
+    );
+  }
+  return [...found].sort();
 }
 
 /** Every path in `sha`'s tree under apps/. */

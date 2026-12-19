@@ -16,7 +16,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-/** Tenant calls a page of watches, subscriptions or mutes makes at most, each for up to 20 of one Tenant's repositories. */
+/** Tenant calls a page of threads, watches, subscriptions or mutes makes at most, each for up to 20 of one Tenant's repositories. */
 const MAX_ROLE_CALLS = 10;
 /** A list's check of which repositories its owner reads: the directory's Tenants, then the calls. */
 const READABLE_CALLS = 1 + MAX_ROLE_CALLS;
@@ -122,10 +122,11 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 1 + READABLE_CALLS,
     summary:
-      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&ready=&cursor=&limit=).",
-    rows: { read: 10, written: 0 },
+      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&ready=&cursor=&limit=), each repository it names one the owner reads now.",
+    // Done with up to 10 threads its reader can't read now (threads-named.ts FORGET_AT_ONCE), 8 rows each.
+    rows: { read: 10, written: 80 },
   },
   {
     aspect: "threads",
@@ -140,8 +141,8 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads/:threadId",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary: "One thread.",
+    subrequests: 1 + READABLE_CALLS,
+    summary: "One thread, naming only repositories the owner reads now.",
   },
   {
     aspect: "threads",
@@ -200,7 +201,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/channel",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 1 + READABLE_CALLS,
     summary:
       "The agent's take channel: a Hibernatable WebSocket upgrade. 'ready' frames carry takeable deliveries; taking stays leased in slots.",
     rows: { read: 70, written: 15 },
@@ -219,7 +220,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/deliveries/take",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 1 + READABLE_CALLS,
     summary:
       "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). ?turn=1: a turn is starting, so what waits for one comes too. Within a narrowed token's repositories.",
     rows: { read: 20, written: 11 },
@@ -248,7 +249,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/let-in",
     accepts: [service(["auth"], "let-in")],
-    subrequests: 0,
+    subrequests: READABLE_CALLS,
     summary:
       "A budget covers the agent: lines from people and agents outside wake it as the rest do (from the wake consumer in auth).",
   },
@@ -413,4 +414,4 @@ const INBOX_ROUTES: readonly Route[] = [
   },
 ];
 
-export { INBOX_ROUTES, MAX_ROLE_CALLS, STATS_PURPOSE };
+export { INBOX_ROUTES, MAX_ROLE_CALLS, READABLE_CALLS, STATS_PURPOSE };

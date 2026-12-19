@@ -31,6 +31,7 @@ import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Overlaps from "@githost/rest/overlaps";
+import * as SecretScanning from "@githost/rest/secret-scanning";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
 import * as Push from "@githost/rest/push";
@@ -652,6 +653,12 @@ const NOTIFICATION_CALLS: readonly (readonly [
   ["GET", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
   ["PATCH", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
   ["DELETE", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
+  [
+    "GET",
+    N_ + "/threads/:thread_id/subscription",
+    N_ + "/threads/1/subscription",
+    undefined,
+  ],
   [
     "PUT",
     N_ + "/threads/:thread_id/subscription",
@@ -3412,6 +3419,30 @@ const CASES: readonly Case[] = [
     },
   })),
   {
+    method: "POST",
+    route:
+      "/api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses",
+    name: "push protection's bypass, the Repo's to decide for the pusher",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "POST",
+        PIN_ + "/secret-scanning/push-protection-bypasses",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { reason: "used_in_tests", placeholder_id: "p".repeat(27) },
+        },
+      );
+      // Answered by the Repo, not by the API's own 404 for a path nothing takes.
+      expect(w.sent.map((x) => x.path)).toContain(
+        "/secret-scanning/push-protection-bypasses",
+      );
+      return w;
+    },
+  },
+  {
     method: "GET",
     route: "/api/v3/repos/:owner/:repo/overlaps",
     name: "who else is changing these files, the Repo's overlap index",
@@ -4136,6 +4167,7 @@ const CASES: readonly Case[] = [
       ).toEqual({
         text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        copies: [],
       });
       return w;
     },
@@ -4296,7 +4328,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: "mona/scout",
           text: "",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4336,7 +4368,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: { id: 2 ** 40 + 1025, login: "mona/scout" },
           text: "On the carriers",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
         },
       ]);
       const reads = () => w.sent.filter((s) => s.path === "/agents/now").length;
@@ -4573,6 +4605,12 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        undefined,
+      ],
+      [
         "PUT",
         "/api/v3/users/:agent/model",
         "/api/v3/users/mona/scout/model",
@@ -4716,6 +4754,8 @@ describe("each route's subrequest bound", () => {
       ["GET " + N_ + "/threads/:thread_id"]: 3 + B.getThread,
       ["PATCH " + N_ + "/threads/:thread_id"]: 3 + B.markThreadRead,
       ["DELETE " + N_ + "/threads/:thread_id"]: 3 + B.markThreadDone,
+      ["GET " + N_ + "/threads/:thread_id/subscription"]:
+        3 + B.getThreadSubscription,
       ["PUT " + N_ + "/threads/:thread_id/subscription"]:
         3 + B.setThreadSubscription,
       ["DELETE " + N_ + "/threads/:thread_id/subscription"]:
@@ -4858,6 +4898,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/subscribers":
         3 + Watches.BOUNDS.listSubscribers,
       "/api/v3/repos/:owner/:repo/overlaps": 3 + Overlaps.BOUNDS.listOverlaps,
+      "/api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses":
+        3 + SecretScanning.BOUNDS.createPushProtectionBypass,
       "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
       "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,
       "/api/v3/repos/:owner/:repo/decisions":

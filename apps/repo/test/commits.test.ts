@@ -531,6 +531,7 @@ describe("POST /commits", () => {
             registration: {
               tree: "d".repeat(40),
               bundle: "e".repeat(40),
+              permissions: null,
               hooks: [
                 {
                   module: "register.ts",
@@ -719,6 +720,7 @@ describe("POST /commits", () => {
           registration: {
             tree: "d".repeat(40),
             bundle: "e".repeat(40),
+            permissions: null,
             hooks: [
               {
                 module: "register.ts",
@@ -1132,6 +1134,7 @@ describe("POST /commits", () => {
               registration: {
                 tree: "d".repeat(40),
                 bundle: "e".repeat(40),
+                permissions: null,
                 hooks: [
                   {
                     module: "register.ts",

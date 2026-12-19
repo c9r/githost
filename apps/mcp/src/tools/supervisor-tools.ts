@@ -145,7 +145,7 @@ const GRANT = {
 const GOAL = {
   type: ["object", "null"],
   description:
-    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, an issue file `{"repo", "path": "issues/x.md"}`, or words `{"text": "Make the login page load under a second"}`; an issue or file can take `text` too. An issue is the better goal when there is one: its comments and subscribers carry corrections to the agent.',
+    'Its goal: `text`, one sentence that will be true when the agent is done and that makes sense by itself, since it\'s what people read beside what the agent says: `{"text": "New customers can sign up with an email link"}`. With an issue that carries the work, name it too: `{"repo": "owner/name", "number": 12, "text": …}` (or an issue file, `{"repo", "path": "issues/x.md", …}`): its comments and subscribers carry corrections to the agent. What else it should know goes in `message`.',
   properties: {
     repo: { type: "string" },
     number: { type: "integer", minimum: 1 },
@@ -153,7 +153,8 @@ const GOAL = {
     text: {
       type: "string",
       maxLength: 2000,
-      description: "What it's for, in words: up to 2,000 characters.",
+      description:
+        "What will be true when it's done, in a sentence that makes sense by itself: up to 2,000 characters.",
     },
   },
   additionalProperties: false,
@@ -898,7 +899,7 @@ async function grantView(
   };
 }
 
-// ---- start, set_goal, stop, renew ----
+// ---- start, stop, renew ----
 
 const MODEL = {
   type: ["string", "null"],
@@ -1098,51 +1099,6 @@ function startingWords(
     " and runs when its runner takes it. Watch it with `agent`. A start that can't finish within ten minutes ends failed, `agent` says why, and its maker is told."
   );
 }
-
-const setGoal: Tool = {
-  name: "set_goal",
-  title: "Set an agent's goal",
-  description:
-    "Give a report's live session a new goal (null: none), with your words to go with it. A running session hears it at once; an asleep one is woken to it.",
-  inputSchema: object({ agent: AGENT, goal: GOAL, message: MESSAGE }, [
-    "agent",
-    "goal",
-  ]),
-  annotations: { title: "Set an agent's goal", ...WRITE_ONCE },
-  purpose: "session",
-  // The directory read, the goal.
-  bound: 2,
-  write: true,
-  async handler(a, ctx) {
-    const goal = goalOf(a);
-    if (typeof goal === "string") return badArguments(goal);
-    if (goal === undefined)
-      return badArguments("goal is required (null clears it)");
-    const message = messageOf(a);
-    if (typeof message === "object") return badArguments(message.bad);
-    const report = await reportOf(ctx, a);
-    if (!isReport(report)) return report;
-    const set = await ctx.call("auth", (token) =>
-      SessionClient.setSessionGoal(
-        at(ctx, token),
-        { accountId: report.id },
-        { goal, message: message ?? null },
-      ),
-    );
-    return toolResult(
-      false,
-      {
-        agent: report.login,
-        session: set.id,
-        state: set.state,
-        goal: set.goal,
-      },
-      set.state === "asleep"
-        ? "Goal set; it was asleep and is waking to it."
-        : "Goal set; it hears it now.",
-    );
-  },
-};
 
 const cancelSession: Tool = {
   name: "cancel_session",
@@ -2207,7 +2163,15 @@ export {
   reassign,
   adopt,
   retireAgent,
-  setGoal,
+  AGENT,
+  GOAL,
+  MESSAGE,
+  WRITE_ONCE,
+  at,
+  goalOf,
+  isReport,
+  messageOf,
+  reportOf,
   setGrant,
   startAgent,
   removeFolder,

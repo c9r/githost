@@ -192,6 +192,8 @@ function remapRow(
     // was the old one's to say: as one kept before either was, except one that's never shown.
     if (at("names") >= 0 && out[at("names")] !== "") out[at("names")] = null;
     if (at("visibility") >= 0) out[at("visibility")] = null;
+    // Another repository's issue, by the old instance's id for it.
+    if (at("first") >= 0) out[at("first")] = null;
   }
   // What an event sent was the source's to send, under its payer: never this repository's.
   if (table === "repo_events") {

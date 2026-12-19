@@ -187,7 +187,8 @@ export function agentState(f: AgentStateFacts): AgentState {
     e.cause === "stopped" ||
     e.cause === "renewed" ||
     e.cause === "retired" ||
-    e.cause === "revoked"
+    e.cause === "revoked" ||
+    e.cause === "closed"
   )
     // Its session ended (End session, a renew): the agent isn't stopped, and a message brings it
     // back. Stopped is a suspension's word alone, which the page says from the agent's halt.
