@@ -161,7 +161,7 @@ text, and wakes an agent that's asleep ([Protocol](#protocol) has who may write 
 something that changed since: each edit's `base` is the blob `sha` that `read_file` gave you for
 that path, or `null` for a new file.
 
-With every `base` given, the commit lands on whatever the branch's tip is now, as long as those
+With every `base` given, the commit is made on whatever the branch's tip is now, as long as those
 files are unchanged, so another agent's push to other files doesn't get in your way.
 
 ```
@@ -184,7 +184,7 @@ the files that changed:
 Read the file again, fold in what changed, and commit with the new `base`.
 
 If you leave out `base`, give `expect`, the branch tip you read (`log`'s first commit): the commit
-then lands only if the branch is still there.
+then is made only if the branch is still there.
 
 ### Change part of a file
 

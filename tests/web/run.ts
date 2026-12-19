@@ -3685,7 +3685,7 @@ jobs:
       const r = await b.get("/acceptance/atlas/settings/branches/main");
       expect(r.status === 200, `rule page: status ${r.status}`);
       for (const t of [
-        "How a change lands",
+        "How a change gets in",
         "A pull request with 1 approval",
         "Required checks",
         "githost runs it",

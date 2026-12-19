@@ -14,7 +14,7 @@ import { HttpError } from "@githost/lib/http-error";
 function cannotComment(act: Acts.Def): string | null {
   return Acts.mayWrite(act, "issues")
     ? null
-    : "register.ts was landed with a token without issues: write, so its hooks on events can't comment: land it with one that has it";
+    : "register.ts was put in place with a token without issues: write, so its hooks on events can't comment: push or merge it again with one that has it";
 }
 
 /**
@@ -25,20 +25,20 @@ function cannotComment(act: Acts.Def): string | null {
 function cannotStart(act: Acts.Def): string | null {
   const { kind, limited, scopes, refs, paths } = act.credential;
   if (act.accountId === null)
-    return "githost doesn't know who landed register.ts: change it and land it again";
+    return "githost doesn't know who put register.ts in place: change it and push or merge it again";
   if (kind === "connector")
-    return "register.ts was landed through a connected app, which can't start an agent: land it signed in, or with a full-access token";
+    return "register.ts was put in place through a connected app, which can't start an agent: push or merge it again signed in, or with a full-access token";
   if (kind === "signed-in" || kind === "session" || kind === "browser")
     return null;
   if (kind !== "token")
-    return "register.ts was landed with no one's own credential, so its hooks can't start an agent: land it signed in, or with a full-access token";
+    return "register.ts was put in place with no one's own credential, so its hooks can't start an agent: push or merge it again signed in, or with a full-access token";
   if (limited === false) return null;
   const narrowed = scopes !== null || refs.length > 0 || paths.length > 0;
   if (limited === undefined && !narrowed) return null;
   // An agent's grant narrows its act too, so one recorded before `limited` says nothing of its token.
   return limited === undefined && act.ownerId !== null
-    ? "githost didn't record whether the token register.ts was landed with could start an agent: change it and land it again"
-    : "register.ts was landed with a fine-grained token, which can't start an agent: land it signed in, or with a full-access token";
+    ? "githost didn't record whether the token register.ts was put in place with could start an agent: change it and push or merge it again"
+    : "register.ts was put in place with a fine-grained token, which can't start an agent: push or merge it again signed in, or with a full-access token";
 }
 
 /** cannotComment, for whoever just landed `reg`, when it has hooks that could. */
@@ -64,7 +64,7 @@ async function landerMay(
   if (act.accountId === null)
     return {
       refused:
-        "githost doesn't know who landed register.ts: change it and land it again",
+        "githost doesn't know who put register.ts in place: change it and push or merge it again",
     };
   try {
     return await canStill(access, act, action, params);
@@ -100,7 +100,7 @@ async function commenter(
   return refused === null
     ? answer
     : {
-        refused: `${nameOf(act)} landed register.ts and may not comment here now (${refused})`,
+        refused: `${nameOf(act)} put register.ts in place and may not comment here now (${refused})`,
       };
 }
 
@@ -118,7 +118,7 @@ async function hiddenDraft(
     ? "only people who can write here see a draft release, and " +
         (act.accountId === null
           ? may.refused
-          : `${nameOf(act)}, who landed register.ts, can't`)
+          : `${nameOf(act)}, who put register.ts in place, can't`)
     : null;
 }
 

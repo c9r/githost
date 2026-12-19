@@ -5844,7 +5844,7 @@ const REST: readonly Row[] = [
     check: "merge_queue grouping HEADGREEN refused.",
     system: "apps/repo/src/protection/protection-http.ts:93",
     anchor:
-      "\"mergeQueue.grouping HEADGREEN isn't supported: each entry lands only on its own group's checks. Use ALLGREEN\",",
+      "\"mergeQueue.grouping HEADGREEN isn't supported: each entry merges only on its own group's checks. Use ALLGREEN\",",
     status: "same",
     how: "[G-rest-214] ",
     owner: "plat-actors",
