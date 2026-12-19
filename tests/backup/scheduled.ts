@@ -183,16 +183,19 @@ async function egress(
         }),
         {
           run: true,
-          gateway,
+          // The test's api answers on its own origin: a plain fetch stands in for the engine's binding.
+          api: {
+            ApiService: { fetch: (r) => fetch(r) },
+            origin: gateway,
+            seal: mint,
+          },
           host: HOST,
-          mint,
           bucket,
           heard: async () => {},
           report: (body) => {
             reports.push(body);
             return Promise.resolve();
           },
-          send: (r) => fetch(r),
         },
       );
       if (answer.status === 403) {
