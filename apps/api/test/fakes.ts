@@ -2370,6 +2370,7 @@ async function fakeTenant(
             headId: 101,
             created: 0,
             revokedAt: null,
+            retiredAt: null,
             run: { state: "none", since: null, session: null },
             goal: null,
             stop: null,
@@ -2383,12 +2384,15 @@ async function fakeTenant(
             },
             status: null,
             changedAt: 0,
+            saidAt: 0,
             readyForYou: false,
             statusWithheld: true,
+            goalWithheld: false,
             creatorLeft: false,
           },
         ],
         next: null,
+        total: null,
       } satisfies Listing.Page,
     };
   // What each of an owner's agents reaches and did (its feed): each asked for, 2 repositories.

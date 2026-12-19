@@ -78,6 +78,8 @@ const next =
   : null;
 // Not live (stopped, done, failed): its status is what it said last, not what it's on now.
 const last = !shown.live && status !== null;
+// What sits under it, if anything: a retired agent has no box, and a rule over nothing is noise.
+const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).trim() : "";
 ---
 <section class="on" aria-labelledby="on-h" data-on data-tick={live !== undefined ? `/-/read/session?${new URLSearchParams({ agent: login, session: live.id })}` : undefined}>
   <header class="on-head">
@@ -132,7 +134,7 @@ const last = !shown.live && status !== null;
     </p>
   )}
   {rcDown && <p class="on-remote">Write to {short} here: its Claude app link comes back when it does.</p>}
-  {Astro.slots.has("default") && <div class="on-box"><slot /></div>}
+  {box !== "" && <div class="on-box" set:html={box} />}
 </section>
 <script>
   // A note on its way (githost#145): "on its way" past the typical time, githost's failure past the
