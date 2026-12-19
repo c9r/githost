@@ -727,6 +727,11 @@ void describe("server rendering", () => {
       page,
       /given by you<span class="ah-key-when"[^>]*> · last used/,
     );
+    // And a way to give it another, in the repository its goal is in: Save a key, for this agent.
+    assert.match(
+      page,
+      /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/new\?agent=ada%2Fbuilder-1"[^>]*>Give it a key…<\/a><span class="ah-key-when"[^>]*> in acceptance\/atlas</,
+    );
     assert.match(
       page,
       /href="\/agents\/ada\/builder-1\?confirm=release#release"[^>]*>Revoke</,
