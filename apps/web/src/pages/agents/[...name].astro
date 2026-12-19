@@ -22,7 +22,7 @@ import Stream from "../../components/agents/Stream.astro";
 import PullRows from "../../components/agents/PullRows.astro";
 import SaidToNote from "../../components/agents/SaidToNote.astro";
 import SinceLooked from "../../components/agents/SinceLooked.astro";
-import { pullsShown } from "../../lib/account/agent-pulls";
+import { MERGED_SHOWN, PULLS_READ, pullsShown } from "../../lib/account/agent-pulls";
 import { writeToAgent } from "../../lib/account/write-to";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
@@ -347,13 +347,13 @@ const fundedAt = Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam :
 const st: AgentState = retired === null && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
 // Its pull requests by what the viewer does with each (lib/account/agent-pulls.ts): put in front of
-// them, going wrong, landed. Its work below leaves out what these say.
+// them, going wrong, merged. Its work below leaves out what these say.
 const pulls = a?.pulls === null || a?.pulls === undefined ? null : pullsShown(a.pulls);
 const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)));
 // What it asked the viewer in its comments, from the same events: Ready for you, whole, not Its work.
 const asks = a !== null && me.kind === "user" ? asksOf(events, me.name) : [];
 const askHrefs = new Set(asks.map((q) => q.href));
-const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
+const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Merged" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
 // Where words to it go (WriteBox): anyone signed in who can write there, which Repo decides; an
 // agent with nowhere to open an issue for it, and one retired or revoked, has no box.
 // Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
@@ -481,10 +481,16 @@ const haltRunner = live === undefined ? null : (() => {
         </OnCard>
       )}
       {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} />}
-      {pulls !== null && pulls.landed.length > 0 && (
-        <section aria-labelledby="landed-h" class="pf-sec">
-          <div class="pf-head"><h2 id="landed-h">Landed</h2><span class="pf-sub">its pull requests merged, newest first</span></div>
-          <PullRows pulls={pulls.landed} as="landed" labelledby="landed-h" />
+      {pulls !== null && pulls.merged.length > 0 && (
+        <section aria-labelledby="merged-h" class="pf-sec">
+          <div class="pf-head"><h2 id="merged-h">Merged</h2><span class="pf-sub">its pull requests, newest first</span></div>
+          <PullRows pulls={pulls.merged.slice(0, MERGED_SHOWN)} as="merged" labelledby="merged-h" />
+          {pulls.merged.length > MERGED_SHOWN && (
+            <details class="pf-rest">
+              <summary>Show {pulls.merged.length - MERGED_SHOWN} more</summary>
+              <PullRows pulls={pulls.merged.slice(MERGED_SHOWN)} as="merged" labelledby="merged-h" />
+            </details>
+          )}
         </section>
       )}
       {pulls !== null && pulls.open.length > 0 && (
@@ -493,6 +499,7 @@ const haltRunner = live === undefined ? null : (() => {
           <PullRows pulls={pulls.open} as="open" labelledby="open-h" />
         </section>
       )}
+      {a.pullsMore && <p class="pf-quiet">This page reads its {PULLS_READ} most recently updated pull requests. Older ones, open ones included, aren't shown here.</p>}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Its work</h2></div>
         {work.length === 0 ? (
@@ -527,6 +534,7 @@ const haltRunner = live === undefined ? null : (() => {
               </li>
             ))}
           </ul>
+          {made?.more === true && <p class="pf-quiet">Showing {a.started.length} of the {made.total} agents it started. <a href={`/agents?${new URLSearchParams({ under: login })}`}>See them all</a></p>}
         </section>
       )}
       {a && a.narrowed.length > 0 && (
@@ -837,6 +845,7 @@ const haltRunner = live === undefined ? null : (() => {
   .pf-head:has(~ astro-island) { padding-inline: var(--head-inset); }
   /* Nothing to show: one quiet line, not a box. */
   .pf-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .pf-rest > summary { width: max-content; padding-block: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); cursor: pointer; }
   .pf-links { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-links a { color: var(--fg-muted); }
   .work-list, .started-list { list-style: none; margin: 0; padding: 0; }

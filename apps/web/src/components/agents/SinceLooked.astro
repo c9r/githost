@@ -1,7 +1,7 @@
 ---
 /**
  * What's new on an agent's page since this reader last opened it: a line at the top ("Since you looked
- * 4 hours ago: 1 landed, 2 statuses") and a "New" mark on each row that came after. Rows say when they
+ * 4 hours ago: 1 merged, 2 statuses") and a "New" mark on each row that came after. Rows say when they
  * happened and what they are (`data-at`, ms; `data-new-kind`), and where the mark goes
  * (`data-new-here`, else the row).
  *
@@ -56,7 +56,7 @@ const { agent } = Astro.props;
       const WORDS: Record<string, [string, string]> = {
         ready: ["ready for you", "ready for you"],
         wrong: ["going wrong", "going wrong"],
-        landed: ["landed", "landed"],
+        merged: ["merged", "merged"],
         open: ["pull request moved", "pull requests moved"],
         status: ["status", "statuses"],
         said: ["said to it", "said to it"],

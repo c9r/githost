@@ -468,6 +468,8 @@ export interface AgentProfile {
   readonly made: {
     readonly names: readonly string[];
     readonly total: number;
+    /** There are more than the read held: `started` is the first of them by name, not all. */
+    readonly more: boolean;
   } | null;
   /**
    * The overview's stream, newest first: what it said, the notes steering it with whether it heard
@@ -482,6 +484,8 @@ export interface AgentProfile {
   readonly saidTo: readonly SaidTo[] | null;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
+  /** It has older pull requests than `pulls` read, so one left open for long may be among them. */
+  readonly pullsMore: boolean;
   /** Where the overview's box writes to it (WriteTo); null off the overview. */
   readonly writeTo: WriteTo | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
@@ -949,7 +953,7 @@ export async function agentProfile(
     // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
     readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
     // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's Ready for you,
-    // Going wrong and Landed. 1, in the repositories the viewer reads.
+    // Going wrong and Merged. 1, in the repositories the viewer reads.
     tab === "overview"
       ? readReviews(s, {
           filter: "all",
@@ -1294,6 +1298,7 @@ export async function agentProfile(
               .slice(0, MADE_NAMED)
               .map((m) => m.key.name),
             total: made.total,
+            more: made.next !== null,
           },
     started:
       made === null
@@ -1328,6 +1333,7 @@ export async function agentProfile(
               name === undefined ? null : pullOf(e, name, loginOf, s.viewerId);
             return p === null ? [] : [p];
           }),
+    pullsMore: (pullsRead?.cursor ?? null) !== null,
     stream:
       streamRead === null
         ? null

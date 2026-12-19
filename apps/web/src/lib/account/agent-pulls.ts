@@ -1,12 +1,19 @@
 // An agent's pull requests, as its page shows them: what it has in front of the viewer, what's going
-// wrong on what it has open, and what it landed, with the evidence each carries (size, checks,
+// wrong on what it has open, and what it merged, with the evidence each carries (size, checks,
 // reviews). One read: the merged reads' reviews narrowed to its authorship (lib/reviews/read.ts),
 // which lists only repositories the viewer reads. It's GitHub search's `is:pr author:<agent>`, the
 // shape MECHANISMS §1 serves it in once the owner's open-items rows land.
 import type { Listed } from "../reviews/read";
 
-/** The most of its pull requests the overview reads: its newest updated, open and closed. */
-export const PULLS_READ = 20;
+/**
+ * The most of its pull requests the overview reads: its newest updated, open and closed. An open one
+ * left alone while it merged this many others isn't read, so the page says when there are more
+ * (AgentProfile.pullsMore).
+ */
+export const PULLS_READ = 50;
+
+/** How many merged ones the page lists before "Show more". */
+export const MERGED_SHOWN = 8;
 
 export interface AgentPull {
   readonly repo: string;
@@ -117,7 +124,7 @@ export interface PullsShown {
   /** Open, neither of those: in review elsewhere, or still its own. */
   readonly open: readonly AgentPull[];
   /** Merged, newest first. */
-  readonly landed: readonly AgentPull[];
+  readonly merged: readonly AgentPull[];
 }
 
 /** Its pulls by what the viewer does with each. A pull is in one list only, the first that takes it. */
@@ -129,7 +136,7 @@ export function pullsShown(pulls: readonly AgentPull[]): PullsShown {
     ready: [...ready].sort((a, b) => (a.since ?? 0) - (b.since ?? 0)),
     wrong: [...wrong].sort((a, b) => b.updatedAt - a.updatedAt),
     open: pulls.filter((p) => p.state === "open" && !taken.has(p)),
-    landed: pulls
+    merged: pulls
       .filter((p) => p.state === "merged")
       .sort((a, b) => (b.mergedAt ?? 0) - (a.mergedAt ?? 0)),
   };
