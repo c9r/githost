@@ -126,6 +126,12 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       item: 3,
       values: { Status: "Done", Points: 3 },
     },
+    project_add_field: {
+      owner: "mona",
+      number: 1,
+      name: "Target date",
+      type: "date",
+    },
     project_save_view: {
       owner: "mona",
       number: 1,
@@ -5693,6 +5699,49 @@ describe("what an agent sees of those around it", () => {
     ).toBe("said by 30");
   });
 
+  it("leaves out what names a repository the agent can't read, in any form, and one that isn't there", async () => {
+    const said = async (text: string, seen: boolean): Promise<void> => {
+      const { agents, ...rest } = group(31, 501);
+      const beside = {
+        ...rest,
+        agents: agents.map((a) => ({
+          ...a,
+          status: { ...val(31, 501), text },
+        })),
+      };
+      expect(first(await look({ beside }), "beside"), text).toMatchObject(
+        seen
+          ? { text }
+          : {
+              text: null,
+              hidden: "about a repository or issues you can't read",
+            },
+      );
+    };
+    await said("On mona/kiosk#7, in apps/web, as facebook/react does", true);
+    await said("On mona/kiosk#7, for mona/scout", true);
+    // hubot/kiosk is there, and the agent can't read it; mona/nothing isn't.
+    for (const other of [
+      "hubot/kiosk#1",
+      "_hubot/kiosk_",
+      "[it](/hubot/kiosk/issues/1)",
+      "https://git.example.com/hubot/kiosk/issues/1",
+      "mona/nothing#1",
+    ])
+      await said("On mona/kiosk#7, after " + other, false);
+    // One that names no issue says why, too.
+    const { agents } = group(32, null);
+    const text = "Reading hubot/kiosk";
+    const made = {
+      ...group(32, null),
+      agents: agents.map((a) => ({ ...a, status: { ...val(32, null), text } })),
+    };
+    expect(first(await look({ made }), "made")).toMatchObject({
+      text: null,
+      hidden: "about a repository or issues you can't read",
+    });
+  });
+
   it("takes issues to read what was said about one, except in public", async () => {
     const body = { readsIssues: false, beside: group(31, 501) };
     expect(first(await look(body), "beside")).toMatchObject({ text: null });
@@ -7058,6 +7107,11 @@ function projectAnswer(s: Sent): Answer {
       status: s.method === "POST" ? 201 : 200,
       body: { ...framed, view: P_VIEW } satisfies Projects.FramedView,
     };
+  if (s.path === "/fields") {
+    const [field] = P_FIELDS;
+    if (field === undefined) throw new Error("no fields to answer");
+    return { status: 201, body: { ...framed, field } };
+  }
   return {
     status: s.method === "POST" ? 201 : 200,
     body: {
@@ -7092,6 +7146,38 @@ describe("the Projects tools", () => {
     expect(at(patch?.body, "position")).toEqual({ after: null });
     // No read of the fields first: the Project resolves the names in its write.
     expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
+  });
+
+  it("project_add_field makes a date field, and a single select only with its options", async () => {
+    const w = world();
+    const add = (more: object) =>
+      callTool(w, w.accounts.person.token, "project_add_field", {
+        owner: "mona",
+        number: 1,
+        ...more,
+      });
+    const made = await add({ name: "Target date", type: "date" });
+    expect(at(made.body, "result", "isError")).toBeUndefined();
+    const posted = () =>
+      w.sent.filter((c) => c.to === "project" && c.path === "/fields");
+    expect(posted()[0]?.body).toEqual({
+      name: "Target date",
+      dataType: "DATE",
+      options: [],
+      iteration: null,
+    });
+    for (const wrong of [
+      { name: "Area", type: "single_select" },
+      { name: "Due", type: "date", options: ["Soon"] },
+      { name: "Sprint", type: "iteration" },
+    ])
+      expect(at((await add(wrong)).body, "result", "isError")).toBe(true);
+    expect(posted().length).toBe(1);
+    await add({ name: "Area", type: "single_select", options: ["Web", "API"] });
+    expect(at(posted()[1]?.body, "options")).toEqual([
+      { id: null, name: "Web", color: "GRAY", description: "" },
+      { id: null, name: "API", color: "GRAY", description: "" },
+    ]);
   });
 
   it("project_save_view saves a view whole by field names, and moves it", async () => {

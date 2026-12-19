@@ -104,7 +104,6 @@ function rest(text: string): Session.Rest {
     personOnly,
     at: int(v.at, "rest"),
     wakeAt: v.wakeAt === null ? null : int(v.wakeAt, "rest"),
-    wakeMessage: v.wakeMessage === null ? null : int(v.wakeMessage, "rest"),
   };
 }
 
