@@ -68,6 +68,8 @@ type Mutation {
   createProjectV2View(input: CreateProjectV2ViewInput!): CreateProjectV2ViewPayload
   updateProjectV2View(input: UpdateProjectV2ViewInput!): UpdateProjectV2ViewPayload
   deleteProjectV2View(input: DeleteProjectV2ViewInput!): DeleteProjectV2ViewPayload
+  "githost's: moves a view among the Project's tabs, as updateProjectV2ItemPosition moves an item (afterId null: first)."
+  updateProjectV2ViewPosition(input: UpdateProjectV2ViewPositionInput!): UpdateProjectV2ViewPositionPayload
   updateProjectV2Collaborators(input: UpdateProjectV2CollaboratorsInput!): UpdateProjectV2CollaboratorsPayload
   addProjectV2ItemById(input: AddProjectV2ItemByIdInput!): AddProjectV2ItemByIdPayload
   addProjectV2DraftIssue(input: AddProjectV2DraftIssueInput!): AddProjectV2DraftIssuePayload
@@ -110,6 +112,8 @@ type ProjectV2ActorEdge { cursor: String!, node: ProjectV2Actor }
 type ProjectV2ActorConnection { edges: [ProjectV2ActorEdge], nodes: [ProjectV2Actor], pageInfo: PageInfo!, totalCount: Int! }
 type UpdateProjectV2CollaboratorsPayload { collaborators(first: Int, after: String, last: Int, before: String): ProjectV2ActorConnection, clientMutationId: String }
 type DeleteProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
+input UpdateProjectV2ViewPositionInput { projectId: ID!, viewId: ID!, afterId: ID, clientMutationId: String }
+type UpdateProjectV2ViewPositionPayload { projectV2View: ProjectV2View, clientMutationId: String }
 input AddProjectV2ItemByIdInput { projectId: ID!, contentId: ID!, clientMutationId: String }
 type AddProjectV2ItemByIdPayload { item: ProjectV2Item, clientMutationId: String }
 input AddProjectV2DraftIssueInput { projectId: ID!, title: String!, body: String, assigneeIds: [ID!], clientMutationId: String }
@@ -228,6 +232,8 @@ type BranchProtectionRule { requiresStrictStatusChecks: Boolean!, requiredApprov
 
 type Repository implements Node {
   mergeQueue(branch: String): MergeQueue
+  "The Projects linked to it that the caller may see."
+  projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
   id: ID!
   databaseId: Int
   name: String!
@@ -386,7 +392,37 @@ type ProjectV2SortByField { field: ProjectV2FieldConfiguration!, direction: Orde
 type ProjectV2SortByFieldEdge { cursor: String!, node: ProjectV2SortByField }
 type ProjectV2SortByFieldConnection { nodes: [ProjectV2SortByField], edges: [ProjectV2SortByFieldEdge], totalCount: Int!, pageInfo: PageInfo! }
 type ProjectV2ViewConfiguration { visibleFields(first: Int, after: String, last: Int, before: String): ProjectV2FieldConfigurationConnection! }
-input ProjectV2ViewConfigurationInput { visibleFieldIds: [ID!] }
+"""
+GitHub's visibleFieldIds, and what GitHub's view keeps that its API can't set: grouping, columns
+and sort under the names ProjectV2View reads them by, and githost's slice, sums, roadmap and board
+columns. Each omitted leaves it (create: the layout's default); [] clears a list, null the slice.
+"""
+input ProjectV2ViewConfigurationInput {
+  visibleFieldIds: [ID!]
+  groupByFieldIds: [ID!]
+  verticalGroupByFieldIds: [ID!]
+  sortByFields: [ProjectV2SortByFieldInput!]
+  sliceByFieldId: ID
+  fieldSums: ProjectV2FieldSumsInput
+  roadmap: ProjectV2RoadmapInput
+  columns: ProjectV2ColumnsInput
+}
+input ProjectV2SortByFieldInput { fieldId: ID!, direction: OrderDirection! }
+"A group head's sums: these number fields' totals, and the item count when count is true."
+input ProjectV2FieldSumsInput { fieldIds: [ID!]!, count: Boolean! }
+type ProjectV2FieldSums { fields: [ProjectV2FieldConfiguration!]!, count: Boolean! }
+enum ProjectV2RoadmapZoom { MONTH QUARTER YEAR }
+enum ProjectV2RoadmapMarkerKind { ITERATION MILESTONE DATE }
+"A roadmap's settings: its start and target fields (date or iteration), zoom and marker lines (a field for ITERATION and DATE)."
+input ProjectV2RoadmapInput { startFieldId: ID, targetFieldId: ID, zoom: ProjectV2RoadmapZoom!, markers: [ProjectV2RoadmapMarkerInput!] }
+input ProjectV2RoadmapMarkerInput { kind: ProjectV2RoadmapMarkerKind!, fieldId: ID }
+type ProjectV2RoadmapMarker { kind: ProjectV2RoadmapMarkerKind!, field: ProjectV2FieldConfiguration }
+type ProjectV2Roadmap { startField: ProjectV2FieldConfiguration, targetField: ProjectV2FieldConfiguration, zoom: ProjectV2RoadmapZoom!, markers: [ProjectV2RoadmapMarker!]! }
+"A board's columns: advisory limits by option id, and the columns hidden (none: the No <field> column)."
+input ProjectV2ColumnsInput { limits: [ProjectV2ColumnLimitInput!], hidden: [String!] }
+input ProjectV2ColumnLimitInput { optionId: String!, limit: Int! }
+type ProjectV2ColumnLimit { optionId: String!, limit: Int! }
+type ProjectV2Columns { limits: [ProjectV2ColumnLimit!]!, hidden: [String!]! }
 type ProjectV2View implements Node {
   id: ID!
   databaseId: Int
@@ -403,6 +439,14 @@ type ProjectV2View implements Node {
   groupByFields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
   verticalGroupByFields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
   sortByFields(first: Int, after: String, last: Int, before: String): ProjectV2SortByFieldConnection
+  "githost's: the field it's sliced by, or null."
+  sliceByField: ProjectV2FieldConfiguration
+  "githost's: what its group heads sum."
+  fieldSums: ProjectV2FieldSums!
+  "githost's: a roadmap's settings (any layout keeps them)."
+  roadmap: ProjectV2Roadmap!
+  "githost's: a board's column limits and hidden columns."
+  columns: ProjectV2Columns!
 }
 type ProjectV2ViewEdge { cursor: String!, node: ProjectV2View }
 type ProjectV2ViewConnection { nodes: [ProjectV2View], edges: [ProjectV2ViewEdge], totalCount: Int!, pageInfo: PageInfo! }

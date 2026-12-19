@@ -447,6 +447,7 @@ const CALLS: ReadonlyMap<string, string> = new Map([
     "createProjectV2View",
     "updateProjectV2View",
     "deleteProjectV2View",
+    "updateProjectV2ViewPosition",
     "addProjectV2ItemById",
     "addProjectV2DraftIssue",
     "updateProjectV2DraftIssue",
