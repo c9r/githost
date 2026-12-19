@@ -1271,8 +1271,12 @@ impl Runner {
             &std::env::current_dir().unwrap_or_default(),
             &std::env::var_os("PATH").unwrap_or_default(),
         );
-        // A link inside githostd's own folder is behind the sessions' walls (walls.rs).
-        let exe = if named.starts_with(&home) { exe } else { named };
+        // Not a link an agent could point elsewhere: what's at that path guards the agents.
+        let exe = if crate::walls::agents_can_write(&named, &home, &cfg.root(&home)) {
+            exe
+        } else {
+            named
+        };
         // A refusal's body says why (stopped, not in the grant): ended.rs reads it.
         let git_http: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
@@ -1899,6 +1903,8 @@ impl Runner {
         let sock = quote(&addr);
         let host = self.cfg.host();
         let git_addr = self.git_helper_addr(self.cfg.container.is_none());
+        // A running session keeps this command through an upgrade of githostd, so a newer one has to
+        // go on answering it (as with the guard's, walls.rs `hooks`).
         let helper = format!(
             "!{exe} credential --socket {} --session {}",
             quote(&git_addr),

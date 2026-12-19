@@ -550,7 +550,8 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
 #[test]
 fn a_session_keeps_its_guard_and_credential_through_an_upgrade_of_githostd() {
     // As Homebrew lays it out: a folder for each version, and a link to the one that's installed.
-    let brew = home();
+    // Not under /tmp/claude, as `home` may be: agents can write there, so a link in it isn't used.
+    let brew = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("brew-{}", std::process::id()));
     let version = |v: &str| {
         let at = brew.join("Cellar/githostd").join(v).join("bin/githostd");
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
