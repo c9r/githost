@@ -53,6 +53,7 @@ import * as JobsSql from "./jobs/jobs-sql.ts";
 import * as UnansweredActor from "./jobs/unanswered-actor.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
 import * as AnswerActor from "./jobs/answer-actor.ts";
+import * as MachineOps from "./machine-ops.ts";
 import * as DiskOps from "./disk/disk-ops.ts";
 import * as LinkActor from "./link/link-actor.ts";
 import * as LinkOps from "./link/link-ops.ts";
@@ -88,6 +89,7 @@ type RunnerQueueMessage =
   | ForgetActor.Message
   | UntakenActor.Message
   | AnswerActor.Message
+  | MachineOps.Message
   | UnansweredActor.Message
   | LinkActor.Message;
 
@@ -106,6 +108,8 @@ async function receive(
       return UntakenActor.receive(access, message);
     case "jobs/answer":
       return AnswerActor.receive(access, message);
+    case "machine/tell":
+      return MachineOps.receive(access, message);
     case "jobs/unanswered":
       return UnansweredActor.receive(access, message);
     case "link/lost":
@@ -121,6 +125,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...ForgetActor.policies,
   ...UntakenActor.policies,
   ...AnswerActor.policies,
+  ...MachineOps.policies,
   ...UnansweredActor.policies,
   ...LinkActor.policies,
 };
@@ -313,11 +318,16 @@ class RunnerQueueDomain extends DurableObject<Env> {
       }
       case "GET /machine/:op":
       case "PUT /machine/file":
+      case "POST /machine/down":
         return await this.machine(
           request,
           context,
           opened,
-          key === "PUT /machine/file" ? "file" : (params.op ?? ""),
+          key === "PUT /machine/file"
+            ? "file"
+            : key === "POST /machine/down"
+              ? "down"
+              : (params.op ?? ""),
         );
       case "GET /channel":
         return this.channel(request, context);
@@ -333,6 +343,11 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const size = isAgentSize(asked) ? asked : undefined;
         RunnerSql.asked(context.sql, now);
         this.askedAt = now;
+        // A githostd asking for work is a container that's up: one whose boot's answer was lost, and whose
+        // machine was last told gone, is Starting again, so its reports count (machine-ops.ts noteReport).
+        const gone = context.entity.machineState;
+        if (gone === "Shutdown" || gone === "Failed")
+          await MachineOps.noteAsked(context, now);
         // Before the transaction: a silent socket found here is closed, and its leaving written.
         const connected = LinkOps.online(context, now);
         return json(
@@ -375,8 +390,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.reconcile(context, report, now),
         );
         if (out.moved.length > 0) LinkOps.offer(context, Date.now());
-        if (context.entity.kind === "container")
+        if (context.entity.kind === "container") {
+          await MachineOps.noteReport(context, report, now);
           await BootActor.renewPlace(context, now);
+        }
         if (report.disk_free !== undefined)
           await DiskOps.noteFree(
             context,
@@ -441,8 +458,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
           ];
         });
         if (moved.length > 0) LinkOps.offer(context, Date.now());
-        if (context.entity.kind === "container")
+        if (context.entity.kind === "container") {
+          await MachineOps.noteGone(context, cut !== undefined, now);
           await BootActor.givePlaceBack(context);
+        }
         return noContent();
       }
       default:

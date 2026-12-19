@@ -191,6 +191,17 @@ const BY_ID = /^\/repos\/\d+/;
  */
 const INBOX_PAGE = "/notifications";
 
+/**
+ * A by-id path's page, by the repository's name now: a commit's page is `/commit/<sha>` (the web's
+ * `/commits` lists them), and a pull request's GitHub's `/pull/N`.
+ */
+function pageByName(stored: string, fullName: string): string {
+  return stored
+    .replace(BY_ID, "/" + fullName)
+    .replace(/\/commits\/([0-9a-f]+)$/, "/commit/$1")
+    .replace(/\/pulls\/(\d+)$/, "/pull/$1");
+}
+
 /** What a stored subject path names that GitHub's API serves: its kind and the rest after it. */
 const API_KINDS =
   /^\/repos\/\d+\/(issues|pulls?|commits|compare|releases)\/([^?#]+)$/;
@@ -223,7 +234,7 @@ export function subjectLinks(
       url: null,
       html_url: origin + "/" + fullName + issuePage(decodeURIComponent(file)),
     };
-  const page = stored.replace(BY_ID, "/" + fullName);
+  const page = pageByName(stored, fullName);
   const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
   const kind = m?.[1];
   const rest = m?.[2];
@@ -232,8 +243,7 @@ export function subjectLinks(
   const api = kind === "pull" ? "pulls" : kind;
   return {
     url: origin + "/api/v3/repos/" + fullName + "/" + api + "/" + rest,
-    // The web's page for a pull request is GitHub's `/pull/N`.
-    html_url: origin + page.replace(/\/pulls\/(\d+)$/, "/pull/$1"),
+    html_url: origin + page,
   };
 }
 
@@ -401,9 +411,8 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
     return origin + "/" + repo + "/issues/" + String(s.number);
   if (s.type === "File" && s.path !== undefined)
     return origin + "/" + repo + issuePage(s.path);
-  // A build's or its commit's page, by the repository's name now in place of its id.
-  if (s.type === "CheckSuite" && repo !== "")
-    return origin + s.url.replace(/^\/repos\/\d+/, "/" + repo);
+  // Any other by-id path (a build, a commit): its page, by the repository's name now.
+  if (repo !== "" && BY_ID.test(s.url)) return origin + pageByName(s.url, repo);
   return s.url.startsWith("/") ? origin + s.url : s.url;
 }
 
