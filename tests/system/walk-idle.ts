@@ -41,11 +41,14 @@ const fake = readFileSync(
   join(ROOT, "crates/githostd/tests/fake-claude.ts"),
 ).toString("base64");
 // One file, since one is mounted: it unpacks the fake beside the container's own files and runs it, and
-// tells each session to stay alive and idle once its turn is over.
+// tells each session to stay alive and idle once its turn is over. The fake keeps everything in one folder,
+// where Claude Code, and so githostd, keeps its trusted folders beside it in ~/.claude.json.
 writeFileSync(
   claude,
   `#!/bin/sh
 export CLAUDE_CONFIG_DIR="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+mkdir -p "$CLAUDE_CONFIG_DIR"
+[ -e "$CLAUDE_CONFIG_DIR/.claude.json" ] || ln -s "$HOME/.claude.json" "$CLAUDE_CONFIG_DIR/.claude.json"
 f=/tmp/fake-claude.ts
 if [ ! -s "$f" ]; then echo ${fake} | base64 -d > "$f.$$" && mv "$f.$$" "$f"; fi
 case " $* " in *" --bg "*) [ -e .fake-claude.json ] || echo '{"stayAlive": true}' > .fake-claude.json ;; esac
@@ -211,33 +214,30 @@ async function up(name: string, remoteControl: boolean): Promise<string> {
   const came = await until(UP_SECS, () => containers(false).length > 0);
   if (came === null) throw new Error(`${name}: no container started`);
   // The fake's own list says when the turn is done and the process is idle.
-  const id = containers(false)[0] ?? "";
+  let seen = "";
   const idle = await until(UP_SECS, () => {
-    const r = spawnSync(
-      "docker",
-      [
-        "exec",
-        "-e",
-        "CLAUDE_CONFIG_DIR=/home/agent/.claude",
-        id,
-        "claude",
-        "agents",
-        "--json",
-      ],
-      { encoding: "utf8" },
-    );
-    return r.stdout.includes('"done"') || r.status !== 0;
+    const r = spawnSync("docker", ["exec", id, "claude", "agents", "--json"], {
+      encoding: "utf8",
+    });
+    seen = r.stdout + r.stderr;
+    return /"state":\s*"done"/.test(r.stdout);
   });
-  console.log(
-    `its container started after ${String(came)} s; its turn was over ${String(idle)} s later`,
-  );
   const state = kept(id, "state.json");
   console.log(
-    "githostd holds for its session:",
+    `its container started after ${String(came)} s; its turn was over ${String(idle)} s later. githostd holds:`,
     /"remote_control":\s*(true|false)/.exec(state)?.[0] ?? "no remote_control",
     /"idle_timeout_minutes":\s*(null|\d+)/.exec(state)?.[0] ??
       "no idle_timeout_minutes",
   );
+  // Nothing after this means anything unless the session really ran, as asked, and is idle.
+  const now = await sessionOf(login);
+  if (
+    idle === null ||
+    now !== `running, remote_control ${String(remoteControl)}`
+  )
+    throw new Error(
+      `${name}: not idle and running as asked (${now}); claude's list: ${seen.slice(0, 600)}`,
+    );
   return login;
 }
 
