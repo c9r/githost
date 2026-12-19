@@ -2365,7 +2365,7 @@ async function main() {
           }),
         });
         expect(
-          page.json?.result?.structuredContent?.saved === true,
+          page.json.result?.structuredContent?.saved === true,
           `the private wiki's first page: ${page.status} ${page.text.slice(0, 300)}`,
         );
         const table = readFileSync(
