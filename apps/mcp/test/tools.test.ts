@@ -126,6 +126,12 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       item: 3,
       values: { Status: "Done", Points: 3 },
     },
+    project_add_field: {
+      owner: "mona",
+      number: 1,
+      name: "Target date",
+      type: "date",
+    },
     project_save_view: {
       owner: "mona",
       number: 1,
@@ -7101,6 +7107,11 @@ function projectAnswer(s: Sent): Answer {
       status: s.method === "POST" ? 201 : 200,
       body: { ...framed, view: P_VIEW } satisfies Projects.FramedView,
     };
+  if (s.path === "/fields") {
+    const [field] = P_FIELDS;
+    if (field === undefined) throw new Error("no fields to answer");
+    return { status: 201, body: { ...framed, field } };
+  }
   return {
     status: s.method === "POST" ? 201 : 200,
     body: {
@@ -7135,6 +7146,38 @@ describe("the Projects tools", () => {
     expect(at(patch?.body, "position")).toEqual({ after: null });
     // No read of the fields first: the Project resolves the names in its write.
     expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
+  });
+
+  it("project_add_field makes a date field, and a single select only with its options", async () => {
+    const w = world();
+    const add = (more: object) =>
+      callTool(w, w.accounts.person.token, "project_add_field", {
+        owner: "mona",
+        number: 1,
+        ...more,
+      });
+    const made = await add({ name: "Target date", type: "date" });
+    expect(at(made.body, "result", "isError")).toBeUndefined();
+    const posted = () =>
+      w.sent.filter((c) => c.to === "project" && c.path === "/fields");
+    expect(posted()[0]?.body).toEqual({
+      name: "Target date",
+      dataType: "DATE",
+      options: [],
+      iteration: null,
+    });
+    for (const wrong of [
+      { name: "Area", type: "single_select" },
+      { name: "Due", type: "date", options: ["Soon"] },
+      { name: "Sprint", type: "iteration" },
+    ])
+      expect(at((await add(wrong)).body, "result", "isError")).toBe(true);
+    expect(posted().length).toBe(1);
+    await add({ name: "Area", type: "single_select", options: ["Web", "API"] });
+    expect(at(posted()[1]?.body, "options")).toEqual([
+      { id: null, name: "Web", color: "GRAY", description: "" },
+      { id: null, name: "API", color: "GRAY", description: "" },
+    ]);
   });
 
   it("project_save_view saves a view whole by field names, and moves it", async () => {

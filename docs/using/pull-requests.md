@@ -84,6 +84,11 @@ Choose **Merge into main** (or the base's name) once the merge panel says it's r
 commit, a squash or a rebase. On a protected branch, the default rule asks for one approval of the
 current head, by someone other than the author. Then anyone who can write to the repository can
 merge it, the author included, as on GitHub.
+
+When the branch is behind its base, **Update branch** merges the base's new commits into it, and
+**Rebase instead** replays its commits on the base and force-pushes them. They're offered to people who can
+push to the branch, when it's in this repository and merges cleanly. `gh pr update-branch` works too.
+
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 A comment or a change to an issue in the branch, written through githost, isn't new code, so approvals

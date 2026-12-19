@@ -195,18 +195,32 @@ function resultText(c: unknown): string {
 const BEGIN =
   /^(?:Begin\. You are |You were stopped, and you're started again)/;
 const BRIEF = /\n\nFrom (.+?), who started you( again)?:\n/;
-/** The paragraph githostd adds after the brief about the clones it's making. */
-const CLONING = /\n\ngithostd is cloning [\s\S]*$/;
+/**
+ * The paragraph githostd adds after the brief about the clones it's making, word for word (runner.rs
+ * `plan_behind`): anything else at a brief's end is the words of whoever wrote it, and shown.
+ */
+const CLONING =
+  /\n\ngithostd is cloning these for you now, in the background, so you can begin meanwhile:(?:\n- https?:\/\/\S+ into \S+)+\nEach folder appears only when its clone is complete \(it's made elsewhere and moved into place\), so one that's there is whole\. A clone that fails is tried again; one that can't be made leaves why in <folder>\.clone-failed beside it, and you can clone it yourself\.$/;
 /** githost's plugin (plugins/githost/hooks/register.ts `render`, `renderGoal`). */
 const DELIVERY = /^githost delivery ([0-9a-zA-Z_-]+):[^\n]*/;
 const GOAL = /^githost goal \S+: /;
-/** Claude Code's wrappers: reminders, slash commands' echoes, and its caveats. */
+/** Claude Code's wrappers: slash commands, what they print, and its caveats. */
 const MACHINE =
-  /^\s*<(?:system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-caveat|task-notification)>/;
+  /^\s*<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|task-notification)>/;
+/** A command its person typed there with `!`, and where what it printed starts. */
+const TYPED = /^\s*<bash-(?:input|stdout|stderr)>/;
+const PRINTED = /<bash-(?:stdout|stderr)>[\s\S]*$/;
 
-/** Text the session was given, with Claude Code's reminders taken out. */
-const unreminded = (text: string): string =>
-  text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+/**
+ * Text the session was given, without the reminders Claude Code puts before it. Only those: anywhere
+ * else the same tag may be in somebody's words, and the agent read them, so they're shown.
+ */
+function unreminded(text: string): string {
+  const reminder = /\s*<system-reminder>[\s\S]*?<\/system-reminder>/y;
+  let at = 0;
+  while (reminder.test(text)) at = reminder.lastIndex;
+  return text.slice(at).trim();
+}
 
 /** The runner's first prompt: who started it and their words; null when it isn't one. */
 export function briefOf(
@@ -297,9 +311,25 @@ function goalOf(text: string): string | null {
 
 /** A row for words the session was given at line `n`, or null for machinery. */
 function toldRow(text: string, n: number, at: number | null): Row | null {
-  if (MACHINE.test(text) && unreminded(text) === "") return null;
   const words = unreminded(text);
   if (words === "" || MACHINE.test(words)) return null;
+  // What it printed is its person's: the command is shown.
+  if (TYPED.test(words))
+    return {
+      kind: "told",
+      n,
+      at,
+      text: words
+        .replace(
+          PRINTED,
+          "\n(What it printed isn't shown. Claude's answer may repeat it.)",
+        )
+        .replace(
+          /<bash-input>([\s\S]*)<\/bash-input>/,
+          (_m, c: string) => `! ${c.trim()}`,
+        )
+        .trim(),
+    };
   const d = deliveryOf(words);
   if (d !== null) return { kind: "delivery", n, at, id: d.id, parts: d.parts };
   const g = goalOf(words);
