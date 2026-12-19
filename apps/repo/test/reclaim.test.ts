@@ -3145,45 +3145,40 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
     });
   });
 
-  it("doesn't hold a rewrite for dropping what only hidden roots reached at the update, once they've gone", async () => {
+  it("holds a visible pack's rewrite that drops what only hidden roots reached at the update", async () => {
     const started: JobRequest[] = [];
-    // A deleted branch's 9 MiB, which a kept tip reached at the update; its window since out.
+    // 9 MiB a kept tip reached at the update, in a pack a clone is given: a log that left out every
+    // kept tip would drop it too, so it's compared as before and held (architect).
     const [pick] = await atUpdate(9621, started, {
       bytes: 10 * MiB,
       unreachable: 0,
       hidden: 9 * MiB,
     });
     if (pick === undefined) throw new Error("one pack");
+    await inRepo(9621, (c) => {
+      expect(GuardSql.selectGuarded(c.sql, pick)?.onlyHidden).toBe(null);
+    });
     await step(9621);
     const first = started.at(-1);
     expect(rewriteOf(first).pack).toBe(pick);
     const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const warned = vi
-      .spyOn(console, "warn")
-      .mockImplementation(() => undefined);
     try {
       await reportAndSwap(9621, first ?? fail(), rewritten(first, MiB));
-      expect(said.mock.calls.flat().join(" ")).not.toContain(
-        "held for a person",
-      );
+      expect(said.mock.calls.flat().join(" ")).toContain("held for a person");
     } finally {
       said.mockRestore();
-      warned.mockRestore();
     }
     await inRepo(9621, (c) => {
-      const state = ReclaimOps.state(c.sql, 9621);
-      expect(state.guard?.held).toEqual([]);
-      // The first replacement waits its day, as any does.
-      expect(state.guard?.first).toMatchObject({
-        pack: pick,
-        dropped: 9 * MiB,
-        judged: 9 * MiB,
-      });
+      expect(ReclaimOps.state(c.sql, 9621).guard?.held).toEqual([
+        expect.objectContaining({ pack: pick }),
+      ]);
     });
   });
 
-  it("counts a pack listed hidden, which no scan had looked at, as all reached only by hidden roots", async () => {
+  it("lets a pack listed hidden go whole once what kept it has, which no scan had looked at", async () => {
     const started: JobRequest[] = [];
+    // What a rewrite split off for a deleted branch's kept tip, listed hidden at the update and
+    // never scanned; the tip's window out since.
     const [pick] = await atUpdate(9622, started, {
       bytes: 25 * MiB,
       unreachable: 0,
@@ -3195,6 +3190,66 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
         hidden: true,
         unreachable: null,
         onlyHidden: 25 * MiB,
+      });
+    });
+    // A scan finds it all unreachable now, and the rewrite that drops it all isn't held.
+    let rewrite: JobRequest | undefined;
+    for (let i = 0; i < 4 && rewrite === undefined; i++) {
+      await step(9622);
+      const req = started.at(-1);
+      if (req?.job.kind === "rewrite") rewrite = req;
+      else if (req?.job.kind === "scan")
+        await reportAndSwap(9622, req, {
+          ok: true,
+          kind: "scan",
+          value: {
+            packs: [
+              {
+                key: pick,
+                bytes: 25 * MiB,
+                live: 0,
+                unreachable: 25 * MiB,
+                duplicates: 0,
+              },
+            ],
+            reachable: 1,
+            missing: 0,
+          },
+        });
+    }
+    expect(rewriteOf(rewrite).pack).toBe(pick);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await reportAndSwap(9622, rewrite ?? fail(), {
+        ok: true,
+        kind: "rewrite",
+        value: {
+          key: rewriteOf(rewrite).key,
+          objects: 0,
+          bytes: 0,
+          deduplicated: 0,
+          kept: null,
+          extras: [],
+        },
+      });
+      expect(said.mock.calls.flat().join(" ")).not.toContain(
+        "held for a person",
+      );
+    } finally {
+      said.mockRestore();
+      warned.mockRestore();
+    }
+    await inRepo(9622, (c) => {
+      const state = ReclaimOps.state(c.sql, 9622);
+      expect(state.guard?.held).toEqual([]);
+      // The first replacement waits its day, as any does.
+      expect(state.guard?.first).toMatchObject({
+        pack: pick,
+        dropped: 25 * MiB,
+        judged: 25 * MiB,
       });
     });
   });

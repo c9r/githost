@@ -82,8 +82,8 @@ const RECLAIM_COLLECT_MS = 60_000;
  * The roots log's update guard (guard-sql.ts): the first replacement of a pack listed at the update
  * waits GUARD_FIRST_MS after it's recorded, so the people watching can read what it would drop
  * before anything is; a replaced one is kept GUARD_KEEP_MS, so it can be put back; and a rewrite that
- * would drop more than the last scan before the update judged unneeded or found only hidden roots
- * reach, by over GUARD_MARGIN_MIN or a tenth, is held for a person. A removal someone asked for is none of these.
+ * would drop more than the last scan before the update judged unneeded (all of a pack listed
+ * hidden), by over GUARD_MARGIN_MIN or a tenth, is held for a person. A removal someone asked for is none of these.
  */
 const GUARD_FIRST_MS = 24 * 3_600_000;
 const GUARD_KEEP_MS = 7 * 24 * 3_600_000;
@@ -1363,8 +1363,8 @@ function guardWait(sql: SqlStorage, pick: string): number | undefined {
 
 /**
  * The update's guard on a rewrite of `pick` about to swap: undefined to go ahead; `held` with why
- * when it would drop clearly more than the last scan before the update judged unneeded or found
- * only hidden roots reach (or, never scanned and not hidden, more than GUARD_MARGIN_MIN); else `until` when the repository's first replacement is
+ * when it would drop clearly more than the last scan before the update judged unneeded (all of a
+ * pack listed hidden; never scanned and not hidden, more than GUARD_MARGIN_MIN); else `until` when the repository's first replacement is
  * waiting out its day (recorded now, if it's the first).
  */
 function guardSwap(
@@ -1380,11 +1380,13 @@ function guardSwap(
     value.extras.reduce((n, x) => n + x.bytes, 0) +
     (value.kept === undefined || value.kept === null ? 0 : value.kept.bytes);
   const dropped = Math.max(0, guarded.bytes - out);
-  // What it judged unneeded, and what only hidden roots reached: a kept tip's window ends, a draft
-  // or decision goes, in the ordinary way, and what they alone reached goes with it. The trade: a
-  // fault that dropped a kept tip's commits isn't held here. That's acceptable only while a
-  // replaced pack is kept GUARD_KEEP_MS and can be put back (platform-head); shorten that keep, or
-  // drop it, and this allowance has to go too.
+  // What it judged unneeded, or, for a pack listed hidden, all of it: such a pack holds only what
+  // hidden roots reach, and when a kept tip's window ends, or a draft or decision goes, in the
+  // ordinary way, what they alone reached goes with it. A visible pack keeps the comparison
+  // (architect): a log that left out a whole kind of hidden root would drop from those too, and is
+  // held. The trade: a fault that dropped what only hidden roots reach from a hidden pack isn't held
+  // here. That's acceptable only while a replaced pack is kept GUARD_KEEP_MS and can be put back
+  // (platform-head); shorten that keep, or drop it, and this allowance has to go too.
   const judged =
     guarded.unreachable === null && guarded.onlyHidden === null
       ? null
@@ -1397,7 +1399,7 @@ function guardSwap(
   // A person let it go (POST /packs/guard): what it drops they've seen.
   if (dropped > allowed && guarded.releasedAt === null)
     return {
-      held: `it would drop ${String(dropped)} of the pack's ${String(guarded.bytes)} bytes, where the last scan before the update judged ${judged === null ? "nothing (it had never scanned it)" : String(judged)} unneeded or reached only by kept tips, drafts or open decisions; ${String(changed)} branches or tags were deleted or force-pushed since that scan`,
+      held: `it would drop ${String(dropped)} of the pack's ${String(guarded.bytes)} bytes, where the last scan before the update judged ${judged === null ? "nothing (it had never scanned it)" : String(judged)} unneeded; ${String(changed)} branches or tags were deleted or force-pushed since that scan`,
     };
   const state = GuardSql.selectState(sql);
   if (state === undefined) return undefined;
