@@ -269,15 +269,17 @@ as "Started by staleStatus, a rule in githost/program". GitHub has no session to
 but a rule's start is a run an event triggered, so it takes a run's names.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
-422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
-Claude key. `runner` left out, a helper started by an agent running on one of the owner's computers
+422 `no-container` saying why it can't: this githost runs no containers, its owner
+keeps no Claude credential (a Codespaces secret named `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`,
+or a Claude key), or that secret isn't for this agent. If githost can't check, it answers 503 and
+starts nothing. `runner` left out, a helper started by an agent running on one of the owner's computers
 starts beside it while that computer has room; otherwise the agent runs in its own container when its
-owner has given a Claude key. Without one, githost picks one of the owner's machines: an online one (it called in the last
+owner keeps a Claude credential for it. Without one, githost picks one of the owner's machines: an online one (it called in the last
 3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
 not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",
 "name", "online", "seen_at", "sessions", "capacity"}`, so the starter knows whether the session
 starts now or waits (`sessions` counts the owner's live sessions on it, this one not yet). Only an
-owner with neither a key nor a machine is refused, with both ways to fix it.
+owner with neither a credential nor a machine is refused, with both ways to fix it.
 
 `repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
 folder, on a start or a renew; left out, it's the goal's repository. Each goes in a folder of the

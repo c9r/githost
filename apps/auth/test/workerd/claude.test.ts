@@ -608,7 +608,7 @@ describe("a start's pick", () => {
     );
     expect(refused.status).toBe(422);
     expect(field(refused.body, "type")).toBe("no-runner");
-    expect(refused.text).toContain("Claude API key");
+    expect(refused.text).toContain("ANTHROPIC_API_KEY");
     expect(refused.text).toContain("githostd register");
   });
 });
