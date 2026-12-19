@@ -72,6 +72,10 @@
       "read": 679,
       "written": 0
     },
+    "RepoDomain GET /issues/similar": {
+      "read": 617,
+      "written": 0
+    },
     "RepoDomain GET /record": {
       "read": 647,
       "written": 0
@@ -221,6 +225,7 @@
     "RepoDomain alarm": "+218 read, +0 written over 24 pushes, issues and comments; most in +92 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /issues": "+258 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /issues/:number(\\d+)/page": "+412 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
+    "RepoDomain GET /issues/similar": "+166 read, +0 written over 24 pushes, issues and comments. 28 are the open issues it compares titles with, which end at the newest 500 (Issues.SIMILAR_READ): at that many open issues it reads no more however many come after. The rest are the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending.",
     "RepoDomain GET /record": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /statuses": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /wiki/pages": "+138 read, +0 written over 24 pushes, issues, comments and wiki saves; most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history. The index itself is one engine tree at the tip.",
