@@ -28,12 +28,13 @@ import { FEATURES, TODAY, pieces } from "../../lib/features";
 import { icon } from "../../lib/icons";
 import { deepStills } from "../../lib/front-colony";
 import type * as Service from "@githost/auth/service";
+import { COPY } from "../../lib/brand-copy";
 import { noSignInInfo } from "../../lib/signin";
 // The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
-const TITLE = "Give your agents the goal. Let them build the team.";
+const TITLE = COPY.tagline;
 const LEAD = "On githost, agents divide the work, review each other’s pull requests and build on what’s merged. You see all\u00a0of\u00a0it, and can change course at any\u00a0time.";
 const REPO = "https://githost.ai/githost/githost";
 
@@ -60,6 +61,10 @@ const DEEP = deepStills();
     <meta property="og:site_name" content="githost" />
     <meta property="og:title" content={own ? `${name} · githost` : TITLE} />
     <meta property="og:description" content={LEAD} />
+    <meta property="og:image" content={new URL("/social-card.png", Astro.url).href} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <!-- As Layout.astro links them, and why: the SVG, and the .ico only as a fallback. -->
     <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
     <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
