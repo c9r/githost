@@ -17,6 +17,7 @@ export type ReachState =
   | "uncertain"
   | "working"
   | "asleep"
+  | "away"
   | "stopped"
   | "exhausted"
   | "elsewhere";
@@ -174,6 +175,12 @@ export function statePieces(
       break;
     case "asleep":
       p.push({ text: " is asleep." });
+      break;
+    case "away":
+      // On a person's own machine, which githost can't start.
+      p.push({
+        text: " is asleep. It reads this when Claude Code is next opened on its machine.",
+      });
       break;
     case "stopped":
       p.push({

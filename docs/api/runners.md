@@ -923,7 +923,7 @@ agent isn't a role, so a stranger can't learn how an agent stands by naming it o
 The whole answer is for those who answer for the agent (its owner, everyone above it, and agents of
 the same owner) and for anyone who can write in `repo`, where the agent has a role too. For them
 `state` says when it reads the comment: after the step it's on, once it's woken, or not until it's
-started or funded.
+started, funded, or opened again on its machine.
 
 ```json
 {"login": "maya/writer", "state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
@@ -933,8 +933,10 @@ started or funded.
 - **`login`:** the agent's whole name. `<agent>` may leave the owner out: it's then the agent of that
   name belonging to `repo`'s owner, as in a comment's `@name`.
 - **`state`:** `working` (its live session runs, toward a goal in `repo` or none), `elsewhere` (it
-  runs toward a goal in another repository), `asleep`, `stopped` (no live session) or `exhausted`
-  (its budget is spent, so nothing reaches it until it's [funded](#budgets)).
+  runs toward a goal in another repository), `asleep`, `away` (asleep on a person's own machine, where
+  githost can't wake it: it reads the comment when Claude Code is next opened there), `stopped` (no
+  live session) or `exhausted` (its budget is spent, so nothing reaches it until it's
+  [funded](#budgets)).
 - **`goal`:** its session's goal with its title, only when the goal is in `repo`. A goal elsewhere
   isn't named, since the viewer may not be able to read it.
 - **`owner`** is its person or organization. **`funder`**, whose budget it spends, is the agent that

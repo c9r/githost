@@ -368,10 +368,11 @@ interface SessionReach {
     readonly refs: readonly string[] | null;
     readonly paths: readonly string[] | null;
   } | null;
-  /** Its live session's state and goal; null when none is live. */
+  /** Its live session's state and goal, and whether it's on a person's own machine; null when none is live. */
   readonly session: {
     readonly state: SessionState;
     readonly goal: SessionGoal | null;
+    readonly machine: boolean;
   } | null;
   /** Its budget is spent: nothing reaches it until it's funded. */
   readonly exhausted: boolean;
