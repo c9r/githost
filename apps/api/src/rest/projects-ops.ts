@@ -437,8 +437,23 @@ function valueOf(
           };
     }
     case "LINKED_PULL_REQUESTS":
+      return (facts?.linkedPulls ?? []).map((p) => ({
+        number: p.number,
+        title: p.title,
+        state: p.state,
+        merged: p.merged,
+        draft: p.draft,
+        html_url:
+          origin +
+          "/" +
+          (facts?.owner ?? "") +
+          "/" +
+          (facts?.repo ?? "") +
+          "/pull/" +
+          String(p.number),
+      }));
     case "REVIEWERS":
-      return [];
+      return (facts?.reviewers ?? []).map((r) => person(origin, r.person));
   }
 }
 
