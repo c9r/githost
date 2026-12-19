@@ -51,7 +51,7 @@ interface InboundWakeFrom {
   readonly id: number;
 }
 
-/** Something addressed to an agent by a person or an agent above it: whose, and when it happened. */
+/** Something addressed to an agent by its owner or someone in its chain: whose, and when it happened. */
 interface InboundWakeAsked {
   readonly by: number;
   readonly at: number;
@@ -72,7 +72,7 @@ interface InboundWakeMessage {
   /** What its first author wrote that waits, so the session can say what woke it; absent for anything else. */
   readonly from?: InboundWakeFrom | undefined;
   /**
-   * The newest that a person or an agent above it addressed to it, of what waits: the one thing that
+   * The newest that its owner or someone in its chain addressed to it, of what waits: the one thing that
    * starts it again once its session was canceled. Absent when none of it is.
    */
   readonly asked?: InboundWakeAsked | undefined;

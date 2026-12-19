@@ -600,7 +600,7 @@ type WakeMessage =
       readonly authors: readonly number[];
       /** What its first author wrote that waits (lib's Inbound.WakeMessage, as `asked` is). */
       readonly from?: Inbound.WakeFrom | undefined;
-      /** The newest a person, or an agent above it, addressed to it. */
+      /** The newest its owner, or someone in its chain, addressed to it. */
       readonly asked?: Inbound.WakeAsked | undefined;
       readonly reasons: readonly string[];
       readonly at: number;

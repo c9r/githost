@@ -142,7 +142,7 @@ function waiting(context: Ctx.Context): {
   readonly authors: number[];
   /** What the first of them but the agent itself wrote, on the line that names them. */
   readonly from: Inbound.WakeFrom | undefined;
-  /** The newest of it that a person or an agent above it addressed to it. */
+  /** The newest of it that its owner or someone in its chain addressed to it. */
   readonly asked: Inbound.WakeAsked | undefined;
   readonly reasons: string[];
   /** When the newest waiting line's event happened. */

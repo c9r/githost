@@ -116,7 +116,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder (GitHub's re-run).
   **`cancel_session`** cancels its session, as GitHub cancels a run, and keeps its work on an ended
-  branch: the agent stays reachable, and the next thing a person or an agent above it addresses to
+  branch: the agent stays reachable, and the next thing its owner or someone above it addresses to
   it wakes it with its memory ([Waking](runners.md#waking)).
   **`suspend_agent`** (pages say **Stop**) is GitHub's suspension: nothing acts for it anywhere (no
   turns, wakes, schedules, CI jobs or writes) and it isn't started, until **`unsuspend_agent`**

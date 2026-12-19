@@ -487,7 +487,7 @@ interface SessionWakeCheckBody {
   readonly authors: readonly number[];
   /** What the first of them wrote, when it was a comment or review. */
   readonly from?: Inbound.WakeFrom | undefined;
-  /** The newest a person, or an agent above it, addressed to it: what starts it again once canceled. */
+  /** The newest its owner, or someone in its chain, addressed to it: what starts it again once canceled. */
   readonly asked?: Inbound.WakeAsked | undefined;
   readonly at: number;
 }
