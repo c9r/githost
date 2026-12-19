@@ -9,6 +9,10 @@
 // person made do: messages between agents, a session's usage reports, the runner's polls, reports
 // and transcript appends. SYSTEM_LOG=1 shows the serve's log.
 //
+// It also prices a held-back secret's use at the key door when the door has no answer cached: the
+// engine's call for an agent in githost's own container, signed with the serve's own key, and that
+// use's rows object by object.
+//
 // Each action runs REPEAT times, alone, with the serve's alarms quiet before and after, and its
 // rows are everything the trace holds between. Prints a Markdown table: per action, rows read and
 // written (mean of the runs), and the objects and alarms it reached.
@@ -19,11 +23,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { keysIn } from "../../config/keys.ts";
+import {
+  importSigningKey,
+  signClaims,
+} from "../../packages/lib/src/claims-sign.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { readRows, traceNow, useKey } from "./rows.ts";
 import { alarmsQuiet } from "./subrequests.ts";
 
+const tmp = mkdtempSync(join(tmpdir(), "rows-actions-"));
+/** The serve's state: its keys are there, so the engine's call can be made as the engine makes it. */
+const state = join(tmp, "state");
 const TOKEN = randomBytes(12).toString("hex");
 const REPEAT = Number(process.env.REPEAT ?? "3");
 const PERSON = "rhea";
@@ -39,10 +51,15 @@ const serve = spawn(process.execPath, ["scripts/serve-system.ts"], {
     ACCEPTANCE_TOKEN: TOKEN,
     ADMIN_CLAIM: code,
     GITHOST_COUNT_SUBREQUESTS: "1",
+    GITHOST_STATE_DIR: state,
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
+/** The serve's last lines, printed when the held-back use is refused. */
+const serveLog: string[] = [];
 createInterface({ input: serve.stderr }).on("line", (l) => {
+  serveLog.push(l);
+  if (serveLog.length > 200) serveLog.shift();
   if (process.env.SYSTEM_LOG === "1") console.error(l);
 });
 const ready = await new Promise<boolean>((resolve) => {
@@ -55,7 +72,6 @@ const ready = await new Promise<boolean>((resolve) => {
 });
 if (!ready)
   throw new Error("serve exited before ready (SYSTEM_LOG=1 shows why)");
-const tmp = mkdtempSync(join(tmpdir(), "rows-actions-"));
 const run = promisify(execFile);
 
 interface Agent {
@@ -245,15 +261,11 @@ async function rest(
 
 // ---- agents a person made, running on a runner (docs/api/runners.md) ----
 const person = (await claimFirstAdminSession(BASE, code, PERSON)).token;
-const runner = String(
-  field(
-    await rest("POST", "/api/v3/user/runners", person, {
-      name: "box",
-      capacity: 4,
-    }),
-    "token",
-  ),
-);
+const box = await rest("POST", "/api/v3/user/runners", person, {
+  name: "box",
+  capacity: 4,
+});
+const runner = String(field(box, "token"));
 const shop = PERSON + "/shop";
 await rest("POST", "/api/v3/user/repos", person, {
   name: "shop",
@@ -264,6 +276,25 @@ interface Running {
   readonly login: string;
   readonly session: string;
   readonly token: string;
+}
+
+/** Take the next start as the runner and say it's running: its session. */
+async function takenUp(name: string): Promise<string> {
+  const taken = await rest("POST", "/api/runner/jobs/take", runner, {
+    wait: 20,
+  });
+  const session = String(field(taken, "job", "session"));
+  await rest(
+    "POST",
+    `/api/runner/jobs/${String(field(taken, "job", "id"))}/ack`,
+    runner,
+    {
+      ok: true,
+      native_id: "native-" + session,
+      workdir: "/w/" + name,
+    },
+  );
+  return session;
 }
 
 /** Make agent `name` with a grant on the shop, start it, and take its start job as the runner. */
@@ -293,20 +324,7 @@ async function started(name: string): Promise<Running> {
     agent: login,
     message: "work",
   });
-  const taken = await rest("POST", "/api/runner/jobs/take", runner, {
-    wait: 20,
-  });
-  const session = String(field(taken, "job", "session"));
-  await rest(
-    "POST",
-    `/api/runner/jobs/${String(field(taken, "job", "id"))}/ack`,
-    runner,
-    {
-      ok: true,
-      native_id: "native-" + session,
-      workdir: "/w/" + name,
-    },
-  );
+  const session = await takenUp(name);
   const token = String(
     field(
       await rest("POST", `/api/runner/sessions/${session}/token`, runner),
@@ -628,6 +646,128 @@ const PROJECTS: readonly [string, () => Promise<unknown>][] = [
   ],
 ];
 
+// ---- a held-back secret's use by an agent in githost's own container (MECHANISMS.md §9) ----
+const shopRepoId = Number(
+  field(await rest("GET", `/api/v3/repos/${shop}`, person), "id"),
+);
+const personId = Number(field(await rest("GET", "/api/v3/user", person), "id"));
+await rest("PUT", "/api/v3/user/claude-key", person, {
+  key: "sk-ant-stand-in-rows",
+});
+const boxed = String(
+  field(
+    await rest("POST", "/api/v3/user/agents", person, {
+      name: "boxed",
+      grant: {
+        permissions: { contents: "write", issues: "write" },
+        repositories: [shop],
+        budget_usd: 10,
+      },
+    }),
+    "login",
+  ),
+);
+await rest(
+  "PUT",
+  `/api/v3/repos/${shop}/collaborators/${encodeURIComponent(boxed)}`,
+  person,
+  { permission: "push" },
+);
+const boxedId = Number(
+  field(
+    await rest("GET", `/api/v3/users/${encodeURIComponent(boxed)}`, person),
+    "id",
+  ),
+);
+const goal = Number(
+  field(
+    await rest("POST", `/api/v3/repos/${shop}/issues`, person, { title: "g" }),
+    "number",
+  ),
+);
+/** Start `boxed` on the runner `on`. */
+async function startBoxed(on: string): Promise<unknown> {
+  return await tool({ name: PERSON, token: person }, "start_agent", {
+    agent: boxed,
+    message: "work",
+    runner: on,
+    goal: { repo: shop, number: goal },
+    fresh: true,
+  });
+}
+// The start on githost gives the agent its container's runner, which the claim is judged by. This serve runs no
+// containers, so that session ends at once; one on the computer stays open, and the use reads the same rows.
+await startBoxed("githost");
+let startedBoxed: unknown;
+for (let tries = 0; startedBoxed === undefined; tries++)
+  try {
+    startedBoxed = await startBoxed(String(field(box, "id")));
+  } catch (e) {
+    if (tries === 20) throw e;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+await takenUp("boxed");
+const held_back = { hosts: ["example.com"] };
+await rest("PUT", `/api/v3/repos/${shop}/codespaces/secrets/OF_REPO`, person, {
+  value: "made-up",
+  held_back,
+});
+await rest("PUT", "/api/v3/user/codespaces/secrets/OF_PERSON", person, {
+  value: "made-up",
+  held_back,
+  agents: "all",
+  selected_repository_ids: [shopRepoId],
+});
+const ring = keysIn(join(state, "keys.json")).service.engine;
+if (ring === undefined) throw new Error("the serve's state has no engine key");
+const engineKey = await importSigningKey(ring, {
+  iss: "engine",
+  ring: "service",
+});
+
+/** What the key door asks on a miss, as the engine asks it (agent-githost.ts callAs): it may. */
+async function useSecret(secret: string): Promise<void> {
+  const now = Date.now();
+  const claim = await signClaims(
+    engineKey,
+    {
+      sub: { kind: "service", purpose: "container", for: boxedId },
+      aud: ["auth"],
+      exp: now + 60_000,
+      rid: crypto.randomUUID(),
+    },
+    now,
+  );
+  const res = await fetch(BASE + "/api/runner/secrets/use", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + claim,
+      "Content-Type": "application/json",
+      "x-githost-owner": String(personId),
+    },
+    body: JSON.stringify({ secret }),
+  });
+  const answer: unknown = await res.json();
+  if (field(answer, "may") !== true) {
+    console.error(
+      "start_agent answered " + JSON.stringify(startedBoxed),
+      "\nthe serve's last lines:\n" + serveLog.slice(-80).join("\n"),
+    );
+    throw new Error(`use ${secret}: ${JSON.stringify(answer).slice(0, 400)}`);
+  }
+}
+
+const HELD: readonly [string, () => Promise<unknown>][] = [
+  [
+    "held-back secret's use, a repository's",
+    () => useSecret(`r${String(shopRepoId)}:OF_REPO`),
+  ],
+  [
+    "held-back secret's use, a person's",
+    () => useSecret(`a${String(personId)}:OF_PERSON`),
+  ],
+];
+
 const rows: string[] = [
   "| Action | Read | Written | What it reached (invocations per action) |",
   "|---|--:|--:|---|",
@@ -637,7 +777,7 @@ const ONLY = process.env.ACTIONS;
 const priced =
   ONLY === "projects"
     ? PROJECTS
-    : [...RUNNING, ...ACTIONS, ...PROJECTS].filter(
+    : [...HELD, ...RUNNING, ...ACTIONS, ...PROJECTS].filter(
         ([name]) => ONLY === undefined || name.includes(ONLY),
       );
 for (const [name, act] of priced) {
@@ -678,6 +818,18 @@ for (const [name, act] of priced) {
   rows.push(
     `| ${name} | ${String(Math.round(read))} | ${String(Math.round(written))} | ${what} |`,
   );
+  if (HELD.some(([held]) => held === name))
+    for (const key of reached.keys()) {
+      const of = uses.filter((u) => useKey(u) === key);
+      const sum = (k: "read" | "written"): string =>
+        (of.reduce((s, u) => s + u[k], 0) / REPEAT).toFixed(1);
+      const top = (of.at(-1)?.top ?? [])
+        .map((t) => `${String(t.read)}: ${t.sql.replaceAll("|", "\\|")}`)
+        .join("; ");
+      rows.push(
+        `| · ${key} | ${sum("read")} | ${sum("written")} | ${top.replaceAll("\n", " ")} |`,
+      );
+    }
   console.error(
     `${name}: ${String(Math.round(read))} read, ${String(Math.round(written))} written`,
   );

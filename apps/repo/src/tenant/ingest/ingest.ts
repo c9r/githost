@@ -6,6 +6,7 @@
 
 import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
+import type { Unread } from "../../replication/replication.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Listing from "../listing/listing.ts";
 import type * as Reach from "../reach/reach.ts";
@@ -479,7 +480,7 @@ const MAX_DELIVER_EVENTS = 100;
 interface DeliverBody {
   readonly stream: StreamRef;
   /** In seq order, contiguous. The first follows the Tenant's last ack, or the batch isn't applied. */
-  readonly events: readonly StreamEvent[];
+  readonly events: readonly (StreamEvent | Unread)[];
 }
 
 /**

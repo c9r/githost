@@ -836,6 +836,10 @@ function main(argv: string[]): number {
     );
     return 0;
   }
+  if (cmd === "--version") {
+    process.stdout.write("2.1.348 (Claude Code)\n");
+    return 0;
+  }
   if (cmd === "agents") return agents(argv);
   if (cmd === "reap") return reap();
   if (cmd === "stop" || cmd === "kill") return stop(arg ?? "");
