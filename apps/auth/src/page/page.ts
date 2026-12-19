@@ -27,6 +27,28 @@ interface PageView {
   readonly budget: PagePart<Budget.View>;
   /** GET /tokens; null when not asked for. */
   readonly tokens: PagePart<Credential.TokenList> | null;
+  /** What the caller may do to the agent. */
+  readonly may: PageMay;
+}
+
+/**
+ * Whether the caller may do each act to this agent, by the check the act's own route runs first: who
+ * they are to it, never what it's doing. An act allowed here can still be refused for the agent's state
+ * (retired, suspended, out of budget, already running), which the other parts show.
+ */
+interface PageMay {
+  /** PUT /goal. */
+  readonly goal: boolean;
+  /** POST /session: for an agent, with agents: write on its grant too. */
+  readonly start: boolean;
+  /** POST /session/wake. */
+  readonly wake: boolean;
+  /** PUT /stop and DELETE /stop. */
+  readonly stop: boolean;
+  /** POST /budget/fund. An agent funds one out of its own budget instead (PUT /budget/children/:id). */
+  readonly fund: boolean;
+  /** POST /revoke. */
+  readonly revoke: boolean;
 }
 
 interface PageQuery {
@@ -37,4 +59,9 @@ interface PageQuery {
   readonly tokens: boolean;
 }
 
-export type { PagePart as Part, PageQuery as Query, PageView as View };
+export type {
+  PageMay as May,
+  PagePart as Part,
+  PageQuery as Query,
+  PageView as View,
+};
