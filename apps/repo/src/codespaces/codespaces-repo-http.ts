@@ -1,8 +1,9 @@
 // Repo's `/codespaces`: who may manage this repository's Codespaces secrets, then the call passed on to its
-// keys object (`r<repoId>`, codespaces-http.ts) on Repo's own `codespaces` claim. As a secret's, every route
-// takes secrets:write; changing one takes a person who chose to (keys-http.ts requireChosen): a repository's
-// secret reaches every agent's machine that works in it, so an agent never sets one, nor a token made
-// without signing in.
+// keys object (`r<repoId>`, codespaces-http.ts) on Repo's own `codespaces` claim. Reading one's name and
+// dates takes secrets:write. Setting or deleting one takes an administrator, as GitHub's does
+// (codespaces-secrets:admin), and a person who chose to (keys-http.ts requireChosen): a repository's secret
+// reaches every agent's machine that works in it, so an agent never sets one, nor a token made without
+// signing in.
 //
 // Names are lib's one rule (secret-names.ts), asked by the keys object as a value is set: the subscription's
 // two names are never kept at a repository.
@@ -105,7 +106,10 @@ async function routeCodespaces(
   requireAccepted(route, openedOf(access));
   if (route.path === "/codespaces/may-write")
     return json(await mayWrite(access, await readObject(request)));
-  const { subject } = await can(access, "secrets:write");
+  const { subject } = await can(
+    access,
+    route.method === "GET" ? "secrets:write" : "codespaces-secrets:admin",
+  );
   if (subject.accountId === null)
     throw new HttpError({
       status: 403,

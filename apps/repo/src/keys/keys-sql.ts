@@ -16,6 +16,7 @@ import migration0010 from "../../migrations/keys/0010-sealed-as.sql";
 import migration0011 from "../../migrations/keys/0011-mirror.sql";
 import migration0012 from "../../migrations/keys/0012-agent-saver.sql";
 import migration0013 from "../../migrations/keys/0013-asks-told.sql";
+import migration0014 from "../../migrations/keys/0014-used-by-hour.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -38,6 +39,7 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 11, name: "mirror", sql: migration0011 },
   { aspect: "keys", version: 12, name: "agent-saver", sql: migration0012 },
   { aspect: "keys", version: 13, name: "asks-told", sql: migration0013 },
+  { aspect: "keys", version: 14, name: "used-by-hour", sql: migration0014 },
 ];
 
 type KeyRow = {
@@ -556,26 +558,35 @@ function deleteAllMirror(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_mirror RETURNING number").toArray();
 }
 
-/** When each key (or only `number`) was last sent with by a CI job, or by the mirror. */
-function selectLastSentBy(
+/** When a key was last sent with, by each kind of user; absent: never, or not in the record any more. */
+type LastSent = Partial<Record<Keys.UsedBy["kind"], number>>;
+
+/**
+ * When each key (or only `number`) was last sent with, by any agent, CI job or mirror: the latest in the last hour
+ * that kind sent anything, so it costs that hour's rows, and any refused since, not the record's 90 days.
+ */
+function selectLastSent(
   sql: SqlStorage,
-  kind: "job" | "mirror",
   number?: number,
-): Map<number, number> {
-  const rows =
-    number === undefined
-      ? sql.exec<{ readonly number: number; readonly at: number }>(
-          "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
-            "WHERE who_kind = ? AND last_sent_at IS NOT NULL GROUP BY number",
-          kind,
-        )
-      : sql.exec<{ readonly number: number; readonly at: number }>(
-          "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
-            "WHERE number = ? AND who_kind = ? AND last_sent_at IS NOT NULL GROUP BY number",
-          number,
-          kind,
-        );
-  return new Map(rows.toArray().map((r) => [r.number, r.at]));
+): Map<number, LastSent> {
+  const sent = new Map<number, LastSent>();
+  const rows = sql
+    .exec<{
+      readonly number: number;
+      readonly kind: Keys.UsedBy["kind"];
+      readonly at: number | null;
+    }>(
+      "SELECT k.number, w.kind, (SELECT MAX(u.last_sent_at) FROM keys_used u WHERE u.number = k.number " +
+        "AND u.who_kind = w.kind AND u.last_sent_at IS NOT NULL AND u.hour = (SELECT h.hour FROM keys_used h " +
+        "WHERE h.number = k.number AND h.who_kind = w.kind AND h.last_sent_at IS NOT NULL ORDER BY h.hour DESC LIMIT 1)) AS at " +
+        "FROM keys_saved k CROSS JOIN (SELECT 'agent' AS kind UNION ALL SELECT 'job' UNION ALL SELECT 'mirror') w" +
+        (number === undefined ? "" : " WHERE k.number = ?"),
+      ...(number === undefined ? [] : [number]),
+    )
+    .toArray();
+  for (const { number: key, kind, at } of rows)
+    if (at !== null) sent.set(key, { ...sent.get(key), [kind]: at });
+  return sent;
 }
 
 /** This object's name (`r7`), which its keys' ids start with; undefined before the first key. */
@@ -608,10 +619,10 @@ function putSendFailed(sql: SqlStorage, failed: number): void {
     .toArray();
 }
 
-/** Rows of the record of use older than the cut that one write clears, at most. */
-const PRUNE_USED = 50;
+/** Rows of the record of use older than the cut that one new row clears, at most: more than it adds. */
+const PRUNE_USED = 3;
 
-/** Count each use into its hour's row; then clear a few rows from before `keepFrom`. */
+/** Count each use into its hour's row; a new row clears a few from before `keepFrom`. */
 function recordUses(
   sql: SqlStorage,
   uses: readonly Keys.UseRecord[],
@@ -619,14 +630,15 @@ function recordUses(
   keepFrom: number,
 ): void {
   const hour = now - (now % 3_600_000);
-  for (const u of uses)
-    sql
-      .exec(
+  let added = false;
+  for (const u of uses) {
+    const [row] = sql
+      .exec<{ readonly asks: number }>(
         "INSERT INTO keys_used (number, who_kind, who_id, hour, host, call, sent, refused, last_at, last_sent_at, why) " +
           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (number, who_kind, who_id, hour, host, call) DO UPDATE SET " +
           "sent = sent + excluded.sent, refused = refused + excluded.refused, last_at = excluded.last_at, " +
-          "last_sent_at = coalesce(excluded.last_sent_at, last_sent_at), why = coalesce(excluded.why, why) RETURNING number",
+          "last_sent_at = coalesce(excluded.last_sent_at, last_sent_at), why = coalesce(excluded.why, why) RETURNING sent + refused AS asks",
         u.number,
         u.by.kind,
         u.by.id,
@@ -640,6 +652,9 @@ function recordUses(
         u.why,
       )
       .toArray();
+    added ||= row?.asks === 1;
+  }
+  if (!added) return;
   sql
     .exec(
       "DELETE FROM keys_used WHERE rowid IN (SELECT rowid FROM keys_used WHERE hour < ? LIMIT ?) RETURNING number",
@@ -662,85 +677,80 @@ type UsedRow = {
   readonly why: string | null;
 };
 
-/** Where a page of the record ends: the last row's time and its rowid. */
+/** Where a page of the record ends: the last row's hour and its rowid. */
 interface UsedCursor {
-  readonly at: number;
+  readonly hour: number;
   readonly row: number;
 }
 
-/** One key's record, latest first: `limit` rows after `after` (null: from the latest). */
+/** One key's record, the latest hour first: `limit` rows after `after` (null: from the latest). */
 function selectUsed(
   sql: SqlStorage,
   ref: Keys.Ref,
   after: UsedCursor | null,
   limit: number,
 ): { readonly used: Keys.Used; readonly cursor: UsedCursor }[] {
-  const at = after?.at ?? Number.MAX_SAFE_INTEGER;
+  const hour = after?.hour ?? Number.MAX_SAFE_INTEGER;
   const row = after?.row ?? Number.MAX_SAFE_INTEGER;
   return sql
     .exec<UsedRow & { readonly row: number }>(
       "SELECT rowid AS row, who_kind AS kind, who_id AS id, hour, host, call, sent, refused, last_at AS lastAt, " +
-        "last_sent_at AS lastSentAt, why FROM keys_used WHERE number = ? AND (last_at < ? OR (last_at = ? AND rowid < ?)) " +
-        "ORDER BY last_at DESC, rowid DESC LIMIT ?",
+        "last_sent_at AS lastSentAt, why FROM keys_used WHERE number = ? AND (hour, rowid) < (?, ?) " +
+        "ORDER BY hour DESC, rowid DESC LIMIT ?",
       ref.number,
-      at,
-      at,
+      hour,
       row,
       limit,
     )
     .toArray()
     .map(({ row: r, kind, id, ...rest }) => ({
       used: { by: { kind, id }, ...rest },
-      cursor: { at: rest.lastAt, row: r },
+      cursor: { hour: rest.hour, row: r },
     }));
 }
 
-/** When each agent last sent a request with key `number` (none refused counts). */
-function selectLastSent(sql: SqlStorage, number: number): Map<number, number> {
+/**
+ * The subquery for when agent `u.agent_id` last sent a request with key `u.number`: the latest in its last hour
+ * with one. An agent refused since reads past its refused hours.
+ */
+const AGENT_LAST_SENT =
+  "(SELECT MAX(last_sent_at) FROM keys_used WHERE number = u.number AND who_kind = 'agent' AND who_id = u.agent_id " +
+  "AND hour = (SELECT hour FROM keys_used WHERE number = u.number AND who_kind = 'agent' AND who_id = u.agent_id " +
+  "AND last_sent_at IS NOT NULL ORDER BY hour DESC LIMIT 1))";
+
+/** When each agent given key `number` last sent a request with it (none refused counts). */
+function selectUsersLastSent(
+  sql: SqlStorage,
+  number: number,
+): Map<number, number> {
   return new Map(
     sql
-      .exec<{ readonly id: number; readonly at: number }>(
-        "SELECT who_id AS id, MAX(last_sent_at) AS at FROM keys_used " +
-          "WHERE number = ? AND who_kind = 'agent' AND last_sent_at IS NOT NULL GROUP BY who_id",
+      .exec<{ readonly id: number; readonly at: number | null }>(
+        "SELECT u.agent_id AS id, " +
+          AGENT_LAST_SENT +
+          " AS at FROM keys_users u WHERE u.number = ?",
         number,
       )
       .toArray()
-      .map((r) => [r.id, r.at]),
+      .flatMap((r) => (r.at === null ? [] : [[r.id, r.at] as const])),
   );
 }
 
-/** When agent `agentId` last sent a request with each key, by key number (none refused counts). */
+/** When agent `agentId` last sent a request with each key it was given, by key number (none refused counts). */
 function selectAgentLastSent(
   sql: SqlStorage,
   agentId: number,
 ): Map<number, number> {
   return new Map(
     sql
-      .exec<{ readonly number: number; readonly at: number }>(
-        "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
-          "WHERE who_kind = 'agent' AND who_id = ? AND last_sent_at IS NOT NULL GROUP BY number",
+      .exec<{ readonly number: number; readonly at: number | null }>(
+        "SELECT u.number, " +
+          AGENT_LAST_SENT +
+          " AS at FROM keys_users u WHERE u.agent_id = ?",
         agentId,
       )
       .toArray()
-      .map((r) => [r.number, r.at]),
-  );
-}
-
-/** When each key (or only `number`) was last sent with, by anyone. */
-function selectKeysLastSent(
-  sql: SqlStorage,
-  number?: number,
-): Map<number, number> {
-  return new Map(
-    sql
-      .exec<{ readonly number: number; readonly at: number }>(
-        "SELECT number, MAX(last_sent_at) AS at FROM keys_used WHERE last_sent_at IS NOT NULL" +
-          (number === undefined ? "" : " AND number = ?") +
-          " GROUP BY number",
-        ...(number === undefined ? [] : [number]),
-      )
-      .toArray()
-      .map((r) => [r.number, r.at]),
+      .flatMap((r) => (r.at === null ? [] : [[r.number, r.at] as const])),
   );
 }
 
@@ -874,7 +884,7 @@ function deleteAsks(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_asks RETURNING id").toArray();
 }
 
-export type { MirrorRow, UsedCursor, WorkflowsRow };
+export type { LastSent, MirrorRow, UsedCursor, WorkflowsRow };
 export {
   countAsks,
   countAsksBy,
@@ -888,7 +898,6 @@ export {
   countKeys,
   recordUses,
   selectAgentLastSent,
-  selectKeysLastSent,
   selectLastSent,
   selectUsed,
   deleteAllWorkflows,
@@ -920,7 +929,7 @@ export {
   putWorkflows,
   selectWorkflows,
   deleteWorkflows,
-  selectLastSentBy,
+  selectUsersLastSent,
   putMirror,
   selectMirror,
   deleteMirror,
