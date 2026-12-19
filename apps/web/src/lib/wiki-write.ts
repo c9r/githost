@@ -7,14 +7,7 @@ import * as WikiClient from "@githost/repo/wiki-client";
 import type * as Wiki from "@githost/repo/wiki";
 import type { Services } from "./services/request.ts";
 import { onRepo } from "./repo/collab.ts";
-import {
-  FOOTER,
-  HOME,
-  nameOfFile,
-  nameOfTitle,
-  SIDEBAR,
-  titleOf,
-} from "./wiki.ts";
+import { FOOTER, HOME, nameOfFile, SIDEBAR, titleOf } from "./wiki.ts";
 
 /** What the editor posts. `base` is the blob it read; empty for a new page. */
 export interface WikiForm {
@@ -47,18 +40,6 @@ export function readWikiForm(form: FormData, fallbackName: string): WikiForm {
   };
 }
 
-/** Why a new page's name can't be used, or undefined when it can (GitHub's rule: no slash in a title). */
-export function nameProblem(title: string): string | undefined {
-  const t = title.trim();
-  if (t === "") return "Give the page a title.";
-  if (t.includes("/"))
-    return "A page's title can't have a slash. Pages are organized in the sidebar.";
-  if (t.startsWith("_"))
-    return "A title starting with _ is the wiki's own (_Sidebar, _Footer).";
-  if (nameOfTitle(t).length > 200) return "That title is too long.";
-  return undefined;
-}
-
 /** What a page is called: its title, or which of the wiki's own two it is. */
 export const pageTitle = (name: string): string =>
   name === SIDEBAR
@@ -70,10 +51,6 @@ export const pageTitle = (name: string): string =>
 /** The message an edit is saved with when the writer leaves it as it was offered. */
 export const defaultMessage = (name: string, isNew: boolean): string =>
   `${isNew ? "Create" : "Update"} ${pageTitle(name)}`;
-
-/** Whether an edit's form gives the page another name: its title typed differently. */
-export const renames = (from: string, typed: string): boolean =>
-  nameOfTitle(typed) !== nameOfTitle(titleOf(from));
 
 /** A renamed page's file: beside the one it was, so a page in a folder stays there. */
 export const renamedFile = (file: string, name: string): string =>

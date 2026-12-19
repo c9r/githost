@@ -32,6 +32,7 @@ import Diff from "../../../../components/Diff.astro";
 import Pagination from "../../../../components/Pagination.astro";
 import WikiEdits from "../../../../components/wiki/WikiEdits.astro";
 import WikiNav from "../../../../components/wiki/WikiNav.astro";
+import WikiSearch from "../../../../components/wiki/WikiSearch.astro";
 import WikiSideFoot from "../../../../components/wiki/WikiSideFoot.astro";
 import { ApiError } from "../../../../lib/api-error";
 import { HttpError } from "@githost/lib/http-error";
@@ -43,9 +44,9 @@ import { readmeLinks } from "../../../../lib/code/reads";
 import { repoPage } from "../../../../lib/repo/page";
 import { readRepo } from "../../../../lib/repo/read";
 import { viewerCan } from "../../../../lib/can";
-import { FOOTER, HOME, isOwn, nameOfTitle, neighbors, otherFormats, pagesNav, renameLinks, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiComparePath, wikiEditPath, wikiLinks, wikiNewPath, wikiPath, wikiRecentPath, wikiRepo, wikiVersionPath, wikiView, withFile } from "../../../../lib/wiki";
+import { FOOTER, HOME, isOwn, nameOfTitle, nameProblem, neighbors, otherFormats, pagesNav, renameLinks, renames, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiComparePath, wikiEditPath, wikiLinks, wikiNewPath, wikiPath, wikiRecentPath, wikiRepo, wikiVersionPath, wikiView, withFile } from "../../../../lib/wiki";
 import { addRename, nowCalled, onceCalled, RENAMED, renamesOf } from "../../../../lib/wiki-renames";
-import { defaultMessage, goneFile, movePage, nameProblem, pageTitle, readWikiForm, renamedFile, renames, savePage, sidebarDraft } from "../../../../lib/wiki-write";
+import { defaultMessage, goneFile, movePage, pageTitle, readWikiForm, renamedFile, savePage, sidebarDraft } from "../../../../lib/wiki-write";
 import "../../../../styles/docs.css";
 import "../../../../styles/wiki.css";
 
@@ -374,11 +375,13 @@ const merged = Astro.url.searchParams.get("merged") === "1";
     {made && (
       <>
         <aside class="docs-side">
+          <WikiSearch repo={name} id="side" />
           <WikiNav groups={groups} current={current} id="side" />
           <WikiSideFoot repo={name} canWrite={canWrite} view={route.view} sidebar={index.own.has(SIDEBAR)} />
         </aside>
         <details class="docs-contents">
           <summary><Icon name="pages" />Pages</summary>
+          <WikiSearch repo={name} id="phone" />
           <WikiNav groups={groups} current={current} id="phone" />
           <WikiSideFoot repo={name} canWrite={canWrite} view={route.view} sidebar={index.own.has(SIDEBAR)} />
         </details>

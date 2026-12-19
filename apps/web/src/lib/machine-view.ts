@@ -36,6 +36,8 @@ export type MachineRefusal =
   | { readonly kind: "secrets" }
   /** No live session to wake from: none, or one still starting or stopping. */
   | { readonly kind: "no-machine" }
+  /** It runs on a computer of someone's, which githost doesn't open. */
+  | { readonly kind: "own-computer" }
   /** No such agent, or not one you may steer: the machine says which it is to nobody. */
   | { readonly kind: "not-yours" }
   /** Signed out since the page opened. */
@@ -49,6 +51,7 @@ export function refusalOf(
   message: string | undefined,
 ): MachineRefusal {
   if (type === "no-machine") return { kind: "no-machine" };
+  if (type === "own-computer") return { kind: "own-computer" };
   if (type === "not-running") return { kind: "asleep" };
   if (type === "machine-login-person-only")
     return {

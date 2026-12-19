@@ -181,6 +181,27 @@ describe("an agent's goal", () => {
     expect((await live())?.goal).toEqual({ text: WORDS.sentence });
   });
 
+  it("gives its brief to whoever reads the agent's transcript: its owner's fine-grained token gets the goal without it", async () => {
+    await set();
+    const narrow = await principalSeal("person", "fine-grained");
+    const read = async (path: string): Promise<unknown> => {
+      const response = await stubOf("agent").fetch("https://auth" + path, {
+        headers: { Authorization: "Bearer " + narrow },
+      });
+      expect(response.status, path).toBe(200);
+      return await response.json();
+    };
+    expect(await read("/goal")).toMatchObject({
+      goal: { ...WORDS, body: null },
+    });
+    expect(await read("/goal/history")).toMatchObject({
+      acts: [{ kind: "set", goal: { ...WORDS, body: null } }],
+    });
+    expect((await call("person", "GET", "/goal/history")).body).toMatchObject({
+      acts: [{ kind: "set", goal: WORDS }],
+    });
+  });
+
   it("is what a start names, and a live session's follows it", async () => {
     await start({ repo: "mona/site", number: 7 });
     expect((await call("person", "GET", "/goal")).body).toMatchObject({

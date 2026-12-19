@@ -268,7 +268,8 @@ an issue, `"issues.labeled"` that one.
   hold:
   - whoever set the hook off can push here: someone whose role lets them write, on a token or grant
     without `contents: write`, is heard by every hook, but sets off no start;
-  - whoever landed `register.ts` could start the agent by hand;
+  - whoever landed `register.ts` could start the agent by hand, with the credential they landed it
+    with: signed in, an agent's session, or a full-access token;
   - the agent has a budget with some of it left;
   - nobody has stopped it;
   - it isn't already running;
@@ -371,7 +372,8 @@ only while that person or agent has access to the repository and could comment t
 `GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem,
 start_problem}`. `problem` says why its comments can't be made, when how it landed decides that.
 `start_problem` says the credential it landed with couldn't start an agent by hand (a fine-grained
-token's, or a connected app's), when a hook in it starts one.
+token's, or a connected app's), when a hook in it starts one. Then its hooks start nothing, and each
+run says why, until someone lands the file again signed in or with a full-access token.
 
 ## On a schedule
 

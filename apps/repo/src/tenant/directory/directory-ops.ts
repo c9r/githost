@@ -386,6 +386,28 @@ function byName(
   };
 }
 
+/** `GET /directory/repos/shown`: which of `?ids=` are public, and which of those have `publicStatuses` on. */
+function shownRepos(
+  context: Tenant.Context,
+  params: URLSearchParams,
+): Directory.ShownAnswer {
+  const ids = (params.get("ids") ?? "").split(",").map(Number);
+  if (
+    ids.length > MAX_LIST_REPOS ||
+    !ids.every((id) => Number.isSafeInteger(id) && id > 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "ids: 1 to " + String(MAX_LIST_REPOS) + " repository ids",
+    });
+  const open = DirectorySql.selectShown(context.sql, ids);
+  return {
+    public: open.map((r) => r.id),
+    shown: open.filter((r) => r.shown).map((r) => r.id),
+  };
+}
+
 /**
  * `GET /directory/search`: the repositories the reader reaches whose name or description (or
  * only the one `in` names) holds each of `q`'s words, in any order, within the narrowing, in the search's order (directory-narrow.ts: tier by
@@ -561,6 +583,7 @@ function accounts(
 export {
   accounts,
   byName,
+  shownRepos,
   grantedIds as readerGrants,
   readerOn,
   listRepos,

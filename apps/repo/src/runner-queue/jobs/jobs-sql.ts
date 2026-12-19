@@ -266,6 +266,47 @@ function selectDead(sql: SqlStorage, now: number): JobRow[] {
     .toArray();
 }
 
+/** Whether the runner runs a session or holds a job: what its death would strand. Two index probes. */
+function holdsAnything(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec<{ readonly n: number }>(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE state != 'ended' AND state = 'running') OR " +
+          "EXISTS (SELECT 1 FROM jobs WHERE state != 'done' AND state = 'leased') AS n",
+      )
+      .one().n === 1
+  );
+}
+
+/** Pushed leases past their hold (a socket's runner never answered), at most 20 a call; live rows only. */
+function selectLapsed(sql: SqlStorage, now: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE state != 'done' AND state = 'leased' AND lease_until <= ? ORDER BY seq LIMIT 20",
+      now,
+    )
+    .toArray();
+}
+
+/**
+ * Every job the runner holds and hasn't answered, held until `until` from now, oldest first: what a
+ * socket that connects anew is handed again. A lapsed lease too: one it took over HTTP before (LEASE_MS)
+ * may still be running there, and a pushed job's lapse is a failure. Bounded by what one runner holds at
+ * once (its capacity's opening jobs and the stops ahead of them).
+ */
+function renewHeld(sql: SqlStorage, until: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "UPDATE jobs SET lease_until = ? WHERE state != 'done' AND state = 'leased' RETURNING " +
+        COLUMNS,
+      until,
+    )
+    .toArray()
+    .sort((a, b) => a.seq - b.seq);
+}
+
 /** The jobs nobody holds, oldest first (at most 20 a call): queued, or their lease lapsed. */
 function selectTakeable(sql: SqlStorage, now: number): JobRow[] {
   return sql
@@ -363,6 +404,9 @@ export type { JobRow };
 export {
   countQueuedEnds,
   selectAgent,
+  holdsAnything,
+  renewHeld,
+  selectLapsed,
   KEEP_DONE,
   LEASE_MS,
   MAX_OPEN_JOBS,

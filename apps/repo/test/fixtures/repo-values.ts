@@ -40,6 +40,7 @@ const repo: Repo.Val = {
     allowRebaseMerge: true,
     allowAutoMerge: false,
     deleteBranchOnMerge: false,
+    publicStatuses: false,
   },
   version: "7",
   createdAt: T0,

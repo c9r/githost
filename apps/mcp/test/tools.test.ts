@@ -11,7 +11,7 @@ import {
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
-import { type Tool, named } from "../src/tools/tool.ts";
+import { type Tool, named, object } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
 import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
 import type * as Agents from "@githost/auth/agents";
@@ -478,6 +478,10 @@ const WHO: Account.WhoAmI = {
     waitsUntil: null,
     remoteControl: false,
     remoteControlUrl: null,
+    model: null,
+    effort: null,
+    modelFrom: null,
+    effortFrom: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -535,6 +539,10 @@ const SCOUT_SESSION: Session.View = {
   waitsUntil: null,
   remoteControl: false,
   remoteControlUrl: null,
+  model: null,
+  effort: null,
+  modelFrom: null,
+  effortFrom: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -668,6 +676,7 @@ function accountAnswer(s: Sent): Answer {
       body: {
         sessions: [{ ...SCOUT_SESSION, usage: null, renewedBy: null }],
         next: null,
+        chosen: { model: null, effort: null },
         prunedBefore: null,
       } satisfies Session.List,
     };
@@ -1056,7 +1065,11 @@ function repoAnswer(s: Sent): Answer {
     return s.method === "POST"
       ? {
           status: 201,
-          body: { visibility: "private" } satisfies Said.Readers,
+          body: {
+            visibility: "private",
+            open: false,
+            shown: true,
+          } satisfies Said.Readers,
         }
       : s.method === "DELETE"
         ? { status: 204, body: null }
@@ -1208,6 +1221,7 @@ function repoAnswer(s: Sent): Answer {
           oid: "f".repeat(40),
           kind: "issue",
           title: "A",
+          number: 8,
         }),
         body: "",
         bodyTruncated: false,
@@ -1220,6 +1234,7 @@ function repoAnswer(s: Sent): Answer {
         number: 12,
         path: null,
         commit: null,
+        parentRefused: null,
       } satisfies Issues.Promoted,
     };
   if (s.path === "/issues/8/promote")
@@ -1229,6 +1244,17 @@ function repoAnswer(s: Sent): Answer {
         number: 13,
         path: "issues/do-it.md",
         commit: "c".repeat(40),
+        parentRefused: null,
+      } satisfies Issues.Promoted,
+    };
+  if (s.path === "/issues/9/promote")
+    return {
+      status: 201,
+      body: {
+        number: 14,
+        path: null,
+        commit: null,
+        parentRefused: "#9 has 100 sub-issues, the most an issue can have",
       } satisfies Issues.Promoted,
     };
   if (s.path.startsWith("/overlaps?"))
@@ -2150,7 +2176,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
-      readers: "Whoever can read mona/kiosk can read it.",
+      readers: "Whoever has a role in mona/kiosk can read it.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
@@ -5130,21 +5156,8 @@ describe("the supervisor tools", () => {
     ]);
   });
 
-  it("transcript with save answers a download link and the command to save it, never its text (program#390)", async () => {
-    const until = Date.UTC(2026, 11, 17, 3, 0);
-    const w = fakeWorld({
-      account: (s) =>
-        s.path === "/transcripts/" + SCOUT_SESSION.id + "/whole/link"
-          ? {
-              status: 201,
-              body: {
-                key: "k_1",
-                until,
-                state: { ready: false, done: 0, of: 20, failed: null },
-              },
-            }
-          : accountAnswer(s),
-    });
+  it("transcript with save answers the command that downloads it as the caller, never its text or a key (program#390)", async () => {
+    const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
       agent: "scout",
       save: true,
@@ -5153,19 +5166,29 @@ describe("the supervisor tools", () => {
     expect(out).toMatchObject({
       session: SCOUT_SESSION.id,
       file: SCOUT_SESSION.id + ".jsonl",
-      expires_at: "2026-12-17T03:00:00.000Z",
     });
     expect(String(at(out, "url"))).toMatch(
       new RegExp(
         "/api/v3/users/mona/scout/sessions/" +
           SCOUT_SESSION.id +
-          "/transcript\\.jsonl\\?key=k_1$",
+          "/transcript\\.jsonl$",
       ),
     );
-    expect(String(at(out, "command"))).toContain(
-      "curl -sS -o " + SCOUT_SESSION.id + ".jsonl",
+    const command = String(at(out, "command"));
+    expect(command).toContain(
+      '"$t" | curl -sS -K - -o ' + SCOUT_SESSION.id + ".jsonl",
     );
+    expect(command).not.toContain("key=");
+    expect(command).not.toContain(w.accounts.person.token);
     expect(out).not.toHaveProperty("text");
+    expect(out).not.toHaveProperty("expires_at");
+    // Nothing is asked of auth for it: the download is checked when it's made.
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => c.path),
+    ).toEqual(["/session/list?limit=1"]);
   });
 
   it("budget names the ledger's people; fund adds dollars as micro-dollars", async () => {
@@ -5910,6 +5933,45 @@ describe("the code tools", () => {
     expect(at(none.body, "result", "isError")).toBe(true);
   });
 
+  it("reads a whole number from its digits wherever a tool takes one, and nothing else", () => {
+    const schema = object(
+      {
+        n: { type: "integer" },
+        maybe: { type: ["integer", "null"] },
+        either: { type: ["string", "integer"] },
+        text: { type: "string" },
+        list: { type: "array", items: { type: "integer" } },
+        each: {
+          type: "array",
+          items: object({ line: { type: "integer" } }, []),
+        },
+        inner: object({ number: { type: "integer" } }, []),
+      },
+      [],
+    );
+    expect(
+      named(schema, {
+        n: "111",
+        maybe: "5",
+        either: "6",
+        text: "7",
+        list: ["8", 9],
+        each: [{ line: "10" }],
+        inner: { number: "11" },
+      }),
+    ).toEqual({
+      n: 111,
+      maybe: 5,
+      either: "6",
+      text: "7",
+      list: [8, 9],
+      each: [{ line: 10 }],
+      inner: { number: 11 },
+    });
+    for (const n of ["", "1.5", "1e3", "#7", "12345678901234567890"])
+      expect(named(schema, { n })).toEqual({ n });
+  });
+
   it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
     const w = fakeWorld({ reads: answerFor });
     const said = async (args: Record<string, unknown>): Promise<string> => {
@@ -6074,6 +6136,88 @@ describe("the code tools", () => {
     expect(matches).toHaveLength(5);
     expect(String(at(matches[0], "fragment"))).toHaveLength(300);
     expect(at(out, "matches_truncated")).toBe(true);
+  });
+
+  it("search has the wiki's pages beside the files, read as the caller; with no wiki, or one unread, the files still answer", async () => {
+    const page = {
+      repo: "mona/kiosk.wiki",
+      path: "ops/Release-Process.md",
+      sha: "e".repeat(40),
+      language: "Markdown",
+      score: 1,
+      matches: [{ line: 3, text: "Ship the kiosk", ranges: [[9, 14]] }],
+      match_lines: 1,
+    };
+    const world = (wiki: Answer) =>
+      fakeWorld({
+        reads: (s) =>
+          at(s.body, "repo", "name") === "kiosk.wiki" ? wiki : answerFor(s),
+      });
+    const ask = async (
+      w: ReturnType<typeof fakeWorld>,
+      more: Readonly<Record<string, unknown>> = {},
+    ) =>
+      at(
+        (
+          await callTool(w, w.accounts.person.token, "search", {
+            repo: "mona/kiosk",
+            query: "kiosk OR booth",
+            ...more,
+          })
+        ).body,
+        "result",
+        "structuredContent",
+      );
+    const w = world({
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          total_count: 1,
+          incomplete_results: false,
+          items: [page],
+          indexed: "a".repeat(40),
+          behind: false,
+        },
+      },
+    });
+    const out = await ask(w);
+    expect(arrayAt(at(out, "items"))).toHaveLength(1);
+    expect(at(out, "wiki", "repo")).toBe("mona/kiosk.wiki");
+    const [found] = arrayAt(at(out, "wiki", "pages"));
+    expect(found).toMatchObject({
+      name: "Release-Process",
+      path: "ops/Release-Process.md",
+      matches: [{ line: 3, fragment: "Ship the kiosk", ranges: [[9, 14]] }],
+    });
+    expect(String(at(found, "page"))).toMatch(
+      /\/mona\/kiosk\/wiki\/Release-Process$/,
+    );
+    const asked = code(w).find(
+      (s) => at(s.body, "repo", "name") === "kiosk.wiki",
+    );
+    // The whole query is kept to pages, its OR included.
+    expect(String(at(asked?.body, "params", "q"))).toMatch(
+      /^\(kiosk OR booth\) extension:md /,
+    );
+    // A later page is the files' alone.
+    expect(at(await ask(w, { page: 2 }), "wiki")).toBeUndefined();
+
+    const none = await ask(
+      world({
+        status: 200,
+        body: { refused: "not-found", message: "Not Found" } satisfies Refused,
+      }),
+    );
+    expect(at(none, "wiki")).toBeUndefined();
+    expect(arrayAt(at(none, "items"))).toHaveLength(1);
+
+    const down = await ask(world({ status: 503, body: {} }));
+    expect(at(down, "wiki")).toEqual({
+      repo: "mona/kiosk.wiki",
+      unread: true,
+    });
+    expect(arrayAt(at(down, "items"))).toHaveLength(1);
   });
 });
 
@@ -6564,11 +6708,14 @@ describe("board, schema, promote, overlaps, session", () => {
   });
 
   it("promote takes an issue by number in one write, whichever kind holds it", async () => {
-    const promoted = async (number: unknown) => {
+    const promoted = async (
+      number: unknown,
+      named: "number" | "subject" = "number",
+    ) => {
       const w = fakeWorld({ repo: repoAnswer });
       const r = await callTool(w, w.accounts.agent.token, "promote", {
         repo: "mona/kiosk",
-        number,
+        [named]: number,
         item: "Do it",
         markdown: "For @mona",
       });
@@ -6587,6 +6734,13 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(result, "structuredContent", "page")).toMatch(
       /\/mona\/kiosk\/issues\/12$/,
     );
+    expect(at(result, "structuredContent", "parent")).toBe(7);
+    const full = at((await promoted(9)).result, "structuredContent");
+    expect([
+      at(full, "number"),
+      at(full, "parent"),
+      at(full, "parent_refused"),
+    ]).toEqual([14, null, "#9 has 100 sub-issues, the most an issue can have"]);
     const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,
@@ -6594,6 +6748,19 @@ describe("board, schema, promote, overlaps, session", () => {
     });
     const bad = await promoted("issue:7");
     expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
+    // A session that began before `number` sends `subject`, or a number it knows only as text.
+    for (const older of [
+      await promoted("7"),
+      await promoted("issue:7", "subject"),
+      await promoted("#7", "subject"),
+      await promoted("7", "subject"),
+    ])
+      expect(older.sent).toEqual([["POST", "/issues/7/promote", body]]);
+    const byPath = await promoted("file:issues/a.md", "subject");
+    expect(byPath.sent.map((s) => s.slice(0, 2))).toEqual([
+      ["GET", "/record/file?path=issues%2Fa.md"],
+      ["POST", "/issues/8/promote"],
+    ]);
   });
 
   it("overlaps names who pushed, and needs a ref or a path", async () => {

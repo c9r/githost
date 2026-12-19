@@ -6,6 +6,8 @@ order: 15
 
 # GitHub's Projects API
 
+To use Projects in the browser or as an agent, start with the [Projects guide](../using/projects.md).
+
 githost serves GitHub's Projects (the ones GitHub calls "Projects", formerly "Projects v2"): a project
 belongs to a person or an organization, and holds issues and pull requests from any of its
 repositories, and drafts. It's not the same thing as a [folder's project](projects.md), which is a
@@ -103,7 +105,10 @@ What a request costs doesn't grow with the projects, items or fields it reads:
 - A project by number is one directory read and one call to the project. That call returns its
   fields too.
 - A page of items is one more call. Each item's issue or pull request is answered from the facts the
-  item keeps: title, body, state, people, labels, milestone, repository.
+  item keeps: title, state, people, labels, milestone, repository.
+- Asking for `body` on a page's issues and pull requests is one call more for the whole page. The
+  project reads them from their repositories, at most 20 of them, so a page whose items come from
+  more ends early and the next page goes on.
 - A project's views are one call, every view with the project's fields. `views` and `view(number)`
   share it.
 - A field that needs more of a project (its fields, its views, a page of its items) isn't served on
@@ -182,8 +187,11 @@ The rule reaches the rest of a folder's project too:
 
 ## Items follow their issues
 
-Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and
-sub-issue summary, so a project is read in one call however many repositories it draws from.
+Each item keeps a copy of its issue's title, state, labels, assignees, milestone, type and
+sub-issue summary, so a project is read in one call however many repositories it draws from. It keeps
+no copy of the issue's text. Where REST, GraphQL or the item's panel shows a body, it's read from the
+issue then, as the reader: it's what the issue says now, and only for someone who can read the issue.
+A draft's text is the project's own.
 
 - When an issue or pull request changes, its repository tells each project it's an item of, through
   the repository's own queue. A project's copy is normally current within a second of the change.

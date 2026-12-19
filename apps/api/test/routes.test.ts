@@ -19,6 +19,7 @@ import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
 import * as Reviews from "@githost/rest/reviews";
 import * as Releases from "@githost/rest/releases";
+import * as Deployments from "@githost/rest/deployments";
 import * as CommitsRest from "@githost/rest/commits";
 import * as Code from "@githost/rest/code";
 import * as Contents from "@githost/rest/contents";
@@ -139,11 +140,16 @@ function runnerWorld(): FakeWorld {
               }
             : s.path === "/report"
               ? { status: 200, body: { stop: [], unknown: [] } }
-              : s.path.endsWith("/state")
-                ? { status: 204, body: null }
-                : s.path.endsWith("/agent")
-                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
-                  : undefined,
+              : s.path === "/socket"
+                ? {
+                    status: 409,
+                    body: { message: "a container takes over HTTP" },
+                  }
+                : s.path.endsWith("/state")
+                  ? { status: 204, body: null }
+                  : s.path.endsWith("/agent")
+                    ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                    : undefined,
   });
 }
 
@@ -249,6 +255,10 @@ const releasesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/releases/.test(path);
 
 const SHA_ = "e".repeat(40);
+
+/** A route of the deployments area: deployments, their statuses and environments. */
+const deploymentsRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/(deployments|environments)/.test(path);
 
 /** A route of the webhooks area. */
 const hooksRoute = (path: string): boolean =>
@@ -659,6 +669,71 @@ const NOTIFICATION_CALLS: readonly (readonly [
   ],
   ["GET", R_ + "/notifications", PIN_ + "/notifications", undefined],
   ["PUT", R_ + "/notifications", PIN_ + "/notifications", {}],
+];
+
+/** Deployments, their statuses and environments. */
+const DEPLOYMENT_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", R_ + "/deployments", PIN_ + "/deployments", undefined],
+  [
+    "POST",
+    R_ + "/deployments",
+    PIN_ + "/deployments",
+    { ref: "main", required_contexts: [] },
+  ],
+  [
+    "GET",
+    R_ + "/deployments/:deployment_id",
+    PIN_ + "/deployments/1",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/deployments/:deployment_id",
+    PIN_ + "/deployments/1",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/deployments/:deployment_id/statuses",
+    PIN_ + "/deployments/1/statuses",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/deployments/:deployment_id/statuses",
+    PIN_ + "/deployments/1/statuses",
+    { state: "success" },
+  ],
+  [
+    "GET",
+    R_ + "/deployments/:deployment_id/statuses/:status_id",
+    PIN_ + "/deployments/1/statuses/1",
+    undefined,
+  ],
+  ["GET", R_ + "/environments", PIN_ + "/environments", undefined],
+  [
+    "GET",
+    R_ + "/environments/:environment_name",
+    PIN_ + "/environments/production",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/environments/:environment_name",
+    PIN_ + "/environments/production",
+    {},
+  ],
+  [
+    "DELETE",
+    R_ + "/environments/:environment_name",
+    PIN_ + "/environments/production",
+    undefined,
+  ],
 ];
 
 /** The CI and protection area's routes, each called by a person. */
@@ -1140,6 +1215,12 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/pulls/:number/merge",
     PIN_ + "/pulls/5/merge",
     { merge_method: "squash" },
+  ],
+  [
+    "PUT",
+    R_ + "/pulls/:number/update-branch",
+    PIN_ + "/pulls/5/update-branch",
+    {},
   ],
   [
     "POST",
@@ -2177,6 +2258,19 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  {
+    method: "POST",
+    route: "/api/repos/:owner/:repo/restore/publish",
+    name: "an admin makes a restored repository public",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acme/pin/restore/publish", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
@@ -3103,6 +3197,7 @@ const CASES: readonly Case[] = [
           session: {
             state: "running",
             goal: { repo: "acceptance/pin", number: 7 },
+            machine: false,
           },
           exhausted: false,
           roles: { 101: "admin", [SCOUT_ID]: "write" },
@@ -3716,6 +3811,22 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/runner/channel",
+    // The fakes hand over no socket. Its queue is asked once, and the socket is in that answer.
+    name: "a computer's socket, which its queue refuses",
+    exact: true,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, "GET", "/api/runner/channel", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        headers: { Upgrade: "websocket" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3736,6 +3847,7 @@ const CASES: readonly Case[] = [
     ...PULL_CALLS,
     ...CI_CALLS,
     ...RELEASE_CALLS,
+    ...DEPLOYMENT_CALLS,
     ...HOOK_CALLS,
     ...ACCOUNT_CALLS,
     ...USER_INBOX_CALLS,
@@ -3912,7 +4024,8 @@ const CASES: readonly Case[] = [
       // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
-        readers: "Anyone can read it, because acceptance/pin is public.",
+        readers:
+          "Anyone can read it: acceptance/pin shows what its agents say to whoever can read it.",
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -4282,6 +4395,12 @@ const CASES: readonly Case[] = [
       ],
       [
         "PUT",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        { effort: "high" },
+      ],
+      [
+        "PUT",
         "/api/v3/users/:agent/suspended",
         "/api/v3/users/mona/scout/suspended",
         undefined,
@@ -4510,7 +4629,9 @@ describe("each route's subrequest bound", () => {
               : r.path.startsWith("/api/v3/user/") ||
                   r.path.includes("/users/:user_id/")
                 ? B.userDraft
-                : B.one),
+                : r.method !== "DELETE" && /\/items(\/:item_id)?$/.test(r.path)
+                  ? B.items
+                  : B.one),
       );
   });
 
@@ -4523,6 +4644,7 @@ describe("each route's subrequest bound", () => {
             !pullsRoute(r.path) &&
             !ciRoute(r.path) &&
             !releasesRoute(r.path) &&
+            !deploymentsRoute(r.path) &&
             !hooksRoute(r.path) &&
             !importsRoute(r.path) &&
             !exportRoute(r.path) &&
@@ -4614,6 +4736,7 @@ describe("each route's subrequest bound", () => {
       "GET /commits/:commit_sha/pulls": 3 + Pulls.BOUNDS.listCommitPulls,
       "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
       "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
+      "PUT /pulls/:number/update-branch": 3 + Pulls.BOUNDS.updateBranch,
       "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
       "GET /pulls/:number/reviews": 3 + Pulls.BOUNDS.listReviews,
       "GET /pulls/:number/comments": 3 + Pulls.BOUNDS.listReviewComments,
@@ -4797,6 +4920,33 @@ describe("each route's subrequest bound", () => {
       "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
       "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
       "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => deploymentsRoute(r.path)).map((r) => [
+          r.method + " " + r.path.slice(P.length),
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /deployments": 3 + Deployments.BOUNDS.listDeployments,
+      "POST /deployments": 3 + Deployments.BOUNDS.createDeployment,
+      "GET /deployments/:deployment_id": 3 + Deployments.BOUNDS.getDeployment,
+      "DELETE /deployments/:deployment_id":
+        3 + Deployments.BOUNDS.deleteDeployment,
+      "GET /deployments/:deployment_id/statuses":
+        3 + Deployments.BOUNDS.listStatuses,
+      "POST /deployments/:deployment_id/statuses":
+        3 + Deployments.BOUNDS.createStatus,
+      "GET /deployments/:deployment_id/statuses/:status_id":
+        3 + Deployments.BOUNDS.getStatus,
+      "GET /environments": 3 + Deployments.BOUNDS.listEnvironments,
+      "GET /environments/:environment_name":
+        3 + Deployments.BOUNDS.getEnvironment,
+      "PUT /environments/:environment_name":
+        3 + Deployments.BOUNDS.putEnvironment,
+      "DELETE /environments/:environment_name":
+        3 + Deployments.BOUNDS.deleteEnvironment,
     });
     expect(
       Object.fromEntries(
@@ -5097,6 +5247,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
+      "GET /api/runner/channel": 2,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
@@ -5188,6 +5339,7 @@ describe("each route's subrequest bound", () => {
             }),
         ),
       ),
+      "POST /api/repos/:owner/:repo/restore/publish": 3 + 2,
     });
     // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
     expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);

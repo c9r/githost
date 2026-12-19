@@ -10,6 +10,12 @@
 // start_agent with a `grant` makes the agent first, at its owner's Account (S(mcp, agents)): the
 // maker's own Account holds the new one to its grant and budget before it exists.
 import {
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+} from "@githost/lib/agent-model";
+import {
   AGENT_SIZES,
   agentSizesSaid,
   isAgentSize,
@@ -455,6 +461,11 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
         }
       : {}),
     ...(s.guide !== null ? { role: s.guide.role } : {}),
+    // What it runs, or ran, on, and where each came from: null until its start is prepared.
+    model: s.model,
+    effort: s.effort,
+    model_from: s.modelFrom,
+    effort_from: s.effortFrom,
     ...(s.resumes !== null
       ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.freshWhy }
       : {}),
@@ -753,7 +764,7 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and the reason: `unsuspend_agent` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
+    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and the reason: `unsuspend_agent` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, what model and effort it ran on and where each came from, and what its runner kept of its work), the model and effort `chosen` for its next session (null: nobody chose, so its role's file, else its maker, decides), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
@@ -790,6 +801,8 @@ const agent: Tool = {
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
       suspended,
+      // What its next session starts on; null where nobody chose.
+      chosen: list.chosen,
       sessions: list.sessions.map((s) => sessionView(s, named)),
       ...(held === undefined
         ? {}
@@ -886,6 +899,30 @@ async function grantView(
 
 // ---- start, set_goal, stop, renew ----
 
+const MODEL = {
+  type: "string",
+  description:
+    'The model it runs on from this start on, as its harness names it (Claude Code: "claude-opus-5-5", "claude-sonnet-5-5"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `model`, else yours.',
+} as const;
+const EFFORT = {
+  type: "string",
+  description:
+    'How hard it thinks from this start on, as its harness names it (Claude Code: "low", "medium", "high", "xhigh", "max"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `effort`, else yours.',
+} as const;
+
+/** A start's or renew's model and effort, or why they aren't right. */
+function runsOnOf(
+  a: Record<string, unknown>,
+): { readonly model?: string; readonly effort?: string } | string {
+  const { model, effort } = a;
+  if (model !== undefined && !isModelName(model)) return MODEL_SAID;
+  if (effort !== undefined && !isEffortName(effort)) return EFFORT_SAID;
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
 const startAgent: Tool = {
   name: "start_agent",
   title: "Start an agent",
@@ -934,8 +971,10 @@ const startAgent: Tool = {
       remote_control: {
         type: "boolean",
         description:
-          "true runs its sessions under Remote Control from this start on, so a person can talk to it live from the Claude app; false stops that. Only the person whose Claude login it runs on turns it on; any person who may start the agent turns it off. Left out, it keeps what it has (off for a new agent). Such a session runs on that Claude login rather than through githost, so its spend is counted from its usage reports, after the fact: a turn can go past its budget before it's stopped.",
+          "true runs its sessions under Remote Control from this start on, so a person can talk to it live from the Claude app; false stops that. Only the person whose Claude login it runs on turns it on; any person who may start the agent turns it off. While it's on, the agent works on a machine signed in to Claude as that person, so it's for an agent they'd trust with that login. Left out, it keeps what it has (off for a new agent). Such a session runs on that Claude login rather than through githost, so its spend is counted from its usage reports, after the fact: a turn can go past its budget before it's stopped.",
       },
+      model: MODEL,
+      effort: EFFORT,
     },
     ["agent"],
   ),
@@ -966,6 +1005,8 @@ const startAgent: Tool = {
     const remoteControl = a.remote_control;
     if (remoteControl !== undefined && typeof remoteControl !== "boolean")
       return badArguments("remote_control is true or false");
+    const runsOn = runsOnOf(a);
+    if (typeof runsOn === "string") return badArguments(runsOn);
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -989,6 +1030,7 @@ const startAgent: Tool = {
             ...(size === undefined ? {} : { size }),
             ...(image === undefined ? {} : { image }),
             ...(remoteControl === undefined ? {} : { remoteControl }),
+            ...runsOn,
           },
         ),
       );
@@ -1687,6 +1729,8 @@ const renewAgent: Tool = {
       role: ROLE,
       program: PROGRAM,
       repos: REPOS,
+      model: MODEL,
+      effort: EFFORT,
     },
     ["agent"],
   ),
@@ -1704,6 +1748,8 @@ const renewAgent: Tool = {
     if (typeof role === "string") return badArguments(role);
     const repos = Session.parseRepos(a.repos);
     if (typeof repos === "string") return badArguments(repos);
+    const runsOn = runsOnOf(a);
+    if (typeof runsOn === "string") return badArguments(runsOn);
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const renewed = await ctx.call("auth", (token) =>
@@ -1718,6 +1764,7 @@ const renewAgent: Tool = {
           repos,
           fresh: true,
           resume: false,
+          ...runsOn,
         },
       ),
     );
@@ -1747,7 +1794,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole). The command signs in as you (`$GITHOST_TOKEN`, or else git's credential for githost), and githost checks you may read it as it's downloaded: there's no link that opens it to anyone else.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1763,7 +1810,7 @@ const transcript: Tool = {
       save: {
         type: "boolean",
         description:
-          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
+          "Save the whole transcript to a file instead: answers the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -1804,33 +1851,35 @@ const transcript: Tool = {
     }
     const id = session;
     if (a.save === true) {
-      const link = await ctx.call("auth", (token) =>
-        SessionClient.linkWholeTranscript(
-          at(ctx, token),
-          { accountId: report.id },
-          id,
-        ),
-      );
+      // No link or key: the download is the caller's own request, checked as it's made
+      // (requirements.md, "Every mechanism": a transcript is its agent's, its owner's and its
+      // chain's only, so a pasted URL reads nothing and losing access ends it at once).
       const url =
         ctx.links +
         "/api/v3/users/" +
         report.login +
         "/sessions/" +
         id +
-        "/transcript.jsonl?key=" +
-        encodeURIComponent(link.key);
+        "/transcript.jsonl";
       const file = id + ".jsonl";
+      // The caller's token never appears here: GITHOST_TOKEN when it's set, else git's credential
+      // for githost (a githostd session's helper, which hands out the session's own token).
+      const credential =
+        "t=${GITHOST_TOKEN:-$(printf 'url=" +
+        ctx.links +
+        "\\n\\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')}; ";
       return toolResult(
         false,
         {
           agent: report.login,
           session: id,
           url,
-          expires_at: iso(link.until),
           file,
           // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
           command:
-            "for i in $(seq 60); do c=$(curl -sS -o " +
+            credential +
+            // On curl's stdin: its arguments are any process's on that machine to read.
+            `for i in $(seq 60); do c=$(printf 'header = "Authorization: Bearer %s"' "$t" | curl -sS -K - -o ` +
             file +
             " -w '%{http_code}' '" +
             url +
@@ -1842,9 +1891,7 @@ const transcript: Tool = {
           id +
           " to " +
           file +
-          ". The link opens it until " +
-          (iso(link.until) ?? "") +
-          ".",
+          ", downloaded as you.",
       );
     }
     const page = await ctx.call("auth", (token) =>

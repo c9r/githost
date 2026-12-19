@@ -91,13 +91,20 @@ async function enqueueRunnerJob(
   ).json<RunnerQueue.EnqueueAnswer>();
 }
 
-/** `POST /jobs/take` (the runner). */
+/** `POST /jobs/take` (the runner), saying the size of the container it runs in, when it knows. */
 async function takeRunnerJob(
   access: RunnerQueue.DomainAccess,
   ref: RunnerQueue.Ref,
+  size?: string,
 ): Promise<RunnerQueue.TakeAnswer> {
   return (
-    await callRunnerQueue(access, ref, "POST", "/jobs/take")
+    await callRunnerQueue(
+      access,
+      ref,
+      "POST",
+      "/jobs/take",
+      size === undefined ? undefined : { size },
+    )
   ).json<RunnerQueue.TakeAnswer>();
 }
 

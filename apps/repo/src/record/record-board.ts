@@ -1,10 +1,9 @@
-// The record's board and similar issues, read from the index (record_files) by the project's issue
-// schema (record-schema.ts). Ported from the gateway's readBoard and similar issues, without what a
+// The record's board, read from the index (record_files) by the project's issue
+// schema (record-schema.ts). Ported from the gateway's readBoard, without what a
 // board there also carried: assignees' activity and the last comment. A card in a project below
 // with a schema of its own is placed by the page's schema, and carries its own for a move.
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import * as ViewQuery from "@githost/lib/view-query";
-import * as IssuesSimilar from "../issues/issues-similar.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
@@ -1075,33 +1074,6 @@ function gatherQueried(
   };
 }
 
-/**
- * Open issue files whose titles are like `title`: at least two shared words, or every word of the
- * shorter title. Reads the SIMILAR_SCAN issues changed last (by record_files_changed), at most
- * SIMILAR_MAX found.
- */
-function similar(
-  sql: SqlStorage,
-  title: string,
-  state: { readonly key: string; readonly closed: string | null },
-): RecordSql.ListedRow[] {
-  const want = IssuesSimilar.wordsOf(title);
-  if (want.size === 0) return [];
-  const rows = RecordSql.selectRecentIssues(sql, Record_.SIMILAR_SCAN);
-  const out: RecordSql.ListedRow[] = [];
-  for (const r of rows) {
-    // Open by the schema's own state key (`x-githost: {state: status}`), not front matter `state`.
-    const value = strings(frontJson(r.front)[state.key])[0];
-    if (state.closed !== null && value === state.closed) continue;
-    const have = IssuesSimilar.wordsOf(r.title);
-    let shared = 0;
-    for (const w of want) if (have.has(w)) shared += 1;
-    if (IssuesSimilar.alike(want, have, shared)) out.push(r);
-    if (out.length >= Record_.SIMILAR_MAX) break;
-  }
-  return out;
-}
-
 /** The issue files in one state, within the board's capped read: their paths and projects. */
 const COLUMN_ISSUES =
   "SELECT path, project, branch FROM (SELECT path, project, branch, " +
@@ -1231,7 +1203,6 @@ export {
   parentNamed,
   pickParent,
   resolveParent,
-  similar,
   columnIssues,
   BOARD_OUTSIDE,
   BOARD_CARDS,

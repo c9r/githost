@@ -44,6 +44,7 @@ import * as NotificationsOps from "./rest/notifications-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
 import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
+import * as DeploymentsOps from "./rest/deployments-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
@@ -361,6 +362,7 @@ const UNDER_USER = new Set([
   "repository_invitations",
   "adopt",
   "reassign",
+  "model",
   "suspended",
   "remove",
   "budget",
@@ -691,6 +693,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])
         : notAllowed();
+    if (what === "model" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.modelRoute(call, login);
     if (what === "suspended" && login.includes("/") && rest.length === 0)
       return await SessionsOps.suspendedRoute(call, login);
     if (what === "remove" && login.includes("/") && rest.length === 0)
@@ -1014,6 +1018,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await routePulls(call, routing.request.method, b, c, tail);
     if (tail[0] === "releases")
       return await routeReleases(call, routing.request.method, b, c, tail);
+    if (tail[0] === "deployments" || tail[0] === "environments")
+      return await routeDeployments(call, routing.request.method, b, c, tail);
     if (tail[0] === "hooks")
       return await WebhooksOps.routeHooks(
         call,
@@ -1799,6 +1805,10 @@ async function routePulls(
     if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
     return notAllowed();
   }
+  if (s.length === 3 && c === "update-branch")
+    return await only("PUT", () =>
+      PullsOps.putUpdateBranch(call, owner, name, n),
+    );
   if (s.length === 3 && c === "requested_reviewers") {
     if (method === "GET")
       return await PullsOps.getRequestedReviewers(call, owner, name, n);
@@ -1903,6 +1913,59 @@ async function routePulls(
     return await only("POST", () =>
       PullsOps.postReply(call, owner, name, n, id),
     );
+  return notFound();
+}
+
+/** @route /api/v3/repos/:owner/:repo/{deployments,environments} */
+async function routeDeployments(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [a, b, c, d] = s;
+  if (a === "environments") {
+    if (s.length === 1)
+      return method === "GET"
+        ? await DeploymentsOps.getEnvironments(call, owner, name)
+        : notAllowed();
+    if (s.length !== 2 || b === undefined) return notFound();
+    if (method === "GET")
+      return await DeploymentsOps.getEnvironment(call, owner, name, b);
+    if (method === "PUT")
+      return await DeploymentsOps.putEnvironment(call, owner, name, b);
+    if (method === "DELETE")
+      return await DeploymentsOps.deleteEnvironment(call, owner, name, b);
+    return notAllowed();
+  }
+  if (s.length === 1) {
+    if (method === "GET")
+      return await DeploymentsOps.getDeployments(call, owner, name);
+    if (method === "POST")
+      return await DeploymentsOps.postDeployment(call, owner, name);
+    return notAllowed();
+  }
+  if (b === undefined) return notFound();
+  if (s.length === 2) {
+    if (method === "GET")
+      return await DeploymentsOps.getDeployment(call, owner, name, b);
+    if (method === "DELETE")
+      return await DeploymentsOps.deleteDeployment(call, owner, name, b);
+    return notAllowed();
+  }
+  if (c !== "statuses") return notFound();
+  if (s.length === 3) {
+    if (method === "GET")
+      return await DeploymentsOps.getStatuses(call, owner, name, b);
+    if (method === "POST")
+      return await DeploymentsOps.postStatus(call, owner, name, b);
+    return notAllowed();
+  }
+  if (s.length === 4 && d !== undefined)
+    return method === "GET"
+      ? await DeploymentsOps.getStatus(call, owner, name, b, d)
+      : notAllowed();
   return notFound();
 }
 

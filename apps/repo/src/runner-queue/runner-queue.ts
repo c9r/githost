@@ -51,7 +51,14 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly size: AgentSize | null;
   /** A container's image, as the last start that chose one asked; null for the engine's default. */
   readonly image: AgentImage | null;
+  /** A self-hosted runner's: when its socket last closed with none left, ms; null if it never has. */
+  readonly leftAt: number | null;
+  /** How it left then: githostd said it was shutting down, or the socket dropped or went silent. */
+  readonly leftHow: LeftHow | null;
 }
+
+/** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
+type LeftHow = "shutdown" | "failed";
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
   return "r" + ref.runnerId;
@@ -98,6 +105,9 @@ interface JobAgent {
    * owner can talk to them from the Claude app, on the owner's Claude login. Absent: they don't.
    */
   readonly remote_control?: true | undefined;
+  /** The model its session runs on and its effort, in its harness's own words. Absent: the runner's own setting. */
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
@@ -360,6 +370,8 @@ interface ViewAnswer {
   readonly jobsPrunedBefore: number | null;
   /** When the runner last asked for work (ms); null if it never has. */
   readonly askedAt: number | null;
+  /** A self-hosted runner's: whether its socket is open now (link-ops.ts). A container's is false. */
+  readonly online: boolean;
 }
 
 interface CapacityBody {
@@ -367,7 +379,13 @@ interface CapacityBody {
 }
 
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
-type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
+/**
+ * What the queue says down a socket. `ready`: api's take channel, which then takes over HTTP. `job`: a
+ * self-hosted runner's own socket (`GET /socket`), the job itself, leased to it while it's connected.
+ */
+type ChannelFrame =
+  | { readonly kind: "ready"; readonly queued: number }
+  | { readonly kind: "job"; readonly job: Job };
 
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
@@ -409,6 +427,7 @@ export type {
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
+  LeftHow,
 };
 export {
   JOB_KINDS,

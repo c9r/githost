@@ -9,7 +9,7 @@
 // transaction. Who may read a private repository is the Inbox's settle to decide, as for every
 // reason. The org expands them only for a writer who is its member (main's readersOf): anyone else,
 // an outside collaborator or a commenter on a public repository, notifies no team.
-import * as IssuesXref from "../issues/issues-xref.ts";
+import * as IssuesRefs from "../issues/issues-refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Notify from "./notify.ts";
 
@@ -52,7 +52,7 @@ function newlyMentioned(
 ): readonly string[] {
   if (slugs.length === 0) return slugs;
   const named = new Set(
-    [...IssuesXref.prose(before).matchAll(/@[\w-]+\/([\w.-]+)/g)].map((m) =>
+    [...IssuesRefs.prose(before).matchAll(/@[\w-]+\/([\w.-]+)/g)].map((m) =>
       (m[1] ?? "").toLowerCase().replace(/[._-]+$/, ""),
     ),
   );
