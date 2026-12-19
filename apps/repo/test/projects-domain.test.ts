@@ -1820,12 +1820,10 @@ describe("its items follow their issues", () => {
   });
 
   it("says which of a repository's numbers are its items, archived ones too, to who reads the repository", async () => {
-    await join(ORG, MEMBER).catch(() => undefined);
     const owner = await sealOf(OWNER);
-    const p = await makeProject(ORG, "projorg", OWNER, "Which are mine");
+    const p = await makeProject(OWNER, "p4801", OWNER, "Which are mine");
     const P = projectOf(p.id);
-    // The organization's own repository: the Project asks its owner which of them the caller reads.
-    const repo = await makeRepo(ORG);
+    const repo = await makeRepo(OWNER);
     const numbers: number[] = [];
     for (const title of ["One", "Two", "Three"])
       numbers.push(
@@ -1845,7 +1843,7 @@ describe("its items follow their issues", () => {
           await ok(
             call<Projects.FramedItem>(P, owner, "POST", "/items", {
               repoId: repo.id,
-              owner: "projorg",
+              owner: "p4801",
               repo: repo.name,
               number,
             }),
@@ -1863,7 +1861,8 @@ describe("its items follow their issues", () => {
       body: { numbers: [one, three] },
     });
     expect(
-      (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers="))).numbers,
+      (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers=")))
+        .numbers,
     ).toEqual([]);
     // Within the rows it declares: a batch's numbers, found by the index on (repo_id, number).
     const used = await rowsOf(P, () =>
@@ -1877,28 +1876,15 @@ describe("its items follow their issues", () => {
     expect(used.read).toBeLessThanOrEqual(most.read);
     expect(used.written).toBe(0);
 
-    // A member reads the Project and not someone's private repository: nothing about its issues.
-    const theirs = await makeRepo(OWNER);
-    const { number: private1 } = await ok(
-      call<{ number: number }>(repoOf(theirs.id), owner, "POST", "/issues", {
-        title: "Private",
-      }),
-    );
-    await ok(
-      call(P, owner, "POST", "/items", {
-        repoId: theirs.id,
-        owner: "p4801",
-        repo: theirs.name,
-        number: private1,
-      }),
-    );
-    expect(
-      await contains(
-        await sealOf(MEMBER),
-        `repoId=${String(theirs.id)}&numbers=${String(private1)}`,
-      ),
-    ).toEqual({ status: 200, body: { numbers: [] } });
-    expect((await contains(await sealOf(STRANGER), asked)).status).toBe(404);
+    // A stranger can't read the private Project; once it's public, they read it and not the private
+    // repository, so nothing about its issues.
+    const stranger = await sealOf(STRANGER);
+    expect((await contains(stranger, asked)).status).toBe(404);
+    await ok(call(P, owner, "PATCH", "/", { public: true }));
+    expect(await contains(stranger, asked)).toEqual({
+      status: 200,
+      body: { numbers: [] },
+    });
 
     // At most a batch's numbers, and only numbers.
     const many = Array.from({ length: 51 }, (_, i) => i + 1); // MAX_BATCH_ADD and one more
