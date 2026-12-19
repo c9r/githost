@@ -20,7 +20,7 @@ import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../li
 import { box, unsent } from "../../../../lib/form-fields";
 import { flash } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { deleteRepository, editAbout, setArchived, setMergeSettings, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
+import { deleteRepository, editAbout, nameRefused, renameRepository, setArchived, setMergeSettings, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
@@ -39,6 +39,11 @@ const other = visibility === "public" ? "private" : "public";
 // An archived repository's settings say so and change nothing but its archiving, visibility and deletion.
 const archived = repo.archived;
 const canEdit = viewerCan(repo, "members:admin") && !archived;
+const owner = fullName.slice(0, fullName.lastIndexOf("/"));
+const shortName = fullName.slice(owner.length + 1);
+/** The name as the form shows it: a refused one comes back as typed, with why. */
+let newName = shortName;
+let renameError: string | null = null;
 
 /** The pull request boxes: each with what it sets, and its words where a form comes without it. */
 const MERGE_BOXES = [
@@ -51,6 +56,27 @@ const MERGE_BOXES = [
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
+  if (form.get("action") === "rename" && canEdit) {
+    // A tab opened under an older name posts to that name, which only redirects here: nothing is renamed twice.
+    newName = String(form.get("name") ?? "").trim();
+    renameError = nameRefused(newName);
+    if (renameError === null && newName === shortName) return Astro.redirect(here, 303);
+    if (renameError === null) {
+      try {
+        await renameRepository(services, found.repoId, newName);
+        const to = `${owner}/${newName}`;
+        return Astro.redirect(`${repoSettingsPath(to)}?${new URLSearchParams({ done: `${fullName} is now ${to}. The old name leads here.` })}`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
+        renameError =
+          e.status === 503
+            ? "It couldn’t be renamed just now. Try again in a minute."
+            : e.status === 422
+              ? `${owner} already has a repository named ${newName}, or had one deleted in the last 90 days. Nothing was changed.`
+              : `That didn't work: ${e.message}.`;
+      }
+    }
+  }
   if (form.get("action") === "about" && canEdit) {
     const gone = unsent(form, { description: "description", default_branch: "default branch" });
     if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
@@ -151,8 +177,21 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
     <section class="set-sec" aria-labelledby="repo-h">
       <h2 id="repo-h">Repository</h2>
       <div class="set-sheet">
+        {canEdit && (
+          <form method="post" action={here} class="set-body gen-rename">
+            {renameError && <Flash variant="danger" title="Not renamed." focus>{renameError}</Flash>}
+            <div class="field">
+              <label for="repo-name">Name</label>
+              <div class="gen-rename-row">
+                <input id="repo-name" name="name" type="text" class="mono" required maxlength="100" autocomplete="off" spellcheck="false" value={newName} aria-describedby="repo-name-hint" aria-invalid={renameError ? "true" : undefined} />
+                <Button type="submit" name="action" value="rename">Rename</Button>
+              </div>
+              <span class="hint" id="repo-name-hint">Links, clones and pushes to the old name keep working, unless {owner} gives that name to another repository.</span>
+            </div>
+          </form>
+        )}
         <dl class="facts set-body gen-facts">
-          <dt>Name</dt><dd class="gen-name">{fullName}</dd>
+          {!canEdit && <><dt>Name</dt><dd class="gen-name">{fullName}</dd></>}
           {!canEdit && <><dt>Description</dt><dd>{about.description ?? <span class="muted">none</span>}</dd></>}
           <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it, signed in or not" : "only those with access can read it"}</span></dd>
           {!canEdit && <><dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd></>}
@@ -296,8 +335,11 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
   </div>
 </SettingsLayout>
 <style>
-  .settings-flash { margin-bottom: var(--space-4); }
+  :global(.settings-flash) { margin-bottom: var(--space-4); }
   .gen-facts { font-size: var(--text-sm); align-items: baseline; }
+  .gen-rename { border-bottom: 1px solid var(--border-muted); }
+  .gen-rename-row { display: flex; gap: var(--space-2); align-items: center; }
+  .gen-rename-row input { flex: 1; min-width: 0; max-width: 24rem; }
   .gen-name { font-weight: var(--fw-medium); }
   .gen-pulls fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
   .gen-pulls legend { padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }

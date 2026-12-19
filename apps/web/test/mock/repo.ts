@@ -1628,7 +1628,7 @@ function listed<T>(
  * ada's own notes (10): the repository her settings change and delete. Its view, a PATCH answering
  * the row as edited, a DELETE, and its one branch.
  */
-function notesRepo(request: Request): Response {
+async function notesRepo(request: Request): Promise<Response> {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
   const url = new URL(request.url);
@@ -1682,7 +1682,19 @@ function notesRepo(request: Request): Response {
       issueFiles: false,
       usage: null,
     });
-  if (url.pathname === "/" && request.method === "PATCH") return json(row);
+  if (url.pathname === "/" && request.method === "PATCH") {
+    // ada has an old-notes already (the directory's, deleted and restorable).
+    const { name } = await request.clone().json();
+    return name === "old-notes"
+      ? json(
+          {
+            type: "validation",
+            message: "name: the owner already has a repository named old-notes",
+          },
+          422,
+        )
+      : json({ ...row, name: name ?? row.name });
+  }
   if (url.pathname === "/" && request.method === "DELETE")
     return new Response(null, { status: 204 });
   if (url.pathname === "/refs") {

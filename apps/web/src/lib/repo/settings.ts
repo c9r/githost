@@ -4,7 +4,8 @@
 // viewer's permission rules out.
 //
 // Bounds, in subrequests: settingsBranches 1; editAbout 1, or 2 when the default branch changes
-// (the branch's tip first); setVisibility 1; deleteRepository 1.
+// (the branch's tip first); setVisibility 1; renameRepository 1;
+// deleteRepository 1.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as RefsClient from "@githost/repo/refs-client";
@@ -76,6 +77,32 @@ export async function editAbout(
     ...(branch === undefined ? {} : { defaultBranch: branch }),
   };
   await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repo.repoId, edit));
+}
+
+/**
+ * Why `name` can't be a repository's, in words, or null when it can: the Repo object's own rule
+ * (repo-ops.ts validName), said before it refuses.
+ */
+export function nameRefused(name: string): string | null {
+  if (name === "") return "Give it a name. Nothing was changed.";
+  if (name.length > 100)
+    return "A name is at most 100 characters. Nothing was changed.";
+  if (name.startsWith("."))
+    return "A name can’t start with a dot. Nothing was changed.";
+  if (!/^[A-Za-z0-9._-]+$/.test(name))
+    return "A name is letters, digits, “.”, “-” and “_” only. Nothing was changed.";
+  if (/\.(git|wiki)$/i.test(name))
+    return "A name can’t end in .git or .wiki. Nothing was changed.";
+  return null;
+}
+
+/** Renames the repository; its old name redirects. 422 when its owner already has one by that name. */
+export async function renameRepository(
+  s: Services,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { name }));
 }
 
 /** Makes the repository public or private. */
