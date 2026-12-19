@@ -64,7 +64,8 @@ const listed = w?.total.n ?? 0;
 // The first 250 commits are listed (as GitHub does); compare counts them all.
 const total = Math.max(brought, listed);
 const cut = total > listed;
-type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<typeof w.more>; kind: "next" } | { more: NonNullable<typeof w.earlier>; kind: "earlier" };
+type W = NonNullable<typeof w>;
+type Row = { c: PullCommit; chunk?: true; first?: true } | { more: NonNullable<W["more"]>; kind: "next" } | { more: NonNullable<W["earlier"]>; kind: "earlier" };
 const rows: Row[] = w === null ? [] : [
   ...w.head.map((c) => ({ c })),
   ...(w.earlier ? [{ more: w.earlier, kind: "earlier" as const }] : []),
