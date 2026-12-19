@@ -10,6 +10,7 @@ import {
   primary,
   query,
   read,
+  readOnly,
   reads,
   type D1Like,
   type D1StatementLike,
@@ -120,7 +121,7 @@ void describe("a read path", () => {
     ] as const);
   });
 
-  void it("fails below the types in production too: a read batch that reports rows written throws", async () => {
+  void it("is seen in production too: a read batch that reports rows written is logged, and throws once that's on", async () => {
     const statement: D1StatementLike = {
       bind: () => statement,
       all: <T>() => Promise.resolve({ results: [] as T[] }),
@@ -130,7 +131,7 @@ void describe("a read path", () => {
         prepare: () => statement,
         batch: (statements) =>
           Promise.resolve(
-            statements.map(() => ({ results: [], meta: { rows_written: 1 } })),
+            statements.map(() => ({ results: [], meta: { rows_written: 2 } })),
           ),
         getBookmark: () => null,
       }),
@@ -140,14 +141,23 @@ void describe("a read path", () => {
     console.error = (...args: unknown[]) => {
       errors.push(args.join(" "));
     };
+    const one = [read<unknown[]>("SELECT 1")] as const;
     try {
-      await assert.rejects(
-        primary(reads(db), [read("SELECT 1")] as const),
+      // Logged and answered while D1's count for ephemeral b-trees is unknown (THROW_ON_READ_WRITES).
+      assert.deepEqual(await primary(reads(db), one), [[]]);
+      assert.deepEqual(await batch(reads(db), one), [[]]);
+      // Thrown once that's on.
+      assert.throws(
+        () => readOnly([{ results: [], meta: { rows_written: 2 } }], one, true),
         /a read wrote rows: SELECT 1/,
       );
     } finally {
       console.error = log;
     }
-    assert.deepEqual(errors, ["directory: a read wrote rows: SELECT 1"]);
+    assert.deepEqual(errors, [
+      "directory: a read wrote rows (2): SELECT 1",
+      "directory: a read wrote rows (2): SELECT 1",
+      "directory: a read wrote rows (2): SELECT 1",
+    ]);
   });
 });

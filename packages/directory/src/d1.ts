@@ -200,18 +200,31 @@ export async function query<R>(r: Reads, q: Read<R[]>): Promise<R[]> {
 }
 
 /**
- * Below the types: a read batch that wrote anything throws, and says so in the log, so a write that
- * got past `read`'s check is seen the first time it runs (D1 reports rows written with each result).
+ * Whether a read batch that reports rows written throws, or only logs. Logs for now: nobody has seen
+ * what D1 reports as rows_written for a SELECT that builds a temporary b-tree (an ORDER BY without an
+ * index) or a MATERIALIZED CTE, and if it counts those, throwing would refuse good reads in
+ * production, which the tests' SQLite can't show. Turn it on once a deploy's logs have no "a read
+ * wrote rows" line (githost/githost#305). The tests' SQLite refuses such a write either way
+ * (`PRAGMA query_only`).
  */
-function readOnly(
+const THROW_ON_READ_WRITES = false;
+
+/**
+ * Below the types: a read batch that wrote anything is logged, with its SQL, so a write that got past
+ * `read`'s check is seen the first time it runs (D1 reports rows written with each result), and
+ * throws once THROW_ON_READ_WRITES is on.
+ */
+export function readOnly(
   out: readonly D1ResultLike[],
   qs: readonly Query<unknown>[],
+  throwing = THROW_ON_READ_WRITES,
 ): void {
   const i = out.findIndex((x) => (x.meta.rows_written ?? 0) > 0);
   if (i === -1) return;
   const sql = (qs[i]?.sql ?? "").slice(0, 120);
-  console.error("directory: a read wrote rows: " + sql);
-  throw new Error("directory: a read wrote rows: " + sql);
+  const n = String(out[i]?.meta.rows_written ?? 0);
+  console.error("directory: a read wrote rows (" + n + "): " + sql);
+  if (throwing) throw new Error("directory: a read wrote rows: " + sql);
 }
 
 /** Several reads in one batch: each one's rows, in order. One subrequest. */
