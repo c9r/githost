@@ -819,6 +819,36 @@ interface IssuesWritten {
   readonly issues: readonly Written[];
 }
 
+/**
+ * A card at the top of a repository's own order (GET /record/top): an issue file, or a numbered issue
+ * (`path` `#<number>`). `accounts` are a numbered issue's assignees' ids, which the route names into
+ * `assignees` and leaves out of its answer.
+ */
+interface TopCard {
+  readonly path: string;
+  readonly project: string;
+  /** Its number: a numbered issue's, or an issue file's where it has one; else null. */
+  readonly number: number | null;
+  readonly title: string;
+  /** Its state as written; null without one. */
+  readonly state: string | null;
+  /** Its rank as written. */
+  readonly rank: string;
+  readonly assignees: readonly string[];
+  readonly accounts?: readonly number[];
+}
+
+/**
+ * GET /record/top: the open cards with the lowest ranks, in the order Home shows them, and whether
+ * more follow. `indexed` false: the root's schema names its state or rank by other keys than the
+ * default's, which no index serves, so `cards` is empty and the caller reads the board.
+ */
+interface Top {
+  readonly indexed: boolean;
+  readonly cards: readonly TopCard[];
+  readonly more: boolean;
+}
+
 /** Cards a board column lists; unlisted states with columns of their own. */
 const PAGE_CARDS = 50;
 const OUTSIDE_COLUMNS = 20;
@@ -980,6 +1010,8 @@ export type {
   CloseFiles,
   Written,
   IssuesWritten,
+  TopCard,
+  Top,
 };
 export {
   COUNTS_KEYS,

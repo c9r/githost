@@ -194,6 +194,22 @@ async function readBoard(
   ).json<Record_.Board>();
 }
 
+/** `GET /record/top`: the open cards at the top of the repository's own order, at most `limit`. */
+async function readTop(
+  access: CollabAccess,
+  repoId: number,
+  limit: number,
+): Promise<Record_.Top> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/top" + query({ limit: String(limit) }),
+    )
+  ).json<Record_.Top>();
+}
+
 /** `GET /record/counts`: what a project's issues' front matter holds, counted. */
 async function readCounts(
   access: CollabAccess,
@@ -478,6 +494,7 @@ export {
   deleteCommentFile,
   readBoard,
   readBoardList,
+  readTop,
   readSchema,
   readCounts,
 };

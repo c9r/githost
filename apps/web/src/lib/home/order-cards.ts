@@ -30,8 +30,11 @@ export interface Order {
   /** Where the whole order is: the Project's page, or the repository's Standing. */
   readonly href: string;
   readonly cards: readonly OrderCard[];
-  /** Open cards in the order past those shown; undefined where Home can't tell (a long Project). */
-  readonly more: number | undefined;
+  /**
+   * Open cards in the order past those shown: how many, or only whether there are any (the top of a
+   * repository's order, read from its index); undefined where Home can't tell (a long Project).
+   */
+  readonly more: number | boolean | undefined;
 }
 
 /** An item's Status, by the Project's field named Status; undefined for none. */

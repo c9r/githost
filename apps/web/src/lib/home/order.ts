@@ -8,8 +8,11 @@
 //
 // Bounds, in subrequests: which Projects the named issues are on, one read per repository (at most
 // ORDER_REPOS, together); then one read per order shown (at most ORDERS_SHOWN, together): a
-// Project's first page of items, or a repository's board. Neither grows with the number of agents,
-// issues or Projects. An order the viewer can't read (403, 404) is left out.
+// Project's first page of items, or the top of a repository's order (GET /record/top, from its
+// indexes; a second read, its whole board, only where its schema renames the keys the indexes read).
+// Neither grows with the number of agents, issues or Projects. In rows: the top is a few seeks of a
+// few rows each, ≤ 20 a repository, where the board read every card. An order the viewer can't read
+// (403, 404) is left out.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -92,18 +95,21 @@ const unread =
     throw e;
   };
 
-/** A repository's board, ranked, as cards. */
-function boardOrder(
+/** A repository's order, its top cards, as Home shows them. */
+function topOrder(
   r: NamedRepo,
-  board: Awaited<ReturnType<typeof RecordClient.readBoard>> | null,
+  cards: readonly Pick<
+    Record_.TopCard,
+    "number" | "path" | "title" | "state" | "assignees"
+  >[],
+  more: number | boolean,
 ): Order | undefined {
-  const ranked = inRankOrder(openCards(board));
-  if (ranked.length === 0) return undefined;
+  if (cards.length === 0) return undefined;
   return {
     key: `r${r.repoId}`,
     name: r.repo,
     href: boardPath(r.repo),
-    cards: ranked.slice(0, ORDER_CARDS).map((c) => ({
+    cards: cards.slice(0, ORDER_CARDS).map((c) => ({
       href:
         c.number !== null
           ? issuePath(r.repo, c.number)
@@ -115,8 +121,28 @@ function boardOrder(
       state: c.state ?? undefined,
       assignees: c.assignees,
     })),
-    more: Math.max(0, ranked.length - ORDER_CARDS),
+    more,
   };
+}
+
+/**
+ * A repository's own order: the top of it from its indexes (GET /record/top, a few rows however many
+ * issues it has), or, where its schema names its state or rank by other keys than the default's,
+ * its whole board, ranked.
+ */
+async function repoOrder(
+  s: Services,
+  r: NamedRepo,
+): Promise<Order | undefined> {
+  const top = await onRepo(s, "repo top of order", (a) =>
+    RecordClient.readTop(a, r.repoId, ORDER_CARDS),
+  );
+  if (top.indexed) return topOrder(r, top.cards, top.more);
+  const board = await onRepo(s, "repo board", (a) =>
+    RecordClient.readBoard(a, r.repoId, { project: "" }),
+  );
+  const ranked = inRankOrder(openCards(board));
+  return topOrder(r, ranked, Math.max(0, ranked.length - ORDER_CARDS));
 }
 
 /** The top of each order the named work is in: Projects first, then repositories' own boards. */
@@ -165,15 +191,7 @@ export async function readOrders(
           .catch(unread(undefined)),
       ),
     ),
-    Promise.all(
-      boards.map((r) =>
-        onRepo(s, "repo board", (a) =>
-          RecordClient.readBoard(a, r.repoId, { project: "" }),
-        )
-          .then((b) => boardOrder(r, b))
-          .catch(unread(undefined)),
-      ),
-    ),
+    Promise.all(boards.map((r) => repoOrder(s, r).catch(unread(undefined)))),
   ]);
   return [...fromProjects, ...fromBoards].filter(
     (o): o is Order => o !== undefined,

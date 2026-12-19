@@ -35,6 +35,7 @@ import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
 import * as RecordProjects from "./record-projects.ts";
 import * as RecordSchema from "./record-schema.ts";
+import * as RecordTop from "./record-top.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
 /** An issue file's path as a body gives it, without a leading slash; null for none. */
@@ -753,6 +754,24 @@ async function routeRecord(
           ),
         ),
       );
+    }
+    case "GET /record/top": {
+      const limit = Number(url.searchParams.get("limit") ?? "3");
+      if (
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > RecordTop.TOP_MAX
+      )
+        throw new HttpError({
+          status: 400,
+          type: "validation",
+          message: `limit: a whole number from 1 to ${String(RecordTop.TOP_MAX)}`,
+        });
+      const top = RecordOps.top(access, limit);
+      return json({
+        ...top,
+        cards: top.cards.map(await namer(access.context, top.cards)),
+      });
     }
     case "GET /record/schema":
       return json(RecordOps.schema(access, projectParam(url)));

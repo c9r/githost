@@ -115,6 +115,20 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/top",
+    accepts: read,
+    // can() 1; the directory, naming numbered issues' assignees, 1 when any has one.
+    subrequests: 2,
+    // The root's schema, a seek of at most limit + 1 index entries for numbered issues and for each
+    // open state and none (record-top.ts), and the rows of the cards shown: measured in
+    // test/record-top.test.ts at the default limit of 3.
+    rows: { read: 40, written: 0 },
+    summary:
+      "The top of the repository's own order (contents:read): the open cards of its root board with the lowest ranks, ?limit= 1 to 10 (3 by default), in the order Home's \"What comes first\" shows them (rank, then project depth, then path), each card's path, project, number, title, state, rank and assignees, and whether more follow. From two indexes, so its reads don't grow with the number of issues. `indexed` false, and no cards, where the root's schema names its state or rank by other keys than the default's: read the board. Record.Top.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/schema",
     accepts: read,
     subrequests: 1,

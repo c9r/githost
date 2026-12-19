@@ -205,7 +205,7 @@ const filling = totals?.stops.filling ?? [];
               </li>
             ); })}
           </ol>
-          {o.more !== undefined && o.more > 0 && <p class="hint">{plural(o.more, "more open card")} after these.</p>}
+          {typeof o.more === "number" ? o.more > 0 && <p class="hint">{plural(o.more, "more open card")} after these.</p> : o.more === true && <p class="hint">More open cards after these.</p>}
         </section>
       ))}
 

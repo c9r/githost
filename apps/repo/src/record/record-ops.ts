@@ -40,6 +40,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
+import * as RecordTop from "./record-top.ts";
 import {
   configOf,
   rolesOf,
@@ -2435,6 +2436,12 @@ function board(
   };
 }
 
+/** GET /record/top: the top `limit` open ranked cards of the root board (record-top.ts). */
+function top(access: Repo.ContextAccess, limit: number): Record_.Top {
+  const { sql } = access.context;
+  return RecordTop.readTop(sql, issuesFolderOf(sql) ?? DEFAULT_ISSUES, limit);
+}
+
 /** The issue folder when the repository names none: the default's. */
 const DEFAULT_ISSUES = "issues";
 
@@ -2523,6 +2530,7 @@ export {
   put,
   issuesFolderOf,
   board,
+  top,
   schema,
   list,
   titles,
