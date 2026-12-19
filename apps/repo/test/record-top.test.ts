@@ -16,25 +16,31 @@ import recordMigration from "../migrations/record/0016-board-top.sql";
 
 type SqlValue = ArrayBuffer | string | number | null;
 
-/** `sql`, counting the rows its statements read once consumed (row-meter's count). */
+/** `sql`, counting the rows its statements read once consumed (row-meter's count), each statement's too. */
 function metered(sql: SqlStorage): {
   readonly sql: SqlStorage;
   readonly read: () => number;
+  readonly each: () => string;
 } {
-  const cursors: SqlStorageCursor<Record<string, SqlValue>>[] = [];
+  const cursors: [string, SqlStorageCursor<Record<string, SqlValue>>][] = [];
   const proxy = new Proxy(sql, {
     get(target, key, receiver) {
       if (key !== "exec") return Reflect.get(target, key, receiver) as unknown;
       return (query: string, ...bindings: unknown[]) => {
         const cursor = target.exec(query, ...bindings);
-        cursors.push(cursor);
+        cursors.push([
+          query.slice(0, 60) + " " + JSON.stringify(bindings),
+          cursor,
+        ]);
         return cursor;
       };
     },
   });
   return {
     sql: proxy,
-    read: () => cursors.reduce((n, c) => n + c.rowsRead, 0),
+    read: () => cursors.reduce((n, [, c]) => n + c.rowsRead, 0),
+    each: () =>
+      cursors.map(([q, c]) => String(c.rowsRead) + "  " + q).join("\n"),
   };
 }
 
@@ -244,15 +250,16 @@ describe("GET /record/top", () => {
           for (const p of plans) expect(p).not.toContain("TEMP B-TREE");
           const m = metered(sql);
           RecordTop.readTop(m.sql, "issues", 3);
-          return m.read();
+          return { read: m.read(), each: m.each() };
         }),
       ),
     );
-    expect(used[1]).toBe(used[0]);
+    const [small, large] = used.map((u) => u.read);
+    expect(large, used.map((u) => u.each).join("\n----\n")).toBe(small);
     const rows = declared(RECORD_ROUTES, "GET", "/record/top");
-    expect(used[0]).toBeLessThanOrEqual(rows.read);
+    expect(small).toBeLessThanOrEqual(rows.read);
     // Architect's bound for Home: ≤ 20 rows a repository.
-    expect(used[0]).toBeLessThanOrEqual(20);
+    expect(small, used[0]?.each).toBeLessThanOrEqual(20);
   });
 
   it("passes over open issues moved to the closed column without reading them", async () => {
