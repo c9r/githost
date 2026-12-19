@@ -9,7 +9,7 @@ import {
   ownersOf,
   stillHere,
 } from "../src/lib/repo/at-work-words.ts";
-import { statusParts } from "../src/lib/status-refs.ts";
+import { agentsNamed, statusParts } from "../src/lib/status-refs.ts";
 
 const NOW = 1_000 * A_DAY;
 const AGENT = 2 ** 41;
@@ -81,12 +81,16 @@ void test("an open page: new words wait, words taken back go at once", () => {
   );
 });
 
-void test("an agent it names leads where the page says", () => {
-  const href = (login: string) => `/pulls/${login}`;
+void test("an agent the words mention is a link only where there's one to open", () => {
+  const text =
+    "Thanks @harbor/Receipts, @mara and @harbor/nobody, and @harbor/receipts";
+  assert.deepEqual(agentsNamed(text), ["harbor/Receipts", "harbor/nobody"]);
+  const href = (login: string) =>
+    login.toLowerCase() === "harbor/receipts" ? `/agents/${login}` : undefined;
+  const parts = statusParts(text, null, new Map(), href);
   assert.deepEqual(
-    statusParts("Thanks @harbor/receipts and @mara", null, new Map(), href)
-      .map((p) => p.href)
-      .filter(Boolean),
-    ["/pulls/harbor/receipts", "/mara"],
+    parts.flatMap((p) => p.href ?? []),
+    ["/agents/harbor/Receipts", "/mara", "/agents/harbor/receipts"],
   );
+  assert.equal(parts.map((p) => p.text).join(""), text);
 });

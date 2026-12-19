@@ -9,16 +9,21 @@
 // the words point to has only the titles that viewer may see, so two readers' pages can differ.
 // Never share a copy of those.
 //
-// Bounds, in subrequests: 4. Side by side the statuses (1) and the closed pull requests changed last
-// (1), then the names (1), then what the words point to (1).
-import { namedByIds } from "@githost/directory/read";
+// Bounds, in subrequests: 5. Side by side the statuses (1) and the closed pull requests changed last
+// (1), then side by side the names (1) and which agents the words mention (1), then what the words
+// point to (1).
+import {
+  agentsByLogins,
+  MAX_LOOKUP,
+  namedByIds,
+} from "@githost/directory/read";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type { CollabAccess } from "@githost/repo/issues-client";
 import * as SaidClient from "@githost/repo/said-client";
 import type { Spoke } from "../account/spoke-words";
 import type { Services } from "../services/request";
 import { readStatusLinks } from "../status-links";
-import type { RefsNow } from "../status-refs";
+import { agentsNamed, type RefsNow } from "../status-refs";
 import { doneOf, stillHere } from "./at-work-words";
 import { onRepo } from "./collab";
 import type { FoundRepo } from "./page";
@@ -37,6 +42,8 @@ export interface Done {
 export interface AtWork {
   /** What the words point to now. */
   readonly links: RefsNow;
+  /** The agents the words mention that githost has, retired ones too, lowercased: each has a page to open. */
+  readonly mentioned: ReadonlySet<string>;
   /** Newest first. */
   readonly said: readonly Spoke[];
   readonly done: readonly Done[];
@@ -99,7 +106,19 @@ export async function readAtWork(
     ...merged.done.map((x) => x.authorId),
   ];
   if (ids.length > 0) s.budget.spend("directory names by id");
-  const { agents } = await namedByIds(await s.directory(), ids);
+  const mentions = [
+    ...new Set(
+      said.statuses.flatMap((x) =>
+        agentsNamed(x.text).map((login) => login.toLowerCase()),
+      ),
+    ),
+  ].slice(0, MAX_LOOKUP);
+  if (mentions.length > 0) s.budget.spend("directory agents by login");
+  const directory = await s.directory();
+  const [{ agents }, mentioned] = await Promise.all([
+    namedByIds(directory, ids),
+    agentsByLogins(directory, mentions, "retired-too"),
+  ]);
   const repo = found.detail.name;
   const rows = stillHere(said.statuses, agents).map(
     ({ said: x, login }): Spoke => ({
@@ -127,6 +146,7 @@ export async function readAtWork(
       rows.flatMap((r) => (r.said === null ? [] : [r.said])),
       { as: forAnyone(found) ? "anyone" : "viewer" },
     ),
+    mentioned: new Set(mentioned.keys()),
     done: merged.done.flatMap(({ authorId, ...p }) => {
       const by = agents.get(authorId)?.login;
       return by === undefined ? [] : [{ ...p, by }];

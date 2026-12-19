@@ -6,7 +6,7 @@
  *
  * @example <p class="said-words"><StatusText text={status.text} home={issue?.repo} links={links} /></p>
  */
-import { partsBetween, shortRef, statusParts, type RefsNow } from "../lib/status-refs.ts";
+import { partsBetween, shortRef, statusParts, type AgentHref, type RefsNow } from "../lib/status-refs.ts";
 
 interface Props {
   text: string;
@@ -15,7 +15,7 @@ interface Props {
   /** What the page's references point to (lib/status-links.ts): one with nothing to see stays words. */
   links?: RefsNow | undefined;
   /** Where an agent it names leads; its page, unless said. */
-  agentHref?: ((login: string) => string) | undefined;
+  agentHref?: AgentHref | undefined;
   /** Only the words from this character, and only up to that one: one status drawn in two parts. */
   from?: number;
   to?: number;

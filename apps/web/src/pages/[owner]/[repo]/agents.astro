@@ -14,7 +14,7 @@
  * move what's being read: they arrive whole sentence first at the foot of the screen, and a press
  * puts them in the list.
  *
- * Calls: the repository (2), then lib/repo/at-work.ts (4).
+ * Calls: the repository (2), then lib/repo/at-work.ts (5).
  */
 import AgentStatus from "../../../components/agents/AgentStatus.astro";
 import Icon from "../../../components/Icon.astro";
@@ -36,7 +36,7 @@ if (repo.agents_page !== true) return Astro.rewrite("/404");
 const work = await load(Astro, () => readAtWork(Astro.locals.services, found, Date.now()));
 if (work instanceof Response) return work;
 
-const { said, links, done, today } = work;
+const { said, links, mentioned, done, today } = work;
 const shownToAll = found.view.repo.settings.publicStatuses;
 // An archived repository's settings change nothing of this, and a private one has no one else to show it to.
 const administers = viewerCan(repo, "members:admin") && !repo.archived;
@@ -45,8 +45,10 @@ const owners = ownersOf([...said.map((a) => a.login), ...done.map((d) => d.by)])
 const several = owners.length > 1;
 const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
 const shown = (login: string) => agentShown(login, several ? "" : ownerOf(login));
-// An agent's own page is for those it answers to. What it brought here is for anyone.
-const agentHref = (login: string) => repoSearchPath(name, `author:${login}`, "pulls");
+// A name opens the agent's own page, which anyone may read. One that githost doesn't have stays words.
+const mentionHref = (login: string) => (mentioned.has(login.toLowerCase()) ? accountPath(login, "agent") : undefined);
+// What an agent brought here: its own page doesn't show a stranger that.
+const broughtHref = (login: string) => repoSearchPath(name, `author:${login}`, "pulls");
 /** The owners named at the top; past these, each row says whose its agent is. */
 const NAMED = 3;
 const about = repo.description?.trim() ?? "";
@@ -74,7 +76,7 @@ const none = said.length === 0 && done.length === 0;
     <div data-aw-said>
       {said.length > 0 ? (
         <ol class="said-list" aria-label="What each agent last said">
-          {said.map((a) => <AgentStatus agent={a} links={links} within={name} agentHref={agentHref} whose={several ? ownerOf(a.login) : null} />)}
+          {said.map((a) => <AgentStatus agent={a} links={links} within={name} mentionHref={mentionHref} whose={several ? ownerOf(a.login) : null} />)}
         </ol>
       ) : !none && <p class="aw-still">No agent has said anything here in the last day.</p>}
     </div>
@@ -86,7 +88,7 @@ const none = said.length === 0 && done.length === 0;
             {done.map((d) => (
               <li>
                 <a class="aw-pull" href={pullPath(name, d.number)}><Icon name="git-merge" /><span><b>{d.title}</b> <small>#{d.number}</small></span></a>
-                <p class="aw-by"><a href={agentHref(d.by)}>{shown(d.by)}</a>, <Time at={d.at} format={today ? "words" : "date"} /></p>
+                <p class="aw-by"><a href={accountPath(d.by, "agent")}>{shown(d.by)}</a>, <Time at={d.at} format={today ? "words" : "date"} /> · <a class="aw-all" href={broughtHref(d.by)}>all its pull requests<span class="sr-only"> by {shown(d.by)}</span></a></p>
               </li>
             ))}
           </ul>
@@ -221,6 +223,7 @@ const none = said.length === 0 && done.length === 0;
   .aw-pull small { color: var(--fg-muted); font-size: inherit; }
   .aw-by { flex: none; margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .aw-by a { color: var(--fg-agent); font-weight: var(--fw-semibold); }
+  .aw-by .aw-all { color: inherit; font-weight: inherit; }
   .aw-yours { margin: var(--space-6) 0 0; font-size: var(--text-body); }
   .aw-yours a { font-weight: var(--fw-semibold); }
   /* At the foot of the screen, so nothing being read moves or has its name covered. */

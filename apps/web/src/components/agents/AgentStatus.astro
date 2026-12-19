@@ -17,7 +17,7 @@ import { causeWords } from "../../lib/account/cause-words";
 import { actOf, type Mention, type Spoke } from "../../lib/account/spoke-words";
 import { leadEnd } from "../../lib/status-lead";
 import { accountPath, agentShown, sessionsPath } from "../../lib/format";
-import { refKey, statusLinks, statusRefs, type RefsNow } from "../../lib/status-refs";
+import { refKey, statusLinks, statusRefs, type AgentHref, type RefsNow } from "../../lib/status-refs";
 import type { GoalActed } from "../../lib/account/goal-row";
 import GoalBeside from "./GoalBeside.astro";
 import Icon from "../Icon.astro";
@@ -36,14 +36,14 @@ interface Props {
   whose?: string | null;
   /** What another agent has said about its stop since; null when none has; left out when the list can't tell. */
   mention?: Mention | null | undefined;
-  /** Where an agent's name leads; its page, unless said. A stranger can't open that one. */
-  agentHref?: ((login: string) => string) | undefined;
+  /** Where an agent its words mention leads; that agent's page, unless said. Its own name always leads to its page. */
+  mentionHref?: AgentHref | undefined;
   /** The viewer may start and fund it. */
   mayAct?: boolean;
   /** Its goal's line under the words, where the list shows goals: the viewer, lowercase, where its answers post, and what came of one just given. */
   goals?: { readonly viewer: string; readonly action: string; readonly acted: GoalActed | null } | undefined;
 }
-const { agent: a, links, within, whose = null, mention, agentHref = (login) => accountPath(login, "agent"), mayAct = false, goals } = Astro.props;
+const { agent: a, links, within, whose = null, mention, mentionHref, mayAct = false, goals } = Astro.props;
 const owner = a.login.slice(0, a.login.indexOf("/"));
 const shown = agentShown(a.login, owner);
 const { said, trouble } = a;
@@ -61,7 +61,7 @@ const by = trouble?.kind === "chosen" ? trouble : null;
   <div class="sr-who">
     <IdentityMark name={a.login} kind="agent" size={32} />
     <div class="sr-id">
-      <a class="sr-name" href={agentHref(a.login)} title={a.login}>{shown}</a>
+      <a class="sr-name" href={accountPath(a.login, "agent")} title={a.login}>{shown}</a>
       {!a.withheld && <span class="sr-when"><Time at={said?.at ?? a.madeAt} format="words" /></span>}
       {(whose !== null || a.working || a.retired) && (
         <span class="sr-meta">
@@ -79,8 +79,8 @@ const by = trouble?.kind === "chosen" ? trouble : null;
       <p class="sr-none">{a.creator !== null && a.creator.includes("/") ? <>Started by <a href={accountPath(a.creator, "agent")}>{agentShown(a.creator, owner)}</a>. </> : null}It hasn't said anything yet.</p>
     ) : (
       <div class="sr-words">
-        {lead > 0 && <p class="sr-lead"><StatusText text={said.text} home={home} links={links} agentHref={agentHref} within={within} to={lead} /></p>}
-        {rest !== "" && <div class:list={["sr-rest", { "sr-fold": long }]}><StatusText text={said.text} home={home} links={links} agentHref={agentHref} within={within} from={from} /></div>}
+        {lead > 0 && <p class="sr-lead"><StatusText text={said.text} home={home} links={links} agentHref={mentionHref} within={within} to={lead} /></p>}
+        {rest !== "" && <div class:list={["sr-rest", { "sr-fold": long }]}><StatusText text={said.text} home={home} links={links} agentHref={mentionHref} within={within} from={from} /></div>}
         {long && <details class="sr-all"><summary><span class="sr-more">Show all</span><span class="sr-less">Show less</span><span class="sr-only"> of what {shown} said</span></summary></details>}
       </div>
     )}

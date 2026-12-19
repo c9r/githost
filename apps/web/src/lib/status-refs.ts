@@ -60,6 +60,9 @@ export interface StatusLink {
   readonly now: RefNow | null;
 }
 
+/** Where an agent the words mention leads; undefined leaves its name as words. */
+export type AgentHref = (login: string) => string | undefined;
+
 export const refKey = (r: StatusRef): string =>
   `${r.repo.toLowerCase()}${"number" in r ? `#${String(r.number)}` : `:${r.path}`}`;
 
@@ -117,12 +120,21 @@ export function statusRefs({ text, issue }: SaidStatus): StatusRef[] {
   return [...refs.values()];
 }
 
+/** The agents the words mention (`@owner/name`), each once, as written. */
+export function agentsNamed(text: string): string[] {
+  const named = new Map<string, string>();
+  for (const { login } of found(text, null))
+    if (login?.includes("/") === true && !named.has(login.toLowerCase()))
+      named.set(login.toLowerCase(), login);
+  return [...named.values()];
+}
+
 /** The words in runs, each reference and mention its own run with where it goes. */
 export function statusParts(
   text: string,
   home: string | null = null,
   now: RefsNow = new Map(),
-  agentHref: (login: string) => string = (login) => accountPath(login, "agent"),
+  agentHref: AgentHref = (login) => accountPath(login, "agent"),
 ): StatusPart[] {
   const parts: StatusPart[] = [];
   let at = 0;
