@@ -651,6 +651,12 @@ export function newBranchPath(repo: string, from: string): string {
 export const tagsPath = (repo: string) => `${repoPath(repo)}/tags`;
 /** The Releases list (newest first). */
 export const releasesPath = (repo: string) => `${repoPath(repo)}/releases`;
+/** "Draft a new release", its tag filled in when it's given. */
+export const newReleasePath = (repo: string, tag?: string) =>
+  `${releasesPath(repo)}/new${tag === undefined ? "" : `?${new URLSearchParams({ tag })}`}`;
+/** A release's editor, as GitHub's address for it: `/<owner>/<repo>/releases/edit/<tag>`. */
+export const editReleasePath = (repo: string, tag: string) =>
+  `${releasesPath(repo)}/edit/${tag.split("/").map(encodeURIComponent).join("/")}`;
 /** A release's page, as its html_url names it: `/<owner>/<repo>/releases/tag/<tag>` (slashes kept). */
 export const releasePath = (repo: string, tag: string) =>
   `${releasesPath(repo)}/tag/${tag.split("/").map(encodeURIComponent).join("/")}`;

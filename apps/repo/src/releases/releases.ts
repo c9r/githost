@@ -39,6 +39,8 @@ interface ReleaseVal extends ReleaseDef, Repo.Versioned {
   readonly createdAt: Repo.Millis;
   /** Null for a draft. */
   readonly publishedAt: Repo.Millis | null;
+  /** Its writer asked that it never be the latest (make_latest "false"). */
+  readonly neverLatest: boolean;
 }
 
 interface AssetRef extends Repo.Ref {
@@ -92,6 +94,14 @@ interface ReleasePatch {
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
   readonly makeLatest?: MakeLatest | undefined;
+  /**
+   * What a field held when its editor opened it. The edit is refused (409) when it holds something
+   * else now, unless that's what the edit asks for; absent, it's written over whatever is there.
+   */
+  readonly tagWas?: string | undefined;
+  readonly targetWas?: string | undefined;
+  readonly nameWas?: string | null | undefined;
+  readonly bodyWas?: string | null | undefined;
 }
 
 /** `GET /releases?before=&limit=`: newest first, by id. */
