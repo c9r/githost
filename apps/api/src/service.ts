@@ -17,6 +17,7 @@ import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminCaps from "./admin/admin-caps.ts";
 import * as AdminRefused from "./admin/admin-refused.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
+import * as AdminOwners from "./admin/admin-owners.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminPlaces from "./admin/admin-places.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
@@ -295,6 +296,10 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       ? await AdminRepos.postKeptExpire(call, repo)
       : notAllowed();
   const [, org, members, member] = s;
+  if (s.length === 2 && area === "orgs" && org === "without-owner")
+    return routing.request.method === "GET"
+      ? await AdminOwners.getOrgsWithoutOwner(call)
+      : notAllowed();
   if (
     s.length === 4 &&
     area === "orgs" &&
@@ -315,6 +320,15 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "POST"
       ? await AdminAccounts.postAccountIdentity(call, account)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    area === "accounts" &&
+    account !== undefined &&
+    piece === "owns-alone"
+  )
+    return routing.request.method === "GET"
+      ? await AdminOwners.getOwnsAlone(call, account)
       : notAllowed();
   if (
     s.length === 3 &&

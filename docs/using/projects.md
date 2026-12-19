@@ -102,6 +102,9 @@ has the rest:
 
 In a table, the **+** at the end of the headings shows and hides columns.
 
+Show **Linked pull requests** to see the pull requests that mention each issue and whether they've merged, and
+**Reviewers** to see who's been asked to review a pull request and what they said.
+
 ### A roadmap
 
 A roadmap draws each item as a bar from its start date to its target date. A Project without date fields offers
