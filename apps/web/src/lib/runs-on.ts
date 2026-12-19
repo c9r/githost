@@ -7,34 +7,10 @@ import {
   MODEL_SAID,
   isEffortName,
   isModelName,
+  modelLabel,
   type ModelChoice,
   type RunsOnFrom,
 } from "@githost/lib/agent-model";
-
-/** The models a form offers, githost's default first. Another is chosen by MCP or REST, by name. */
-export const MODELS: readonly string[] = [
-  "claude-opus-5-5",
-  "claude-fable-5-2",
-  "claude-sonnet-5-5",
-  "claude-haiku-5-5",
-];
-
-/** Claude Code's effort levels, least first. */
-export const EFFORTS: readonly string[] = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
-
-/** A model as a sentence names it: "claude-opus-5-5" is "Opus 5.5"; one that reads otherwise is kept. */
-export function modelLabel(model: string): string {
-  const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?$/.exec(model);
-  if (m === null) return model;
-  const [, family = "", major = "", minor] = m;
-  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? "" : `.${minor}`}`;
-}
 
 /** What an agent's next session gets for one of the two, as far as its page knows. */
 export interface Next {

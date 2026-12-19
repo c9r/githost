@@ -7,7 +7,7 @@
 // live session is the agent's note box (program#379): what's written there reaches this session.
 // Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
 // first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. Words to it are 3 calls, then a redirect.
-import { modelLabel } from "../../../../lib/runs-on";
+import { modelLabel } from "@githost/lib/agent-model";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import StateLabel from "../../../../components/StateLabel.astro";

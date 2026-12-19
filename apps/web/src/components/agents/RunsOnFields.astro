@@ -7,7 +7,8 @@
  *
  * @example <RunsOnFields id="start" next={nextRunsOn(chosen, sessions[0], madeByAgent)} />
  */
-import { EFFORTS, MODELS, choicesOf, modelLabel, runsOnWords, type NextRunsOn } from "../../lib/runs-on";
+import { EFFORTS, MODELS, modelLabel } from "@githost/lib/agent-model";
+import { choicesOf, runsOnWords, type NextRunsOn } from "../../lib/runs-on";
 
 interface Props {
   /** Prefix of the fields' ids, one per form on the page. */

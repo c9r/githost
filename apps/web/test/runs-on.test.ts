@@ -1,12 +1,11 @@
 // The model and effort a page says an agent runs on next, and what its form sends.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { MODELS, modelLabel } from "@githost/lib/agent-model";
 import {
-  MODELS,
   NEW_RUNS_ON,
   UNCHOSEN,
   choicesOf,
-  modelLabel,
   nextRunsOn,
   postedRunsOn,
   runsOnWords,
