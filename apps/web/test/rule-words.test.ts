@@ -46,7 +46,7 @@ void test("a rule says each thing a change has to pass", () => {
       "These checks have to pass, with the branch up to date:",
       "History stays linear: no merge commits.",
       "Force pushes are refused.",
-      "Deleting it is refused.",
+      "Deleting the branch is refused.",
     ],
   );
 });

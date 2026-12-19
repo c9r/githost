@@ -10,7 +10,8 @@ import {
   listRulesets,
   rulesetId,
 } from "../src/branches.ts";
-import { mona, within, world } from "./fakes.ts";
+import { pairId } from "@githost/github-shapes/ids";
+import { KIOSK, mona, within, world } from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
@@ -68,10 +69,7 @@ void describe("branches and rulesets", () => {
         { context: "lint" },
       ],
     });
-    assert.equal(
-      rules.at(0)?.["ruleset_id"],
-      rulesetId("refs/heads/release/*"),
-    );
+    assert.equal(rules.at(0)?.["ruleset_id"], pairId(KIOSK, 3));
     assert.equal(rules.at(0)?.["pattern"], "release/*");
     within(counts, BOUNDS.branchRules, 2);
     assert.deepEqual(await branchRules(deps, "mona", "kiosk", "main"), []);
@@ -84,7 +82,9 @@ void describe("branches and rulesets", () => {
     assert.equal("bypass_actors" in (list[0] ?? {}), false);
     assert.equal("rules" in (list[0] ?? {}), false);
     within(counts, BOUNDS.listRulesets, 2);
-    const id = rulesetId("refs/heads/release/*");
+    // Its repository's id and its number there: one ruleset on all of githost.
+    const id = rulesetId(KIOSK, { number: 3 });
+    assert.equal(id, pairId(KIOSK, 3));
     const one = await getRuleset(deps, "mona", "kiosk", id);
     assert.equal(collabCalls.at(-1)?.search, "?actors=1");
     assert.deepEqual(one.bypass_actors, [
@@ -94,9 +94,11 @@ void describe("branches and rulesets", () => {
     assert.deepEqual(one.conditions, {
       ref_name: { include: ["refs/heads/release/*"], exclude: [] },
     });
-    await assert.rejects(
-      getRuleset(deps, "mona", "kiosk", id + 1),
-      status(404),
-    );
+    // Another number, another repository's id for the same number, and an old hash-like id: none.
+    for (const other of [id + 1, pairId(KIOSK + 1, 3), 1974450045])
+      await assert.rejects(
+        getRuleset(deps, "mona", "kiosk", other),
+        status(404),
+      );
   });
 });

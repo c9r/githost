@@ -9,7 +9,14 @@ import {
   checkGrantVersion,
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
-import { excessOf, excessOfToken, liesIn } from "@githost/lib/grant";
+import {
+  choiceBeyond,
+  excessOf,
+  excessOfToken,
+  liesIn,
+  meetEffort,
+  meetModels,
+} from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -171,6 +178,20 @@ function withinGrant(
         ? (own.expiresAt ?? above.expiresAt)
         : Math.min(own.expiresAt, above.expiresAt),
     makesRepos: own.makesRepos && above.makesRepos,
+    ...limitsWithin(own, above),
+  };
+}
+
+/** What's left of the models and effort limits once `own` is narrowed by `above`; left out where neither has one. */
+function limitsWithin(
+  own: Agents.Grant,
+  above: Agents.Grant,
+): Pick<Agents.Grant, "models" | "effort"> {
+  const models = meetModels(own.models, above.models);
+  const effort = meetEffort(own.effort, above.effort);
+  return {
+    ...(models === null ? {} : { models }),
+    ...(effort === null ? {} : { effort }),
   };
 }
 
@@ -198,6 +219,19 @@ function constructGrant(
       stopped: null,
     },
     now,
+  );
+  if (!sameCaps(null, grant)) recordChoice(context, now);
+}
+
+/** Whether two grants let their agents start agents on the same models and effort. */
+function sameCaps(a: Agents.Grant | null, b: Agents.Grant | null): boolean {
+  const am = a?.models ?? null;
+  const bm = b?.models ?? null;
+  return (
+    (a?.effort ?? null) === (b?.effort ?? null) &&
+    (am === null || bm === null
+      ? am === bm
+      : am.length === bm.length && am.every((m) => bm.includes(m)))
   );
 }
 
@@ -361,9 +395,61 @@ async function requireStartsAgents(
   access: Account.ContextAccess,
   agent: { readonly id: number; readonly login: string },
   now: number,
-): Promise<void> {
+): Promise<Agents.Grant | null> {
   const held = await grantAt(access, agent.id);
   requireAgentsWrite(agent.login, held.covers, now);
+  return held.covers;
+}
+
+/**
+ * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose, and
+ * what its grant lets it start agents on (account/model): the listing row's copy. Call it in the
+ * transaction of a change to either.
+ */
+function recordChoice(context: Account.Context, now: number): void {
+  const { accountId } = context.entity;
+  const { model, effort } = SessionSql.selectModelChoice(
+    context.sql,
+    accountId,
+  );
+  const grant = AgentsSql.selectGrant(context.sql, accountId)?.grant ?? null;
+  StreamOps.record(
+    context,
+    {
+      type: "account/model",
+      accountId,
+      model,
+      effort,
+      modelsAllowed: grant?.models ?? null,
+      effortMax: grant?.effort ?? null,
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * 403 unless a model and effort an agent gives one it starts lie within its grant's `models` and
+ * `effort` (#236), naming what goes past and what's allowed. Null in `choice`, nothing named, passes
+ * here: its start checks what it's filled in with. Its grant as it stands now, at every start; `limit`
+ * null: no grant, so nothing limits it.
+ */
+function requireChoiceWithin(
+  login: string,
+  limit: {
+    readonly models?: readonly string[] | null | undefined;
+    readonly effort?: string | null | undefined;
+  } | null,
+  choice: { readonly model: string | null; readonly effort: string | null },
+): void {
+  if (limit === null) return;
+  const beyond = choiceBeyond(limit, choice);
+  if (beyond.length > 0)
+    throw forbidden(
+      login +
+        "'s grant doesn't let it start agents on this: " +
+        beyond.join("; "),
+    );
 }
 
 /**
@@ -707,6 +793,8 @@ async function writeGrant(
       },
       now,
     );
+    // The listing's copy of what it may start agents on.
+    if (!sameCaps(was, view.grant)) recordChoice(context, now);
     if (chosen !== undefined)
       AgentsSql.setChosen(sql, entity.accountId, chosen);
     if (chosen !== undefined && chosen !== null)
@@ -1518,6 +1606,8 @@ async function makeOwned(
 ): Promise<Made> {
   const { creatorId } = lineage;
   const { context, rid } = access;
+  // Its first token goes to whoever asked: never to a browser a token opened.
+  if (firstToken) AccountOps.refuseOpenedMaking(access);
   const owner = context.entity;
   const login = owner.login + "/" + body.name;
   let held = AgentsSql.selectLiveByName(context.sql, body.name);
@@ -2385,6 +2475,8 @@ export {
   grantAt,
   requireInReach,
   requireStartsAgents,
+  requireChoiceWithin,
+  recordChoice,
   selfKey,
   tokenUsed,
   bumpGrantVersion,

@@ -18,6 +18,7 @@ import { load } from "../../../lib/page";
 import { keyAt, keyLinks } from "../../../lib/paging";
 import { forksKey, forksOf } from "../../../lib/repo/forks";
 import { repoPage } from "../../../lib/repo/page";
+import { viewerCan } from "../../../lib/can";
 
 const name = repoParam(Astro.params);
 const found = await repoPage(Astro, name);
@@ -26,13 +27,14 @@ const at = keyAt(Astro.url, forksKey);
 const page = await load(Astro, () => forksOf(Astro.locals.services, name, at.after));
 if (page instanceof Response) return page;
 const links = keyLinks(Astro.url, at, page.next);
+const canPush = viewerCan(found.detail, "contents:write");
 ---
 <Layout title={`Forks · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PageHeader title="Forks">{page.items.length > 0 && <Fragment slot="description">Forks of {name} you can see, newest first.</Fragment>}</PageHeader>
     {page.items.length === 0 ? (
       at.after !== null ? <p class="muted">No more forks.</p> : (
-        <Blankslate icon="git-branch" level={2} title="No forks you can see">A fork is your own copy to push to, when you may only read this one. Make one from your terminal with <code>gh repo fork {name}</code>. <a href="/docs/using/repositories#forks">How forks work</a></Blankslate>
+        <Blankslate icon="git-branch" level={2} title="No forks you can see">{canPush ? "A fork is a copy of this repository under another account, to change and offer back with a pull request." : "A fork is your own copy to push to, when you may only read this one."} Make one from your terminal with <code>gh repo fork {name}</code>. <a href="/docs/using/repositories#forks">How forks work</a></Blankslate>
       )
     ) : (
       <ul class="box box-rows forks">

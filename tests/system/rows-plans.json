@@ -73,6 +73,7 @@
     "TenantDomain scan: SELECT repo_id AS repoId, version, rewrite FROM facts_out ORDER BY repo_id LIMIT ?": "to sweep",
     "TenantDomain scan: SELECT tenant_id AS tenantId, kind, epoch, created_at AS createdAt FROM tenant LIMIT 1": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
     "TenantDomain scan: SELECT type_id AS typeId, name, description, color, is_enabled AS isEnabled, created_at AS createdAt, updated_at AS updatedAt FROM issue_types ORDER BY type_id": "to sweep",
-    "TenantDomain sort: SELECT repo_id AS repoId, bytes FROM usage_repos WHERE bytes > 0 ORDER BY bytes DESC, repo_id LIMIT ?": "to sweep"
+    "TenantDomain sort: SELECT repo_id AS repoId, bytes FROM usage_repos WHERE bytes > 0 ORDER BY bytes DESC, repo_id LIMIT ?": "to sweep",
+    "RepoDomain sort: SELECT p.key, (p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))) AS judged, (p.judged = 0 AND p.seq > ?2) AS fresh FROM packs p LEFT JOIN pack_live l ON l.key = p.key WHERE p.key IN (SELECT value FROM json_each(?1)) ORDER BY p.seq": "sorts only the packs a merge names (the keys given, a handful), not the table; sorting in code would drop it (pack-upkeep's)"
   }
 }

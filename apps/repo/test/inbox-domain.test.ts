@@ -1079,6 +1079,51 @@ describe("the Inbox's edge", () => {
     }
   });
 
+  it("says what waits without leasing it, until a take leases it (githost#287)", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const name = await fresh("agent");
+    const waiting = async (): Promise<Inbox.TakeAnswer> =>
+      (await ok(
+        name,
+        "GET",
+        "/deliveries/waiting",
+        as("agent"),
+      )) as Inbox.TakeAnswer;
+    expect((await waiting()).delivery).toBe(null);
+    await ok(name, "POST", "/messages", as("person"), {
+      text: "Which currency?",
+      repoId: null,
+    });
+    await settle(name);
+    // Read twice, the same: nothing leased.
+    const first = await waiting();
+    expect(first.delivery?.threads).toHaveLength(1);
+    expect(await waiting()).toEqual(first);
+    const taken = (await ok(
+      name,
+      "POST",
+      "/deliveries/take",
+      as("agent"),
+    )) as Inbox.TakeAnswer;
+    expect(taken.delivery?.threads).toHaveLength(1);
+    expect(taken.delivery?.deliveryId).toBe(first.delivery?.deliveryId);
+    // Leased to the take: no longer said to wait, here or in another session.
+    expect((await waiting()).delivery).toBe(null);
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (taken.delivery?.deliveryId ?? "") + "/ack",
+      as("agent"),
+    );
+    expect((await waiting()).delivery).toBe(null);
+  });
+
   it("lets who answered for an agent that sent a message ask, and keeps when a person read it to their own", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     const inbox = await fresh("person");
@@ -5013,7 +5058,7 @@ describe("who's asking", () => {
     expect(fake.wakes.every(isWakeQueueMessage)).toBe(true);
   });
 
-  it("says which comment the wake came from: its first author's, the one that mentions someone, and none for a message", async () => {
+  it("says which comment set the wake off: on the newest line, its author's that mentions someone, and none for a message", async () => {
     const name = await gone();
     const wrote = (by: number, at: number, passages: readonly string[]) =>
       JSON.stringify({ by, at, words: "Look", more: false, passages });
@@ -5027,19 +5072,24 @@ describe("who's asking", () => {
       name,
       said(2, {
         "wrote:comment:32": wrote(A.stranger, 2, ["@scout me too"]),
+        "wrote:comment:34": wrote(A.member, 2, ["@scout and here"]),
         "wrote:review:33": wrote(A.member, 3, []),
       }),
     );
     await settle(name);
+    // Issue 1's comment was still unheard, but issue 2's line is what set the wake off: there, the
+    // member's comment that mentions someone, over their later bare review. They lead its authors.
     const [w] = fake.wakes.filter((m) => m.kind === "wake");
     expect(w).toMatchObject({
       from: {
         by: A.member,
         repoId: REPOS.personRepo,
+        number: 2,
         what: "comment",
-        id: 31,
+        id: 34,
       },
     });
+    expect(w?.kind === "wake" ? w.authors[0] : undefined).toBe(A.member);
     fake.wakes = [];
     const other = await gone();
     await deliver(other, delivery(1, { event: "bare", actor: member }));

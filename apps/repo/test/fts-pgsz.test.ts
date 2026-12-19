@@ -20,16 +20,21 @@ const WORDS =
     " ",
   );
 const words = (seed: number, n: number): string =>
-  Array.from({ length: n }, (_, i) => WORDS[(seed * 31 + i * 7) % WORDS.length] + String((seed + i) % 97)).join(" ");
+  Array.from(
+    { length: n },
+    (_, i) =>
+      WORDS[(seed * 31 + i * 7) % WORDS.length] + String((seed + i) % 97),
+  ).join(" ");
 
 /** Rows changed by the writes into `table`, its shadow tables too, made by `create` and `pgsz`. */
-function measure(
+async function measure(
   sql: SqlStorage,
+  flush: () => Promise<void>,
   table: string,
   create: string,
   pgsz: string | undefined,
   insert: (i: number) => [string, ...unknown[]],
-): number {
+): Promise<number> {
   sql.exec("DROP TABLE IF EXISTS " + table);
   sql.exec(create);
   if (pgsz !== undefined) sql.exec(pgsz);
@@ -41,6 +46,8 @@ function measure(
     sql.exec("DELETE FROM " + table + " WHERE rowid = ?", i);
     const [statement, ...values] = insert(i);
     sql.exec(statement, ...values);
+    // Each change its own transaction, as each request's is: FTS5 writes its pending terms at commit.
+    await flush();
   }
   const written = changes() - start;
   return written;
@@ -51,12 +58,14 @@ describe("FTS5 pages at 64000 bytes", () => {
     const stub = env.RepoDomain.getByName("fts-pgsz");
     const out = await runInDurableObject(
       stub,
-      (_instance, state: DurableObjectState) => {
+      async (_instance, state: DurableObjectState) => {
         applyAspectMigrations(state.storage, REPO);
         const sql = state.storage.sql;
+        const flush = () => state.storage.sync();
         const reviews = (pgsz: string | undefined) =>
           measure(
             sql,
+            flush,
             "reviews_fts",
             "CREATE VIRTUAL TABLE reviews_fts USING fts5(title, text, tokenize = 'unicode61 remove_diacritics 2')",
             pgsz,
@@ -70,14 +79,21 @@ describe("FTS5 pages at 64000 bytes", () => {
         const involved = (pgsz: string | undefined) =>
           measure(
             sql,
+            flush,
             "involved_fts",
             "CREATE VIRTUAL TABLE involved_fts USING fts5(title)",
             pgsz,
             (i) => ["INSERT INTO involved_fts (rowid, title) VALUES (?, ?)", i, words(i, 8)],
           );
         return {
-          reviews: { before: reviews(undefined), after: reviews(reviews0011) },
-          involved: { before: involved(undefined), after: involved(involved0004) },
+          reviews: {
+            before: await reviews(undefined),
+            after: await reviews(reviews0011),
+          },
+          involved: {
+            before: await involved(undefined),
+            after: await involved(involved0004),
+          },
         };
       },
     );
