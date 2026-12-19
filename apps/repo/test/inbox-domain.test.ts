@@ -3813,6 +3813,15 @@ describe("a retired agent", () => {
         actor: { accountId: A.person, kind: "User", ownerId: null },
       }),
     );
+    // A run of its that failed since, as its schedules' may, has nobody else to hear of it.
+    await deliver(
+      gone,
+      delivery(6, {
+        event: "r6",
+        reason: "ci_activity",
+        actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+      }),
+    );
     // Sent again: heard once.
     await deliver(gone, delivery(1, { event: "r1" }));
     await settle(heir);
@@ -3824,6 +3833,7 @@ describe("a retired agent", () => {
     ).toEqual([
       "Issue 1 mention " + String(A.agent),
       "Issue 2 assign " + String(A.agent),
+      "Issue 6 ci_activity " + String(A.agent),
     ]);
     const kept = await runInDurableObject(
       stubOf(gone),
@@ -3833,6 +3843,30 @@ describe("a retired agent", () => {
           .one().n,
     );
     expect(kept).toBe(0);
+  });
+
+  it("tells who stands in of a failed run only in a repository they read themselves", async () => {
+    const { gone, heir } = await retired();
+    const unread = { ...personRepo, repoId: 781, visibility: "private" };
+    const read = { ...personRepo, repoId: 782, visibility: "private" };
+    fake.readable.set(unread.repoId, false);
+    fake.readable.set(read.repoId, true);
+    for (const [n, repo] of [unread, read].entries())
+      await deliver(
+        gone,
+        delivery(n + 1, {
+          event: "f" + String(n + 1),
+          repo: repo as Inbox.RepoRef,
+          reason: "ci_activity",
+          // The agent administered both: that isn't passed on.
+          admin: true,
+          actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+        }),
+      );
+    await settle(heir);
+    expect(
+      (await threadsOf(heir, "person")).threads.map((t) => t.subject.title),
+    ).toEqual(["Issue 2"]);
   });
 
   /** The agent's Inbox before it's retired, and its person's. */
