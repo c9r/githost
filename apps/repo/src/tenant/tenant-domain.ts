@@ -943,6 +943,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /directory/repos/shown":
         return json(DirectoryOps.shownRepos(context, url.searchParams));
+      case "GET /directory/repos/:repoId/agents":
+        return json(
+          DirectoryOps.agentsWithRole(
+            context,
+            param(params, "repoId"),
+            url.searchParams,
+          ),
+        );
       case "GET /directory/search":
         return json(
           DirectoryOps.search(

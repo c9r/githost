@@ -3,6 +3,7 @@
 // accounts it holds, for display.
 import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
+import * as MadeOps from "../reach/made-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
@@ -377,11 +378,8 @@ function byName(
   };
 }
 
-/** `GET /directory/repos/shown`: which of `?ids=` are public, and which of those have `publicStatuses` on. */
-function shownRepos(
-  context: Tenant.Context,
-  params: URLSearchParams,
-): Directory.ShownAnswer {
+/** `?ids=`: 1 to MAX_LIST_REPOS of them. */
+function idsIn(params: URLSearchParams): readonly number[] {
   const ids = (params.get("ids") ?? "").split(",").map(Number);
   if (
     ids.length > MAX_LIST_REPOS ||
@@ -390,12 +388,38 @@ function shownRepos(
     throw new HttpError({
       status: 422,
       type: "invalid",
-      message: "ids: 1 to " + String(MAX_LIST_REPOS) + " repository ids",
+      message: "ids: 1 to " + String(MAX_LIST_REPOS) + " ids",
     });
-  const open = DirectorySql.selectShown(context.sql, ids);
+  return ids;
+}
+
+/** `GET /directory/repos/shown`: which of `?ids=` are public, and which of those have `publicStatuses` on. */
+function shownRepos(
+  context: Tenant.Context,
+  params: URLSearchParams,
+): Directory.ShownAnswer {
+  const open = DirectorySql.selectShown(context.sql, idsIn(params));
   return {
     public: open.map((r) => r.id),
     shown: open.filter((r) => r.shown).map((r) => r.id),
+  };
+}
+
+/**
+ * `GET /directory/repos/:repoId/agents`: which of `?ids=` have a role there, each by the rule that
+ * ranks its requests. Being public gives none.
+ */
+function agentsWithRole(
+  context: Tenant.Context,
+  repoId: number,
+  params: URLSearchParams,
+): Directory.WithRoleAnswer {
+  return {
+    agents: idsIn(params).filter(
+      (id) =>
+        MadeOps.rankOn(context, repoId, id, { public: false, direct: true }) >
+        0,
+    ),
   };
 }
 
@@ -574,6 +598,7 @@ function accounts(
 export {
   accounts,
   byName,
+  agentsWithRole,
   shownRepos,
   grantedIds as readerGrants,
   readerOn,

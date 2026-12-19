@@ -1193,6 +1193,7 @@ const NS: Record<string, number> = {
   GitStartLimiter: 3,
   RawLimiter: 4,
   VerifyLimiter: 5,
+  NowLimiter: 6,
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
 const allProblems: string[] = [];
