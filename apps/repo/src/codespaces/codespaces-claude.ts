@@ -33,6 +33,16 @@ interface Runtime {
   readonly notChosen?: RuntimeName;
 }
 
+/**
+ * POST /codespaces/claude/kept: whether `runtime` would answer that agent one, for auth to decide where its session
+ * starts. Never the box.
+ */
+interface RuntimeKept {
+  readonly kept: boolean;
+  /** As Runtime's. */
+  readonly notChosen?: RuntimeName;
+}
+
 /** POST /codespaces/claude/login/ask: the pair for a container start that hasn't had it, and the lease. */
 interface LoginAsk {
   readonly agentId: number;
@@ -119,6 +129,7 @@ export type {
   LoginRelease,
   Runtime,
   RuntimeAsk,
+  RuntimeKept,
   RuntimeName,
 };
 export { LEASE_MS, LOGIN_NAME, RUNTIME_NAMES };
