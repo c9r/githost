@@ -715,6 +715,27 @@ async function replayAgainstDomain(
       expect(sameShape(Reflect.get(got, field), want), field).toBe(true);
 }
 
+describe("an Inbox started without its name", () => {
+  it("is constructed by its own body and no other, and runs its alarm", async () => {
+    const name = "i" + String(A.person + 700_000);
+    const id = env.InboxDomain.idFromName(name).toString();
+    const stub = env.InboxDomain.get(env.InboxDomain.idFromString(id));
+    await runInDurableObject(stub, (_d: InboxDomain, state) => {
+      expect(state.id.name).toBeUndefined();
+    });
+    const other = await call(name, "POST", "/", auth("construct"), {
+      accountId: A.person,
+    });
+    expect(other.status).toBe(400);
+    await ok(name, "POST", "/", auth("construct"), {
+      accountId: A.person + 700_000,
+    });
+    await runInDurableObject(stub, async (d: InboxDomain) => {
+      await d.alarm();
+    });
+  });
+});
+
 describe("the Inbox against its contract fixtures", () => {
   beforeEach(buildWorld);
   for (const [key, f] of Object.entries(INBOX_FIXTURES))
