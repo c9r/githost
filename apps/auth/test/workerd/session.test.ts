@@ -43,6 +43,7 @@ import type { Caller } from "../../src/route-guard.ts";
 import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import * as Session from "../../src/session/session.ts";
+import * as SessionClient from "../../src/session/session-client.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
@@ -5306,6 +5307,30 @@ describe("an agent's machine (program#394)", () => {
     );
     expect(after).toHaveLength(1);
     expect(JSON.stringify(after)).not.toContain("secret");
+  });
+
+  it("carries a file's digest from the page to the runner's queue, so the door can check the bytes", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const digest = "sha-256=:EUvRUfj7DFhkLSFw2krn18V5dyYKwsyJBTBsq2sqyrw=:";
+    const res = await SessionClient.machine(
+      { AccountDomain: env.AccountDomain, token: await seal("person") },
+      { accountId: AGENT },
+      "file",
+      new Request("https://web/-/machine/file?path=x", {
+        method: "PUT",
+        body: "234",
+        headers: { "content-digest": digest },
+      }),
+    );
+    expect(res.status).toBe(204);
+    const put = (await sentTo(env.RunnerQueueDomain, "rr1")).filter((s) =>
+      s.path.startsWith("/machine/file"),
+    );
+    expect(put.map((s) => [s.method, s.body, s.digest])).toEqual([
+      ["PUT", "234", digest],
+    ]);
   });
 
   it("opens for a person in its chain, never a site administrator; on someone's Claude login, only for them", async () => {
