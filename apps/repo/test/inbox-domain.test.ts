@@ -369,6 +369,7 @@ async function withFakes(name: string): Promise<void> {
     env.InboxDomain.getByName(name),
     (d: InboxDomain) => {
       d.ports = ports;
+      if (d.context !== undefined) d.context.ports = ports;
     },
   );
 }
@@ -3292,6 +3293,12 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
 }
 
 const UNTIL_MS = 15_000;
+/** When the Inbox last handled its last channel's close (in memory), or undefined. */
+const closedAt = (name: string): Promise<number | undefined> =>
+  runInDurableObject(
+    stubOf(name),
+    (d: InboxDomain) => d.context?.channelClosedAt,
+  );
 
 const openSockets = (name: string): Promise<number> =>
   runInDurableObject(
@@ -4550,26 +4557,12 @@ describe("who's asking", () => {
     fake.roles.set(on + String(A.agent), "write");
     const first = await openChannel(name);
     await until(() => first.frames.length >= 1);
-    const opened = await listenedAt(name);
-    // A later clock, so the close's mark is told from the open's.
-    fake.skew += 1;
     first.ws.close(1000, "bye");
-    // Gone from the list before the Inbox has handled the close: wait for its mark too, or the
-    // next settle can run first and the close's quiet minute starts after it.
-    await until(async () => (await listenedAt(name)) !== opened);
+    // Gone from the list before the Inbox has handled the close: wait for it too, or the next
+    // settle can run first and judge with a channel still listed.
+    await until(async () => (await closedAt(name)) !== undefined);
     return name;
   }
-  /** When the Inbox last marked its agent listening (wake.took_at): at a channel's open, or its close. */
-  const listenedAt = (name: string): Promise<number | null> =>
-    runInDurableObject(
-      stubOf(name),
-      (_d: InboxDomain, state: DurableObjectState) =>
-        state.storage.sql
-          .exec<{ at: number | null }>(
-            "SELECT took_at AS at FROM wake WHERE id = 1",
-          )
-          .toArray()[0]?.at ?? null,
-    );
   const member: Inbox.ActorRef = {
     accountId: A.member,
     kind: "User",

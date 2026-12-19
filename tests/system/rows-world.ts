@@ -55,6 +55,8 @@ export interface World {
   /** One save of the wiki's Home by the writer, so the wiki's history grows. */
   readonly saveWiki: () => Promise<void>;
   readonly tool: (who: Agent, name: string, args: unknown) => Promise<unknown>;
+  /** A new acceptance agent, with nothing addressed to it. */
+  readonly agent: (name: string) => Promise<Agent>;
   /** Each action, with the receiver's long-poll waiting `longPollS` seconds for nothing. */
   readonly actions: (longPollS: number) => readonly Action[];
   readonly stop: () => Promise<void>;
@@ -583,6 +585,7 @@ export async function startWorld(): Promise<World> {
       push,
       saveWiki,
       tool,
+      agent,
       actions,
       stop,
     };

@@ -87,8 +87,20 @@ function letIn(sql: SqlStorage): void {
     .toArray();
 }
 
+/** Whether a line only others asked for has yet to have its budget asked about: one index row. */
+function anyToAsk(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM asks INDEXED BY asks_outside WHERE outside > 0 AND outside = 1 LIMIT 1",
+      )
+      .toArray().length > 0
+  );
+}
+
 export type { Ask };
 export {
+  anyToAsk,
   asksMigrations as migrations,
   forget,
   hold,

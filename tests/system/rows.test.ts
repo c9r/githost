@@ -43,6 +43,7 @@ import {
   type Use,
   readRows,
   traceNow,
+  useKey,
 } from "./rows.ts";
 import { startWorld, type World } from "./rows-world.ts";
 
@@ -51,6 +52,8 @@ const TABLE = join(import.meta.dirname, "rows.json");
 const HISTORY = 24;
 /** How long the receiver's long-poll waits for nothing, in the round (the plugin's waits 25 s). */
 const LONG_POLL_S = 2;
+/** The idle listens held to 0 written (MECHANISMS.md §6), each a long-poll of LONG_POLL_S. */
+const LISTENS = 3;
 
 /** What rows.json holds: the growth main already has, with its reasons. */
 interface Recorded {
@@ -131,6 +134,39 @@ void describe("rows read and written per use", () => {
       console.log(
         `ceilings from this run:\n${suggestCeilings([...warmUses, ...freshUses]).join("\n")}`,
       );
+  });
+
+  void it("an agent listening with nothing addressed to it writes nothing, whatever it reaches", async () => {
+    const w = world;
+    ok(w !== undefined);
+    const listener = await w.agent("rows-listener");
+    // Its first listen ever marks its Inbox listened to (once); every one after is idle.
+    await w.tool(listener, "take_delivery", { wait: 0 });
+    await alarmsQuiet(w.base);
+    const since = await traceNow(w.base);
+    for (let i = 0; i < LISTENS; i++)
+      await w.tool(listener, "take_delivery", { wait: LONG_POLL_S });
+    await w.tool(listener, "take_delivery", { wait: 0 });
+    await alarmsQuiet(w.base);
+    const all = await readRows(w.base, since);
+    const inbox = all.find((u) => useKey(u) === "InboxDomain GET /channel");
+    ok(inbox !== undefined, "no listen reached the Inbox's channel");
+    // What the listens reached: the listener's own Inbox, whatever ran in it (its alarms included),
+    // and every call they made elsewhere. Other objects' alarms run beside them on their own queues,
+    // and a repository's pack upkeep is the round's pushes finishing: a listen reaches no repository.
+    const uses = all.filter(
+      (u) =>
+        u.object === inbox.object ||
+        (u.class !== "InboxDomain" &&
+          u.class !== "RepoDomain" &&
+          u.class !== "EngineDomain" &&
+          u.kind !== "alarm"),
+    );
+    const wrote = uses.filter((u) => u.written > 0);
+    ok(
+      wrote.length === 0,
+      `an idle listen wrote rows:\n${wrote.map((u) => `${useKey(u)}: ${String(u.written)} written; ${u.top.map((t) => t.sql).join(" | ")}`).join("\n")}`,
+    );
   });
 
   void it("no use reads or writes more rows than its ceiling", () => {

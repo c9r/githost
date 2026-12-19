@@ -1307,8 +1307,16 @@ async function settle(
       PushSql.count(sql, "delivered", fired.length, t);
       PushOps.queue(context, fired, t);
     }
-    // What waits may wake the agent: judged after every turn, fired or folded.
-    if (due.length > 0) WakeOps.arm(context, t);
+    // What waits may wake the agent: judged after every turn, fired or folded, unless a channel is
+    // open to hear it (its close judges).
+    if (due.length > 0)
+      WakeOps.settled(
+        context,
+        t,
+        context.state
+          .getWebSockets()
+          .some((s) => s.readyState === WebSocket.OPEN),
+      );
   });
   offer(context, t);
   storage.transactionSync(() => {

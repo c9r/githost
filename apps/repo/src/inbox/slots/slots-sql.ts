@@ -8,6 +8,7 @@ import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
 import migration0006 from "../../../migrations/slots/0006-askers-gone.sql";
+import migration0007 from "../../../migrations/slots/0007-unacked.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -22,7 +23,19 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
   { aspect: "slots", version: 6, name: "askers-gone", sql: migration0006 },
+  { aspect: "slots", version: 7, name: "unacked", sql: migration0007 },
 ];
+
+/**
+ * What fired and isn't acknowledged, read through its partial index (0007-unacked.sql) and driven
+ * from it (CROSS JOIN fixes the order; `+` keeps the thread's flags from choosing a threads index),
+ * so a read's rows follow live state: the threads kept for months, read or not, are never walked.
+ */
+const UNACKED =
+  " FROM slots s INDEXED BY slots_unacked CROSS JOIN threads th ON th.key = s.key" +
+  " LEFT JOIN asks a ON a.key = s.key" +
+  " WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)" +
+  " AND +th.unread = 1 AND +th.done = 0";
 
 /** slots/settle's mark. */
 const SETTLE_MARK: MarkSpec = { table: "slots_state", column: "settle_at" };
@@ -384,10 +397,7 @@ function settleRing(
 /** A line that waits for a turn something else starts: only others asked for it (asks-sql.ts). */
 const WAITS_TURN = "COALESCE(a.outside, 0) > 0";
 
-const READY =
-  " FROM slots s JOIN threads th ON th.key = s.key LEFT JOIN asks a ON a.key = s.key" +
-  " WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)" +
-  " AND (s.lease_until IS NULL OR s.lease_until <= ?) AND th.unread = 1 AND th.done = 0";
+const READY = UNACKED + " AND (s.lease_until IS NULL OR s.lease_until <= ?)";
 
 type ReadyRow = {
   readonly key: string;
@@ -562,7 +572,7 @@ function releaseLeases(sql: SqlStorage): void {
 function nextLeaseEnd(sql: SqlStorage, t: number): number | null {
   return sql
     .exec<{ u: number | null }>(
-      "SELECT MIN(lease_until) AS u FROM slots WHERE lease_until > ? AND fired IS NOT NULL " +
+      "SELECT MIN(lease_until) AS u FROM slots INDEXED BY slots_unacked WHERE lease_until > ? AND fired IS NOT NULL " +
         "AND (delivered IS NULL OR delivered != fired)",
       t,
     )
@@ -593,11 +603,9 @@ function waitingSlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.by, th.reason, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
-        "LEFT JOIN asks a ON a.key = s.key " +
-        "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
-        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') " +
-        "AND NOT " +
+      "SELECT th.actor, s.by, th.reason, s.at AS newestAt" +
+        UNACKED +
+        " AND (s.reach IS NULL OR s.reach != 'send') AND NOT " +
         WAITS_TURN +
         " " +
         // Only what's ready for the agent wakes it, or a comment that asks it to look now, told with
