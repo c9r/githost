@@ -75,6 +75,7 @@ import * as StopOps from "../stop/stop-ops.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import type { Ingest } from "@githost/repo/tenant";
+import * as TenantClient from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import * as Machine from "../machine/machine.ts";
@@ -267,7 +268,9 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
 /** POST /session/heard's body. */
 function parseHeardBody(body: unknown): Session.HeardBody {
   if (!Session.isRecord(body) || !isTime(body.at)) throw invalid("at: a time");
-  return { at: body.at };
+  if (body.gone !== undefined && body.gone !== true)
+    throw invalid("gone: true or absent");
+  return body.gone === true ? { at: body.at, gone: true } : { at: body.at };
 }
 
 /** PUT /session/listed's body: what the runner's placement needs, and nothing else. */
@@ -4037,13 +4040,40 @@ async function tellAbout(
   now: number,
   fold?: Fold,
 ): Promise<void> {
+  try {
+    await deliverAbout(access, agent, to, said, kind, now, fold);
+  } catch (error) {
+    console.error("session: telling of the agent", kind, error);
+  }
+}
+
+/**
+ * What tellAbout says that someone has to act on: to an agent it's `delegated`, ready for it, so it
+ * wakes a supervisor that's asleep. The rest reaches an agent in its next turn.
+ */
+const ACT_NEEDED: ReadonlySet<string> = new Set([
+  "ended",
+  "wake-refused",
+  "unheard",
+]);
+
+/** One delivery to `to` about the agent (1), its event `kind` at `now`; throws when it fails. */
+async function deliverAbout(
+  access: RunnerAccess,
+  agent: Account.BotDef,
+  to: number,
+  said: string | Line,
+  kind: string,
+  now: number,
+  fold?: Fold,
+): Promise<void> {
   const { context } = access;
   const toAgent = isAgentId(to);
   const { title, url } =
     typeof said === "string"
       ? { title: said, url: agentPage(agent.login) }
       : said;
-  try {
+  {
     const token = await signService({
       keys: context.env.SERVICE_KEYS,
       purpose: "deliver",
@@ -4069,7 +4099,13 @@ async function tellAbout(
               },
         // A failure is ready for the person who answers for it; being back at work, or waiting on
         // a limit it carries on from by itself, is only for their information (program#393).
-        reason: toAgent || INFORMATION.has(kind) ? "state_change" : "account",
+        reason: INFORMATION.has(kind)
+          ? "state_change"
+          : toAgent
+            ? ACT_NEEDED.has(kind)
+              ? "delegated"
+              : "state_change"
+            : "account",
         involved: null,
         actor: {
           accountId: agent.accountId,
@@ -4095,8 +4131,6 @@ async function tellAbout(
         at: now,
       },
     );
-  } catch (error) {
-    console.error("session: telling of the agent", kind, error);
   }
 }
 
@@ -4694,7 +4728,17 @@ async function wakeCheck(
     const state = SessionSql.ensureState(context.sql, agent.accountId);
     if (body.at > state.heardAt)
       context.storage.transactionSync(() => {
-        if (SessionSql.markUnheard(context.sql, live, now)) recompact(context);
+        if (!SessionSql.markUnheard(context.sql, live, now)) return;
+        recompact(context);
+        // Looked at again later: still unheard then, whoever answers for it hears (tellUnheard).
+        QueueSql.enqueue(
+          context.sql,
+          { type: "session/unheard", session: live.id, at: now },
+          {
+            priority: Queue.PRIORITY_BACKGROUND,
+            scheduled: now + Session.UNHEARD_TOLD_MS,
+          },
+        );
       });
     return { wake: false, why: "running" };
   }
@@ -4733,7 +4777,8 @@ async function covered(
 /**
  * POST /session/heard (the wake consumer, a took): something takes its deliveries again. The take's
  * time is kept, so a wake from before it, delivered after it, marks nothing; its live session is no
- * longer unheard.
+ * longer unheard. A session on a person's own machine has no runner to say whether it's there, so
+ * this does: gone, it's asleep; taking again, it's running.
  */
 function sessionHeard(
   access: Account.ContextAccess,
@@ -4744,14 +4789,176 @@ function sessionHeard(
   if (context.entity.type !== "Bot") return;
   const accountId = context.entity.accountId;
   context.storage.transactionSync(() => {
-    SessionSql.noteHeard(context.sql, accountId, body.at);
     const live = SessionSql.selectLive(context.sql, accountId);
-    if (live !== undefined && SessionSql.markHeard(context.sql, live)) {
-      SessionSql.logUnheard(live.unheardAt, body.at, "listen");
-      recompact(context);
+    if (body.gone === true) {
+      // Not one begun, or heard from, since.
+      if (
+        live?.state === "running" &&
+        Machine.onMachine(live.runner) &&
+        live.since <= body.at &&
+        (SessionSql.selectState(context.sql, accountId)?.heardAt ?? 0) < body.at
+      ) {
+        SessionSql.move(context.sql, live, "asleep", Date.now(), {});
+        recompact(context);
+      }
+      return;
     }
+    SessionSql.noteHeard(context.sql, accountId, body.at);
+    if (live === undefined) return;
+    const back = asleepOnMachine(live) && live.since <= body.at;
+    // Its machine back from a nap records nothing, as a runner's plain wake doesn't: the timeline is
+    // for what someone did, and "resumed" is a person picking the conversation up (beginOnMachine).
+    if (back) SessionSql.move(context.sql, live, "running", Date.now(), {});
+    const heard = SessionSql.markHeard(context.sql, live);
+    if (heard) SessionSql.logUnheard(live.unheardAt, body.at, "listen");
+    if (heard || back) recompact(context);
   });
 }
+
+/**
+ * The session/unheard message, UNHEARD_TOLD_MS after a running session was marked unheard: if it
+ * still is (the same mark, `at`), the nearest above it who is taking deliveries hears so, once. Its
+ * creator, else the next up its chain, else the person heading it; an agent above that is unheard,
+ * ended, stopped or out of budget is passed over, since a line to it would wait unread. One read of
+ * their listing rows (1) and one delivery (1). Agents a machine left together fold into one line for a
+ * person (the runner, and when). Never throws: a send that may pass later queues its own successor.
+ */
+async function tellUnheard(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly at: number;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const { sql, entity: agent } = context;
+  if (agent.type !== "Bot") return;
+  const live = SessionSql.selectLive(sql, agent.accountId);
+  if (
+    live?.id !== message.session ||
+    live.state !== "running" ||
+    live.unheardAt !== message.at ||
+    StopOps.markOf(context) !== undefined
+  )
+    return;
+  const access = { context, rid: crypto.randomUUID() };
+  try {
+    const to = await hearingAbove(access, agent);
+    if (to === undefined) return;
+    const own = Machine.onMachine(live.runner);
+    const minutes = String(Math.round(Session.UNHEARD_TOLD_MS / 60_000));
+    await deliverAbout(
+      access,
+      agent,
+      to,
+      own
+        ? agent.login +
+            " is running on its person's own machine but hasn't taken its messages for " +
+            minutes +
+            " minutes: Claude Code there may be closed, or its githost plugin stopped"
+        : agent.login +
+            " is running but hasn't taken its messages for " +
+            minutes +
+            " minutes: its machine may have stopped answering, or the plugin that hands them over",
+      "unheard",
+      message.at,
+      {
+        incident:
+          "unheard:" +
+          live.runner +
+          ":" +
+          String(Math.floor(message.at / Session.UNHEARD_TOLD_MS)),
+        many:
+          "{n} of your agents are running but haven't taken their messages for " +
+          minutes +
+          " minutes",
+      },
+    );
+  } catch (error) {
+    const refused = isFinalRefusal(error);
+    console.error(
+      "session/unheard: " + (refused ? "refused" : "failed"),
+      error,
+    );
+    if (refused) return;
+    const attempt = (message.attempt ?? 0) + 1;
+    context.storage.transactionSync(() => {
+      QueueSql.enqueue(
+        sql,
+        {
+          type: "session/unheard",
+          session: message.session,
+          at: message.at,
+          attempt,
+        },
+        {
+          priority: Queue.PRIORITY_BACKGROUND,
+          scheduled: Date.now() + Session.listedRetryMs(attempt),
+        },
+      );
+    });
+  }
+}
+
+/** Run states of an agent above that take a line in: asleep, it's woken to it. */
+const HEARING: ReadonlySet<string> = new Set(["running", "asleep", "starting"]);
+
+/**
+ * Whom to tell of the agent: the first up its chain who takes deliveries (a person always does), as
+ * their listing rows say (1, none when it's a person's own). With no chain known, its owner.
+ */
+async function hearingAbove(
+  access: RunnerAccess,
+  agent: Account.BotDef,
+): Promise<number | undefined> {
+  const chain = AgentsSql.selectTree(
+    access.context.sql,
+    agent.accountId,
+  )?.chain;
+  // No chain known: its owner answers for it.
+  if (chain === undefined || chain.length === 0) return agent.ownerId;
+  const firstPerson = chain.findIndex((id) => !isAgentId(id));
+  const agents = (firstPerson < 0 ? chain : chain.slice(0, firstPerson)).slice(
+    0,
+    MAX_CHAIN_READ,
+  );
+  if (agents.length === 0) return chain[0];
+  const { env } = access.context;
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "listing",
+    aud: ["repo"],
+    acting: { for: agent.ownerId },
+    rid: access.rid,
+  });
+  const rows = new Map(
+    (
+      await TenantClient.listingRows(
+        { TenantDomain: env.TenantDomain, token },
+        { tenantId: agent.ownerId },
+        agents,
+      )
+    ).agents.map((r) => [r.accountId, r]),
+  );
+  const hearing = agents.find((id) => {
+    const row = rows.get(id);
+    return (
+      row !== undefined &&
+      row.retiredAt === null &&
+      row.revokedAt === null &&
+      !row.readyForYou &&
+      HEARING.has(row.run.state)
+    );
+  });
+  return (
+    hearing ??
+    (firstPerson < 0 ? undefined : chain[firstPerson]) ??
+    agent.ownerId
+  );
+}
+
+/** The most agents above it read: a tree is at most this deep (agents-ops.ts MAX_TREE_DEPTH). */
+const MAX_CHAIN_READ = 8;
 
 /** Whether a refusal answers the same however often it's asked: a 4xx, but a timeout or a throttle. */
 const isFinalRefusal = (error: unknown): boolean =>
@@ -4946,6 +5153,21 @@ function recordMachineMoment(
   StreamOps.schedulePending(context, now);
 }
 
+/** A session left asleep on a machine is there again. Call it in a transaction. */
+function wokenOnMachine(
+  context: Account.Context,
+  ref: Session.Ref,
+  now: number,
+): void {
+  SessionSql.move(context.sql, ref, "running", now, {});
+  recordMachineMoment(
+    context,
+    ref,
+    { moment: "resumed", why: null, until: null, detail: null },
+    now,
+  );
+}
+
 /**
  * End a session on a machine here, as its runner would have: nobody else can. Nothing when it has
  * ended already. Call it in a transaction.
@@ -5013,14 +5235,7 @@ async function beginOnMachine(
       MachineSql.setMachineAnswer(sql, accountId, body.machine.id, transcripts);
     };
     if (live !== undefined && live.nativeId === body.nativeId) {
-      SessionSql.move(sql, live, "running", now, {});
-      if (live.state === "asleep")
-        recordMachineMoment(
-          context,
-          live,
-          { moment: "resumed", why: null, until: null, detail: null },
-          now,
-        );
+      if (live.state === "asleep") wokenOnMachine(context, live, now);
       keep(live.id);
       recompact(context);
       return { session: live.id, again: true };
@@ -5137,6 +5352,7 @@ export {
   followGoal,
   keepRest,
   tellRested,
+  tellUnheard,
   isFinalRefusal,
   refreshAgent,
   requireMayRun,
