@@ -149,6 +149,7 @@ void describe("homeStatuses", () => {
         reason: "One is red.",
         evidence: [],
       },
+      version: 7,
     };
     const { deps, counts } = world(mona, {
       listing: (owner, url) => {
@@ -179,6 +180,7 @@ void describe("homeStatuses", () => {
         reason: "One is red.",
       },
       may_call: true,
+      version: 7,
     });
     assert.equal(agents.find((a) => a.login === "mona/b")?.held_goal, null);
   });

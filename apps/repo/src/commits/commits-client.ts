@@ -10,6 +10,8 @@ interface CommitFileEdit {
   readonly content: Uint8Array | string | null;
   readonly base?: Repo.Oid | null | undefined;
   readonly mode?: number | undefined;
+  /** Instead of content (then null): a file uploaded before the commit, by its id (uploadFile). */
+  readonly staged?: string | undefined;
 }
 
 /** POST /commits's request, as the client takes it. */
@@ -44,11 +46,13 @@ async function commitFiles(
     ...(req.message !== undefined ? { message: req.message } : {}),
     edits: req.edits.map((e) => ({
       path: e.path,
-      ...(e.content === null
-        ? { delete: true }
-        : typeof e.content === "string"
-          ? { content: e.content }
-          : { contentBase64: toBase64(e.content) }),
+      ...(e.staged !== undefined
+        ? { staged: e.staged }
+        : e.content === null
+          ? { delete: true }
+          : typeof e.content === "string"
+            ? { content: e.content }
+            : { contentBase64: toBase64(e.content) }),
       ...(e.base !== undefined ? { base: e.base } : {}),
       ...(e.mode !== undefined ? { mode: e.mode } : {}),
     })),

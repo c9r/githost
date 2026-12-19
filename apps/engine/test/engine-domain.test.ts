@@ -1449,6 +1449,77 @@ void describe("engine clients", () => {
       assert.equal(res.status, 400, why);
       assert.equal(await r2.head(`packs/${k}`), null, why);
     }
+    // With its index after it, as a pack made while it streams knows its index only at its end
+    // (repo's blob-pack.ts): stored the same. An index after that isn't whole, is another pack's,
+    // or has bytes past it is refused and not stored, and an index can't follow roots or nothing.
+    const after = (bad: Uint8Array, extra = 0): Uint8Array => {
+      const b = new Uint8Array(pack.byteLength + bad.byteLength + extra);
+      b.set(pack, 0);
+      b.set(bad, pack.byteLength);
+      return b;
+    };
+    const trailed = `${REPO}/1700000000999-trailed.pack`;
+    const trailedRes = await client(
+      "putFramed",
+      {
+        grant: push,
+        scope,
+        key: trailed,
+        bytes: pack.byteLength,
+        index: index.byteLength,
+        indexAfter: true,
+      },
+      after(index),
+    );
+    assert.equal(trailedRes.status, 200, await trailedRes.clone().text());
+    assert.deepEqual(
+      new Uint8Array(await (await r2.get(`packs/${trailed}`))!.arrayBuffer()),
+      pack,
+    );
+    assert.deepEqual(
+      new Uint8Array(
+        await (await r2.get(`packs/${indexOf(trailed)}`))!.arrayBuffer(),
+      ),
+      index,
+    );
+    for (const [why, body, n] of [
+      ["not whole", after(flipped), flipped.byteLength],
+      ["another pack's", after(otherIndex), otherIndex.byteLength],
+      ["bytes past it", after(index, 1), index.byteLength],
+      [
+        "short of it",
+        after(index).subarray(0, pack.byteLength + index.byteLength - 1),
+        index.byteLength,
+      ],
+    ] as const) {
+      const k = `${REPO}/1700000000999-trailed-${why.replace(/\W/g, "")}.pack`;
+      const res = await client(
+        "putFramed",
+        {
+          grant: push,
+          scope,
+          key: k,
+          bytes: pack.byteLength,
+          index: n,
+          indexAfter: true,
+        },
+        body,
+      );
+      assert.equal(res.status, 400, why);
+      assert.equal(await r2.head(`packs/${indexOf(k)}`), null, why);
+    }
+    const noIndex = await client(
+      "putFramed",
+      {
+        grant: push,
+        scope,
+        key: `${REPO}/1700000000999-trailed-none.pack`,
+        bytes: pack.byteLength,
+        indexAfter: true,
+      },
+      pack,
+    );
+    assert.equal(noIndex.status, 400, "only an index can follow its pack");
     // A job's roots go in under the job's grant only, and only whole lines of an oid each.
     const job = await grant("job", scope, REPO);
     const rootsKey = `${REPO}/1700000000999-job.roots`;
