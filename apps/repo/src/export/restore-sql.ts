@@ -117,6 +117,8 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
   for (const t of tables) {
     if (!isObject(t) || typeof t.name !== "string" || !isIds(t.ids))
       return "the manifest's tables are each {name, columns, rows, ids}";
+    // Rows its own githost had no name for: there's no table here to put them in, so they stay in the copy.
+    if (t.unknown === true) continue;
     kept.push({ name: t.name, ids: t.ids });
   }
   const keptPacks: RestoreManifest["packs"][number][] = [];
