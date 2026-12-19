@@ -1726,6 +1726,29 @@ describe("its items follow their issues", () => {
     expect(await parentTitle()).toBe("Plan the new harbor");
   });
 
+  it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "A hundred");
+    const P = projectOf(p.id);
+    const draft = (title: string) =>
+      ok(call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }));
+    for (let i = 1; i <= 100; i++) await draft("Item " + String(i));
+    const most = (method: string, path: string) =>
+      declared(PROJECTS_ROUTES, method, path);
+    const added = await rowsOf(P, () => draft("One more"));
+    console.log("HUNDRED-DRAFT", JSON.stringify(added));
+    expect(added.read).toBeLessThanOrEqual(most("POST", "/drafts").read);
+    expect(added.written).toBeLessThanOrEqual(most("POST", "/drafts").written);
+    const field = await rowsOf(P, () =>
+      ok(
+        call(P, owner, "POST", "/fields", { name: "Due", dataType: "DATE" }),
+      ),
+    );
+    console.log("HUNDRED-FIELD", JSON.stringify(field));
+    expect(field.read).toBeLessThanOrEqual(most("POST", "/fields").read);
+    expect(field.written).toBeLessThanOrEqual(most("POST", "/fields").written);
+  });
+
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
     const owner = await sealOf(OWNER);
     // The member reads the organization's Project as its member, whichever tests ran before this one.
