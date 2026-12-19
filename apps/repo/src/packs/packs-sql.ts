@@ -827,19 +827,16 @@ function selectReadable(sql: SqlStorage): {
   // Every mark a move's: MOVED_TIP or `moved:<tip>`. The others are object ids (hex) or UNKNOWN_TIP,
   // so a mark starting with anything but "m" is one a read by id mayn't be given.
   const readable = "(stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*')";
-  // With a set, only the packs listed since it: a range of seq, read by the key.
-  const fresh = (
-    reach === undefined
-      ? sql.exec<{ key: string }>(
-          "SELECT key FROM packs WHERE " + readable + " ORDER BY seq",
-        )
-      : sql.exec<{ key: string }>(
-          "SELECT key FROM packs WHERE seq > ? AND judged = 0 AND " +
-            readable +
-            " ORDER BY seq",
-          reach.seq,
-        )
-  )
+  // With a set, only the packs listed since it, unjudged; before any, every one. Either way a range
+  // of seq, read by the key.
+  const fresh = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE seq > ?1 AND (?2 OR judged = 0) AND " +
+        readable +
+        " ORDER BY seq",
+      reach?.seq ?? 0,
+      reach === undefined ? 1 : 0,
+    )
     .toArray()
     .map((r) => r.key);
   return { reach: reach?.key ?? null, fresh };
