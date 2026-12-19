@@ -360,15 +360,55 @@ const EDITABLE = [
   "private",
   "visibility",
   "default_branch",
+  "security_and_analysis",
   ...SETTING_FIELDS.map(([field]) => field),
 ] as const;
+
+/**
+ * GitHub's `security_and_analysis` in an edit, as the Repo's setting: `secret_scanning_push_protection` turns push
+ * protection on or off; `secret_scanning` is always on (a githost credential found anywhere is ended), so it takes
+ * `enabled` alone. GitHub's other features githost doesn't have, and naming one is refused, never ignored.
+ * Undefined when the edit doesn't name it.
+ */
+function securityOf(b: Body): boolean | undefined {
+  const v = b.security_and_analysis;
+  if (v === undefined || v === null) return undefined;
+  const statusOf = (x: unknown): unknown =>
+    typeof x === "object" && x !== null ? Reflect.get(x, "status") : undefined;
+  if (typeof v !== "object" || Array.isArray(v))
+    throw invalid("security_and_analysis must be an object");
+  let push: boolean | undefined;
+  for (const [k, x] of Object.entries(v)) {
+    const status = statusOf(x);
+    if (status !== "enabled" && status !== "disabled")
+      throw invalid(
+        `security_and_analysis.${k}.status must be enabled or disabled`,
+      );
+    if (k === "secret_scanning_push_protection") push = status === "enabled";
+    else if (k === "secret_scanning") {
+      if (status === "disabled")
+        throw invalid(
+          "security_and_analysis.secret_scanning: githost always looks for its own credentials and ends one it finds, so it can't be disabled",
+        );
+    } else
+      throw invalid(
+        `security_and_analysis.${k}: githost has secret_scanning and secret_scanning_push_protection, not ${k}`,
+      );
+  }
+  return push;
+}
 
 /**
  * The fields a create takes: an edit's, but for what a new repository can't have yet, and
  * `auto_init`.
  */
 const CREATABLE = [
-  ...EDITABLE.filter((k) => k !== "default_branch" && k !== "archived"),
+  ...EDITABLE.filter(
+    (k) =>
+      k !== "default_branch" &&
+      k !== "archived" &&
+      k !== "security_and_analysis",
+  ),
   "auto_init",
 ] as const;
 
@@ -414,7 +454,12 @@ function editOf(b: Body): RepoEdit {
   const defaultBranch = text(b, "default_branch");
   if (defaultBranch === "" || defaultBranch?.startsWith("refs/") === true)
     throw invalid("default_branch must be a branch name");
-  const settings = settingsOf(b);
+  const pushProtection = securityOf(b);
+  const named = settingsOf(b);
+  const settings =
+    pushProtection === undefined
+      ? named
+      : { ...named, secretScanningPushProtection: pushProtection };
   return {
     ...(settings === undefined ? {} : { settings }),
     ...(name === undefined ? {} : { name }),

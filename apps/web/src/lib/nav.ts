@@ -522,7 +522,8 @@ export type RepoSettingsKey =
   | "branches"
   | "actions"
   | "keys"
-  | "mirror";
+  | "mirror"
+  | "security_analysis";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
  */
 export function repoSettingsNav(
@@ -574,6 +575,13 @@ export function repoSettingsNav(
       icon: "repo",
       href: repoSettingsPath(repo, "mirror"),
       enabled: detail !== undefined && viewerCan(detail, "members:admin"),
+    },
+    {
+      key: "security_analysis",
+      label: "Code security",
+      icon: "shield-lock",
+      href: repoSettingsPath(repo, "security_analysis"),
+      enabled: detail === undefined || viewerCan(detail, "members:admin"),
     },
   ];
   return all.filter((l) => l.enabled);

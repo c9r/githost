@@ -304,7 +304,7 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
   });
 
-  void it("the lists of what they watch and muted, over REST, MCP and the settings pages", async () => {
+  void it("the lists of what they watch, muted and were told, over REST, MCP and the web", async () => {
     await did(bob, "PATCH", `/api/v3/orgs/${ORG}`, {
       default_repository_permission: "read",
     });
@@ -314,11 +314,24 @@ void describe("access taken away holds on the next request", () => {
       private: true,
     });
     const attic = `/api/v3/repos/${ORG}/attic`;
-    await did(cal, "PUT", `${attic}/watches/all`, { paths: ["**"] });
-    await did(cal, "PUT", `${attic}/subscription`, { ignored: true });
     const rest = async (path: string): Promise<string> =>
       JSON.stringify(await did(cal, "GET", path));
-    const mcp = async (): Promise<string> => {
+    // Told of an issue there while they read it.
+    const title = "Who has the ladder?";
+    const told = "/api/v3/notifications?all=true";
+    await did(bob, "POST", `${attic}/issues`, {
+      title,
+      body: `@${MEMBER} could you look?`,
+    });
+    const heard = Date.now() + 60_000;
+    while (!(await rest(told)).includes(title) && Date.now() < heard)
+      await new Promise((r) => setTimeout(r, 500));
+    await did(cal, "PUT", `${attic}/watches/all`, { paths: ["**"] });
+    await did(cal, "PUT", `${attic}/subscription`, { ignored: true });
+    const mcp = async (
+      name: string,
+      args: Readonly<Record<string, unknown>>,
+    ): Promise<string> => {
       const res = await fetch(base + "/mcp", {
         method: "POST",
         headers: {
@@ -330,7 +343,7 @@ void describe("access taken away holds on the next request", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "watches", arguments: {} },
+          params: { name, arguments: args },
         }),
       });
       const text = await res.text();
@@ -356,7 +369,10 @@ void describe("access taken away holds on the next request", () => {
     const every = async (): Promise<Record<string, string>> => ({
       watches: await rest("/api/v3/user/watches"),
       mutes: await rest("/api/v3/user/mutes"),
-      mcp: await mcp(),
+      told: await rest(told),
+      mcp: await mcp("watches", {}),
+      mcpTold: await mcp("notifications", { all: true }),
+      inbox: await page("/notifications?view=all"),
       watching: await page("/settings/watching"),
       notifications: await page("/settings/notifications"),
     });
@@ -369,6 +385,24 @@ void describe("access taken away holds on the next request", () => {
     for (const [where, text] of Object.entries(after))
       ok(!text.includes("cellar"), where + " says the new name");
     strictEqual(after["watches"], "[]");
+    // What they were told stays, with its title and not where it was; it can still be read.
+    for (const where of ["told", "mcpTold", "inbox"]) {
+      const text = after[where] ?? "";
+      ok(text.includes(title), where + ": " + text.slice(0, 600));
+      ok(!text.includes(`${ORG}/attic`), where + " says the old name");
+    }
+    const threads: unknown = JSON.parse(after["told"] ?? "null");
+    const thread: unknown = (Array.isArray(threads) ? threads : []).find(
+      (t: unknown) => field(t, "subject", "title") === title,
+    );
+    strictEqual(field(thread, "repository"), null);
+    strictEqual(field(thread, "repository_hidden"), "unreadable");
+    strictEqual(field(thread, "subject", "url"), null);
+    await did(
+      cal,
+      "PATCH",
+      `/api/v3/notifications/threads/${String(field(thread, "id"))}`,
+    );
     // The mute stays theirs to lift, by the name it had when they made it.
     const mutes: unknown = JSON.parse(after["mutes"] ?? "null");
     strictEqual(field(mutes, "0", "repository"), null);

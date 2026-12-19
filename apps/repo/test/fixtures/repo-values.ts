@@ -41,6 +41,7 @@ const repo: Repo.Val = {
     allowAutoMerge: false,
     deleteBranchOnMerge: false,
     publicStatuses: false,
+    secretScanningPushProtection: true,
   },
   version: "7",
   createdAt: T0,
