@@ -104,9 +104,11 @@ const saveWikiPage: Tool = {
       return toolResult(
         false,
         { ...saved, wiki, page: link },
-        (saved.merged
-          ? "merged with an edit saved since, and saved "
-          : "saved ") + saved.commit,
+        saved.unchanged
+          ? "nothing to save: the page already says this, so there's no new commit"
+          : (saved.merged
+              ? "merged with an edit saved since, and saved "
+              : "saved ") + saved.commit,
       );
     return toolResult(
       true,
