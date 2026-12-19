@@ -115,7 +115,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   <li class="ev" id={chunk === "first" ? "timeline-chunk" : `event-${e.id}`} data-more-chunk={chunk ? "" : undefined} tabindex={chunk === "first" ? -1 : undefined}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text ink-links">
-      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} /> : !bare && <span>{byHost ? "githost" : "Someone"}</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} via={e.via ?? undefined} /> : !bare && <span>{byHost ? "githost" : "Someone"}</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (self(e.assignee) ? (from !== undefined ? <>took this on</> : <>self-assigned this</>) : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} saidFor={said(e.assignee)} /></>)}
