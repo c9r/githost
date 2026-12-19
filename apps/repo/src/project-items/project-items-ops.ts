@@ -332,9 +332,19 @@ function reviewersOf(
           ? [{ accountId: v.authorId, word: "changes_requested" }]
           : [],
   );
+  // Who only commented, with no verdict and not asked again: GitHub's field counts them too.
+  const named = new Set([...asked, ...given.map((g) => g.accountId)]);
+  const commented = PullsSql.selectCommenters(
+    sql,
+    number,
+    Projects.MAX_ITEM_REVIEWERS,
+  )
+    .filter((accountId) => !named.has(accountId))
+    .map((accountId) => ({ accountId, word: "commented" as const }));
   return [
     ...asked.map((accountId) => ({ accountId, word: "requested" as const })),
     ...given,
+    ...commented,
   ].slice(0, Projects.MAX_ITEM_REVIEWERS);
 }
 

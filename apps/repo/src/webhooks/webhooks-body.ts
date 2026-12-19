@@ -497,6 +497,30 @@ async function subIssues(
   const other = num(ev.payload, "issue");
   if (other === undefined) return () => null;
   const onParent = action.startsWith("sub_issue_");
+  if (num(ev.payload, "repoId") !== undefined) {
+    // The other issue is in another repository: its end of the link, with the other one null. A
+    // hook's receiver is this repository's, and may not read that one (access-set).
+    const mine = await issueNumbered(context, here);
+    if (mine === undefined) return () => null;
+    return (s) => {
+      const repo = repositoryObject(s, context.entity);
+      const it = {
+        id: issueId(s.repo.id, mine.number),
+        issue: issueShape(s, mine),
+        repo,
+      };
+      const none = { id: null, issue: null, repo: null };
+      const [p, c] = onParent ? [it, none] : [none, it];
+      return {
+        parent_issue_id: p.id,
+        parent_issue: p.issue,
+        parent_issue_repo: p.repo,
+        sub_issue_id: c.id,
+        sub_issue: c.issue,
+        sub_issue_repo: c.repo,
+      };
+    };
+  }
   const parent = await issueNumbered(context, onParent ? here : other);
   const sub = await issueNumbered(context, onParent ? other : here);
   if (parent === undefined || sub === undefined) return () => null;
@@ -528,6 +552,26 @@ async function issueDependencies(
   const other = num(ev.payload, "issue");
   if (other === undefined) return () => null;
   const onBlocked = action.startsWith("blocked_by_");
+  if (num(ev.payload, "repoId") !== undefined) {
+    // The other issue is in another repository: this end, with the other one null (access-set).
+    const mine = await issueNumbered(context, here);
+    if (mine === undefined) return () => null;
+    return (s) => {
+      const it = {
+        id: issueId(s.repo.id, mine.number),
+        issue: issueShape(s, mine),
+      };
+      const none = { id: null, issue: null };
+      const [d, g] = onBlocked ? [it, none] : [none, it];
+      return {
+        blocked_issue_id: d.id,
+        blocked_issue: d.issue,
+        blocking_issue_id: g.id,
+        blocking_issue: g.issue,
+        [onBlocked ? "blocking_issue_repo" : "blocked_issue_repo"]: null,
+      };
+    };
+  }
   const blocked = await issueNumbered(context, onBlocked ? here : other);
   const blocking = await issueNumbered(context, onBlocked ? other : here);
   if (blocked === undefined || blocking === undefined) return () => null;

@@ -528,6 +528,43 @@ function parseSubLinkDrop(body: unknown): {
   };
 }
 
+const DEPENDENCY_SIDES = ["blocked_by", "blocking"] as const;
+
+/** PUT /issues/:n/dependencies-elsewhere: {side, repo_id, number, open, other_owner}. */
+function parseDependencyElsewhereAdd(
+  body: unknown,
+): Issues.DependencyElsewhereAdd {
+  const b = record(body);
+  return {
+    side: oneOf(DEPENDENCY_SIDES, b["side"], "side"),
+    other: parseElsewhere(body),
+    open: bool(b["open"], "open"),
+    otherOwner: bool(b["other_owner"], "other_owner"),
+    told: optBool(b["told"], "told"),
+  };
+}
+
+/** DELETE /issues/:n/dependencies-elsewhere: {side, repo_id, number}. */
+function parseDependencyElsewhere(body: unknown): {
+  readonly side: Issues.DependencySide;
+  readonly other: Issues.Elsewhere;
+} {
+  return {
+    side: oneOf(DEPENDENCY_SIDES, record(body)["side"], "side"),
+    other: parseElsewhere(body),
+  };
+}
+
+/** POST /issues/:n/dependency-link: {side, repo_id, number, open: boolean | null}, from the other end. */
+function parseDependencyTell(body: unknown): Issues.DependencyTell {
+  const b = record(body);
+  return {
+    side: oneOf(DEPENDENCY_SIDES, b["side"], "side"),
+    other: parseElsewhere(body),
+    open: b["open"] === null ? null : bool(b["open"], "open"),
+  };
+}
+
 function parseReaction(body: unknown): Issues.Reaction {
   return oneOf(Issues.REACTIONS, record(body)["content"], "content");
 }
@@ -723,6 +760,9 @@ export {
   parseParentElsewhereTake,
   parseSubIssueElsewhereAdd,
   parseSubLinkDrop,
+  parseDependencyElsewhereAdd,
+  parseDependencyElsewhere,
+  parseDependencyTell,
   parseBlockedBy,
   parseBlockedByChange,
   parseReaction,

@@ -77,6 +77,7 @@ function fakePort(ids: Record<string, number>): {
         return "told";
       },
       dropSubLink: async () => "gone",
+      depLink: async () => "gone",
     },
   };
 }

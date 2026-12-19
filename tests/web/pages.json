@@ -146,8 +146,8 @@
   "[owner]/[repo]/commit/[oid].astro": [
     "URLs: every html_url the API gives (repo, pull, issue, commit, run, job, workflow) opens a page",
     "compare highlights a diff as escaped text: markup in a blob stays text",
-    "page /acceptance/atlas/commit/47305b1b20e9319cb3c72b32c9264601267d5a8b renders CI and is axe-clean",
-    "page /acceptance/atlas/commit/47305b1b20e9319cb3c72b32c9264601267d5a8b renders real data and is axe-clean",
+    "page /acceptance/atlas/commit/303dd625e1d55afd0ceb21c4cb5b6ab2d0f6c805 renders CI and is axe-clean",
+    "page /acceptance/atlas/commit/303dd625e1d55afd0ceb21c4cb5b6ab2d0f6c805 renders real data and is axe-clean",
     "search: Repositories, Commits and Issues tabs show results, axe-clean",
     "signed out: a public repository's pages read, with nothing about the viewer or its people; private reads as missing; writes and people sign in; page views are limited per client"
   ],
@@ -173,6 +173,9 @@
     "Create a file: from Add file, in a folder typed into its name; a name that's taken keeps the text",
     "Edit a file: two people with it open both keep their text; the same lines reopen the editor on both edits"
   ],
+  "[owner]/[repo]/fork.astro": [
+    "fork: the header offers Fork; its page makes one, and says why it can't"
+  ],
   "[owner]/[repo]/forks.astro": [
     "forks: a fork says what it was forked from; its parent's forks page to a reader; a reader syncs nothing"
   ],
@@ -187,6 +190,7 @@
     "a record repository (.githost/config) has a Record home: where it stands, its projects, latest changes; a plain repository's /record is its code home",
     "accounts: a bot's profile shows its owner; /<login> serves orgs and users, and sends agents to their page",
     "an empty repository's pages show empty states, not errors, and are axe-clean",
+    "fork: the header offers Fork; its page makes one, and says why it can't",
     "forks: a fork says what it was forked from; its parent's forks page to a reader; a reader syncs nothing",
     "new repository: + menu → /new, create ada/e2e-new, land on it; a taken name is refused on the form; axe-clean",
     "page /acceptance/atlas renders real data and is axe-clean",

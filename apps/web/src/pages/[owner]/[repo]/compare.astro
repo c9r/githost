@@ -37,7 +37,7 @@ import { ApiError, overCap } from "../../../lib/api";
 import { viewerCan } from "../../../lib/can";
 import { failure } from "../../../lib/collab-forms";
 import { archivePath, commitPath, commitsPath, comparePath, counted, pullPath, refName, repoParam } from "../../../lib/format";
-import { DIFF_WS_COOKIE, diffView, withWhitespace } from "../../../lib/diff-view";
+import { diffView, withView } from "../../../lib/diff-view";
 import { load } from "../../../lib/page";
 import { proposalDefaults } from "../../../lib/propose";
 import { onRepo } from "../../../lib/repo/collab";
@@ -49,7 +49,7 @@ const name = repoParam(Astro.params);
 const s = Astro.locals.services;
 const q = Astro.url.searchParams;
 // Whitespace hidden or shown: the address's `w`, else the reader's remembered choice (lib/diff-view.ts).
-const dv = diffView(Astro.url, Astro.cookies.get(DIFF_WS_COOKIE)?.value);
+const dv = diffView(Astro.url, (c) => Astro.cookies.get(c)?.value);
 if (dv.redirect !== null && Astro.request.method === "GET") return Astro.redirect(dv.redirect, 302);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
@@ -86,9 +86,9 @@ const head = q.get("head") || "";
 const commitsPage = Math.min(Math.max(Math.trunc(Number(q.get("commits"))) || 1, 1), 100_000);
 const file = q.get("file") || null;
 // This comparison's fragment URLs (see above).
-const here = (extra: Record<string, string>) => withWhitespace(`${comparePath(name, base, head)}&${new URLSearchParams(extra)}`, dv.hidden);
+const here = (extra: Record<string, string>) => withView(`${comparePath(name, base, head)}&${new URLSearchParams(extra)}`, dv);
 // All of this comparison's changes, as the reader is reading them.
-const allChanges = withWhitespace(`${comparePath(name, base, head)}#files-h`, dv.hidden);
+const allChanges = withView(`${comparePath(name, base, head)}#files-h`, dv);
 // A branch past the first page isn't in the pickers' list: asked of repo by name, so it still
 // compares, and proposes, as a branch.
 const unlisted = (r: string) => capped.branches && !!r && !branches.includes(refName(r)) && !r.startsWith("refs/tags/") && !/^[0-9a-f]{40}$/.test(r);
@@ -252,14 +252,14 @@ const picker = (id: string, label: string, value: string) => ({
     {cmp?.files && cmp.files.length > 0 && (file ? (
       <section class="stack" aria-labelledby="files-h">
         <h2 id="files-h" class="sec-h">Changes <span class="sec-n">to one file · <a class="link" href={allChanges}>All changes</a></span></h2>
-        <DiffOptions hidden={dv.hidden} back={Astro.url.pathname + Astro.url.search} />
-        <Diff files={cmp.files} summary={false} />
+        <DiffOptions choice={dv} back={Astro.url.pathname + Astro.url.search} />
+        <Diff split={dv.split} files={cmp.files} summary={false} />
       </section>
     ) : (
       <section class="stack" aria-labelledby="files-h">
         <h2 id="files-h" class="sec-h">Changes <span class="sec-n">from the merge base</span></h2>
-        <DiffOptions hidden={dv.hidden} back={Astro.url.pathname + Astro.url.search} />
-        <Diff files={cmp.files} tree total={cmp.totalFiles ?? cmp.files.length} totalNote={cmp.totalFilesCapped === true ? " or more" : ""} load={(path) => `${here({ file: path })}#files-h`} />
+        <DiffOptions choice={dv} back={Astro.url.pathname + Astro.url.search} />
+        <Diff split={dv.split} files={cmp.files} tree total={cmp.totalFiles ?? cmp.files.length} totalNote={cmp.totalFilesCapped === true ? " or more" : ""} load={(path) => `${here({ file: path })}#files-h`} />
       </section>
     ))}
     {cmp && file && cmp.files?.length === 0 && <p class="muted">{file} isn't changed in this comparison. <a href={allChanges}>All changes</a></p>}
