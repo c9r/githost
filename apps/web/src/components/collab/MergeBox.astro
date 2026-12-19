@@ -392,7 +392,7 @@ const reviewHead = q === null && !met && !pull.draft && !conflict && !failing &&
           </div>
         </details>
         {skips.length > 0 && (
-          <label class="choice mb-bypass"><input type="checkbox" name="bypass" value="1" required /><span class="mb-choice-t">Merge without meeting the rule on <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> <span class="hint">You may, as someone it lets through. It skips what isn't met: {parts(skips.map(shortOf).join("; ")).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}. The timeline and the audit log will say you bypassed the rule.</span></span></label>
+          <label class="choice mb-bypass"><input type="checkbox" name="bypass" value="1" required /><span class="mb-choice-t">Merge without meeting the rule on <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> <span class="hint">You may, as someone it lets through. It skips what isn't met: {parts(skips.map(shortOf).join("; ")).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}. This pull request, Activity and the audit log will say you bypassed it.</span></span></label>
         )}
         <div>{skips.length > 0
           ? <button type="submit" class="btn btn-danger"><Icon name="git-merge" />Bypass the rule and merge</button>

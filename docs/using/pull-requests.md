@@ -87,8 +87,8 @@ merge it, the author included, as on GitHub.
 
 If the branch's rule lets you through (you're an administrator and it doesn't include administrators,
 or you're on its bypass list), the panel still lists what isn't met. To merge anyway, tick **Merge
-without meeting the rule** and choose **Bypass the rule and merge**. The timeline, Activity and the
-audit log say that you did, and what it skipped.
+without meeting the rule** and choose **Bypass the rule and merge**. The merged pull request, Activity
+and the audit log say that you did, and what it skipped.
 
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
