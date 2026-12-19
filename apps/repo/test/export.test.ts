@@ -1499,6 +1499,10 @@ describe("restore", () => {
       ),
       one("other", "-- Not notes.\nDELETE FROM logs;"),
       one(
+        "trigger",
+        "CREATE TRIGGER logs_ai AFTER INSERT ON logs BEGIN UPDATE notes SET kind = CASE WHEN 1 THEN 'a' END; DELETE FROM notes; END;",
+      ),
+      one(
         "maker",
         "CREATE TABLE marks (id INTEGER); INSERT INTO marks SELECT id FROM notes;",
       ),

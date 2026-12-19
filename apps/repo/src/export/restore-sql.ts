@@ -384,6 +384,8 @@ function owners(list: readonly Migration[]): Map<string, string> {
 
 const CHANGES =
   /\b(?:(?:ALTER|DROP)\s+TABLE\s+(?:IF\s+EXISTS\s+)?|CREATE\s+(?:UNIQUE\s+)?INDEX\s+[^;]*?\bON\s+|CREATE\s+TRIGGER\s+[^;]*?\bON\s+|UPDATE\s+(?:OR\s+\w+\s+)?(?=\S+\s+SET\b)|DELETE\s+FROM\s+|(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?INTO\s+)["`]?(\w+)/gi;
+/** What a trigger writes, it writes as rows change: its aspect doesn't change those tables itself. */
+const TRIGGER_BODY = /\bBEGIN\b[\s\S]*?;\s*END\s*;/gi;
 const RENAMED =
   /\bALTER\s+TABLE\s+["`]?(\w+)["`]?\s+RENAME\s+TO\s+["`]?(\w+)/gi;
 
@@ -399,7 +401,14 @@ function changers(
   rebuilt: ReadonlySet<string>,
 ): Set<string> {
   const texts = list.flatMap((x) =>
-    "sql" in x ? [[x.aspect, x.sql.replace(/--[^\n]*/g, "")] as const] : [],
+    "sql" in x
+      ? [
+          [
+            x.aspect,
+            x.sql.replace(/--[^\n]*/g, "").replace(TRIGGER_BODY, ""),
+          ] as const,
+        ]
+      : [],
   );
   // A copy made to take a table's place isn't a table of its own.
   const copies = new Set(
