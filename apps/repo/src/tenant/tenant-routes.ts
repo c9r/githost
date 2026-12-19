@@ -331,6 +331,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/owners/:accountId",
     accepts: [service(["api"], "admin")],
     subrequests: 2 + TOLD_AT_ONCE,
+    // The owners read twice, 100 at most each (OwnersSql.selectOwnerIds); measured at 246 and 29 with 150.
+    rows: { read: 250, written: 30 },
     summary:
       "A site administrator (whom api has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
   },
@@ -340,6 +342,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/owners/tell",
     accepts: [service(["api"], "admin")],
     subrequests: 1,
+    // The owners, 100 at most; measured at 112 and 1 with 150.
+    rows: { read: 115, written: 2 },
     summary:
       "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
   },

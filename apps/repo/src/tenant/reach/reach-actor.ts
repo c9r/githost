@@ -59,6 +59,8 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     kind: "must-not-be-lost",
     why: "Queued with a change of owners: until it runs, a revoke may not say it leaves this organization without one. The receiver never throws: a failed write queues the next try a minute on, and one that was lost is queued again when the object next wakes.",
     cost: 1,
+    // The owners, 100 at most (OwnersSql.selectOwnerIds); measured at 111 and 2 with 150.
+    rows: { read: 115, written: 2 },
   },
   "reach/invited": {
     kind: "must-not-be-lost",

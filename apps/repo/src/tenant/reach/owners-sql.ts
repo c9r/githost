@@ -1,5 +1,6 @@
 // owners_told (migrations/org-owners): what the directory has been told of this organization's owners.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { MAX_LOOKUP } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/org-owners/0001-org-owners.sql";
 
@@ -38,11 +39,16 @@ function setTold(sql: SqlStorage, changed: number): void {
     .toArray();
 }
 
-/** Every owner's id. */
+/**
+ * The owners' ids, lowest first, at most MAX_LOOKUP (members_by_role: one row each): as many as the
+ * directory judges at once (ownersWhoAct), so the rows a use reads don't grow with its owners. An
+ * organization with more is judged, and told, by these.
+ */
 function selectOwnerIds(sql: SqlStorage): number[] {
   return sql
     .exec<{ readonly accountId: number }>(
-      "SELECT account_id AS accountId FROM members WHERE role = 'owner'",
+      "SELECT account_id AS accountId FROM members WHERE role = 'owner' ORDER BY account_id LIMIT ?",
+      MAX_LOOKUP,
     )
     .toArray()
     .map((r) => r.accountId);

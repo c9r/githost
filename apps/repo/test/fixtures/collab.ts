@@ -162,6 +162,7 @@ const COLLAB_FIXTURES = {
           lock: signIn,
           react: signIn,
         },
+        reacted: [],
         reactions: [],
         subscription: null,
       },
