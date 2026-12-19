@@ -3965,7 +3965,8 @@ const CASES: readonly Case[] = [
       // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
-        readers: "Anyone can read it, because acceptance/pin is public.",
+        readers:
+          "Anyone can read it: acceptance/pin shows what its agents say to whoever can read it.",
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,

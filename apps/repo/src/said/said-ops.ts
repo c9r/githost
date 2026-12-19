@@ -4,15 +4,17 @@
 // issues:write. The role matters on a public repository, where anyone signed in may comment: without
 // it a stranger's agent could put itself on the page of who's working here.
 //
-// Who may read one: whoever reads the issues, and only while every other repository its words name is
-// public (said-names-ops.ts), whoever asks. One that isn't is answered as one that isn't here. A
-// removal still finds it.
+// Who may read one: whoever has a role here, which being public doesn't give. Anyone else who reads the
+// issues reads them only while an administrator has said so (the setting publicStatuses), and then
+// only what was said while the repository was already theirs to read. And for everyone, only while every
+// other repository its words name is public (said-names-ops.ts). One that isn't is answered as one that
+// isn't here. A removal still finds it.
 //
 // Removing is judged where it's asked for and done in both places, the other one first. So a failure
 // leaves the status listed where the caller saw it, and asking again finishes.
 import { HttpError } from "@githost/lib/http-error";
 import type { Answer as CanAnswer } from "../repo/can.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -46,7 +48,10 @@ async function keep(
   const { context } = access;
   const names = await SaidNamesOps.namesOf(context, def.text);
   context.storage.transactionSync(() => {
-    SaidSql.insert(context.sql, accountId, def, names);
+    SaidSql.insert(context.sql, accountId, def, {
+      names,
+      visibility: context.entity.visibility,
+    });
     // Naming an issue subscribes the agent to it, as taking part would: it hears what's said there
     // until it unsubscribes itself, whatever it names next (issues-sql.ts subscribe).
     const named = def.issue;
@@ -63,8 +68,34 @@ async function keep(
       );
   });
   const shown = await shownAmong(context, [names]);
-  return { visibility: context.entity.visibility, shown: shown(names) };
+  const { visibility, settings } = context.entity;
+  return {
+    visibility,
+    open: visibility !== "private" && settings.publicStatuses,
+    shown: shown(names),
+  };
 }
+
+/**
+ * Who asks, where issues:read is allowed: "inside" with a role here; "outside", someone else, while the
+ * setting shows them these; undefined while it doesn't.
+ */
+async function readerOf(
+  access: Repo.ContextAccess,
+): Promise<"inside" | "outside" | undefined> {
+  if ((await can(access, "issues:read")).inside) return "inside";
+  return access.context.entity.settings.publicStatuses ? "outside" : undefined;
+}
+
+/** Whether the repository was already the reader's to read when this was said: unknown is not. */
+const saidTo = (
+  context: Repo.Context,
+  reader: "inside" | "outside",
+  kept: SaidSql.Kept,
+): boolean =>
+  reader === "inside" ||
+  kept.visibility === "public" ||
+  (kept.visibility === "internal" && context.entity.visibility === "internal");
 
 /** Which of these may be shown now, by what each names (5 calls at most, none when none names another). */
 async function shownAmong(
@@ -103,32 +134,48 @@ const notHere = (): HttpError =>
     message: "No such status here",
   });
 
-/** `GET /statuses/:homeId/:statusId`, once issues:read is allowed (5 calls at most). */
+/** `GET /statuses/:homeId/:statusId`. */
 async function get(
   access: Repo.ContextAccess,
   ref: Said.Ref,
 ): Promise<Said.Val> {
   const { context } = access;
+  const reader = await readerOf(access);
   const kept = SaidSql.select(context.sql, ref);
-  if (kept === undefined) throw notHere();
+  if (
+    reader === undefined ||
+    kept === undefined ||
+    !saidTo(context, reader, kept)
+  )
+    throw notHere();
   const names = namesOf(context, kept);
   if (!(await shownAmong(context, [names]))(names)) throw notHere();
   return kept.said;
 }
 
 /**
- * `GET /statuses`, once issues:read is allowed: a page, newest first (5 calls at most). Where some
- * can't be shown, those after them fill the page, from at most MAX_PAGE + 1 looked at.
+ * `GET /statuses`: a page, newest first. Where some can't be shown, those after them fill the page,
+ * from at most MAX_PAGE + 1 looked at. None for whoever they aren't shown to. Where there are none at
+ * all, the reader's role isn't asked: every issue's page reads this, and most have none.
  */
 async function list(
   access: Repo.ContextAccess,
   q: Said.Query,
 ): Promise<Said.List> {
   const { context } = access;
+  const none = { statuses: [], next: null };
+  if (SaidSql.list(context.sql, { ...q, limit: 1 }).length === 0) {
+    await allows(access, "issues:read");
+    return none;
+  }
+  const reader = await readerOf(access);
+  if (reader === undefined) return none;
   const read = (limit: number) =>
     SaidSql.list(context.sql, { ...q, limit }).map((kept) => ({
       ...kept,
-      names: namesOf(context, kept),
+      names: saidTo(context, reader, kept)
+        ? namesOf(context, kept)
+        : ("hidden" as const),
     }));
   const plain = ({ names }: { readonly names: SaidNamesOps.Names }) =>
     names !== "hidden" && names.length === 0;

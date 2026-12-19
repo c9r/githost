@@ -8,8 +8,15 @@ const MAX_NAMES = 20;
 const OWNER = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?";
 const NAME = "[A-Za-z0-9._-]{1,100}";
 
-/** Not inside a word, an address's path or an email; a mention (`@owner/team`) isn't a repository. */
-const WORDS = new RegExp(`(?<![\\w./@&-])(${OWNER})/(${NAME})`, "g");
+/**
+ * Not inside a word, an address's path or an email; a mention (`@owner/team`) isn't a repository. A
+ * path from the root (`/owner/name/issues/3`) is one, as a link in the words has it, and so is one in
+ * italics or bold, whose underscores come first.
+ */
+const WORDS = new RegExp(
+  `(?<![A-Za-z0-9./@&-])(_*)/?(${OWNER})/(${NAME})`,
+  "g",
+);
 
 /** Where an address's path starts with something other than the owner. */
 const PREFIX = "(?:api/v3/repos/|api/repos/|git/)?";
@@ -30,12 +37,22 @@ function reposNamedIn(text: string, origin: string): readonly string[] {
     "gi",
   );
   const found = new Set<string>();
-  for (const pattern of [addresses, WORDS])
-    for (const [, owner, name] of text.matchAll(pattern)) {
-      const clean = bare(name ?? "");
-      if (owner !== undefined && clean !== "")
-        found.add((owner + "/" + clean).toLowerCase());
-    }
+  const add = (owner: string | undefined, name: string | undefined): void => {
+    const clean = bare(name ?? "");
+    if (owner !== undefined && clean !== "")
+      found.add((owner + "/" + clean).toLowerCase());
+  };
+  for (const [, owner, name] of text.matchAll(addresses)) add(owner, name);
+  for (const [, marks, owner, name] of text.matchAll(WORDS)) {
+    const around = marks ?? "";
+    // The underscores that close what these opened aren't the name's.
+    add(
+      owner,
+      around !== "" && name?.endsWith(around) === true
+        ? name.slice(0, -around.length)
+        : name,
+    );
+  }
   return [...found];
 }
 

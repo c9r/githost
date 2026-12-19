@@ -7,6 +7,8 @@ import migration0003 from "../../migrations/said/0003-answered.sql";
 import migration0004 from "../../migrations/said/0004-no-answered.sql";
 import migration0005 from "../../migrations/said/0005-assuming-in-words.sql";
 import namesMigration0001 from "../../migrations/said-names/0001-names.sql";
+import visibilityMigration0001 from "../../migrations/said-visibility/0001-visibility.sql";
+import type * as Repo from "../repo/repo.ts";
 import type { Removed } from "../tenant/status/status.ts";
 import type { Names } from "./said-names-ops.ts";
 import type * as Said from "./said.ts";
@@ -18,6 +20,12 @@ const migrations: readonly Migration[] = [
   { aspect: "said", version: 4, name: "no-answered", sql: migration0004 },
   { aspect: "said", version: 5, name: "assuming-in-words", sql: migration0005 },
   { aspect: "said-names", version: 1, name: "names", sql: namesMigration0001 },
+  {
+    aspect: "said-visibility",
+    version: 1,
+    name: "visibility",
+    sql: visibilityMigration0001,
+  },
 ];
 
 type SaidRow = {
@@ -32,18 +40,26 @@ type SaidRow = {
   readonly removedBy: number | null;
   readonly removedAt: number | null;
   readonly names: string | null;
+  readonly visibility: string | null;
 };
 
-/** A copy with what its words name: undefined for one kept before that was. */
+/** A copy with what its words name, and who could read the repository then: undefined for one kept before either was. */
 interface Kept {
   readonly seq: number;
   readonly said: Said.Val;
   readonly names: Names | undefined;
+  readonly visibility: Repo.Visibility | undefined;
 }
+
+const VISIBILITIES: readonly Repo.Visibility[] = [
+  "public",
+  "internal",
+  "private",
+];
 
 const COLUMNS =
   "seq, home_id AS homeId, status_id AS statusId, agent_id AS agentId, at, text, " +
-  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt, names";
+  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt, names, visibility";
 
 function fromRow(row: SaidRow): Said.Val {
   return {
@@ -75,6 +91,7 @@ const keptOf = (row: SaidRow): Kept => ({
         ? "hidden"
         : // This column's own writer, insert() below.
           (JSON.parse(row.names) as number[]),
+  visibility: VISIBILITIES.find((v) => v === row.visibility),
 });
 
 /** What an issue is in the table. */
@@ -89,7 +106,10 @@ function insert(
   sql: SqlStorage,
   agentId: number,
   def: Said.Def,
-  names: Names,
+  {
+    names,
+    visibility,
+  }: { readonly names: Names; readonly visibility: Repo.Visibility },
 ): void {
   if (select(sql, def) !== undefined) return;
   sql.exec(
@@ -97,8 +117,8 @@ function insert(
     agentId,
   );
   sql.exec(
-    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, names) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, names, visibility) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     def.homeId,
     def.statusId,
     agentId,
@@ -106,6 +126,7 @@ function insert(
     def.text,
     ...issueColumns(def.issue),
     names === "hidden" ? "" : JSON.stringify(names),
+    visibility,
   );
 }
 

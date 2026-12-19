@@ -2389,14 +2389,91 @@ describe("what agents said, over HTTP", () => {
     return list.map((x): unknown => Reflect.get(Object(x), "text"));
   };
 
-  it("keeps one from an agent with a role here and issues:write, for whoever reads the issues", async () => {
+  /** What an administrator chose: whether whoever reads the repository reads its agents' statuses. */
+  const show = async (
+    stub: DurableObjectStub<RepoDomain>,
+    publicStatuses: boolean,
+  ): Promise<number> =>
+    (await call(stub, OWNER, "PATCH", "/", { settings: { publicStatuses } }))
+      .status;
+
+  it("is for those with a role here until an administrator shows it to everyone, and never shows them what was said while they couldn't read the repository", async () => {
+    const { stub } = await repo(
+      "public",
+      fakes(
+        new Map([
+          [AGENT, "write"],
+          [MEMBER, "read"],
+        ]),
+      ),
+    );
+    const mine = await agent(AGENT);
+    const one = async (who: number | null, id: number) =>
+      (await call(stub, who, "GET", "/statuses/55/" + String(id))).status;
+    const move = async (visibility: string) =>
+      (await call(stub, OWNER, "PATCH", "/", { visibility })).status;
+    expect(await send(stub, mine, "POST", "/statuses", said(1, 7))).toEqual({
+      status: 201,
+      body: { visibility: "public", open: false, shown: true },
+    });
+    // Being public gives no role: neither a stranger nor someone signed in reads it, or is told why.
+    for (const who of [null, OTHER]) {
+      for (const q of ["", "?number=7", "?newest=true"])
+        expect(await texts(stub, who, q)).toEqual([]);
+      expect(await one(who, 1)).toBe(404);
+    }
+    for (const who of [OWNER, MEMBER]) {
+      expect(await texts(stub, who, "")).toEqual(["On 7"]);
+      expect(await one(who, 1)).toBe(200);
+    }
+    expect(await show(stub, true)).toBe(200);
+    for (const who of [null, OTHER]) {
+      expect(await texts(stub, who, "?number=7")).toEqual(["On 7"]);
+      expect(await one(who, 1)).toBe(200);
+    }
+    // Made private, and public again: off until someone chooses it again.
+    expect(await move("private")).toBe(200);
+    expect(await show(stub, true)).toBe(422);
+    await send(stub, mine, "POST", "/statuses", said(2, 8));
+    expect(await move("public")).toBe(200);
+    expect(await texts(stub, null, "")).toEqual([]);
+    expect(await show(stub, true)).toBe(200);
+    expect(await texts(stub, null, "")).toEqual(["On 7"]);
+    expect(await one(null, 2)).toBe(404);
+    expect(await texts(stub, MEMBER, "")).toEqual(["On 8", "On 7"]);
+    // One kept before githost kept who could read the repository then.
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE said SET visibility = NULL");
+      },
+    );
+    expect(await texts(stub, null, "")).toEqual([]);
+    expect(await texts(stub, MEMBER, "")).toEqual(["On 8", "On 7"]);
+    await send(stub, mine, "POST", "/statuses", said(3, 9));
+    expect(await texts(stub, null, "")).toEqual(["On 9"]);
+    expect(await show(stub, false)).toBe(200);
+    expect(await texts(stub, null, "")).toEqual([]);
+  });
+
+  it("shown on an internal repository, is for anyone signed in", async () => {
+    const { stub } = await repo("internal", fakes(new Map([[AGENT, "write"]])));
+    await send(stub, await agent(AGENT), "POST", "/statuses", said(1, 7));
+    expect(await texts(stub, OTHER, "")).toEqual([]);
+    expect(await show(stub, true)).toBe(200);
+    expect(await texts(stub, OTHER, "")).toEqual(["On 7"]);
+    expect(await texts(stub, null, "")).toBe(404);
+  });
+
+  it("keeps one from an agent with a role here and issues:write", async () => {
     const f = fakes(new Map([[AGENT, "write"]]));
     const { stub } = await repo("public", f);
+    expect(await show(stub, true)).toBe(200);
     const mine = await agent(AGENT);
     const kept = await send(stub, mine, "POST", "/statuses", said(1, 7));
     expect(kept).toEqual({
       status: 201,
-      body: { visibility: "public", shown: true },
+      body: { visibility: "public", open: true, shown: true },
     });
     // Again, as a retry would: kept once.
     await send(stub, mine, "POST", "/statuses", said(1, 7));
@@ -2460,6 +2537,7 @@ describe("what agents said, over HTTP", () => {
       ]),
     );
     const { stub, repoId } = await repo("public", f);
+    expect(await show(stub, true)).toBe(200);
     await applyDirectory(env.directory);
     // acme (901) has a public repository, a private and an internal one, an agent, and this one, web.
     const ACME = 901;
@@ -2556,12 +2634,17 @@ describe("what agents said, over HTTP", () => {
       "acme/web#7 alone",
       "acme/web#7, after acme/open#2",
       "acme/web#7, for acme/scout, in apps/web, as facebook/react#12 does",
+      "acme/web#7, after __acme/open__ and https://github.com/acme/shut",
       "acme/web#7 and " + env.PUBLIC_ORIGIN + "/acme/open/commit/abc",
     ];
     const hidden = [
       "acme/web#7, after acme/shut#2",
       "acme/web#7, after ACME/Shut:issues/x.md",
       "acme/web#7, as acme/shut has it.",
+      "acme/web#7, after [the fix](/acme/shut/issues/3)",
+      "acme/web#7, after /acme/shut/pull/2",
+      "acme/web#7, after _acme/shut#2_",
+      "acme/web#7, after __acme/shut__",
       "acme/web#7 and " + env.PUBLIC_ORIGIN + "/acme/shut/commit/abc",
       "acme/web#7, after acme/inside#2",
       // One that isn't there says nothing of which names are taken.
@@ -2594,7 +2677,7 @@ describe("what agents said, over HTTP", () => {
       "/statuses?limit=3&before=" + String(next),
     );
     expect(rest.body).toMatchObject({
-      statuses: [{ text: shown[0] }],
+      statuses: [{ text: shown[1] }, { text: shown[0] }],
       next: null,
     });
     // Its repository going private takes the words with it at the next read, with nothing told here.
@@ -2738,7 +2821,7 @@ describe("what agents said, over HTTP", () => {
     expect(await remove(home, 3, by)).toBe(204);
     expect(await remove(home, 4, by)).toBe(204);
     expect(told()).toHaveLength(2);
-    expect(await call(stub, null, "GET", "/statuses/55/1")).toMatchObject({
+    expect(await call(stub, MEMBER, "GET", "/statuses/55/1")).toMatchObject({
       status: 200,
       body: { text: "", removed: { by: AGENT } },
     });
@@ -2749,7 +2832,7 @@ describe("what agents said, over HTTP", () => {
     await send(stub, mine, "POST", "/statuses", said(restored, 7));
     expect(await remove(mine, restored)).toBe(204);
     expect(told()).toHaveLength(2);
-    const all = await call(stub, null, "GET", "/statuses");
+    const all = await call(stub, MEMBER, "GET", "/statuses");
     expect(all.body).toMatchObject({
       statuses: [
         { statusId: restored, text: "", removed: { by: AGENT } },

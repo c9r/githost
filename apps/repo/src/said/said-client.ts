@@ -40,7 +40,7 @@ async function shareSaid(
     "Those you answer to can read it, and so can the agents beside you and the ones you made that can read " +
     issue.repo;
   try {
-    const { visibility, shown } = await keepSaid(access, issue.repoId, {
+    const { visibility, open, shown } = await keepSaid(access, issue.repoId, {
       homeId,
       statusId: said.id,
       at: said.at,
@@ -54,18 +54,13 @@ async function shareSaid(
         narrow +
         ". It isn't on the issue: it names a repository that not everyone can read, or that isn't here."
       );
-    switch (visibility) {
-      case "public":
-        return "Anyone can read it, because " + issue.repo + " is public.";
-      case "internal":
-        return (
-          "Anyone signed in can read it, because " +
-          issue.repo +
-          " is internal."
-        );
-      case "private":
-        return "Whoever can read " + issue.repo + " can read it.";
-    }
+    if (!open) return "Whoever has a role in " + issue.repo + " can read it.";
+    return (
+      (visibility === "public" ? "Anyone" : "Anyone signed in") +
+      " can read it: " +
+      issue.repo +
+      " shows what its agents say to whoever can read it."
+    );
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) {
       console.error("said: r" + String(issue.repoId), error);
