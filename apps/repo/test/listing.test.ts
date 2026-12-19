@@ -2033,6 +2033,129 @@ describe("the owner's listing row", () => {
     });
   });
 
+  it("says whether its reader may call an agent's goal, as auth judges it from the chain", async () => {
+    // The person, the lead it made, and the worker the lead made.
+    for (const [id, name, chain] of [
+      [AGENT, "lead", [A.person]],
+      [CHILD, "worker", [AGENT, A.person]],
+    ] as const) {
+      await deliver(id, [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 1,
+          accountId: id,
+          login: "mona/" + name,
+          kind: "Bot",
+          ownerId: A.person,
+          name,
+        },
+        {
+          type: "account/chain",
+          seq: 2,
+          at: 2,
+          accountId: id,
+          chain: [...chain],
+        },
+      ]);
+      await within((sql) => {
+        ListingSql.setChain(sql, A.person, id, [...chain]);
+        ListingSql.setStatus(
+          sql,
+          id,
+          {
+            id: id === AGENT ? 1 : 2,
+            text: name + " spoke",
+            issue: null,
+            at: 5,
+          },
+          5,
+        );
+      });
+    }
+    await deliver(AGENT, [
+      {
+        type: "account/grant",
+        seq: 3,
+        at: 3,
+        accountId: AGENT,
+        version: 3,
+        grant: null,
+        stopped: null,
+      },
+    ]);
+    const lead = testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "agent",
+        id: AGENT,
+        login: "mona/lead",
+        owner: A.person,
+        chain: [A.person],
+        token: null,
+        credential: { kind: "token", id: "t-agent", expiresAt: null },
+        session: null,
+        grantVersion: 3,
+      },
+    });
+    let seq = 2;
+    const set = async (goal: Partial<Listing.Goal>) => {
+      seq += 1;
+      await deliver(CHILD, [
+        {
+          type: "account/goal",
+          seq,
+          at: 10 + seq,
+          accountId: CHILD,
+          state: "working",
+          sentence: "Keep main green",
+          setBy: AGENT,
+          setAt: 10,
+          claim: null,
+          lastCall: null,
+          ...goal,
+        },
+      ]);
+    };
+    const mayCall = async (seal: Promise<string>) => {
+      const res = await call("GET", "/agents/listing?sort=status", await seal);
+      expect(res.status).toBe(200);
+      const { agents } = await res.json<Listing.Page>();
+      return Object.fromEntries(agents.map((a) => [a.login, a.mayCall]));
+    };
+    // Set by the lead: the lead and the person above it may call it; nobody may call the lead's own, which has none.
+    await set({});
+    expect(await mayCall(personSeal())).toEqual({ worker: true, lead: false });
+    expect(await mayCall(lead)).toEqual({ worker: true, lead: false });
+    // Set by the person: an agent never stands over a person.
+    await set({ setBy: A.person });
+    expect(await mayCall(lead)).toMatchObject({ worker: false });
+    expect(await mayCall(personSeal())).toMatchObject({ worker: true });
+    // The lead's goal again, with the person's call standing on it: the lead may not overrule it...
+    const call_ = {
+      verdict: "not_yet" as const,
+      by: A.person,
+      at: 20,
+      reason: "One is red.",
+      evidence: [],
+    };
+    await set({ lastCall: call_ });
+    expect(await mayCall(lead)).toMatchObject({ worker: false });
+    // ...until the worker claims it again, or the goal is set again after the call.
+    await set({
+      lastCall: call_,
+      state: "says_done",
+      claim: { at: 21, evidence: [] },
+    });
+    expect(await mayCall(lead)).toMatchObject({ worker: true });
+    await set({ lastCall: call_, setAt: 30 });
+    expect(await mayCall(lead)).toMatchObject({ worker: true });
+    // A cleared goal is nobody's to call.
+    await set({ state: "cleared" });
+    expect(await mayCall(personSeal())).toMatchObject({ worker: false });
+  });
+
   it("keeps each agent's machine without moving the order, and lists them by id, a repository's alone", async () => {
     const created = (id: number, name: string, seq: number) => ({
       type: "account/created" as const,

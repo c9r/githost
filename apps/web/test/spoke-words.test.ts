@@ -18,6 +18,7 @@ const spoke = (id: number, login: string, at: number, text: string): Spoke => ({
   working: false,
   retired: false,
   trouble: null,
+  goal: null,
 });
 const of = spoke(1, "harbor/index-builder", 10, "On it.");
 

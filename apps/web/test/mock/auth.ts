@@ -79,6 +79,14 @@ export class AccountDomain {
               ? this.env.VERIFIED_BY_TOKEN
               : this.env.VERIFIED,
       );
+    // An answer to builder-1's goal goes through; any other agent's is refused.
+    if (request.method === "POST" && path === "/goal/calls")
+      return this.name === `a${2 ** 40 + 1}`
+        ? json(JSON.stringify({ goal: null, lastCall: null, mayCall: false }))
+        : new Response(JSON.stringify({ message: "Not yours to call" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          });
     // builder-1's goal, set by ada, with its brief, and x-sync's without; every other Account has none here.
     if (request.method === "GET" && path === "/goal")
       return this.name === `a${2 ** 40 + 1}`

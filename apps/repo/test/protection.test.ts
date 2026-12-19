@@ -141,6 +141,41 @@ describe("a protection rule's writes", () => {
       });
     }));
 
+  it("numbers each rule 1, 2, … for its ruleset id, never using a number again, and keeps it when the rule moves to another pattern", () =>
+    withCollab(async (access) => {
+      const { sql } = access.context;
+      const put = (pattern: string, from?: string) =>
+        ProtectionOps.putRule(
+          access,
+          admin,
+          pattern,
+          { ...write, ...(from === undefined ? {} : { from }) },
+          T0,
+        );
+      const a = await put("release/*");
+      const b = await put("main");
+      expect([a.number, b.number]).toEqual([1, 2]);
+      // An edit keeps it; a removal doesn't free it for the next.
+      expect((await put("main")).number).toBe(2);
+      ProtectionOps.removeRule(access, admin, "main", T0);
+      expect((await put("dev")).number).toBe(3);
+      // Moved to another pattern: the same number, the old pattern gone, its place kept.
+      const moved = await put("rel/*", "release/*");
+      expect(moved.number).toBe(1);
+      expect(ProtectionSql.list(sql).map((r) => [r.pattern, r.number])).toEqual(
+        [
+          ["refs/heads/rel/*", 1],
+          ["refs/heads/dev", 3],
+        ],
+      );
+      // Onto a pattern that has a rule, or from one that has none: refused, nothing written.
+      const onto = await put("dev", "rel/*").catch((e: unknown) => e);
+      expect(onto instanceof HttpError && onto.status).toBe(422);
+      const none = await put("x/*", "nothing/*").catch((e: unknown) => e);
+      expect(none instanceof HttpError && none.status).toBe(404);
+      expect(ProtectionSql.list(sql).map((r) => r.number)).toEqual([1, 3]);
+    }));
+
   it("refuses to unprotect a pattern that isn't protected", () =>
     withCollab((access) => {
       const e = thrown(() => {

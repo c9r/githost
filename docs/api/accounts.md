@@ -19,10 +19,36 @@ agents and repositories; its base role is `none`.
 | `GET /api/v3/orgs/:org`                                                                                                | anyone                                                                                                                                                                                                    | GitHub's organization, with the caller's standing in it                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `PATCH /api/v3/orgs/:org` `{"name", "description", "default_repository_permission": "none"\|"read"\|"write"\|"admin"}` | owners                                                                                                                                                                                                    | GitHub's organization settings. `name` is its display name, `description` its profile's, `null` clearing either; `default_repository_permission` is the base role every member has, kept in its audit log. The `members_can_create_*` settings take `false` (and `members_allowed_repository_creation_type` takes `"none"`), since only an organization's owners make its repositories here. Any other field, such as `billing_email`, is refused 422 and named, and nothing changes. |
 | `GET /api/orgs/:org/members?after=&limit=`                                                                             | members                                                                                                                                                                                                   | `[{"login", "role"}]` `limit` (100 when not given, and at most) after the login `after`, in the order their accounts were made. When there are more, a `Link: <…?after=&limit=>; rel="next"` header names the next page, here and on the team lists below                                                                                                                                                                                                                             |
-| `PUT /api/v3/orgs/:org/memberships/:username` `{"role": "member"\|"admin"}`, `DELETE`                                  | owners                                                                                                                                                                                                    | `admin` is an owner. `pending` while it's an invitation to accept ([Organization invitations](v3.md#organization-invitations))                                                                                                                                                                                                                                                                                                                                                        |
+| `PUT /api/v3/orgs/:org/memberships/:username` `{"role": "member"\|"admin"}`, `DELETE`                                  | owners                                                                                                                                                                                                    | `admin` is an owner; a site administrator names one [where none can act](#organizations-with-no-owner). `pending` while it's an invitation to accept ([Organization invitations](v3.md#organization-invitations))                                                                                                                                                                                                                                                                     |
 | `GET/POST /api/orgs/:org/teams?after=&limit=` `{"name", "slug"?}`                                                      | members / owners                                                                                                                                                                                          | `[{"id", "slug", "name", "members"}]`, `limit` (100 when not given, and at most) after the slug `after`, oldest first                                                                                                                                                                                                                                                                                                                                                                 |
 | `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT …/members/:login`                                         | members / owners                                                                                                                                                                                          | `[{"login", "role"}]`, `role` theirs on the team (`member` or `maintainer`), paged as teams are; members of the org only. `PUT` takes `{"role"?}`: none adds a member, or keeps the role they have. `DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` takes one out                                                                                                                                                                                                   |
 | `GET /api/v3/orgs/:org/teams/:team_slug/repos`                                                                         | members                                                                                                                                                                                                   | GitHub's repositories, each with the team's `role_name`                                                                                                                                                                                                                                                                                                                                                                                                                               |
+
+### Organizations with no owner
+
+An organization keeps at least one owner who can act: a person whose account isn't revoked. Removing
+or demoting the last of them, or their leaving, is `409`, even where a revoked owner is listed beside
+them. Revoking an account is never refused, since a stolen one has to be shut at once, so that can
+leave an organization with nobody to run it. A site administrator's part, on their own full credential:
+
+- `GET /api/admin/accounts/:login/owns-alone` → `{"organizations": [{"id", "login"}], "more",
+  "complete"}`: what revoking this person would leave without an owner. The revoke's own answer
+  ([`DELETE /api/principals/:name/token`](auth.md#delete-apiprincipalsnametoken-admin)) says it too.
+- `GET /api/admin/orgs/without-owner?cursor=` → `{"organizations": [{"id", "login"}], "next",
+  "complete"}`: every organization that has none, newest first, 100 a page.
+- `PUT /api/v3/orgs/:org/memberships/:username` `{"role": "admin"}` names an owner. They own it at
+  once, with no invitation to accept, and the organization's audit log says who named them and
+  why. An administrator may name themselves. Where any owner can act, the administrator is
+  answered as anyone outside the organization is.
+
+`complete` is `false` while some organizations' owners aren't known to the list yet, as just after the
+upgrade that brought it: one may be missing from the answer, so an empty list doesn't mean there are
+none. An organization tells its owners the next time it's used, and each read of the list asks four
+that haven't, so reading it again fills it in.
+
+If one owner is revoked in the same instant another leaves, neither may be told that the organization
+is left without one. The list shows it all the same. A revoked owner keeps their place among the
+owners, so if their account works again, they own the organization beside whoever was named.
 
 **Deleting a team** is an owner's: `DELETE /api/v3/orgs/:org/teams/:team_slug`, or the organization's
 settings. Its members' roles through it and its repository grants go with it, and a team made later
@@ -74,6 +100,15 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   failed, a turn, a wake or a start, and `detail` has the runner's or Claude Code's words), or `ended`.
   It's `null` when githost hasn't heard of one. `GET /api/v3/orgs/{org}/agents` answers the same, so
   who is asleep, stuck or gone is one call for a whole organization.
+  With `?sort=tree|changed|status`, each row also has `held_goal`, the goal it was set, or `null`:
+  `{"state", "sentence", "set_by", "set_at", "claim", "last_call", "may_call"}`.
+  - `set_by` and `last_call.by` are logins.
+  - `claim` is `{"at", "evidence"}`, the agent's word that it's done.
+  - `last_call` is `{"verdict", "by", "at", "reason"}`.
+  - `may_call` says whether you may call it done or not yet now: you stand over whoever set it, and
+    over a call that still stands, as `GET …/goal`'s `may_call`.
+  - `held_goal` is `null` with `status_withheld`, where you don't read the agent's statuses.
+  - The brief is never in a list: it's `GET …/goal`'s, for the agent's chain.
 - `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"?}` → `201 Agent` with its first
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
   `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
