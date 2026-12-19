@@ -41,6 +41,8 @@ const KINDS: Record<string, IconName | null> = {
   moved: "table", reordered: "table",
   // Sub-issues, on each end: the other issue by number.
   sub_issue_added: "list-unordered", sub_issue_removed: "list-unordered", parent_issue_added: "list-unordered", parent_issue_removed: "list-unordered",
+  // Issue dependencies, on each end: the other issue by number.
+  blocked_by_added: "blocked", blocked_by_removed: "blocked", blocking_added: "blocked", blocking_removed: "blocked",
   // Issue types: the organization's type, by name now and before.
   issue_type_added: "issue-opened", issue_type_changed: "issue-opened", issue_type_removed: "issue-opened",
   added_to_merge_queue: "git-merge", removed_from_merge_queue: "git-merge", auto_merge_disabled: "git-merge", auto_merge_refused: "git-merge",
@@ -126,6 +128,10 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "sub_issue_removed" && e.related && <>removed the sub-issue <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "parent_issue_added" && e.related && <>made this a sub-issue of <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "parent_issue_removed" && e.related && <>removed this as a sub-issue of <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
+      {ev === "blocked_by_added" && e.related && <>marked this as blocked by <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
+      {ev === "blocked_by_removed" && e.related && <>marked this as no longer blocked by <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
+      {ev === "blocking_added" && e.related && <>marked this as blocking <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
+      {ev === "blocking_removed" && e.related && <>marked this as no longer blocking <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "issue_type_added" && e.issue_type && <>added the <strong>{e.issue_type.name}</strong> type</>}
       {ev === "issue_type_changed" && e.issue_type && <>changed the type from <strong>{e.issue_type.from}</strong> to <strong>{e.issue_type.name}</strong></>}
       {ev === "issue_type_removed" && e.issue_type && <>removed the <strong>{e.issue_type.from ?? "issue"}</strong> type</>}

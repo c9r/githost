@@ -73,6 +73,7 @@ import { unwatch, watch } from "./watch-tools.ts";
 import {
   projectAddField,
   projectAddItem,
+  projectArchived,
   projectSaveView,
   projectSetItem,
   projectView,
@@ -110,6 +111,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   promote,
   projects,
   projectView,
+  projectArchived,
   projectAddField,
   projectAddItem,
   projectSetItem,

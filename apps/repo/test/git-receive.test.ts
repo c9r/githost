@@ -1234,7 +1234,7 @@ describe("RepoService POST /git/receive", () => {
             text: expect.stringMatching(
               /^githost keeps the replaced commits until \w+ \d+, \d{4}, and anyone who can read this repository can still get them$/,
             ) as unknown,
-            path: "/log",
+            path: "/activity",
           },
           {
             text: "If they held a secret, change it first, then have an administrator remove them for good",
@@ -1579,11 +1579,11 @@ describe("RepoService POST /git/receive", () => {
           "SELECT pushed_at AS pushedAt FROM repo",
         )
         .one().pushedAt,
-      // What the payer's Tenant is sent for the push: the facts with pushedAt (from the ref write),
-      // then the feed row.
+      // What the payer's Tenant is sent for the push: the facts with pushedAt and that the default
+      // branch has no finished checks (from the ref write), then the feed row.
       replicated: s
         .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 2",
+          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 3",
         )
         .toArray()
         .map((r): unknown => JSON.parse(r.event))
@@ -1617,6 +1617,7 @@ describe("RepoService POST /git/receive", () => {
         refs: 1,
         openPulls: 0,
       },
+      { type: "repo/checks", checks: { state: "none" } },
       { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
     ]);
     await drain(r.repoId);

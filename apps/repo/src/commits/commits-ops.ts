@@ -763,7 +763,7 @@ async function commitFiles(
       "conflict",
       "other pushes to " +
         req.branch +
-        " kept landing first, so nothing was committed; try again",
+        " kept arriving first, so nothing was committed; try again",
     );
   }
 }

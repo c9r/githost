@@ -2,7 +2,7 @@
 // code or grant is managed only by auth's service scope acting for the person (consent, Settings →
 // Connections), which it does for a person signed in on the web: no token of any kind, full,
 // fine-grained, an agent's or a connector's, grants or lists connections. The exchange takes the
-// code or refresh token as its bearer.
+// code or refresh token as its bearer, and a client gives back its own token the same way.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -65,6 +65,23 @@ async function postToken(
   );
 }
 
+/** POST /connector/revoke: a client gives back its access or refresh token (the bearer). */
+async function postRevoke(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { caller } = access;
+  const body = ConnectorOps.parseRevokeBody(await AccountOps.readJson(request));
+  if (caller.kind === "raw")
+    await ConnectorOps.giveBack(
+      access.context,
+      caller.credential,
+      body,
+      Date.now(),
+    );
+  return new Response(null, { status: 204 });
+}
+
 /** GET /connector/grants: the connections that stand. */
 function getGrants(access: Account.ContextAccess): Response {
   requireAuthForPerson(access);
@@ -78,4 +95,4 @@ function deleteGrant(access: Account.ContextAccess, id: string): Response {
   return new Response(null, { status: 204 });
 }
 
-export { deleteGrant, getGrants, postCodes, postToken };
+export { deleteGrant, getGrants, postCodes, postRevoke, postToken };

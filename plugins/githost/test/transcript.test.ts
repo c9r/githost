@@ -858,8 +858,8 @@ void describe("sending a session's transcript", () => {
     await begin(w, ship, "n1", RUN);
     w.write(
       line("user", {
-        cwd: "/Users/ada/kiosk",
-        ...message("/Users/ada/kiosk/a.ts ~/.claude/projects/-Users-ada-kiosk"),
+        cwd: "/Users/ada/kiosk", // paths-ok: a made-up home, what hideHome masks
+        ...message("/Users/ada/kiosk/a.ts ~/.claude/projects/-Users-ada-kiosk"), // paths-ok: a made-up home, what hideHome masks
       }),
     );
     await ship.ship(N1);
@@ -886,7 +886,7 @@ void describe("sending a session's transcript", () => {
     assert.equal(hideHome(device, win), "\\\\?\\~\\x");
     const share = "\\\\server\\ada";
     assert.equal(hideHome(JSON.stringify(share + "\\x"), share), '"~\\\\x"');
-    assert.equal(hideHome("C:/Users/ada/x", win), "~/x");
+    assert.equal(hideHome("C:/Users/ada/x", win), "~/x"); // paths-ok: a made-up home, what hideHome masks
     assert.equal(hideHome("C:%5C%5CUsers%5C%5Cada", win), "~");
     assert.equal(hideHome("/a", ""), "/a");
     // Nested JSON doubles its backslashes at every level: a long run mustn't stall the session.
@@ -895,11 +895,11 @@ void describe("sending a session's transcript", () => {
     for (const home of ["/Users/ada", win, share])
       assert.equal(hideHome(run + "x", home), run + "x");
     assert.equal(
-      hideHome("\\".repeat(300_000) + "/Users/ada/x", "/Users/ada"),
+      hideHome("\\".repeat(300_000) + "/Users/ada/x", "/Users/ada"), // paths-ok: a made-up home, what hideHome masks
       "~/x",
     );
     assert.ok(performance.now() - began < 10_000);
-    assert.equal(hideHome("/home/a-b.c/x", "/home/a-b.c"), "~/x");
+    assert.equal(hideHome("/home/a-b.c/x", "/home/a-b.c"), "~/x"); // paths-ok: a made-up home, what hideHome masks
   });
 
   void test("a path that's a key has the home folder hidden, and the line is still JSON", async () => {
@@ -907,8 +907,8 @@ void describe("sending a session's transcript", () => {
     const ship = new Shipper(w.dock);
     await begin(w, ship, "n1", RUN);
     const input = {
-      "/Users/ada/x": 1,
-      nested: JSON.stringify({ "/Users/ada/y": 'said "/Users/ada"' }),
+      "/Users/ada/x": 1, // paths-ok: a made-up home, what hideHome masks
+      nested: JSON.stringify({ "/Users/ada/y": 'said "/Users/ada"' }), // paths-ok: a made-up home, what hideHome masks
       lines: "a\n/Users/ada\\/Users/ada",
     };
     w.write(

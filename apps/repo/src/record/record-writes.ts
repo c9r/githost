@@ -189,7 +189,8 @@ function note(
     at: now,
     author: { name: caller.login, email: "" },
   };
-  const who = (): Record_.Who => ({
+  // githost committed it for the caller, who is who said it (the ref write's row says so too).
+  const credit = (): Record_.Who => ({
     accountId: caller.id,
     name: caller.login,
   });
@@ -238,7 +239,7 @@ function note(
         ...(f.added ? { added_by: commit } : {}),
         changed_by: commit,
       };
-      RecordOps.put(sql, "record_files", file, "noted", who, now);
+      RecordOps.put(sql, "record_files", file, "noted", credit, now);
     }
     // A new issue can be the parent another names from the top.
     RecordSql.settleParents(sql);
