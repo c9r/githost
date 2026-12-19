@@ -9,7 +9,8 @@ import migration0001 from "../../migrations/forks/0001-forks.sql";
 import migration0002 from "../../migrations/forks/0002-outgoing.sql";
 import migration0003 from "../../migrations/forks/0003-held.sql";
 import migration0004 from "../../migrations/forks/0004-made-by.sql";
-import migration0005 from "../../migrations/forks/0005-head-told.sql";
+import migration0005 from "../../migrations/forks/0005-reserved.sql";
+import migration0006 from "../../migrations/forks/0006-head-told.sql";
 import pullHeads0001 from "../../migrations/fork-pull-heads/0001-fork-pull-heads.sql";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -20,7 +21,8 @@ const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
   { aspect: "forks", version: 3, name: "held", sql: migration0003 },
   { aspect: "forks", version: 4, name: "made-by", sql: migration0004 },
-  { aspect: "forks", version: 5, name: "head-told", sql: migration0005 },
+  { aspect: "forks", version: 5, name: "reserved", sql: migration0005 },
+  { aspect: "forks", version: 6, name: "head-told", sql: migration0006 },
   {
     aspect: "fork-pull-heads",
     version: 1,
