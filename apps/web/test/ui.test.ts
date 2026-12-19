@@ -4320,6 +4320,16 @@ void describe("server rendering", () => {
       /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/,
     );
     assert.match(privileges, /href="\/orgs\/acceptance\/settings\/audit-log"/);
+    // The audit log: everyone and every team by name, and only what moved, in words.
+    const log = await get("/orgs/acceptance/settings/audit-log");
+    for (const said of [
+      "ada took team core’s Write on acceptance/atlas away",
+      "hopper got Read on acceptance/atlas by accepting an invitation",
+      "hopper accepted an invitation to acceptance/atlas",
+      "feature/*",
+    ])
+      assert.ok(log.includes(said), said);
+    assert.doesNotMatch(log, /refs\/heads\/feature|account \d+/);
     await done(
       await post("/orgs/acceptance/settings/member-privileges", {
         role: "write",
@@ -4711,6 +4721,29 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a comment box reads how an agent it mentions stands, signed in by the page's cookie", async () => {
+    const read = (agent: string, repo = "acceptance/atlas", cookie = true) =>
+      fetch(`${base}/-/read/reach?${new URLSearchParams({ agent, repo })}`, {
+        headers: cookie ? { cookie: `githost_session=${SESSION}` } : {},
+      });
+    const r = await read("ada/builder-1");
+    assert.equal(r.status, 200);
+    const got = (await r.json()) as Record<string, unknown>;
+    assert.equal(got.login, "ada/builder-1");
+    assert.equal(got.state, "working");
+    assert.equal(got.owner, "ada");
+    assert.equal(got.manage, true);
+    // A bare name is the repository owner's agent: acceptance has none of that name.
+    assert.equal((await read("builder-1")).status, 404);
+    // A repository that isn't there has no answer, a bare name is no repository, a stranger no read.
+    assert.equal((await read("ada/builder-1", "acceptance/none")).status, 404);
+    assert.equal((await read("ada/builder-1", "atlas")).status, 400);
+    assert.equal(
+      (await read("ada/builder-1", "acceptance/atlas", false)).status,
+      401,
+    );
+  });
+
   void test("Agents reads the team a person answers for: what's ready for them, what's going wrong, what landed, and the team; for an administrator everyone", async () => {
     const getAs = async (path: string, session: string) =>
       (
@@ -4779,12 +4812,19 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}; agents_seen=1.1` },
     });
     assert.match(await later.text(), /Since your last visit: \d+ landed/);
+    // ada stopped ledger-bot: the team says so, with her reason, and Going wrong doesn't list it.
+    assert.match(
+      mine.slice(mine.indexOf('id="team-h"')),
+      /href="\/agents\/ada\/ledger-bot"[\s\S]*?ada stopped it: the ledger moved to books/i,
+    );
+    assert.match(mine, /1 stopped by choice/);
     // A conflicting pull request asks its agent to rebase: a comment on it that mentions the agent,
     // posted as the page draws the form, and back here with what it did.
     const wrongPart = mine.slice(
       mine.indexOf('id="wrong-h"'),
       mine.indexOf('id="landed-h"'),
     );
+    assert.doesNotMatch(wrongPart, /ledger-bot/);
     const form =
       /<form method="post" action="(\/acceptance\/atlas\/pull\/4)"[\s\S]*?<\/form>/.exec(
         wrongPart,

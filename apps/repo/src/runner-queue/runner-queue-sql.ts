@@ -8,7 +8,7 @@ import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
 import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
-import migration0009 from "../../migrations/runner-queue/runner/0009-left.sql";
+import left0001 from "../../migrations/runner-queue/runner-left/0001-left.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { Migration } from "@githost/lib/migrate";
@@ -23,7 +23,9 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 6, name: "asked", sql: migration0006 },
   { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
   { aspect: "runner-queue", version: 8, name: "disk", sql: migration0008 },
-  { aspect: "runner-queue", version: 9, name: "left", sql: migration0009 },
+  // An aspect of its own, so no other branch's next number on `runner-queue` can be taken for it. It
+  // changes only this table.
+  { aspect: "runner-left", version: 1, name: "left", sql: left0001 },
 ];
 
 type RunnerRow = {

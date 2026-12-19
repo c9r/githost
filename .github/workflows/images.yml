@@ -8,9 +8,11 @@
 # image uses it; otherwise it builds the image itself with Docker, under the same tag. When the tag
 # is already in the registry, nothing is rebuilt.
 #
-# GitHub's copy of the repository builds them, on machines that are free for a public repository. A
-# githost instance builds only when started by hand: its job containers have Docker and sudo, so a step
-# starts the daemon.
+# It runs where main is pushed on githost, whose job containers have Docker and sudo, so a step
+# starts the daemon. GitHub's copy of the repository builds only when started by hand (a fallback):
+# githost's own runs have built every image since run 270, and check out a commit main has moved
+# past since the 2026-12-16 deploy of readable-1 and scan-turn-1 (githost#28). Wherever an image is
+# built first, a later run finds its tag and builds nothing.
 #
 # Secrets: CLOUDFLARE_IMAGES_TOKEN, an API token for the account that may generate push
 # credentials for its registry, and CLOUDFLARE_ACCOUNT_ID. Without them nothing is pushed, and the
@@ -45,7 +47,7 @@ permissions:
 
 jobs:
   image:
-    if: github.server_url == 'https://github.com' || github.event_name == 'workflow_dispatch'
+    if: github.server_url != 'https://github.com' || github.event_name == 'workflow_dispatch'
     # On githost, the largest machine (4 vCPU, 12 GiB): the agent images compile githostd in release
     # while npm installs Claude Code beside it, which on the default's 1 vCPU and 6 GiB took 10–19
     # minutes and may have run out of memory (runs 880, 890). GitHub's copy keeps its own runner.

@@ -37,6 +37,8 @@ const CODE: Tokens[] = [
   .path a { color: var(--fg-accent); text-decoration: none; }
   .path strong { color: var(--fg-default); font-weight: var(--fw-semibold); }
   .mod :global(.fh) { position: static; }
+  /* No fade at the code's edge: it says there's more to scroll to, and a picture doesn't scroll. */
+  .mod .body { mask-image: none; animation: none; }
   @media (max-width: 63.99rem) { .mod table.code { font-size: 0.72rem; } }
   @media (min-width: 44rem) { .mod > div { zoom: 0.85; } }
   @media (max-width: 23.99rem) { .mod table.code { font-size: 0.66rem; } }

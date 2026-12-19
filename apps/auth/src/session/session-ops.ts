@@ -47,8 +47,8 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
-import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
+import * as BudgetToldOps from "../budget/budget-told-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as EndingOps from "../credential/ending-ops.ts";
@@ -238,10 +238,7 @@ function parseHeardBody(body: unknown): Session.HeardBody {
   return { at: body.at };
 }
 
-/** PUT /session/listed's body. */
-/** The longest goal a list keeps: a repository's full name and an issue file's path. */
-const MAX_GOAL_KEY = 1024;
-
+/** PUT /session/listed's body: what the runner's placement needs, and nothing else. */
 function parseListedBody(body: unknown): Session.ListedBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { agentId, generation, compact, runner } = body;
@@ -264,75 +261,15 @@ function parseListedBody(body: unknown): Session.ListedBody {
     !(compact.session === null || typeof compact.session === "string")
   )
     throw invalid("compact: {state, since, session}");
-  const budget = body.budget === null ? null : Budget.readState(body.budget);
-  if (budget === undefined)
-    throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
-  // Absent from an agent that told its list before goals were listed: none.
-  const goal = body.goal ?? null;
-  if (goal !== null && (typeof goal !== "string" || goal.length > MAX_GOAL_KEY))
-    throw invalid("goal: what it's on, or null");
-  const stop = parseListedStop(body.stop ?? null);
   return {
     agentId,
     generation,
-    stop,
     compact: {
       state: compact.state,
       since: compact.since,
       session: compact.session,
     },
     runner,
-    usage: parseListedUsage(body.usage),
-    budget,
-    goal,
-  };
-}
-
-/** PUT /session/listed's stop: {at, by, rank, why}, or null (absent from an older agent: none). */
-function parseListedStop(value: unknown): Session.ListedStop | null {
-  if (value === null) return null;
-  if (
-    !Session.isRecord(value) ||
-    !isTime(value.at) ||
-    typeof value.by !== "string" ||
-    !(
-      value.rank === "agent" ||
-      value.rank === "person" ||
-      value.rank === "owner"
-    ) ||
-    typeof value.why !== "string" ||
-    value.why.length > Stop.MAX_WHY
-  )
-    throw invalid("stop: {at, by, rank, why} or null");
-  return { at: value.at, by: value.by, rank: value.rank, why: value.why };
-}
-
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
-/** PUT /session/listed's usage: its tokens, and what its live session is doing; or null. */
-function parseListedUsage(value: unknown): Session.Listed | null {
-  if (value === null) return null;
-  const tokens = Session.isRecord(value) ? value.tokens : undefined;
-  const activity = Session.isRecord(value) ? value.activity : undefined;
-  const since = Session.isRecord(value) ? value.activitySince : undefined;
-  if (
-    !Session.isRecord(tokens) ||
-    !isCount(tokens.uncached) ||
-    !isCount(tokens.cached) ||
-    !isCount(tokens.output) ||
-    !(activity === null || activity === "working" || activity === "idle") ||
-    !(since === null || isTime(since))
-  )
-    throw invalid("usage: {tokens, activity, activitySince} or null");
-  return {
-    tokens: {
-      uncached: tokens.uncached,
-      cached: tokens.cached,
-      output: tokens.output,
-    },
-    activity,
-    activitySince: since,
   };
 }
 
@@ -387,18 +324,23 @@ async function requireMayRun(
  * owner of its organization (1), or a deputy of it (2), as may read its budget. 404 otherwise.
  */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
+  if (!(await isReader(access))) throw notFound();
+}
+
+/** Whether the caller may read its sessions, as requireReader judges it (2 calls at most). */
+async function isReader(access: Account.ContextAccess): Promise<boolean> {
   const { context } = access;
-  if (context.entity.type !== "Bot") throw notFound();
-  if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
+  if (context.entity.type !== "Bot") return false;
+  if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access))
+    return true;
   // Its chain, or else an owner of its organization, who may start, stop and fund it (1 either way).
   const chain = chainOf(context);
   const principal = AccountOps.principalOf(access);
-  if (principal !== undefined && chain.includes(principal.id)) {
-    if (await AccountOps.isChainMember(access, chain)) return;
-  } else if (await AccountOps.isOrgOwner(access)) return;
+  if (principal !== undefined && chain.includes(principal.id))
+    return await AccountOps.isChainMember(access, chain);
+  if (await AccountOps.isOrgOwner(access)) return true;
   // A deputy may start, stop and fund it, so it reads how its sessions went (DeputyOps, 2).
-  else if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
-  throw notFound();
+  return (await DeputyOps.deputyOf(access, Date.now())) !== undefined;
 }
 
 /** A service caller acting for `id`, by id: the queue consumers' and the agents' own messages. */
@@ -506,10 +448,59 @@ function recompact(context: Account.Context): void {
     return;
   SessionSql.writeCompact(sql, accountId, next);
   relist(context);
+  recordRun(context, next);
 }
 
 /**
- * The owner is to hear the agent again (its compact state, usage or budget changed): the listed
+ * Tell the agent's home Tenant its run (account/run): its compact state and what its live session
+ * is on, where either changes. The listing row's run until step 5's run transitions replace it.
+ */
+function recordRun(context: Account.Context, compact: Session.Compact): void {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  const now = Date.now();
+  StreamOps.record(
+    context,
+    {
+      type: "account/run",
+      accountId: agent.accountId,
+      state: compact.state,
+      since: compact.since,
+      session: compact.session,
+      goal:
+        live === undefined || live.goal === null
+          ? null
+          : Session.goalKey(live.goal),
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
+ * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream. No
+ * call here.
+ */
+function retell(access: Account.ContextAccess): void {
+  const { context } = access;
+  const { accountId, type, ownerId } = context.entity;
+  if (type !== "Bot") throw notFound();
+  requireActingFor(access, ownerId);
+  context.storage.transactionSync(() => {
+    relist(context);
+    recordRun(
+      context,
+      Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
+    );
+    BudgetToldOps.retell(context);
+    AgentsOps.retellStop(context, Date.now());
+  });
+}
+
+/**
+ * The owner is to hear where the agent's live session runs (its compact state changed): the listed
  * mark is set and the generation goes up, and the one session/listed message is queued if the mark
  * wasn't set. Call it in the transaction of the change. Nothing for an account that isn't an agent.
  */
@@ -521,42 +512,6 @@ function relist(context: Account.Context): void {
       { type: "session/listed" },
       { priority: Queue.PRIORITY_BACKGROUND },
     );
-}
-
-/**
- * What the owner's list shows of the agent: all it has used, what its live session is doing, and its
- * budget (1 call for each budget it has spent from but its own). Nothing until it has used any.
- */
-async function listedUse(
-  context: Account.Context,
-  live: Session.Val | undefined,
-): Promise<Pick<Session.ListedBody, "usage" | "budget">> {
-  const used = await BudgetSpendOps.usedOf(context, crypto.randomUUID(), {
-    by: "total",
-  });
-  const state = BudgetOps.shownState(context, used);
-  const doing =
-    live === undefined || live.doing === null
-      ? { activity: null, activitySince: null }
-      : activityOf(live.doing, live);
-  return {
-    usage:
-      used.length === 0 && doing.activity === null
-        ? null
-        : {
-            tokens: used.reduce<Session.Tokens>(
-              (sum, u) => ({
-                uncached: sum.uncached + u.uncached,
-                cached: sum.cached + u.cached,
-                output: sum.output + u.output,
-              }),
-              { uncached: 0, cached: 0, output: 0 },
-            ),
-            activity: doing.activity,
-            activitySince: doing.activitySince,
-          },
-    budget: state.budget === null && state.spent === 0 ? null : state,
-  };
 }
 
 /**
@@ -2366,8 +2321,17 @@ async function setGoal(
           set: set.goal !== null,
         },
       });
-    // Its owner's list shows what it's on.
-    if (set !== undefined) relist(context);
+    // Its owner's listing shows what it's on: told when that changed.
+    if (
+      set !== undefined &&
+      Session.goalKey(set.goal) !== Session.goalKey(live.goal)
+    )
+      recordRun(
+        context,
+        Session.compactOfRow(
+          SessionSql.ensureState(context.sql, agent.accountId),
+        ),
+      );
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {
         kind: "goal",
@@ -2893,10 +2857,10 @@ function withLink<V extends Session.View>(
 }
 
 /**
- * GET /session/reach: the agent as a comment box sees it, for a front acting on a viewer's seal (no
- * calls). The front has judged the viewer may read the comment's repository; this says only what
- * the agent's own rows hold, and `manage` from the seal. 404 for a retired or revoked agent, or
- * no viewer.
+ * GET /session/reach: the agent as a comment box sees it, for a front acting on a viewer's seal: what
+ * its own rows hold, `manage` from the seal, and whether the viewer reads its sessions anywhere
+ * (`sees`, 2 calls at most). To anyone else the front shows it only where the agent works, on a
+ * repository they both reach. 404 for a retired or revoked agent, or no viewer.
  */
 async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
   const { context } = access;
@@ -2925,6 +2889,7 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
     manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),
+    sees: await isReader(access),
   };
 }
 
@@ -3979,21 +3944,15 @@ const isFinalRefusal = (error: unknown): boolean =>
   error.status !== 429;
 
 /**
- * The session/listed message, at the agent: tell its owner its compact state, the runner its live
- * session is on, its usage and its budget, as they stand when this runs (1). Must not be lost: the listed mark stays set until the owner has the generation
+ * The session/listed message, at the agent: tell its owner its compact state and the runner its live
+ * session is on, as they stand when this runs (1), for the owner's RunnerPlacement alone. It retires
+ * with step 5/6, when placement moves onto run transitions: its state for the owner's lists is the
+ * home Tenant's (account/run, account/spend, account/grant), so no field goes back on it. Must not be lost: the listed mark stays set until the owner has the generation
  * this told, so a push that fails stays pending. The mark clears only when the PUT landed (or was
  * refused for good, as a 404 for an owner that doesn't list it) and the generation is still the one
  * sent; else this queues its own successor (now after a change meanwhile, with backoff after a
  * failure). Never throws. `attempt` counts the failures before it.
  */
-/** The stop that stands on the agent, as its owner's list keeps it; null when none. */
-function listedStop(context: Account.Context): Session.ListedStop | null {
-  const mark = StopOps.markOf(context);
-  return mark === undefined
-    ? null
-    : { at: mark.at, by: mark.by.login, rank: mark.by.rank, why: mark.why };
-}
-
 async function tellListed(
   context: Account.Context,
   attempt: number,
@@ -4013,25 +3972,12 @@ async function tellListed(
       },
     );
   };
-  let use: Awaited<ReturnType<typeof listedUse>>;
-  try {
-    use = await listedUse(context, SessionSql.selectLive(sql, agent.accountId));
-  } catch (error) {
-    console.error("session/listed: what it used", agent.accountId, error);
-    return tellLater(false);
-  }
   const live = SessionSql.selectLive(sql, agent.accountId);
   const body: Session.ListedBody = {
     agentId: agent.accountId,
     generation: row.listedGeneration,
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
-    ...use,
-    goal:
-      live === undefined || live.goal === null
-        ? null
-        : Session.goalKey(live.goal),
-    stop: listedStop(context),
   };
   let told: boolean;
   try {
@@ -4120,9 +4066,9 @@ async function tellLine(
 // ---- At the owner
 
 /**
- * PUT /session/listed: an agent of this owner's told its compact state, usage and budget (auth
- * `session`, for that agent). Unless a newer generation is here: kept, with where its live session runs
- * (RunnerPlacement), or that it runs nowhere.
+ * PUT /session/listed: an agent of this owner's told its compact state and runner (auth `session`,
+ * for that agent). Unless a newer generation is here: where its live session runs (RunnerPlacement),
+ * or that it runs nowhere.
  */
 function putListed(
   access: Account.ContextAccess,
@@ -4136,7 +4082,8 @@ function putListed(
   if (owned === undefined || !owned.made) throw notFound();
   const accountId = context.entity.accountId;
   context.storage.transactionSync(() => {
-    if (AgentsSql.putListing(context.sql, body, now) !== true) return;
+    if (!AgentsSql.putGeneration(context.sql, body.agentId, body.generation))
+      return;
     if (body.runner === null)
       RunnerSql.unplace(context.sql, accountId, body.agentId);
     else
@@ -4170,6 +4117,7 @@ export {
   parseWakeCheckBody,
   putListed,
   relist,
+  retell,
   sessionHeard,
   parseRemoveBody,
   removeFolder,
