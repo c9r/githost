@@ -85,11 +85,13 @@ export async function run(t: Helpers): Promise<void> {
     from: Agent,
     tool: string,
     args: Record<string, unknown>,
-  ): Promise<void> => {
+  ): Promise<string> => {
     const s = await session(t.BASE, from.token);
     try {
       const r = await s.client.callTool({ name: tool, arguments: args });
-      assert.notEqual(r.isError, true, JSON.stringify(r.content));
+      const said = JSON.stringify(r.content);
+      assert.notEqual(r.isError, true, said);
+      return said;
     } finally {
       await s.client.close();
     }
@@ -193,7 +195,12 @@ export async function run(t: Helpers): Promise<void> {
       assert.equal(j, null);
       assert.deepEqual(await holds(none), ["mention"]);
 
-      await told(theirs, "send", { to: none.login, text: "Do this too." });
+      const answer = await told(theirs, "send", {
+        to: none.login,
+        text: "Do this too.",
+      });
+      say("3. what send answers another owner's agent", answer);
+      assert.match(answer, /may not read this right away/);
       j = await job(NO_WAKE_S);
       say("3. asleep, another owner's agent's message", {
         job: j,
@@ -206,6 +213,11 @@ export async function run(t: Helpers): Promise<void> {
       j = await job(30);
       say("5. the same issue, then someone who writes there", { job: j });
       assert.equal(j?.kind, "wake");
+      const inside = await told(waits, "send", {
+        to: none.login,
+        text: "From the same owner.",
+      });
+      assert.doesNotMatch(inside, /right away/);
     },
   );
 
