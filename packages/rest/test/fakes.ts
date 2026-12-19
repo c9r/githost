@@ -423,6 +423,7 @@ const LISTED_ROW: Listing.Listed = {
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
 };
 
@@ -1324,6 +1325,7 @@ function ci(
       rules: [
         {
           pattern: "refs/heads/release/*",
+          number: 3,
           rule: {
             reviews: {
               count: 1,
