@@ -1,9 +1,12 @@
 // Engine fakes for the Repo Domain's ports: `noEngine` for tests that never reach the engine (a
 // call fails the test), and `engineAnswering` for those that do, recording each call.
-import type {
-  CodeAction,
-  CodeActions,
-  Granted,
+import {
+  type CodeAction,
+  type CodeActions,
+  type Granted,
+  type JobRequest,
+  type RootsRead,
+  rootsDigest,
 } from "@githost/engine/contract";
 import type * as Engine from "../../src/repo/engine-port.ts";
 
@@ -138,5 +141,35 @@ function engineHooks(calls: EngineCall[]): Engine.Port {
   };
 }
 
+/**
+ * What an engine's report says of the roots each job was given (engine.ts RootsRead), by job id:
+ * kept by `attest` at the job's start, as EngineDomain keeps it, for a fake report to carry.
+ */
+const attested = new Map<string, RootsRead>();
+
+/** Keep what the job `req` starts will say of its roots, when it has them (a scan, rewrite or check). */
+async function attest(req: JobRequest): Promise<void> {
+  const { job } = req;
+  if (job.kind === "scan" || job.kind === "rewrite" || job.kind === "check")
+    attested.set(req.job_id, {
+      key: job.roots.key,
+      count: job.roots.count ?? null,
+      digest: await rootsDigest(job.roots),
+    });
+}
+
+/** The `roots` a report for the job `jobId` carries, if it was given any. */
+function rootsRead(jobId: string): { roots?: RootsRead } {
+  const read = attested.get(jobId);
+  return read === undefined ? {} : { roots: read };
+}
+
 export type { EngineCall };
-export { noEngine, engineAnswering, engineHooks, enginePacks };
+export {
+  noEngine,
+  engineAnswering,
+  engineHooks,
+  enginePacks,
+  attest,
+  rootsRead,
+};

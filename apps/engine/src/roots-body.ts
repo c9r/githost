@@ -10,13 +10,15 @@ const OID = /^[0-9a-f]{40}$/;
  * time, so nothing holds the list. With a `delta`, the stored ids it removes are left out, its
  * visible ids follow the object's first `delta.base` lines (those a clone may reach), and its kept
  * ids follow the rest: only the delta is held. A line that isn't an object id, an object that ends
- * inside a line, or one shorter than `delta.base`, fails the stream, and with it the job.
+ * inside a line, one shorter than `delta.base`, or a list of other than `count` roots when it's
+ * given, fails the stream, and with it the job.
  */
 function rootsBody(
   stored: ReadableStream<Uint8Array>,
   body: Record<string, unknown>,
   rootsKey: string,
   delta?: RootsDelta,
+  count?: number,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -27,9 +29,11 @@ function rootsBody(
   let first = true;
   let line = 0;
   let shown = delta === undefined;
+  let sent = 0;
   const ids = (list: readonly string[]): string => {
     let out = "";
     for (const id of list) {
+      sent++;
       out += (first ? '"' : ',"') + id + '"';
       first = false;
     }
@@ -70,7 +74,13 @@ function rootsBody(
         throw new Error(
           `${rootsKey} lists ${String(line)} roots, fewer than its ${String(shownAt)} visible`,
         );
-      c.enqueue(encoder.encode(showAdded() + ids(delta?.kept ?? []) + "]}"));
+      const tail = showAdded() + ids(delta?.kept ?? []);
+      // A list of another length than the Repo counted is never walked: the job fails.
+      if (count !== undefined && sent !== count)
+        throw new Error(
+          `${rootsKey} with its delta gives ${String(sent)} roots, not the ${String(count)} the job was sent`,
+        );
+      c.enqueue(encoder.encode(tail + "]}"));
     },
   });
   return stored.pipeThrough(roots);

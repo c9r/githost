@@ -134,6 +134,7 @@ async function start(
   if (started === undefined) return;
   const { job, packs } = started;
   try {
+    await ReclaimOps.noteRootsSent(context, message.jobId, job);
     const granted = await grantFor(context, "job", null, packs);
     const accepted = await context.ports.engine.startJob({
       ...granted,

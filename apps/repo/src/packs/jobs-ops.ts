@@ -322,7 +322,8 @@ function recordReport(
         type: "validation",
         message: `job ${jobId} is a ${job.kind}, not a ${report.kind}`,
       });
-    if (!PacksSql.reportJob(sql, jobId, JSON.stringify(report.result)))
+    const result = heldToRoots(job, report);
+    if (!PacksSql.reportJob(sql, jobId, JSON.stringify(result)))
       return job.state;
     QueueSql.enqueue<SwapMessage>(
       sql,
@@ -332,6 +333,44 @@ function recordReport(
     );
     return "reported";
   });
+}
+
+/**
+ * A scan's, rewrite's or check's result, held to the roots it was sent: unless the report says the
+ * engine was given exactly those (the object, the count and the digest), it's taken as a failure, so
+ * nothing is swapped in from it. An engine from before it says nothing, and an EngineDomain that
+ * read the object and not its delta can't say the same: either way the job is refused and tried
+ * again, rather than drop what the delta adds (a push between the stored list and the job).
+ */
+function heldToRoots(
+  job: PacksSql.JobVal,
+  report: PackJobReport,
+): PackJobReport["result"] {
+  const { result } = report;
+  if (
+    !result.ok ||
+    (job.kind !== "scan" && job.kind !== "rewrite" && job.kind !== "check")
+  )
+    return result;
+  const sent = job.rootsSent;
+  const read = report.roots;
+  if (sent === null)
+    return { ok: false, error: "its roots weren't recorded as sent" };
+  if (read === undefined)
+    return {
+      ok: false,
+      error: "the engine didn't say which roots it was given",
+    };
+  if (
+    read.key !== sent.key ||
+    read.count !== sent.count ||
+    read.digest !== sent.digest
+  )
+    return {
+      ok: false,
+      error: `the engine was given other roots (${read.key}, ${String(read.count)}) than it was sent (${sent.key}, ${String(sent.count)})`,
+    };
+  return result;
 }
 
 /**

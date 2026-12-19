@@ -8,7 +8,7 @@
 //   Nothing else changes: the scan it brings is the one a deletion would have.
 // - `POST /packs/check` and `GET /packs/check/:id`: an administrator's connectivity check, started
 //   and read through api's `check` seal (check-ops.ts).
-import type { PackJobReport } from "@githost/engine/contract";
+import type { PackJobReport, RootsRead } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -113,7 +113,28 @@ function parseReport(v: unknown, jobId: string): PackJobReport {
   const result = parseResult(get("result"));
   if (result.ok && result.kind !== kind)
     return bad("the result's kind must be the job's");
-  return { repo, job_id: jobId, kind, result };
+  const roots = rootsReadOf(get("roots"));
+  return {
+    repo,
+    job_id: jobId,
+    kind,
+    ...(roots === undefined ? {} : { roots }),
+    result,
+  };
+}
+
+/** A report's `roots` (engine.ts RootsRead), or undefined when it has none or not one. */
+function rootsReadOf(v: unknown): RootsRead | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const key: unknown = Reflect.get(v, "key");
+  const count: unknown = Reflect.get(v, "count");
+  const digest: unknown = Reflect.get(v, "digest");
+  return typeof key === "string" &&
+    (count === null ||
+      (typeof count === "number" && Number.isSafeInteger(count))) &&
+    typeof digest === "string"
+    ? { key, count, digest }
+    : undefined;
 }
 
 /** `POST /packs/check` (start) and `GET /packs/check/:id` (read), under api's `check` seal. */

@@ -100,4 +100,34 @@ void describe("rootsBody", () => {
     const cut = rootsBody(stored(oid(1)), {}, "r1/x.roots");
     await assert.rejects(json(cut), /ends inside a line/);
   });
+
+  void it("checks the roots it gives against the count the job was sent", async () => {
+    const delta = { base: 1, visible: [oid(3)], kept: [], removed: [oid(2)] };
+    // Two stored, one added and one removed: two, as the Repo counted.
+    const right = rootsBody(
+      stored(lines([oid(1), oid(2)])),
+      {},
+      "r1/x.roots",
+      delta,
+      2,
+    );
+    assert.deepEqual((await json(right)).roots, [oid(1), oid(3)]);
+    // The object read without its delta, or another object, gives other roots than were counted.
+    const without = rootsBody(
+      stored(lines([oid(1), oid(2), oid(4)])),
+      {},
+      "r1/x.roots",
+      undefined,
+      2,
+    );
+    await assert.rejects(json(without), /gives 3 roots, not the 2/);
+    const fewer = rootsBody(
+      stored(lines([oid(1)])),
+      {},
+      "r1/x.roots",
+      delta,
+      2,
+    );
+    await assert.rejects(json(fewer), /gives 1 roots, not the 2/);
+  });
 });

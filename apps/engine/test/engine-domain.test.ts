@@ -27,7 +27,12 @@ import {
   type EngineSecrets,
   mintEgress,
 } from "../src/egress-auth.ts";
-import type { Command, GrantScope, Purpose } from "../src/engine.ts";
+import {
+  type Command,
+  type GrantScope,
+  type Purpose,
+  rootsDigest,
+} from "../src/engine.ts";
 import { scopeDigest } from "../src/grants.ts";
 
 const DIR = resolve(import.meta.dirname, "..");
@@ -764,6 +769,57 @@ void describe("engine clients", () => {
     const sr = record(scanned.result);
     assert.equal(sr.ok, true, JSON.stringify(sr));
     assert.equal(record(sr.value).missing, 0);
+    // It says what it was given: a Repo from before the roots log sends the whole list, uncounted.
+    assert.deepEqual(scanned.roots, {
+      key: rootsKey,
+      count: null,
+      digest: await rootsDigest({ key: rootsKey }),
+    });
+    // From a Repo that sends the roots log: the object, its count and its delta, said back.
+    const sent = {
+      key: rootsKey,
+      count: 1,
+      delta: { base: 1, visible: [], kept: [], removed: [] },
+    };
+    const counted = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "scan-2",
+      job: { kind: "scan", roots: sent },
+    });
+    assert.equal(counted.status, 200, await counted.clone().text());
+    const scanned2 = await report("scan-2");
+    assert.equal(record(scanned2.result).ok, true, JSON.stringify(scanned2));
+    assert.deepEqual(scanned2.roots, {
+      key: rootsKey,
+      count: 1,
+      digest: await rootsDigest(sent),
+    });
+    // Roots that don't come to the count sent fail the job rather than run it on others.
+    const miscounted = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "scan-3",
+      job: { kind: "scan", roots: { key: rootsKey, count: 2 } },
+    });
+    assert.equal(miscounted.status, 200, await miscounted.clone().text());
+    const short = record((await report("scan-3")).result);
+    assert.equal(short.ok, false);
+    assert.match(String(short.error), /gives 1 roots, not the 2/);
+    // Named twice, the job is refused.
+    const twice = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "scan-4",
+      job: { kind: "scan", rootsKey, roots: { key: rootsKey, count: 1 } },
+    });
+    assert.equal(twice.status, 400);
 
     // What holds a commit, for removing it: the same roots, and the commit in the job.
     const reaches = (id: string, commit: string): Promise<Response> =>

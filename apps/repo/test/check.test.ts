@@ -13,7 +13,7 @@ import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { listPack } from "./fixtures/packs.ts";
-import { noEngine } from "./fixtures/engine-fake.ts";
+import { noEngine, attest, rootsRead } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -56,11 +56,11 @@ async function repository(
           expect(text.length).toBe(bytes);
           stored.set(key, text === "" ? [] : text.trimEnd().split("\n"));
         },
-        startJob(req) {
+        async startJob(req) {
           started.push(req);
-          return engine.down
-            ? Promise.reject(new Error("engine unreachable"))
-            : Promise.resolve({ job_id: req.job_id, forgotten: [] });
+          await attest(req);
+          if (engine.down) throw new Error("engine unreachable");
+          return { job_id: req.job_id, forgotten: [] };
         },
       },
     };
@@ -148,6 +148,7 @@ async function report(
     repo: "r" + String(repoId),
     job_id: jobId,
     kind: "check",
+    ...rootsRead(jobId),
     result,
   };
   return stub(repoId).fetch(`https://repo/packs/jobs/${jobId}`, {
@@ -191,7 +192,7 @@ describe("the connectivity check (POST /packs/check, GET /packs/check/:id)", () 
     expect(req.scope.keys).toEqual(keys);
     // E-18: the counts that pick an engine class able to hold the repository.
     expect([req.objects, req.bytes]).toEqual([20, 2000]);
-    expect(stored.get(req.job.rootsKey)).toEqual([oid(1)]);
+    expect(stored.get(req.job.roots.key)).toEqual([oid(1)]);
     // The roots a clone may reach, and the packs it isn't given: what the check tells set apart by.
     expect([req.job.visible, req.job.hidden]).toEqual([1, []]);
 

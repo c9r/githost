@@ -1591,6 +1591,54 @@ export interface RootsDelta {
 /** The most ids a job's RootsDelta carries, its three lists together. */
 export const MAX_ROOTS_DELTA = 8192;
 
+/**
+ * A reclaim job's roots: the roots object at `key`, with `delta` applied when there is one, `count`
+ * roots in all. Sent as `roots`, never `rootsKey`: an EngineDomain from before it requires
+ * `rootsKey`, so it refuses the job rather than walk the object alone and miss the delta (a deploy
+ * or a rollback that leaves the two Workers at different versions). An older Repo sends `rootsKey`,
+ * the whole list, which EngineDomain still takes, as `{key}` with no count.
+ */
+export interface JobRoots {
+  key: string;
+  count?: number;
+  delta?: RootsDelta;
+}
+
+/**
+ * What EngineDomain gave the engine for a job's roots (PackJobReport's `roots`): the object it read,
+ * how many roots it sent (checked as they streamed: a list of another length fails the job), and
+ * rootsDigest of the roots it was asked for. Repo replaces nothing unless all three are what it
+ * sent: the decision sits in the code that deletes, not in how another version behaves.
+ */
+export interface RootsRead {
+  key: string;
+  count: number | null;
+  digest: string;
+}
+
+/**
+ * The SHA-256 of a job's roots as asked for: the object's key, the count, and the delta's lists in
+ * the order sent. A count alone can match by accident (one root added and one left out).
+ */
+export async function rootsDigest(roots: JobRoots): Promise<string> {
+  const d = roots.delta;
+  const text = JSON.stringify([
+    roots.key,
+    roots.count ?? null,
+    d?.base ?? null,
+    d?.visible ?? [],
+    d?.kept ?? [],
+    d?.removed ?? [],
+  ]);
+  const sum = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(sum)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export interface Split {
   /**
    * How many of the roots, from the first, a clone or fetch may reach (refs, pull request heads);
@@ -1606,7 +1654,7 @@ export type Job =
   /** Merge `merge` (of the live `keys`) into one pack stored under `key`. */
   | { kind: "repack"; merge: string[]; key: string }
   /**
-   * Reachability from the roots stored at `rootsKey`: each live pack's live, unreachable and
+   * Reachability from the job's `roots` (JobRoots): each live pack's live, unreachable and
    * duplicated bytes. A job's roots are an object of their own, `<repo>/<id>.roots` (packstore.ts
    * validRootsKey), each a 40-hex object id and a newline, which repo stores through EngineService
    * /packs/put under the job's grant before it starts the job (at most MAX_PUT bytes: 2.5 million
@@ -1615,8 +1663,7 @@ export type Job =
    */
   | ({
       kind: "scan";
-      rootsKey: string;
-      delta?: RootsDelta;
+      roots: JobRoots;
       /**
        * Key for the reachable set the engine stores (`<repo>/<id>.reach`, packstore.ts
        * validReachKey): what a read by id may be given (readable.rs). Absent: not stored.
@@ -1632,8 +1679,7 @@ export type Job =
   | ({
       kind: "rewrite";
       pack: string;
-      rootsKey: string;
-      delta?: RootsDelta;
+      roots: JobRoots;
       key: string;
       extra: string;
       /**
@@ -1654,7 +1700,7 @@ export type Job =
    * every object a visible root reaches that only a hidden pack holds (set apart), each named with
    * its root. Writes nothing; an administrator's, to say of a repository which objects it lost.
    */
-  | ({ kind: "check"; rootsKey: string; delta?: RootsDelta } & Split)
+  | ({ kind: "check"; roots: JobRoots } & Split)
   /**
    * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
    * removing a commit for good. With `files`, also exact copies of the files it brought in, held by
@@ -2244,6 +2290,8 @@ export interface PackJobReport {
   repo: string;
   job_id: string;
   kind: Job["kind"];
+  /** A scan's, rewrite's or check's roots as EngineDomain gave them (RootsRead); absent before it. */
+  roots?: RootsRead;
   /** The job's answer, or why it failed. */
   result:
     | { ok: true; kind: "repack"; value: RepackResult }

@@ -8,7 +8,13 @@ import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
 import type { Claims } from "@githost/lib/claims";
 import { describe, expect, it, vi } from "vitest";
-import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
+import {
+  type Job,
+  type JobRequest,
+  type PackJobReport,
+  type RootsRead,
+  rootsDigest,
+} from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ForksSql from "../src/forks/forks-sql.ts";
@@ -29,7 +35,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { listPack } from "./fixtures/packs.ts";
-import { noEngine } from "./fixtures/engine-fake.ts";
+import { noEngine, attest, rootsRead } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -60,11 +66,15 @@ const stored = new Map<string, string[]>();
 function linesOf(job: Job): string[] {
   if (job.kind === "repack" || job.kind === "index" || job.kind === "mirror")
     throw new Error(`a ${job.kind} has no roots`);
-  const roots = stored.get(job.rootsKey);
-  if (roots === undefined) throw new Error(`${job.rootsKey} not stored`);
+  const key =
+    job.kind === "scan" || job.kind === "rewrite" || job.kind === "check"
+      ? job.roots.key
+      : job.rootsKey;
+  const roots = stored.get(key);
+  if (roots === undefined) throw new Error(`${key} not stored`);
   const delta =
     job.kind === "scan" || job.kind === "rewrite" || job.kind === "check"
-      ? job.delta
+      ? job.roots.delta
       : undefined;
   if (delta === undefined) return roots;
   const removed = new Set(delta.removed);
@@ -83,6 +93,10 @@ function rootsOf(job: Job): string[] {
 
 /** An object id from a small number: distinct, and sorted as the number is. */
 const oid = (n: number): string => n.toString(16).padStart(40, "0");
+
+const fail = (): never => {
+  throw new Error("not there");
+};
 
 /**
  * A constructed repository with `n` packs and a branch, its engine's startJob recorded; while
@@ -104,11 +118,11 @@ async function repository(
           expect(text.length).toBe(bytes);
           stored.set(key, text === "" ? [] : text.trimEnd().split("\n"));
         },
-        startJob(req) {
+        async startJob(req) {
           started.push(req);
-          return engine.down
-            ? Promise.reject(new Error("engine unreachable"))
-            : Promise.resolve({ job_id: req.job_id, forgotten: [] });
+          await attest(req);
+          if (engine.down) throw new Error("engine unreachable");
+          return { job_id: req.job_id, forgotten: [] };
         },
       },
     };
@@ -193,6 +207,7 @@ async function reportAndSwap(
     repo: "r" + String(repoId),
     job_id: req.job_id,
     kind: req.job.kind,
+    ...rootsRead(req.job_id),
     result,
   };
   expect((await post(repoId, req.job_id, report)).status).toBe(200);
@@ -1002,16 +1017,12 @@ describe("reclaim", () => {
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
       // Both jobs walk from the one roots object in force (the base), which isn't garbage while it is.
       for (const j of [scan, req]) {
-        if (
-          j.job.kind === "repack" ||
-          j.job.kind === "index" ||
-          j.job.kind === "mirror"
-        )
+        if (j.job.kind !== "scan" && j.job.kind !== "rewrite")
           throw new Error("not a reclaim job");
-        expect(j.job.rootsKey).toBe(PacksSql.selectRootsBase(c.sql)?.key);
+        expect(j.job.roots.key).toBe(PacksSql.selectRootsBase(c.sql)?.key);
         expect(
           c.sql
-            .exec("SELECT 1 FROM pack_garbage WHERE key = ?", j.job.rootsKey)
+            .exec("SELECT 1 FROM pack_garbage WHERE key = ?", j.job.roots.key)
             .toArray(),
         ).toEqual([]);
       }
@@ -1582,6 +1593,7 @@ describe("reclaim", () => {
       repo: "r9219",
       job_id: req.job_id,
       kind: "rewrite",
+      ...rootsRead(req.job_id),
       result: {
         ok: true,
         kind: "rewrite",
@@ -1710,7 +1722,7 @@ describe("reclaim", () => {
     /** The scan `req` started, and the key of the roots it was given. */
     const scanOf = (req: JobRequest | undefined) => {
       if (req?.job.kind !== "scan") throw new Error("no scan");
-      return { req, job: req.job, key: req.job.rootsKey };
+      return { req, job: req.job, key: req.job.roots.key };
     };
     await step(9291);
     const first = scanOf(started[0]);
@@ -1721,7 +1733,7 @@ describe("reclaim", () => {
     await step(9291);
     const again = scanOf(started[1]);
     expect(again.key).not.toBe(first.key);
-    expect(again.job.delta).toBe(undefined);
+    expect(again.job.roots.delta).toBe(undefined);
     expect(rootsOf(again.job)).toEqual(rootsOf(first.job));
     await inRepo(9291, (c) => {
       const keys = c.sql
@@ -1815,6 +1827,165 @@ describe("reclaim", () => {
     expect(rootsOf(rewriteOf(started[2]))).toEqual([oid(1), lost]);
     await done(started[2]);
     expect(await listed()).toEqual([rewriteOf(started[2]).key]);
+  });
+
+  it("swaps no rewrite whose engine can't say it was given the roots sent, delta and all", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await repository(9294, 1, started);
+    if (pick === undefined) throw new Error("one pack");
+    await step(9294);
+    const [scan] = started;
+    if (scan?.job.kind !== "scan") throw new Error("no scan");
+    await reportAndSwap(9294, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [
+          {
+            key: pick,
+            bytes: 1000,
+            live: 400,
+            unreachable: 600,
+            duplicates: 0,
+          },
+        ],
+        reachable: 1,
+        missing: 0,
+      },
+    });
+    // A push between the list stored for the scan and the rewrite: the rewrite has it only in its
+    // delta, which an engine from before the delta, or one reading the stored list alone, leaves out.
+    const pushed = oid(3);
+    await inRepo(9294, (c) => {
+      c.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/late', ?, NULL)",
+        pushed,
+      );
+    });
+    /** Report `roots` for the rewrite `req` started, and swap it. → whether it was swapped. */
+    const answer = async (
+      req: JobRequest | undefined,
+      roots: (
+        job: Extract<Job, { kind: "rewrite" }>,
+      ) => Promise<RootsRead | undefined>,
+    ): Promise<boolean> => {
+      const job = rewriteOf(req);
+      if (req === undefined) throw new Error("no rewrite");
+      const read = await roots(job);
+      const report: PackJobReport = {
+        repo: "r9294",
+        job_id: req.job_id,
+        kind: "rewrite",
+        ...(read === undefined ? {} : { roots: read }),
+        result: {
+          ok: true,
+          kind: "rewrite",
+          value: {
+            key: job.key,
+            objects: 4,
+            bytes: 400,
+            deduplicated: 0,
+            kept: null,
+            extras: [],
+          },
+        },
+      };
+      expect((await post(9294, req.job_id, report)).status).toBe(200);
+      return inRepo(9294, async (c) => {
+        await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+        return PacksSql.selectJob(c.sql, req.job_id)?.state === "swapped";
+      });
+    };
+    const listed = (): Promise<string[]> =>
+      inRepo(9294, (c) => PacksSql.select(c.sql).map((p) => p.key));
+    const kept = async (): Promise<void> => {
+      expect(await listed()).toEqual([pick]);
+      await inRepo(9294, (c) => {
+        expect(
+          c.sql
+            .exec("SELECT 1 FROM pack_garbage WHERE key = ?", pick)
+            .toArray(),
+        ).toEqual([]);
+      });
+    };
+    /** The next rewrite started, its delta holding the push. */
+    const next = async (): Promise<JobRequest> => {
+      const before = started.length;
+      await step(9294);
+      const req = started.at(-1);
+      expect(started.length).toBe(before + 1);
+      const job = rewriteOf(req);
+      expect(job.pack).toBe(pick);
+      expect(rootsOf(job)).toContain(pushed);
+      if (req === undefined) throw new Error("no rewrite");
+      return req;
+    };
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const first = await next();
+      expect(rewriteOf(first).roots.delta?.visible).toEqual([pushed]);
+      // An engine from before it says nothing of its roots.
+      expect(await answer(first, () => Promise.resolve(undefined))).toBe(false);
+      await kept();
+      await inRepo(9294, (c) => {
+        expect(PacksSql.selectJob(c.sql, first.job_id)?.result).toContain(
+          "didn't say which roots",
+        );
+      });
+      // One that read the stored list and not its delta: the same object, other roots.
+      const second = await next();
+      expect(
+        await answer(second, async (job) => ({
+          key: job.roots.key,
+          count: job.roots.count ?? null,
+          digest: await rootsDigest({ key: job.roots.key }),
+        })),
+      ).toBe(false);
+      await kept();
+      // As many roots, one added and one gone: the count can't tell, the digest can.
+      const third = await next();
+      expect(
+        await answer(third, async (job) => {
+          const delta = job.roots.delta ?? {
+            base: 0,
+            visible: [],
+            kept: [],
+            removed: [],
+          };
+          const swapped = {
+            ...job.roots,
+            delta: { ...delta, visible: [oid(4)] },
+          };
+          return {
+            key: job.roots.key,
+            count: job.roots.count ?? null,
+            digest: await rootsDigest(swapped),
+          };
+        }),
+      ).toBe(false);
+      await kept();
+      // Another job's roots object.
+      const fourth = await next();
+      expect(
+        await answer(fourth, async (job) => ({
+          ...(rootsRead(first.job_id).roots ?? fail()),
+          count: job.roots.count ?? null,
+        })),
+      ).toBe(false);
+      await kept();
+      // The engine given what was sent: swapped.
+      const fifth = await next();
+      expect(
+        await answer(fifth, () =>
+          Promise.resolve(rootsRead(fifth.job_id).roots),
+        ),
+      ).toBe(true);
+      expect(await listed()).toEqual([rewriteOf(fifth).key]);
+    } finally {
+      warned.mockRestore();
+    }
   });
 
   it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
@@ -2093,6 +2264,7 @@ describe("reclaim", () => {
             repo: "r9230",
             job_id: req.job_id,
             kind: req.job.kind,
+            ...rootsRead(req.job_id),
             result,
           }),
         ).toBe("reported");
@@ -2148,6 +2320,7 @@ describe("reclaim", () => {
         repo: "r" + String(c.entity.repoId),
         job_id: req.job_id,
         kind: req.job.kind,
+        ...rootsRead(req.job_id),
         result,
       }),
     ).toBe("reported");
@@ -2243,6 +2416,7 @@ describe("reclaim", () => {
         repo: "r9234",
         job_id: req.job_id,
         kind: "scan",
+        ...rootsRead(req.job_id),
         result: scanned({ [p0]: 0 }),
       });
       await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });

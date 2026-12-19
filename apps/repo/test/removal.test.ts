@@ -19,7 +19,7 @@ import * as RemovalOps from "../src/packs/removal-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { listPack } from "./fixtures/packs.ts";
-import { noEngine } from "./fixtures/engine-fake.ts";
+import { noEngine, attest, rootsRead } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -62,11 +62,11 @@ async function repository(
           expect(text.length).toBe(bytes);
           stored.set(key, text === "" ? [] : text.trimEnd().split("\n"));
         },
-        startJob(req) {
+        async startJob(req) {
           started.push(req);
-          return engine.down
-            ? Promise.reject(new Error("engine unreachable"))
-            : Promise.resolve({ job_id: req.job_id, forgotten: [] });
+          await attest(req);
+          if (engine.down) throw new Error("engine unreachable");
+          return { job_id: req.job_id, forgotten: [] };
         },
       },
     };
@@ -141,6 +141,7 @@ async function answer(
         repo: "r" + String(repoId),
         job_id: req.job_id,
         kind: req.job.kind,
+        ...rootsRead(req.job_id),
         result,
       }),
     ).toBe("reported");
@@ -247,6 +248,7 @@ describe("removing a commit for good: the look", () => {
         repo: "r9402",
         job_id: scan.job_id,
         kind: "scan",
+        ...rootsRead(scan.job_id),
         result: {
           ok: true,
           kind: "scan",

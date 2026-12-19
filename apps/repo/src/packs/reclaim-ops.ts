@@ -30,6 +30,7 @@ import {
   MAX_ROOTS_DELTA,
   type RewriteResult,
   type ScanResult,
+  rootsDigest,
 } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -434,7 +435,7 @@ function jobRoots(
   repoId: number,
 ):
   | (PacksSql.JobRoots & {
-      readonly job: Pick<Extract<Job, { kind: "scan" }>, "rootsKey" | "delta">;
+      readonly job: Pick<Extract<Job, { kind: "scan" }>, "roots">;
     })
   | undefined {
   const roots = PacksSql.selectJobRoots(sql);
@@ -451,8 +452,35 @@ function jobRoots(
   }
   return {
     ...roots,
-    job: { rootsKey: roots.key, ...(ids === 0 ? {} : { delta: roots.delta }) },
+    job: {
+      roots: {
+        key: roots.key,
+        count: roots.count,
+        ...(ids === 0 ? {} : { delta: roots.delta }),
+      },
+    },
   };
+}
+
+/**
+ * Record what `job`'s roots are sent as (RootsRead), before its start: its report has to say the
+ * same, or nothing is swapped in from it (JobsOps.recordReport). A job of another kind sends none.
+ */
+async function noteRootsSent(
+  context: Repo.Context,
+  jobId: string,
+  job: Job,
+): Promise<void> {
+  if (job.kind !== "scan" && job.kind !== "rewrite" && job.kind !== "check")
+    return;
+  const digest = await rootsDigest(job.roots);
+  context.storage.transactionSync(() => {
+    PacksSql.setRootsSent(context.sql, jobId, {
+      key: job.roots.key,
+      count: job.roots.count ?? null,
+      digest,
+    });
+  });
 }
 
 /**
@@ -1026,6 +1054,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
   if (started === undefined) return;
   const { def, job, packs } = started;
   try {
+    await noteRootsSent(context, def.jobId, job);
     const granted = await grantFor(context, "job", null, packs);
     const accepted = await context.ports.engine.startJob({
       ...granted,
@@ -1315,6 +1344,7 @@ function refused(sql: SqlStorage, now: number): void {
 
 export {
   MAX_ROOTS,
+  noteRootsSent,
   RECLAIM_STATE_LIST,
   state,
   RECLAIM_EVERY_MS,

@@ -2,7 +2,7 @@
 // reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a
 // commit, an expiry, a swap), never on its own.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import type { Job } from "@githost/engine/contract";
+import type { Job, RootsRead } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -777,6 +777,8 @@ interface Reach {
 /** A Container job, as its swap reads it. */
 interface PackJobVal extends PackJobDef {
   readonly state: PackJobState;
+  /** A scan's, rewrite's or check's roots as sent (engine.ts RootsRead); null for other jobs, or unrecorded. */
+  readonly rootsSent: RootsRead | null;
   /** The engine's report (PackJobReport's `result`), as JSON; null until reported. */
   readonly result: string | null;
   readonly lastError: string | null;
@@ -794,6 +796,7 @@ type PackJobRow = {
   readonly reach_seq: number | null;
   readonly result: string | null;
   readonly last_error: string | null;
+  readonly roots_hash: string | null;
 };
 
 /** The highest seq listed, 0 with none: what a scan's set will have judged (Reach). */
@@ -896,7 +899,7 @@ function insertJob(sql: SqlStorage, job: PackJobDef): void {
 function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
   const [row] = sql
     .exec<PackJobRow>(
-      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq, result, last_error FROM pack_jobs WHERE job_id = ?",
+      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq, result, last_error, roots_hash FROM pack_jobs WHERE job_id = ?",
       jobId,
     )
     .toArray();
@@ -919,7 +922,32 @@ function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
         : { key: row.reach_key, seq: row.reach_seq },
     result: row.result,
     lastError: row.last_error,
+    rootsSent: rootsSentOf(row.roots_hash),
   };
+}
+
+/** pack_jobs.roots_hash read back: what a job's roots were sent as (RootsRead), or null. */
+function rootsSentOf(text: string | null): RootsRead | null {
+  if (text === null) return null;
+  const v: unknown = JSON.parse(text);
+  if (typeof v !== "object" || v === null) return null;
+  const key: unknown = Reflect.get(v, "key");
+  const count: unknown = Reflect.get(v, "count");
+  const digest: unknown = Reflect.get(v, "digest");
+  return typeof key === "string" &&
+    (count === null || typeof count === "number") &&
+    typeof digest === "string"
+    ? { key, count, digest }
+    : null;
+}
+
+/** Record what job `jobId`'s roots were sent as, before its start: its report must say the same. */
+function setRootsSent(sql: SqlStorage, jobId: string, sent: RootsRead): void {
+  sql.exec(
+    "UPDATE pack_jobs SET roots_hash = ? WHERE job_id = ?",
+    JSON.stringify(sent),
+    jobId,
+  );
 }
 
 /**
@@ -2185,6 +2213,7 @@ export {
   setRemovalState,
   selectJob,
   selectJobRunning,
+  setRootsSent,
   reportJob,
   endJob,
   markWork,

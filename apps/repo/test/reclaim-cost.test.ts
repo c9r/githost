@@ -19,7 +19,7 @@ import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { listPack } from "./fixtures/packs.ts";
-import { noEngine } from "./fixtures/engine-fake.ts";
+import { noEngine, attest, rootsRead } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -91,9 +91,10 @@ async function construct(repoId: number, started: JobRequest[]): Promise<void> {
         async putRoots(_granted, _key, roots) {
           await new Response(roots).arrayBuffer();
         },
-        startJob(req) {
+        async startJob(req) {
           started.push(req);
-          return Promise.resolve({ job_id: req.job_id, forgotten: [] });
+          await attest(req);
+          return { job_id: req.job_id, forgotten: [] };
         },
       },
     };
@@ -361,6 +362,7 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
           repo: "r" + String(repoId),
           job_id: req.job_id,
           kind: req.job.kind,
+          ...rootsRead(req.job_id),
           result,
         });
         await inRepo(repoId, async (c) => {
