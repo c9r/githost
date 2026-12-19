@@ -2530,6 +2530,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cache);
     }
 
+    #[test]
+    fn hidden_whitespace_lists_a_spacing_only_file_without_a_patch_and_counts_real_changes() {
+        let r = crate::merge::tests::Repo::new("diff-whitespace");
+        r.write("notes.md", "Low water at noon.\n");
+        let a = r.commit("tides.rs", "fn table() {\nlet a = 1;\nlet b = 2;\n}\n", "seed");
+        r.write("notes.md", "Low  water at noon.   \n");
+        let b = r.commit("tides.rs", "fn table() {\n    let a = 1;\n    let b = 3;\n}\n", "indent, and one change");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let file = |f: &Value, p: &str| f["files"].as_array().unwrap().iter().find(|x| x["path"] == p).unwrap().clone();
+        let hidden = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Hidden, None).unwrap();
+        let notes = file(&hidden, "notes.md");
+        assert_eq!((&notes["omitted"], &notes["patch"], &notes["additions"], &notes["deletions"]), (&json!("whitespace"), &Value::Null, &json!(0), &json!(0)));
+        let tides = file(&hidden, "tides.rs");
+        assert_eq!((&tides["omitted"], &tides["additions"], &tides["deletions"]), (&Value::Null, &json!(1), &json!(1)));
+        assert!(tides["patch"].as_str().is_some_and(|p| p.contains("+    let b = 3;") && p.contains("     let a = 1;")), "{}", tides["patch"]);
+        // The same change with whitespace shown: every line, and the spacing-only file's patch.
+        let shown = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, None).unwrap();
+        let notes = file(&shown, "notes.md");
+        assert_eq!((&notes["omitted"], &notes["additions"], &notes["deletions"]), (&Value::Null, &json!(1), &json!(1)));
+        let tides = file(&shown, "tides.rs");
+        assert_eq!((&tides["additions"], &tides["deletions"]), (&json!(2), &json!(2)));
+    }
+
     /// Blame under its caps: a line that never changed walks the whole history; with room the
     /// answer is gix's own, and past the commit or time cap it stops and says which.
     #[test]
