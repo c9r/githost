@@ -17,7 +17,7 @@ import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { agentPublicRead, personRead, personRepos } from "../../../lib/account/profile";
-import { agentPath, loginParam } from "../../../lib/format";
+import { agentPath, loginParam, ownerProjectsPath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { withParam } from "../../../lib/paging";
 
@@ -36,7 +36,11 @@ const read = await load(Astro, async () => {
 if (read instanceof Response) return read;
 if (read === null) return Astro.rewrite("/404");
 const here = Astro.locals.profileAt ?? (read.kind === "agent" ? agentPath(read.agent.agent.login) : Astro.url.pathname);
-const tabs = [{ label: "Overview", href: here, icon: "book" as const, current: true }];
+// A person's public Projects beside their overview, as on GitHub; an agent's aren't a stranger's to list.
+const tabs = [
+  { label: "Overview", href: here, icon: "book" as const, current: true },
+  ...(read.kind === "person" ? [{ label: "Projects", href: ownerProjectsPath("users", read.person.login), icon: "table" as const, current: false }] : []),
+];
 const signIn = `/signin?next=${encodeURIComponent(here)}`;
 // An agent: who it is, and whether it's retired. Whose it is stays behind sign-in, as the API
 // leaves agent_owner out for a stranger (apps/api/src/rest/strangers.ts).
