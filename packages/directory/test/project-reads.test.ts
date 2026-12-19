@@ -427,7 +427,7 @@ void describe("the fakes' listedProjects (fixtures/listed-fake.ts)", () => {
       )
       .all()
       .map((row): ListedRow => ({
-        ...(row as unknown as ListedRow),
+        ...(row as Omit<ListedRow, "repos">),
         repos: JSON.parse(String(row["repos"])) as number[],
       }));
     const sqlite = reads(d1);
