@@ -12,6 +12,7 @@ import migration0008 from "../../../migrations/directory/0008-retired.sql";
 import migration0009 from "../../../migrations/directory/0009-said.sql";
 import migration0010 from "../../../migrations/directory/0010-revoked.sql";
 import migration0011 from "../../../migrations/directory/0011-archived.sql";
+import statusesMigration0001 from "../../../migrations/directory-statuses/0001-statuses.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -28,6 +29,12 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 9, name: "said", sql: migration0009 },
   { aspect: "directory", version: 10, name: "revoked", sql: migration0010 },
   { aspect: "directory", version: 11, name: "archived", sql: migration0011 },
+  {
+    aspect: "directory-statuses",
+    version: 1,
+    name: "statuses",
+    sql: statusesMigration0001,
+  },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -53,10 +60,13 @@ type RepoFacts = {
   readonly openPulls: number;
   /** Whether it's archived; null: unchanged (an event recorded before Repo sent it). */
   readonly archived: boolean | null;
+  /** Whether everyone who can read it reads what agents say about it; null: unchanged, as archived. */
+  readonly publicStatuses: boolean | null;
 };
 
 /** A repository as a list reads it: the row and its facts. */
-type RepoFull = RepoRow & Omit<RepoFacts, "repoId" | "archived">;
+type RepoFull = RepoRow &
+  Omit<RepoFacts, "repoId" | "archived" | "publicStatuses">;
 
 type AccountRow = {
   readonly accountId: number;
@@ -101,7 +111,8 @@ function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
   return sql
     .exec<RepoRow>(
       "UPDATE repos SET description = ?, default_branch = ?, parent_id = ?, updated_at = ?, " +
-        "pushed_at = ?, last_push_ref = ?, last_push_id = ?, refs = ?, open_pulls = ?, archived = COALESCE(?, archived) " +
+        "pushed_at = ?, last_push_ref = ?, last_push_id = ?, refs = ?, open_pulls = ?, archived = COALESCE(?, archived), " +
+        "public_statuses = COALESCE(?, public_statuses) " +
         "WHERE repo_id = ? RETURNING " +
         REPO_RETURNING,
       f.description,
@@ -114,6 +125,7 @@ function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
       f.refs,
       f.openPulls,
       f.archived === null ? null : f.archived ? 1 : 0,
+      f.publicStatuses === null ? null : f.publicStatuses ? 1 : 0,
       f.repoId,
     )
     .toArray()[0];
@@ -133,19 +145,19 @@ function renameRepo(
     .toArray()[0];
 }
 
-/** Those of `ids` that are public: one seek by id for each. */
-function selectPublic(
+/** Those of `ids` that are public, and whether each shows everyone its statuses: one seek by id for each. */
+function selectShown(
   sql: SqlStorage,
   ids: readonly number[],
-): readonly number[] {
+): readonly { readonly id: number; readonly shown: boolean }[] {
   return sql
-    .exec<{ id: number }>(
-      "SELECT repo_id AS id FROM repos WHERE repo_id IN (SELECT value FROM json_each(?)) " +
-        "AND visibility = 'public'",
+    .exec<{ id: number; shown: number }>(
+      "SELECT repo_id AS id, public_statuses AS shown FROM repos " +
+        "WHERE repo_id IN (SELECT value FROM json_each(?)) AND visibility = 'public'",
       JSON.stringify(ids),
     )
     .toArray()
-    .map((r) => r.id);
+    .map((r) => ({ id: r.id, shown: r.shown === 1 }));
 }
 
 function setVisibility(
@@ -586,7 +598,7 @@ export {
   countAgentsMadeBy,
   retireAccount,
   setRevoked,
-  selectPublic,
+  selectShown,
   selectRepoFull,
   setChain,
   selectChain,

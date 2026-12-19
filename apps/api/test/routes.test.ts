@@ -3155,6 +3155,7 @@ const CASES: readonly Case[] = [
           session: {
             state: "running",
             goal: { repo: "acceptance/pin", number: 7 },
+            machine: false,
           },
           exhausted: false,
           roles: { 101: "admin", [SCOUT_ID]: "write" },
@@ -4333,6 +4334,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/usage/goals",
         "/api/v3/users/mona/scout/usage/goals",
         undefined,
+      ],
+      [
+        "PUT",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        { effort: "high" },
       ],
       [
         "PUT",

@@ -26,10 +26,12 @@ import migration0017 from "../../migrations/issues/0017-imports.sql";
 import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
+import migration0021 from "../../migrations/issues/0021-mention-words.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
+import * as IssuesRefs from "./issues-refs.ts";
 
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
@@ -77,6 +79,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 18, name: "mention-told", sql: migration0018 },
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
+  { aspect: "issues", version: 21, name: "mention-words", sql: migration0021 },
   // Columns of issues: an aspect of its own, after the table it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
 ];
@@ -364,7 +367,7 @@ function fromEventRow(
     data,
     source:
       data.event === "cross-referenced"
-        ? selectSource(sql, repoId, data)
+        ? selectSource(sql, repoId, row.number, data)
         : null,
   };
 }
@@ -377,6 +380,8 @@ function fromEventRow(
 function selectSource(
   sql: SqlStorage,
   repoId: number,
+  /** The issue or pull request it named. */
+  target: number,
   data: Extract<Issues.EventData, { event: "cross-referenced" }>,
 ): Issues.Source {
   const { sourceRepoId, sourceNumber: number } = data;
@@ -390,7 +395,7 @@ function selectSource(
       draft: null,
       mergedAt: null,
       closedAt: null,
-      sentence: data.sourceSentence ?? null,
+      sentence: null,
     };
   const [row] = sql
     .exec<{
@@ -404,6 +409,12 @@ function selectSource(
       number,
     )
     .toArray();
+  const sentence = sentenceFrom(
+    sql,
+    target,
+    number,
+    data.sourceComment ?? null,
+  );
   return {
     repoId: sourceRepoId,
     number,
@@ -413,8 +424,49 @@ function selectSource(
     draft: null,
     mergedAt: row?.mergedAt ?? null,
     closedAt: row?.closedAt ?? null,
-    sentence: data.sourceSentence ?? null,
+    sentence: sentence === "" ? null : sentence,
   };
+}
+
+/** How many of a source's comments are searched for one that names an issue its first text no longer does. */
+const NAMING_COMMENTS = 100;
+
+/**
+ * The words by which issue or pull request `source` here names `target`, as they stand: in the text
+ * that first did (comment `commentId`, or null for its body), else, since a source is recorded once
+ * however many of its texts name the target, in its body or the first of its first NAMING_COMMENTS
+ * comments that does. Empty when none of those names it.
+ */
+function sentenceFrom(
+  sql: SqlStorage,
+  target: number,
+  source: number,
+  commentId: number | null,
+): string {
+  const naming = (query: string, ...args: (number | string)[]) => {
+    for (const { body } of sql.exec<{ body: string }>(query, ...args)) {
+      const sentence = IssuesRefs.sentenceNaming(body, target);
+      if (sentence !== undefined) return sentence;
+    }
+    return undefined;
+  };
+  return (
+    (commentId === null
+      ? undefined
+      : naming(
+          "SELECT body FROM issue_comments WHERE comment_id = ? AND deleted_at IS NULL",
+          commentId,
+        )) ??
+    naming("SELECT body FROM issues WHERE number = ?", source) ??
+    naming(
+      "SELECT body FROM (SELECT body FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "ORDER BY comment_id LIMIT ?) WHERE body || ' ' GLOB '*#' || ? || '[^0-9]*'",
+      source,
+      NAMING_COMMENTS,
+      String(target),
+    ) ??
+    ""
+  );
 }
 
 function eventData(data: string): Issues.EventData {
@@ -3359,6 +3411,7 @@ export {
   countOpenPulls,
   selectLinkFacts,
   selectTexts,
+  sentenceFrom,
   fromLabelRow,
   fromMilestoneRow,
 };

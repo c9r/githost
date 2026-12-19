@@ -526,10 +526,10 @@ type IssueEventData =
       readonly sourceTitle?: string;
       readonly sourceIsPull?: boolean;
       /**
-       * The sentence that named this one, from a source here or in a public repository; absent for a
-       * private one's, and for references kept before githost kept it.
+       * The comment here that named this one; absent when the source's own body did, and for a source
+       * elsewhere. Its words are read from it (IssueSource.sentence), never kept.
        */
-      readonly sourceSentence?: string;
+      readonly sourceComment?: number | null;
     }
   | {
       readonly event: "merged";
@@ -678,7 +678,10 @@ interface IssueSource {
   readonly mergedAt: Repo.Millis | null;
   /** When it was closed; null while open, or when it's another repository's. */
   readonly closedAt: Repo.Millis | null;
-  /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
+  /**
+   * The sentence that names this one, as a source here says it now: null once it no longer does, and
+   * for a source in another repository, where it's read.
+   */
   readonly sentence: string | null;
 }
 

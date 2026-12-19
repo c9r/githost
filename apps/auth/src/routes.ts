@@ -899,6 +899,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "PUT",
+    path: "/session/model",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "Choose the model and effort its next session starts on, in its harness's own words, for whoever may start it (StopOps.standingOf, an administrator's check included, 2); null chooses none, so its role's file, else its maker, else githost's default decides. Starts and wakes nothing: a live session goes on with what it has.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/runs-on",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary:
+      "What the agent runs on, for an agent it made whose start chose no model or effort (session/prepare); null where githost doesn't know.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,

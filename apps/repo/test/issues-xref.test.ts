@@ -2,9 +2,11 @@
 // other repositories, what a write enqueues, the resolve step's one directory batch and its
 // per-target sends (a private repository's without its words), and the target's record of each
 // source, once.
+import mentionWords from "../migrations/issues/0021-mention-words.sql";
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesRefs from "../src/issues/issues-refs.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as CrossRefsPort from "../src/repo/cross-refs-port.ts";
@@ -77,7 +79,7 @@ describe("cross-references: what a body names", () => {
     const WHOLE =
       "See acme/api#12 and Acme/API#12, also octo-org/web.site#3. " +
       "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.";
-    expect(IssuesXref.crossRefsOf(WHOLE)).toEqual([
+    expect(IssuesRefs.crossRefsOf(WHOLE)).toEqual([
       {
         owner: "acme",
         name: "api",
@@ -96,7 +98,7 @@ describe("cross-references: what a body names", () => {
   it("keeps the paragraph that names each, on one line, so the reason before the reference comes with it", () => {
     // "The same goes for #1." is how people write: its paragraph says what goes.
     expect(
-      IssuesXref.ownRefsOf(
+      IssuesRefs.ownRefsOf(
         "Notes from the run.\n\nThe cron runs twice, not once.\nThe same goes for #3. Another sentence.\n\nUnrelated.",
       ),
     ).toEqual([
@@ -108,7 +110,7 @@ describe("cross-references: what a body names", () => {
     ]);
     // In a list, the item alone: the items beside it are other thoughts.
     expect(
-      IssuesXref.ownRefsOf(
+      IssuesRefs.ownRefsOf(
         "Two problems:\n- The cron runs twice,\n  so #3 is wrong.\n- #4 is fine.",
       ),
     ).toEqual([
@@ -119,19 +121,19 @@ describe("cross-references: what a body names", () => {
 
   it("past a few hundred characters, keeps the sentence before with the one that names it, else that one cut around it", () => {
     const filler = "Background that goes on for a while. ".repeat(12);
-    const [two] = IssuesXref.ownRefsOf(
+    const [two] = IssuesRefs.ownRefsOf(
       filler + "The cron runs twice. The same goes for #3. " + filler,
     );
     expect(two?.sentence).toBe("The cron runs twice. The same goes for #3.");
     const long = "x ".repeat(400) + "see #5 " + "y ".repeat(400);
-    const [ref] = IssuesXref.ownRefsOf(long);
+    const [ref] = IssuesRefs.ownRefsOf(long);
     expect(ref?.sentence.length).toBeLessThanOrEqual(400);
     expect(ref?.sentence).toContain("see #5");
   });
 
   it("doesn't read references in code spans or fenced blocks", () => {
     expect(
-      IssuesXref.crossRefsOf(
+      IssuesRefs.crossRefsOf(
         "In `acme/api#1`, and\n```\nacme/api#2\n```\nbut acme/api#3.",
       ),
     ).toMatchObject([{ owner: "acme", name: "api", number: 3 }]);
@@ -159,7 +161,7 @@ describe("cross-references: what a body names", () => {
       (_, i) => `acme/r${String(i)}#1`,
     ).join(" ");
     // The gateway's MAX_FOREIGN_REFS: 3 other repositories per write.
-    expect(IssuesXref.crossRefsOf(text)).toHaveLength(3);
+    expect(IssuesRefs.crossRefsOf(text)).toHaveLength(3);
   });
 });
 
@@ -288,7 +290,7 @@ describe("cross-references: out of a public repository", () => {
 describe("cross-references: within the repository", () => {
   it("reads #n once each, and not in a word, a URL, an entity, code or another repository's name", () => {
     expect(
-      IssuesXref.ownRefsOf(
+      IssuesRefs.ownRefsOf(
         "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.\n```\n#10\n",
       ),
     ).toEqual([
@@ -304,7 +306,7 @@ describe("cross-references: within the repository", () => {
       },
     ]);
     const many = Array.from({ length: 30 }, (_, i) => "#" + String(i + 1));
-    expect(IssuesXref.ownRefsOf(many.join(" "))).toHaveLength(20);
+    expect(IssuesRefs.ownRefsOf(many.join(" "))).toHaveLength(20);
   });
 
   it("records who mentioned an issue and where, once per source, from a private repository too", async () => {
@@ -385,7 +387,7 @@ describe("cross-references: within the repository", () => {
 });
 
 describe("cross-references: into the target", () => {
-  it("records each source once, with its title and the sentence that named it, and refuses an issue that isn't here", async () => {
+  it("records each source once, with its title and none of its words, and refuses an issue that isn't here", async () => {
     await withCollab((access) => {
       const issue = IssuesOps.openIssue(
         access,
@@ -424,11 +426,132 @@ describe("cross-references: into the target", () => {
             draft: null,
             mergedAt: null,
             closedAt: null,
-            // Kept with the event, so whoever reads the issue meets what it said, not only where.
-            sentence: "Needs acme/self#1.",
+            // Its sentence is the other repository's, read there: no copy to outlive an edit.
+            sentence: null,
           },
         ],
       ]);
+      const kept = [
+        ...context.sql.exec("SELECT data AS kept FROM issue_events"),
+        ...context.sql.exec("SELECT payload AS kept FROM repo_events"),
+      ];
+      expect(JSON.stringify(kept)).not.toContain("Needs acme");
+    });
+  });
+});
+
+describe("cross-references: the words, as their source says them now", () => {
+  it("follows an edit, and goes with a deleted comment", async () => {
+    await withCollab((access) => {
+      const { context } = access;
+      const open = (title: string, body: string) =>
+        IssuesOps.openIssue(
+          access,
+          owner,
+          { create: { title, body }, mentions: [] },
+          T0,
+        ).number;
+      const says = (target: number) =>
+        IssuesSql.selectEvents(
+          context.sql,
+          context.entity.repoId,
+          target,
+          0,
+          100,
+        )
+          .items.filter((e) => e.data.event === "cross-referenced")
+          .map((e) => e.source?.sentence);
+      const a = open("Named by a body", "");
+      const b = open("Named by a comment", "");
+      const source = open("Source", `First words, see #${String(a)}.`);
+      const comment = IssuesOps.commentOn(
+        access,
+        owner,
+        {
+          number: source,
+          body: `Spoken words, see #${String(b)}.`,
+          mentions: [],
+        },
+        T0,
+      );
+      expect([says(a), says(b)]).toEqual([
+        [`First words, see #${String(a)}.`],
+        [`Spoken words, see #${String(b)}.`],
+      ]);
+      const edit = (body: string) =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number: source, patch: { body }, mentions: [] },
+          T0 + 1,
+        );
+      edit(`Second words, see #${String(a)}.`);
+      expect(says(a)).toEqual([`Second words, see #${String(a)}.`]);
+      // Another repository's issue of the same number, or a longer number, isn't this one.
+      edit(`See other/repo#${String(a)} and #${String(a)}0.`);
+      expect(says(a)).toEqual([null]);
+      edit("Names nothing now.");
+      expect(says(a)).toEqual([null]);
+      // Another of its texts that still names it speaks for it.
+      const other = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: source, body: `Still #${String(a)}.`, mentions: [] },
+        T0 + 1,
+      );
+      expect(says(a)).toEqual([`Still #${String(a)}.`]);
+      IssuesOps.deleteComment(access, owner, other.commentId, T0 + 2);
+      expect(says(a)).toEqual([null]);
+      IssuesOps.deleteComment(access, owner, comment.commentId, T0 + 2);
+      expect(says(b)).toEqual([null]);
+      // Nor does any log keep them.
+      const kept = [
+        ...context.sql.exec("SELECT data AS kept FROM issue_events"),
+        ...context.sql.exec("SELECT payload AS kept FROM repo_events"),
+      ];
+      expect(JSON.stringify(kept)).not.toMatch(/First words|Spoken words/);
+    });
+  });
+
+  it("clears the copies kept before, and finds the comment each came from", async () => {
+    await withCollab((access) => {
+      const { context } = access;
+      const open = (title: string, body: string) =>
+        IssuesOps.openIssue(
+          access,
+          owner,
+          { create: { title, body }, mentions: [] },
+          T0,
+        ).number;
+      const target = open("Target", "");
+      const source = open("Source", "Nothing here.");
+      IssuesOps.commentOn(
+        access,
+        owner,
+        {
+          number: source,
+          body: `Spoken words, see #${String(target)}.`,
+          mentions: [],
+        },
+        T0,
+      );
+      // As older code left it: the copy, and no word of which comment.
+      context.sql.exec(
+        "UPDATE issue_events SET data = json_set(json_remove(data, '$.sourceComment'), '$.sourceSentence', 'An old copy') WHERE event = 'cross-referenced'",
+      );
+      for (const statement of mentionWords.split(/;\s*\n/))
+        if (statement.trim() !== "") context.sql.exec(statement);
+      const [event] = IssuesSql.selectEvents(
+        context.sql,
+        context.entity.repoId,
+        target,
+        0,
+        100,
+      ).items.filter((e) => e.data.event === "cross-referenced");
+      expect(JSON.stringify(event)).not.toContain("An old copy");
+      expect(event?.source?.sentence).toBe(
+        `Spoken words, see #${String(target)}.`,
+      );
     });
   });
 });
