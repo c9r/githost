@@ -42,6 +42,10 @@ pub struct JobStatus {
     /// With the last report: the job's outputs, for the repository to plan on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<Map<String, Value>>,
+    /// With a conclusion the runner reached for a reason of its own: a name from githost's one causes
+    /// table (packages/lib/src/causes.ts), never free text. The sentence for people is the annotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -206,6 +210,9 @@ fn report_of(s: &JobStatus) -> Value {
         "steps": steps,
         "annotations": annotations,
     });
+    if let Some(c) = &s.cause {
+        r["cause"] = serde_json::json!(c);
+    }
     if let Some(o) = &s.outputs {
         r["outputs"] = serde_json::json!(o);
     }
