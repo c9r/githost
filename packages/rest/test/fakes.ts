@@ -411,6 +411,7 @@ const LISTED_ROW: Listing.Listed = {
   retiredAt: null,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
@@ -422,6 +423,7 @@ const LISTED_ROW: Listing.Listed = {
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
 };
 
@@ -529,8 +531,10 @@ const sources = new Map<number, Views.SourcesAnswer>([
       sources: [
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
+        // A collaborator on one of its repositories, not its member: not listed.
+        { sourceId: ORG + 1, sig: "s", epoch: 1, role: null },
       ],
-      total: 2,
+      total: 3,
     },
   ],
 ]);
@@ -892,7 +896,11 @@ function readsHandler(
       );
       return repo === undefined ? [] : [{ asked, repo }];
     });
-    return { found: [...found, ...named] } satisfies ReadableAnswer;
+    return {
+      asOf: 0,
+      unread: { names: [], ids: [] },
+      found: [...found, ...named],
+    } satisfies ReadableAnswer;
   }
   if (method === "GET" && url.pathname === "/reads/search") {
     READS_ASKED.push(url);
@@ -1071,6 +1079,14 @@ const inboxMutes: readonly Inbox.Mute[] = [
   },
   { ...REPO_MUTE, key: String(GONE), repoId: GONE, label: "hubber/gone" },
 ];
+/** Thread 2 is muted. */
+const THREAD_MUTE: Inbox.Mute = {
+  ...REPO_MUTE,
+  kind: "thread",
+  key: "2",
+  label: "Muted",
+  createdAt: 0,
+};
 export const WATCH = OWNER_WATCH;
 const inboxWatches: readonly Inbox.Watch[] = [
   WATCH,
@@ -1096,7 +1112,9 @@ function inboxPage<T>(xs: readonly T[], url: URL, next: string) {
 function inboxHandler(calls: InboxCall[]): Handler {
   return (object, method, url, body) => {
     calls.push({ object, method, path: url.pathname + url.search, body });
-    if (object !== "i" + String(MONA)) throw notFound();
+    // Mona's, and her agent's for the agents' channel.
+    if (object !== "i" + String(MONA) && object !== "i" + String(AGENT))
+      throw notFound();
     const p = url.pathname.split("/").slice(1).map(decodeURIComponent);
     const thread = (id: string | undefined): Inbox.Thread =>
       inboxThreads.find((t) => String(t.threadId) === id) ?? throwNotFound();
@@ -1134,6 +1152,12 @@ function inboxHandler(calls: InboxCall[]): Handler {
         },
       } satisfies Inbox.TakeAnswer;
     if (key === "POST /deliveries" && p[2] === "ack") return null;
+    if (key === "GET /mutes" && p.length === 3)
+      return (
+        [...inboxMutes, THREAD_MUTE].find(
+          (m) => m.kind === p[1] && m.key === p[2],
+        ) ?? throwNotFound()
+      );
     if (key === "GET /mutes") {
       const page = inboxPage(inboxMutes, url, "3");
       return { mutes: page.items, next: page.next } satisfies Inbox.MutesAnswer;
@@ -1303,6 +1327,7 @@ function ci(
       rules: [
         {
           pattern: "refs/heads/release/*",
+          number: 3,
           rule: {
             reviews: {
               count: 1,

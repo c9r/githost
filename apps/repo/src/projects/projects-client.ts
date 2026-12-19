@@ -141,6 +141,22 @@ async function getField(
   ).json<Projects.FramedField>();
 }
 
+/** The field, and how many items have each of its values: a writer's. */
+async function fieldUse(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+): Promise<Projects.FramedFieldUse> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/fields/" + seg(fieldId) + "/use",
+    )
+  ).json<Projects.FramedFieldUse>();
+}
+
 async function createField(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -159,6 +175,24 @@ async function patchField(
 ): Promise<Projects.FramedField> {
   return (
     await callProject(access, projectId, "PATCH", "/fields/" + seg(fieldId), p)
+  ).json<Projects.FramedField>();
+}
+
+/** One option of a single select, the others left as they are. */
+async function patchOption(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+  o: Projects.OptionPatch,
+): Promise<Projects.FramedField> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/fields/" + seg(fieldId) + "/option",
+      o,
+    )
   ).json<Projects.FramedField>();
 }
 
@@ -210,6 +244,31 @@ async function itemTexts(
     )
   ).json<Projects.ItemTexts>();
   return new Map(got.texts.map((t) => [t.itemId, t.body]));
+}
+
+/**
+ * Which of one repository's issue and pull request numbers are items in the Project, archived ones
+ * included (GET /items/contains, 1): at most MAX_BATCH_ADD. None for a repository the caller can't read.
+ */
+async function contains(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  repoId: number,
+  numbers: readonly number[],
+): Promise<readonly number[]> {
+  if (numbers.length === 0) return [];
+  const got = await (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/items/contains?repoId=" +
+        String(repoId) +
+        "&numbers=" +
+        numbers.join(","),
+    )
+  ).json<Projects.Contains>();
+  return got.numbers;
 }
 
 /** GET /archive: the archived items, the latest archived first, by words of their titles. */
@@ -499,14 +558,15 @@ async function moveItem(
   );
 }
 
+/** Deletes an item, answering it as it was (as the caller may see it). */
 async function deleteItem(
   access: Projects.ProjectAccess,
   projectId: number,
   itemId: number,
-): Promise<void> {
-  await (
+): Promise<Projects.FramedItem> {
+  return (
     await callProject(access, projectId, "DELETE", "/items/" + seg(itemId))
-  ).text();
+  ).json<Projects.FramedItem>();
 }
 
 /**
@@ -571,6 +631,24 @@ async function patchView(
       "PATCH",
       "/views/" + seg(number),
       viewPatchBody(p),
+    )
+  ).json<Projects.FramedView>();
+}
+
+/** One column of a board: its limit, and whether the view hides it. */
+async function patchColumn(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  c: Projects.ColumnPatch,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/views/" + seg(number) + "/column",
+      c,
     )
   ).json<Projects.FramedView>();
 }
@@ -774,6 +852,7 @@ export {
   getView as view,
   listViews as views,
   patchView,
+  patchColumn,
   addDraft,
   convertDraft,
   copyProject as copy,
@@ -803,8 +882,11 @@ export {
   listArchive as archive,
   listItems as items,
   itemTexts as texts,
+  contains,
   moveItem,
   patchField,
+  fieldUse,
+  patchOption,
   patchItem,
   patchProject as patch,
   setArchived,

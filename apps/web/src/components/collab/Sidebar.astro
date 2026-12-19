@@ -22,6 +22,8 @@ import MenuFilter from "../MenuFilter.astro";
 import IssueLabel from "./IssueLabel.astro";
 import SideDependencies from "./SideDependencies.astro";
 import type { Tally } from "../../lib/paging";
+import type { RefusedRelationship } from "../../lib/collab-forms";
+import RelationField from "./RelationField.astro";
 interface Props {
   repo: string;
   issue: Issue | Pull;
@@ -31,6 +33,8 @@ interface Props {
   family?: boolean;
   /** What it's blocked by and blocks, on the same page. */
   dependencies?: IssueDependencies | undefined;
+  /** A relationship just refused: its form shows open, with what was typed and why, beside the field. */
+  refusedDep?: RefusedRelationship | null;
   /** The owner's issue types that can be set (an organization's; none for a person's repository). */
   types?: { name: string; description: string | null }[];
   assignees: User[];
@@ -41,7 +45,7 @@ interface Props {
    *  page gets a MenuFilter that searches the server, and opens when a filter is set. */
   menus?: Partial<Record<"labels" | "milestones" | "assignees", { total: Tally; q: string }>>;
 }
-const { repo, issue, labels, milestones, types = [], family = false, dependencies, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
+const { repo, issue, labels, milestones, types = [], family = false, dependencies, refusedDep = null, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
 // A menu filters on the server once it has more than one page, or while a filter is in force.
@@ -121,14 +125,12 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       {subs !== undefined && <p class="small">{subs.completed} of {subs.total} sub-issues done</p>}
       {dependencies !== undefined && <SideDependencies repo={repo} number={issue.number} dependencies={dependencies} can={can.ok} />}
       {can.ok && (
-        <details class="side-edit">
+        <details class="side-edit" open={refusedDep !== null}>
           <summary>Edit<span class="sr-only"> relationships</span></summary>
           <form method="post" class="stack-sm">
             <input type="hidden" name="action" value="parent" />
             <input type="hidden" name="from" value={parent === undefined ? "" : String(parent)} />
-            <label for={id("parent-number")} class="small">Parent issue number</label>
-            <input id={id("parent-number")} name="parent" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" value={parent === undefined ? "" : String(parent)} />
-            <button type="submit" class="btn btn-sm">Set parent</button>
+            <RelationField id={id("parent-number")} name="parent" label="Parent issue" button="Set parent" value={parent === undefined ? "" : String(parent)} refused={refusedDep?.side === "parent" ? refusedDep : null} />
           </form>
           {parent !== undefined && (
             <form method="post">
@@ -142,9 +144,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
             <form method="post" class="stack-sm">
               <input type="hidden" name="action" value="dependency" />
               <input type="hidden" name="side" value={side} />
-              <label for={id(`dep-${side}`)} class="small">{label} issue number</label>
-              <input id={id(`dep-${side}`)} name="issue" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" required />
-              <button type="submit" class="btn btn-sm">{label}</button>
+              <RelationField id={id(`dep-${side}`)} name="issue" label={label} button={label} required refused={refusedDep?.side === side ? refusedDep : null} />
             </form>
           ))}
         </details>

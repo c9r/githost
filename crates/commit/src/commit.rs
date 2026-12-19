@@ -33,6 +33,12 @@ pub struct Edit {
     /// `[offset, len]` of the new content in the bytes after the JSON; absent to delete.
     #[serde(default)]
     pub content: Option<(usize, usize)>,
+    /// Instead of `content`: a blob already stored (hex). The tree names it and nothing is written for
+    /// it. Its one caller is commits-ops.ts, for an upload staged as its own pack: the id is the one
+    /// RepoService hashed as the bytes streamed, found only among the committer's own live uploads, and
+    /// that pack is recorded with the commit. Never pass an id a client sent.
+    #[serde(default)]
+    pub blob: Option<String>,
     /// 0o100644 or 0o100755. Absent: the existing file's mode, else 0o100644.
     #[serde(default)]
     pub mode: Option<u32>,
@@ -124,15 +130,61 @@ pub struct Built {
     pub trees_out: Vec<(String, Vec<u8>)>,
 }
 
+/// The most bytes a file's or a folder's name has on the file systems people check out to (ext4, APFS).
+pub const MAX_NAME_BYTES: usize = 255;
+
+/// Whether `name`, one entry of a tree, is one a clone can check out: git's own rules for a pushed tree
+/// (fsck's, through gix-validate: no `.` or `..`, no `/`, and no `.git` in any of the spellings a Mac or
+/// Windows file system reads as one, nor a `.gitmodules` that's a symlink), and at most MAX_NAME_BYTES.
+/// What Windows alone can't hold (`aux`, a `:`) git takes, and GitHub, and so does this. The engine's
+/// receive checks every pushed tree's names with it, and commits made here every path's.
+pub fn check_name(name: &[u8], symlink: bool) -> Result<(), String> {
+    judge_name(name, symlink).map_err(|(_, why)| why)
+}
+
+/// Which of check_name's rules a name breaks, for counts that name no name (a check of what's stored).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameFault {
+    /// `.git` in any spelling a file system reads as one.
+    DotGit,
+    /// A `.gitmodules` that's a symlink.
+    LinkedGitmodules,
+    /// Past MAX_NAME_BYTES.
+    TooLong,
+    /// Empty, `.`, `..`, or a `/` inside it.
+    Other,
+}
+
+/// The rule `name` breaks, if any: check_name's, by kind.
+pub fn name_fault(name: &[u8], symlink: bool) -> Option<NameFault> {
+    judge_name(name, symlink).err().map(|(kind, _)| kind)
+}
+
+fn judge_name(name: &[u8], symlink: bool) -> Result<(), (NameFault, String)> {
+    use gix_validate::path::component;
+    if name.len() > MAX_NAME_BYTES {
+        let why = format!("a file's or folder's name is at most {MAX_NAME_BYTES} bytes, or a clone can't check it out");
+        return Err((NameFault::TooLong, why));
+    }
+    let options = component::Options { protect_windows: false, protect_hfs: true, protect_ntfs: true };
+    component(name.into(), symlink.then_some(component::Mode::Symlink), options).map(|_| ()).map_err(|e| {
+        let kind = match e {
+            component::Error::DotGitDir => NameFault::DotGit,
+            component::Error::SymlinkedGitModules => NameFault::LinkedGitmodules,
+            _ => NameFault::Other,
+        };
+        (kind, e.to_string())
+    })
+}
+
 /// Checks one path and returns it unchanged, or says why it's refused.
 pub fn check_path(p: &str) -> Result<(), String> {
     if p.is_empty() || p.len() > 4096 || p.starts_with('/') || p.ends_with('/') || p.contains('\0') {
         return Err(format!("bad path {p:?}"));
     }
     for seg in p.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." || seg.eq_ignore_ascii_case(".git") {
-            return Err(format!("bad path {p:?}"));
-        }
+        // Every file made here is a regular one (100644 or 100755), never a symlink.
+        check_name(seg.as_bytes(), false).map_err(|why| format!("bad path {p:?}: {why}"))?;
     }
     Ok(())
 }
@@ -178,7 +230,7 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 Some(_) => return Err(format!("{:?} is a file, not a directory", prefix).into()),
                 None => false,
             };
-            if e.content.is_none() && !exists {
+            if e.content.is_none() && e.blob.is_none() && !exists {
                 return Err(format!("no file {:?} to delete", e.path).into());
             }
             load(&mut dirs, input, &raw, &prefix, exists)?;
@@ -197,14 +249,15 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
         let zero = ObjectId::null(HASH);
         let before = existing.map_or(zero, |(_, o)| o);
         let d = dirs.get_mut(dir).expect("loaded");
-        let after = match e.content {
-            Some(r) => {
+        let mode = match e.mode {
+            Some(m @ (FILE | EXEC)) => m,
+            Some(m) => return Err(format!("mode {m:o} isn't 100644 or 100755").into()),
+            None => existing.map(|(m, _)| m).filter(|m| *m == EXEC).unwrap_or(FILE),
+        };
+        let after = match (e.content, &e.blob) {
+            (Some(_), Some(_)) => return Err(format!("{:?} has both content and a blob", e.path).into()),
+            (Some(r), None) => {
                 let data = slice(r)?.to_vec();
-                let mode = match e.mode {
-                    Some(m @ (FILE | EXEC)) => m,
-                    Some(m) => return Err(format!("mode {m:o} isn't 100644 or 100755").into()),
-                    None => existing.map(|(m, _)| m).filter(|m| *m == EXEC).unwrap_or(FILE),
-                };
                 let id = gix_object::compute_hash(HASH, gix_object::Kind::Blob, &data).map_err(err)?;
                 if existing.map(|(_, o)| o) != Some(id) && ids.insert(id) {
                     objects.push(Obj { kind: gix_object::Kind::Blob, data, id });
@@ -213,7 +266,13 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 out.blobs.push((e.path.clone(), id.to_string()));
                 id
             }
-            None => {
+            (None, Some(hex)) => {
+                let id = ObjectId::from_hex(hex.as_bytes()).map_err(|_| format!("{hex:?} isn't a blob's id"))?;
+                d.insert(name.to_owned(), (mode, id));
+                out.blobs.push((e.path.clone(), id.to_string()));
+                id
+            }
+            (None, None) => {
                 if existing.is_none() {
                     return Err(format!("no file {:?} to delete", e.path).into());
                 }
@@ -511,6 +570,7 @@ mod tests {
                 }),
                 mode: c.and_then(|(_, m)| m),
                 base: None,
+                blob: None,
             })
             .collect();
         (Input { parent: parent.map(Into::into), dirs, raw: vec![], edits, author: sig(), committer: sig(), message: "edit\n".into() }, bytes)
@@ -662,9 +722,15 @@ mod tests {
         r.store(&b);
         let tip = b.out.commit;
         let mirror = r.mirror(&tip);
+        // As the engine's receive refuses them in a pushed tree (check_name): git's own spellings of .git, and
+        // a name past 255 bytes.
+        let long = format!("{}.md", "x".repeat(253));
         let bad: Vec<(Vec<Change>, &str)> = vec![
             (vec![(".git/config", Some(("x", None)))], "bad path"),
             (vec![("a/.GIT/x", Some(("x", None)))], "bad path"),
+            (vec![("git~1/config", Some(("x", None)))], ".git name"),
+            (vec![("a/.git./x", Some(("x", None)))], ".git name"),
+            (vec![(long.as_str(), Some(("x", None)))], "255 bytes"),
             (vec![("a//b", Some(("x", None)))], "bad path"),
             (vec![("a/../b", Some(("x", None)))], "bad path"),
             (vec![("/a", Some(("x", None)))], "bad path"),
@@ -747,5 +813,37 @@ mod tests {
         let back: Vec<Change> = vec![("a.md", Some(("a\n", None)))];
         let (i, bytes) = input(Some(&next.out.commit), on_paths(&mirror, &back), &back);
         assert_eq!(build(&i, &bytes).unwrap().out.changed, [("a.md".into(), a2, a1)]);
+    }
+
+    /// An edit may name a blob already stored (an upload staged as its own pack): the commit's tree
+    /// names it, its pack holds no copy, and git finds the commit whole once both packs are there.
+    #[test]
+    fn names_a_stored_blob() {
+        let r = Repo::new("stored");
+        let (i, bytes) = input(None, BTreeMap::new(), &[("README.md", Some(("hi\n", None)))]);
+        let b = build(&i, &bytes).unwrap();
+        r.store(&b);
+        let tip = b.out.commit;
+        let big = "a large upload\n".repeat(1000);
+        let oid = r.git(&["hash-object", "-w", "--stdin"], big.as_bytes()).trim().to_owned();
+        let mirror = r.mirror(&tip);
+        let changes: Vec<Change> = vec![("assets/big.bin", Some(("", None)))];
+        let (mut i, bytes) = input(Some(&tip), on_paths(&mirror, &changes), &changes);
+        i.edits[0].content = None;
+        i.edits[0].blob = Some(oid.clone());
+        let next = build(&i, &bytes).unwrap();
+        r.store(&next);
+        assert_eq!(r.git(&["rev-parse", &format!("{}:assets/big.bin", next.out.commit)], b"").trim(), oid);
+        assert_eq!(next.out.blobs, [("assets/big.bin".into(), oid.clone())]);
+        let listed = r.git(&["show-index"], &next.index);
+        assert!(!listed.contains(&oid), "the commit's pack holds no copy of the stored blob");
+        let o = std::process::Command::new("git").arg("-C").arg(&r.dir).args(["fsck", "--strict", "--no-dangling", &next.out.commit]).output().unwrap();
+        assert!(o.status.success(), "fsck: {}", String::from_utf8_lossy(&o.stderr));
+        // Both content and a blob, or a blob that isn't an id, is refused.
+        i.edits[0].content = Some((0, 0));
+        assert!(build(&i, &bytes).is_err());
+        i.edits[0].content = None;
+        i.edits[0].blob = Some("not-an-id".into());
+        assert!(build(&i, &bytes).is_err());
     }
 }

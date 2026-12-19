@@ -45,6 +45,19 @@ type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 /** The most authors one wake names; the producer cuts to these, newest first. */
 const WAKE_AUTHORS = 100;
 
+const WROTE_WHATS = ["comment", "review_comment", "review"] as const;
+
+/** A comment, review or line comment that woke an agent: whose, and where it is. */
+interface InboundWakeFrom {
+  /** Who wrote it: one of the wake's authors. */
+  readonly by: number;
+  readonly repoId: number;
+  /** The issue's or pull request's number. */
+  readonly number: number;
+  readonly what: (typeof WROTE_WHATS)[number];
+  readonly id: number;
+}
+
 /**
  * Something addressed to an agent waits and nothing is taking it. Whoever caused it, the agent's own
  * Account says whether that wakes a session: its state, its budget and its owner's Claude limit.
@@ -57,17 +70,27 @@ interface InboundWakeMessage {
    * session says who woke it.
    */
   readonly authors: readonly number[];
+  /** What its first author wrote that waits, so the session can say what woke it; absent for anything else. */
+  readonly from?: InboundWakeFrom | undefined;
   /** Why it's waiting ("message", "mention", …). */
   readonly reasons: readonly string[];
   /** The Inbox's clock when it found nothing taking. */
   readonly at: number;
 }
 
-/** Something takes the agent's deliveries again, after a wake was asked for. */
+/** Something takes the agent's deliveries again, after a wake was asked for or it was said gone. */
 interface InboundTookMessage {
   readonly kind: "took";
   readonly agentId: number;
   /** The take's time on the Inbox's clock. A wake from before it marks nothing. */
+  readonly at: number;
+}
+
+/** Nothing has listened for the agent's deliveries for a while (the Inbox's GONE_AFTER_MS). */
+interface InboundGoneMessage {
+  readonly kind: "gone";
+  readonly agentId: number;
+  /** The Inbox's clock when it found so. A take after it wins, whichever arrives first. */
   readonly at: number;
 }
 
@@ -81,6 +104,7 @@ interface InboundCoverMessage {
 type InboundWakeQueueMessage =
   | InboundWakeMessage
   | InboundTookMessage
+  | InboundGoneMessage
   | InboundCoverMessage;
 
 /** A session's states, as the runner reports them. */
@@ -148,6 +172,13 @@ interface InboundSessionMovedMessage {
    */
   readonly incident?: string | undefined;
 }
+
+/**
+ * A moved session's `why` that undoes a renewal: its runner never said it ended the old session (a
+ * lapsed lease, a boot given up, a renewal refused first). So the old session goes back from the
+ * stopping its renew put it in, to the state moved to: what it was, or asleep if no machine is up.
+ */
+const NOT_RENEWED = "not renewed: its renewal didn't start";
 
 /**
  * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
@@ -237,7 +268,7 @@ interface InboundModStartMessage {
   readonly run: number;
   /** The hook's name in register.ts. */
   readonly hook: string;
-  /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  /** Whoever landed register.ts, who answers for it: they must be able to start the agent by hand. */
   readonly lander: InboundModStartPerson;
   /**
    * Who chose the agent, when the event named it (`start: {assignee}` or `{reviewer}`): whoever
@@ -292,15 +323,29 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   );
 }
 
+/** Is `v` a comment, review or line comment a wake names? */
+function isWakeFrom(v: unknown): v is InboundWakeFrom {
+  return (
+    isRecord(v) &&
+    isAuthor(v["by"]) &&
+    isId(v["repoId"]) &&
+    isId(v["number"]) &&
+    isId(v["id"]) &&
+    WROTE_WHATS.some((w) => w === v["what"])
+  );
+}
+
 /** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
-  if (v["kind"] === "took" || v["kind"] === "cover") return true;
+  if (v["kind"] === "took" || v["kind"] === "gone" || v["kind"] === "cover")
+    return true;
   return (
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
     v["authors"].length <= WAKE_AUTHORS &&
     v["authors"].every(isAuthor) &&
+    (v["from"] === undefined || isWakeFrom(v["from"])) &&
     isStrings(v["reasons"])
   );
 }
@@ -527,7 +572,9 @@ function isCredentialLeakedMessage(
 
 export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
+  InboundWakeFrom as WakeFrom,
   InboundWakeMessage as WakeMessage,
+  InboundGoneMessage as GoneMessage,
   InboundTookMessage as TookMessage,
   InboundCoverMessage as CoverMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
@@ -544,6 +591,7 @@ export type {
   InboundModStartPerson as ModStartPerson,
 };
 export {
+  NOT_RENEWED,
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
   MEMBER_LEFT_QUEUE,
@@ -558,6 +606,7 @@ export {
   WAKE_AUTHORS,
   SESSION_STATES,
   isAuthor,
+  isWakeFrom,
   isWakeQueueMessage,
   isRunnerDiskMessage,
   isRunnerMachineMessage,

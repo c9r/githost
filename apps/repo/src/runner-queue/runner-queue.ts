@@ -58,6 +58,11 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly leftAt: number | null;
   /** How it left then: githostd said it was shutting down, or the socket dropped or went silent. */
   readonly leftHow: LeftHow | null;
+  /**
+   * What stands on a self-hosted runner, as githostd last said it, a sentence each: a permission mode
+   * it replaced, say, or a folder Claude Code doesn't trust. Empty when nothing does or it hasn't said.
+   */
+  readonly conditions: readonly string[];
   /** Its container's machine as its agent's Account was last told; null before any was. */
   readonly machineState: MachineState | null;
   /** The idle timeout told with it, in minutes: 0 never; null: githostd didn't say. */
@@ -149,6 +154,8 @@ interface Job {
   readonly agent: JobAgent;
   readonly session: string;
   readonly ends?: string | undefined;
+  /** githost's own note on a renewal: the session it ends was asleep when it was asked for. */
+  readonly ends_asleep?: true | undefined;
   readonly resumes?: string | undefined;
   readonly native_id?: string | undefined;
   readonly goal?: Goal | undefined;
@@ -254,7 +261,19 @@ interface JobResult {
     | undefined;
   /** A remove's: whether its saved home was saved again without the folder; false says `why`. */
   readonly saved?: boolean | undefined;
+  /**
+   * A renewal's (`fresh`) old session, as its runner answered for it: ended there, or not on that
+   * runner at all. Absent when the runner never said: no answer (a lease that lapsed, a boot given
+   * up), or an answer that failed before it got that far. Only a runner that says it ended the old
+   * session has renewed it; otherwise it may still run.
+   */
+  readonly ended?: RenewedOld | undefined;
 }
+
+/** What a renewal's runner did with the old session (JobResult.ended). */
+type RenewedOld =
+  | { readonly kind: "ended"; readonly kept?: readonly KeptWork[] | undefined }
+  | { readonly kind: "not-here" };
 
 const SESSION_STATES = [
   "starting",
@@ -332,6 +351,8 @@ interface Report {
   readonly disk_total?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
+  /** What stands on it, a sentence each (RunnerQueueVal's `conditions`); left out, none. */
+  readonly conditions?: readonly string[] | undefined;
   /**
    * A container's machine, as its githostd says: said with every report, and told on only when it
    * changes. Absent from a githostd older than it: it reports, so it's up.
@@ -450,6 +471,7 @@ export type {
   EnqueueAnswer,
   TakeAnswer,
   JobResult,
+  RenewedOld,
   SessionState,
   QueueSession,
   StoredJob,

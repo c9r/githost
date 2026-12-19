@@ -1,4 +1,5 @@
 ---
+import LineCounts from "../../../../../components/LineCounts.astro";
 import { formLeftOut } from "../../../../../lib/mentions";
 import type { CommitCheckState } from "../../../../../lib/api";
 import { HttpError } from "@githost/lib/http-error";
@@ -164,7 +165,7 @@ const pull = withMergeBox(
   who,
   { required: data.queue.required, queued: data.queue.queued, mayMerge: repo.permissions?.push === true, me: me?.name },
 );
-const issue = { reactions: reactionsOf(page.pull.issue.reactions) };
+const issue = { reactions: reactionsOf(page.pull.issue.reactions, page.viewer.reactions) };
 const reviewList = page.reviews.flatMap((r) => {
   const x = reviewOf(r, who);
   if (x === null) return [];
@@ -178,7 +179,7 @@ const asEntry = (r: PullReview): Reviewed => ({ ...r, event: "reviewed" });
 const reviewComments = {
   items: page.threads.items.flatMap((t) =>
     t.comments.map((c) => {
-      const x = lineCommentOf(c, who);
+      const x = lineCommentOf(c, who, page.viewer);
       const h = data.html.lines.get(c.commentId);
       return h === undefined ? x : { ...x, body_html: h };
     }),
@@ -186,7 +187,7 @@ const reviewComments = {
 };
 const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
 const held = data.held === null ? null : decisionOf(data.held, who);
-const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html.comments, (id) => {
+const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html.comments, page.viewer, (id) => {
   const r = byId.get(id);
   return r === undefined ? undefined : asEntry(r);
 });
@@ -391,7 +392,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         {pull.additions != null && pull.deletions != null && (
           <section class="side-sec diffstat" aria-labelledby="side-diff">
             <h2 id="side-diff" class="sr-only">Changes</h2>
-            <p class="ds-row"><span class="ds-add">+{pull.additions}</span> <span class="ds-del">−{pull.deletions}</span><span class="ds-bar" aria-hidden="true">{blocks.map((b) => <span class={`ds-b ds-${b}`} />)}</span></p>
+            <p class="ds-row"><span><LineCounts adds={pull.additions} dels={pull.deletions} grouped /></span><span class="ds-bar" aria-hidden="true">{blocks.map((b) => <span class={`ds-b ds-${b}`} />)}</span></p>
             <p class="ds-meta"><a href={pullFilesPath(name, n)}>{pull.changed_files ?? 0} {pull.changed_files === 1 ? "file" : "files"}</a>{pull.commits != null && <> · <a href={pullCommitsPath(name, n)}>{pull.commits} {pull.commits === 1 ? "commit" : "commits"}</a></>}</p>
           </section>
         )}
@@ -489,8 +490,8 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
   }
   .ds-row { display: flex; align-items: baseline; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .ds-row > :global(.ds-bar) { align-self: center; } /* a box among words: centered on them */
-  .ds-add { color: var(--fg-success); }
-  .ds-del { color: var(--fg-danger); }
+  .ds-row :global(.adds) { color: var(--fg-success); }
+  .ds-row :global(.dels) { color: var(--fg-danger); }
   .ds-bar { display: inline-flex; gap: 2px; margin-left: auto; }
   .ds-b { width: 9px; height: 9px; border-radius: 2px; /* spacing: a data mark (a diff-stat block), not a corner */ background: var(--bg-neutral); }
   .ds-add.ds-b, .ds-b.ds-add { background: var(--bg-success-emphasis); }

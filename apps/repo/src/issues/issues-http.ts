@@ -355,13 +355,19 @@ async function routeFile(
       );
     }
     case "POST /issues/:number(\\d+)/cross-references":
+    case "DELETE /issues/:number(\\d+)/sub-issue-link":
+    case "GET /issues/:number(\\d+)/sub-issue-of":
     case "GET /issues/:number(\\d+)/lists":
     case "GET /subscriptions":
       return undefined;
     // An issue file's parent and children are in its front matter, not sub-issues here.
     case "GET /issues/:number(\\d+)/sub_issues":
       await RecordNumbers.read(access, f);
-      return json({ items: [], next: null });
+      return json({
+        items: [],
+        order: [],
+        next: null,
+      } satisfies Issues.SubIssuePage);
     // Nor dependencies: those are numbered issues'.
     case "GET /issues/:number(\\d+)/dependencies/blocked_by":
     case "GET /issues/:number(\\d+)/dependencies/blocking":
@@ -389,6 +395,10 @@ async function routeFile(
     case "POST /issues/:number(\\d+)/sub_issues":
     case "DELETE /issues/:number(\\d+)/sub_issue":
     case "PATCH /issues/:number(\\d+)/sub_issues/priority":
+    case "PUT /issues/:number(\\d+)/parent-elsewhere":
+    case "DELETE /issues/:number(\\d+)/parent-elsewhere":
+    case "POST /issues/:number(\\d+)/sub-issues-elsewhere":
+    case "DELETE /issues/:number(\\d+)/sub-issues-elsewhere":
       return RecordNumbers.notOfAFile(
         f,
         "its parent and children are in its front matter, not sub-issues",
@@ -797,17 +807,22 @@ async function routeIssues(
       IssuesOps.mustIssue(access, number());
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
       const skip = skipParam(url);
-      const items = IssuesSql.selectSubIssues(
+      // One order, here and elsewhere (at most MAX_SUB_ISSUES): those here whole, the rest as keys.
+      const keys = IssuesSql.selectSubKeys(sql, number());
+      const order = keys.slice(skip, skip + limit);
+      const here = IssuesSql.selectIssuesByNumber(
         sql,
         repoId,
-        number(),
-        limit + 1,
-        skip,
+        order.flatMap((k) => (k.repoId === null ? [k.number] : [])),
       );
       return json({
-        items: items.slice(0, limit),
-        next: items.length > limit ? String(skip + limit) : null,
-      });
+        items: order.flatMap((k) => {
+          const issue = k.repoId === null ? here.get(k.number) : undefined;
+          return issue === undefined ? [] : [issue];
+        }),
+        order,
+        next: keys.length > skip + limit ? String(skip + limit) : null,
+      } satisfies Issues.SubIssuePage);
     }
     case "GET /issues/:number(\\d+)/dependencies/blocked_by":
     case "GET /issues/:number(\\d+)/dependencies/blocking": {
@@ -898,6 +913,69 @@ async function routeIssues(
       const move = Parse.parseSubIssueMove(await readBody(request));
       const acting = await writerOrJob(access, "issues:triage");
       return json(IssuesSubs.moveSubIssue(access, acting, number(), move, now));
+    }
+    case "PUT /issues/:number(\\d+)/parent-elsewhere": {
+      const take = Parse.parseParentElsewhereTake(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesSubs.takeParentElsewhere(access, acting, number(), take, now),
+      );
+    }
+    case "DELETE /issues/:number(\\d+)/parent-elsewhere": {
+      const parent = Parse.parseElsewhere(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      IssuesSubs.dropParentElsewhere(access, acting, number(), parent, now);
+      return noContent();
+    }
+    case "POST /issues/:number(\\d+)/sub-issues-elsewhere": {
+      const add = Parse.parseSubIssueElsewhereAdd(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesSubs.addSubIssueElsewhere(access, acting, number(), add, now),
+        201,
+      );
+    }
+    case "DELETE /issues/:number(\\d+)/sub-issues-elsewhere": {
+      const sub = Parse.parseElsewhere(await readBody(request));
+      const acting = await writerOrJob(access, "issues:triage");
+      return json(
+        IssuesSubs.removeSubIssueElsewhere(access, acting, number(), sub, now),
+      );
+    }
+    case "GET /issues/:number(\\d+)/sub-issue-of": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      await IssuesTypes.freshTypes(access, now);
+      const sub = {
+        repoId: Parse.queryInt(url, "repo_id") ?? 0,
+        number: Parse.queryInt(url, "number") ?? 0,
+      };
+      if (!IssuesSql.hasSubElsewhere(sql, number(), sub))
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "no such sub-issue of #" + String(number()),
+        });
+      return json(IssuesOps.mustIssue(access, number()));
+    }
+    case "DELETE /issues/:number(\\d+)/sub-issue-link": {
+      const { end, other } = Parse.parseSubLinkDrop(await readBody(request));
+      if (IssuesSql.selectRow(sql, number()) === undefined)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "issue " + String(number()) + " not found",
+        });
+      if (end === "sub")
+        IssuesSubs.dropParentElsewhere(access, "told", number(), other, now);
+      else
+        IssuesSubs.removeSubIssueElsewhere(
+          access,
+          "told",
+          number(),
+          other,
+          now,
+        );
+      return noContent();
     }
     case "GET /issues/:number(\\d+)/comments": {
       await can(access, issueAction("issues:read", "pulls:read"));

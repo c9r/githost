@@ -2,10 +2,11 @@
 // the day's registrations. Synchronous, called inside RepoDomain's transactions. Main's gateway
 // pushhooks/store.ts, for the tables that judging uses; the reactions' are this one's own.
 import * as ActsSql from "../acts/acts-sql.ts";
-import * as Acts from "../acts/acts.ts";
+import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import type {
+  ModsPermissions,
   RegisteredHook,
   Registration,
   Run,
@@ -18,6 +19,7 @@ import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
 import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
 import migration0006 from "../../migrations/pushhooks/0006-schedules.sql";
 import migration0007 from "../../migrations/pushhooks/0007-builtins-gone.sql";
+import migration0008 from "../../migrations/pushhooks/0008-mods-bot.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -41,6 +43,7 @@ const pushhooksMigrations: readonly Migration[] = [
     name: "builtins-gone",
     sql: migration0007,
   },
+  { aspect: "pushhooks", version: 8, name: "mods-bot", sql: migration0008 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -52,6 +55,7 @@ type RegistrationRow = {
   readonly bundle: string | null;
   readonly code: string | null;
   readonly hooks: string;
+  readonly permissions: string | null;
 };
 
 /** The stored registration and its code, or null. */
@@ -61,7 +65,7 @@ function selectRegistration(sql: SqlStorage): {
 } | null {
   const row = sql
     .exec<RegistrationRow>(
-      "SELECT tree, bundle, code, hooks FROM push_hook_registration WHERE id = 1",
+      "SELECT tree, bundle, code, hooks, permissions FROM push_hook_registration WHERE id = 1",
     )
     .toArray()[0];
   if (row === undefined) return null;
@@ -79,20 +83,13 @@ function selectRegistration(sql: SqlStorage): {
         ...h,
         work: h.work === true,
       })),
+      permissions:
+        row.permissions === null
+          ? null
+          : (JSON.parse(row.permissions) as ModsPermissions),
     },
     code: row.code,
   };
-}
-
-/** The act that landed the registered register.ts (Acts.NOBODY when nothing is registered). */
-function selectLandingAct(sql: SqlStorage): Acts.Id {
-  return (
-    sql
-      .exec<{ act: number }>(
-        "SELECT act FROM push_hook_registration WHERE id = 1",
-      )
-      .toArray()[0]?.act ?? Acts.NOBODY
-  );
 }
 
 /** How the registered register.ts landed, or null when nothing is registered. */
@@ -130,11 +127,12 @@ function writeRegistration(
   const r = w.registration;
   const { act, ...moved } = landing;
   sql.exec(
-    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, agent, at, act, landing)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, permissions, agent, at, act, landing)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET tree = excluded.tree, bundle = excluded.bundle,
        code = CASE WHEN excluded.code IS NULL AND excluded.bundle = push_hook_registration.bundle
          THEN push_hook_registration.code ELSE excluded.code END, hooks = excluded.hooks,
+       permissions = excluded.permissions,
        agent = excluded.agent, at = excluded.at,
        act = CASE WHEN excluded.bundle = push_hook_registration.bundle
          THEN push_hook_registration.act ELSE excluded.act END,
@@ -144,6 +142,7 @@ function writeRegistration(
     r.bundle,
     w.code,
     JSON.stringify(r.hooks),
+    r.permissions === null ? null : JSON.stringify(r.permissions),
     act.login ?? "anonymous",
     now,
     ActsSql.put(sql, act),
@@ -472,7 +471,6 @@ export {
   pushhooksMigrations as migrations,
   RUNS_PAGE_MAX,
   selectLanding,
-  selectLandingAct,
   selectRegistering,
   selectRegistration,
   selectRuns,

@@ -185,6 +185,22 @@ export async function setArchived(
   );
 }
 
+/**
+ * Push protection for githost tokens: GitHub's `security_and_analysis.secret_scanning_push_protection`. Off, a
+ * push holding one lands, and the token is still revoked.
+ */
+export async function setPushProtection(
+  s: Services,
+  repoId: number,
+  on: boolean,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, {
+      settings: { secretScanningPushProtection: on },
+    }),
+  );
+}
+
 /** Deletes the repository: restorable by its owner for 90 days, its name held meanwhile. */
 export async function deleteRepository(
   s: Services,

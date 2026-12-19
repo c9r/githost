@@ -434,7 +434,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 4,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) and the listing (the owner's, or the directory's for a person) hears it (1) before this answers. The `tree/step` saga tells the listing again if that failed, and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) and the listing (the owner's, or the directory's for a person) hears it (1) before this answers. A person's then says which organizations it leaves with no owner who can act (the directory, 1), and refuses nothing for it. The `tree/step` saga tells the listing again if that failed, and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
@@ -468,9 +468,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/creator",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 9,
+    subrequests: 10,
     summary:
-      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Or another agent of its owner with agents: write, not under it (DeputyOps, 2; #105), on its full credential, takes it as its report, its chain the adopter's, and tells it the choice a person made for the adopter, if any (1). Never a retired agent (409). The adopter's Account records the child first (1); the old creator drops it (1, best effort). Its home and owner's list hear on its own queue.",
+      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Or another agent of its owner with agents: write, not under it (DeputyOps, 2; #105), on its full credential, takes it as its report, its chain the adopter's, and tells it the choice a person made for the adopter, if any (1). Never a retired agent (409). The adopter's Account records the child first (1); the owner's list hears, and the directory through it (1, best effort); the old creator drops it (1, best effort). Its home hears on its own queue, and the list again after a failure.",
   },
   {
     aspect: "agents",
@@ -539,9 +539,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/page",
     accepts: [principal],
-    subrequests: 15,
+    subrequests: 16,
     summary:
-      "What an agent's page reads here, in one answer (?sessions=&ledger=&tokens=1): its profile, its place in its tree, its grant, its goal, its newest sessions, its budget with the newest of its ledger, and its tokens when asked. Each part is what its own route answers, judged as that route judges it, as {value} or {refused: 403|404} by itself. Who the caller is to the agent is asked once for all of them: the organization's Tenant (1), a deputy's grant (1) or whether they administer the site (1); whether who made it left the organization (1); and what it used from budgets it doesn't hold itself, by session and in all (12 at most). 404 for an account that isn't an agent.",
+      "What an agent's page reads here, in one answer (?sessions=&ledger=&tokens=1): its profile, its place in its tree, its grant, its goal, its newest sessions, its budget with the newest of its ledger, its tokens when asked, and `may`: whether the caller may set its goal, start, wake or stop it, fund it, hand it some of its own budget, or revoke it, each by the check its own route runs first (an agent that would start it: its grant, 1). Each part is what its own route answers, judged as that route judges it, as {value} or {refused: 403|404} by itself. Who the caller is to the agent is asked once for all of them: the organization's Tenant (1), a deputy's grant (1) or whether they administer the site (1); whether who made it left the organization (1); and what it used from budgets it doesn't hold itself, by session and in all (12 at most). 404 for an account that isn't an agent.",
   },
   {
     aspect: "agents",
@@ -665,7 +665,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/runners/:id",
     accepts: [principal],
     subrequests: 1,
-    summary: "Remove a runner; its credential stops working at once.",
+    summary:
+      "Remove a runner; its credential stops working at once. Its RunnerQueue's revoke is queued with it (runner/removed), tried until the queue has it.",
   },
   {
     aspect: "runner",
@@ -703,6 +704,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     summary:
       "A runner credential (the bearer) to runner claims for its RunnerQueue.",
     rows: { read: 10, written: 0 },
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/leave",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A runner credential (the bearer) removes its own runner, found by the credential alone and checked as /runner/verify checks it, recorded as removed by itself. 204; the one 401 otherwise, and from then on.",
+    // verify's reads; the runner's row with the two indexes its removal moves it between, and the
+    // queued close of its RunnerQueue (runner/removed).
+    rows: { read: 10, written: 8 },
   },
   {
     aspect: "runner",
@@ -811,7 +824,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 14,
     summary:
-      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
+      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run; what the session is chosen to run on lies within that grant's `models` and `effort`, else 403 naming what's allowed, and what its start fills in from its role's file or its maker is held to them too, so a start that would run past them ends failed saying so). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
   },
   {
     aspect: "session",
@@ -928,7 +941,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 3,
     summary:
-      "Choose the model and effort its next session starts on, in its harness's own words, for whoever may start it (StopOps.standingOf, an administrator's check included, 2); null chooses none, so its role's file, else its maker, else githost's default decides. Starts and wakes nothing: a live session goes on with what it has.",
+      "Choose the model and effort its next session starts on, in its harness's own words, for whoever may start it (StopOps.standingOf, an administrator's check included, 2); null chooses none, so its role's file, else its maker, else githost's default decides. An agent's choice lies within its grant's `models` and `effort`, read at its own Account (1), else 403 naming what's allowed; a person's isn't held to any agent's grant. Starts and wakes nothing: a live session goes on with what it has.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/model",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "The model and effort chosen for its next session, null where nobody chose: whoever may read GET /session (2).",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "session",
@@ -944,9 +967,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1). Set, whether the caller may have its guide is asked of its program (2), and it answers 202 `pending: [\"guide\"]`: the agent's queue reads the guide as they may (session/prepare), then says it to the agent (session/line) and wakes an asleep session. Cleared, it's done here, 200, and an asleep session gets RunnerQueue's wake (1).",
+      "Set or clear its role (mayRun, an administrator's check 1). Set, whether the caller may have its guide is asked of its program (2); an agent recasting has its grant read (1), since what a start still being prepared is filled in with from the new role's file is held to what it may start agents on as well as to its starter's (#236), and it answers 202 `pending: [\"guide\"]`: the agent's queue reads the guide as they may (session/prepare), then says it to the agent (session/line) and wakes an asleep session. Cleared, it's done here, 200, and an asleep session gets RunnerQueue's wake (1).",
   },
   {
     aspect: "session",
@@ -1013,9 +1036,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/codespace/start",
     accepts: [principal, service(FRONTS, "machine")],
-    subrequests: 5,
+    subrequests: 3,
     summary:
-      "GitHub's codespace start: POST /machine/wake (an `open` job, 1), then GET /codespace (its rule 2), Starting until its runner says it's up. 409 `no-machine` with no live session.",
+      "GitHub's codespace start: GET /machine's rule (2), 404 while it has no codespace, then POST /machine/wake's (an `open` job, 1) and its codespace, Starting until its runner says it's up. 409 `no-machine` with no live session.",
     // Measured: 30 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
     rows: { read: 34, written: 6 },
   },
@@ -1024,9 +1047,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/codespace/stop",
     accepts: [principal, service(FRONTS, "machine")],
-    subrequests: 5,
+    subrequests: 3,
     summary:
-      "GitHub's codespace stop: by GET /machine's rule (2), never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then GET /codespace (its rule 2), ShuttingDown until its container is gone.",
+      "GitHub's codespace stop: by GET /machine's rule (2), 404 while it has no codespace, as a read; never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then its codespace, ShuttingDown until its container is gone.",
     // Measured: 26 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
     rows: { read: 30, written: 6 },
   },
@@ -1189,7 +1212,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session/heard",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
-    summary: "The agent took its inbox (a took message).",
+    summary:
+      "The agent took its inbox (a took message), or nothing has listened for it for a while (a gone one): its session on a person's own machine wakes or sleeps by it.",
     rows: { read: 60, written: 19 },
   },
   {

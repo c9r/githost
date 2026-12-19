@@ -34,6 +34,7 @@ import {
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type RenewedOld,
   type Ran,
   type Report,
   type StateBody,
@@ -229,6 +230,7 @@ function specOf(v: unknown): JobSpec {
     },
     session: v.session,
     ends: optStr(v, "ends"),
+    ends_asleep: v.ends_asleep === true ? true : undefined,
     resumes: optStr(v, "resumes"),
     native_id: optStr(v, "native_id"),
     goal: goalOf(v.goal),
@@ -390,7 +392,19 @@ function parseResult(body: Json): JobResult {
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
     saved: typeof body.saved === "boolean" ? body.saved : undefined,
+    ended: renewedOf(body.ended),
   };
+}
+
+/**
+ * A renewal's `ended`, as githostd's `fresh` sends it: its `end`'s answer when the old session was
+ * there (ok true: ended), null when it wasn't on this runner. Anything else says nothing was ended.
+ */
+function renewedOf(v: unknown): RenewedOld | undefined {
+  if (v === null) return { kind: "not-here" };
+  if (isObject(v) && v.ok === true)
+    return { kind: "ended", kept: keptOf(v.kept) };
+  return undefined;
 }
 
 function parseState(body: Json): StateBody {
@@ -465,8 +479,22 @@ function parseReport(body: Json): Report {
         : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
+    conditions: conditionsOf(body.conditions),
     machine: machineSaid(body.machine),
   };
+}
+
+/** At most this many conditions are kept, each cut to MAX_CONDITION characters. */
+const MAX_CONDITIONS = 8;
+const MAX_CONDITION = 400;
+
+/** A report's `conditions`: strings, the first MAX_CONDITIONS, each cut; anything else is none. */
+function conditionsOf(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((c): c is string => typeof c === "string" && c.trim() !== "")
+    .slice(0, MAX_CONDITIONS)
+    .map((c) => c.slice(0, MAX_CONDITION));
 }
 
 /** A report's `machine`: what githostd can say from inside it. Its `since` isn't read: githost's clock is. */

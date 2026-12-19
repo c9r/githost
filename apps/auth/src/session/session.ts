@@ -9,7 +9,7 @@ import type { MachineState } from "@githost/lib/machine-state";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
-import type * as Inbound from "@githost/lib/inbound";
+import * as Inbound from "@githost/lib/inbound";
 
 /** Sessions an agent keeps (newest); ended ones past it go as new ones start. */
 const KEEP_SESSIONS = 200;
@@ -209,6 +209,11 @@ interface SessionView {
   /** Who last woke it, and when ("Woken by …"); null until something does. */
   readonly wokenBy: number | null;
   readonly wokenAt: number | null;
+  /**
+   * What they wrote that woke it; null when it wasn't a comment or review. Its repository may be one
+   * the reader can't see: show it only to someone who reads that repository.
+   */
+  readonly wokenFrom: Inbound.WakeFrom | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
 }
@@ -324,6 +329,15 @@ interface SessionStartBody {
    */
   readonly model?: string | null | undefined;
   readonly effort?: string | null | undefined;
+}
+
+/**
+ * What an agent may start agents on, from its grant (#236): model names matched exactly, and the most
+ * effort; null in either: any.
+ */
+interface SessionModelLimit {
+  readonly models: readonly string[] | null;
+  readonly effort: string | null;
 }
 
 /** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
@@ -510,6 +524,8 @@ type SessionMovedBody = Inbound.SessionMovedMessage;
 interface SessionWakeCheckBody {
   /** Who caused what waits, oldest first; empty when no one did. */
   readonly authors: readonly number[];
+  /** What the first of them wrote, when it was a comment or review. */
+  readonly from?: Inbound.WakeFrom | undefined;
   readonly at: number;
 }
 
@@ -554,6 +570,8 @@ interface SessionCovered {
 /** POST /session/heard. */
 interface SessionHeardBody {
   readonly at: number;
+  /** Nothing has listened for a while, as of `at`; absent: something took its deliveries then. */
+  readonly gone?: true | undefined;
 }
 
 /**
@@ -820,6 +838,7 @@ type SessionRow = {
   readonly endedBy: number | null;
   readonly wokenBy: number | null;
   readonly wokenAt: number | null;
+  readonly wokenFrom: string | null;
   readonly kept: string | null;
   readonly lastMoveSeq: number;
   readonly wakeRefused: string | null;
@@ -1072,6 +1091,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
     endedBy: row.endedBy,
     wokenBy: row.wokenBy,
     wokenAt: row.wokenAt,
+    wokenFrom: wokenFromOf(row.wokenFrom),
     kept: row.kept === null ? null : decodeKept(row.kept),
     guide: guideOfRow(row),
     lastMoveSeq: row.lastMoveSeq,
@@ -1089,6 +1109,12 @@ function fromSessionRow(row: SessionRow): SessionVal {
     cause: row.cause === null ? null : (JSON.parse(row.cause) as SessionCause),
     failed: failedOf({ ...row, state: row.state }),
   };
+}
+
+/** The comment or review a row says woke it; null for none, or for one that doesn't read. */
+function wokenFromOf(text: string | null): Inbound.WakeFrom | null {
+  const v: unknown = text === null ? null : JSON.parse(text);
+  return Inbound.isWakeFrom(v) ? v : null;
 }
 
 /** The wire view of a kept session: never its row's bookkeeping. */
@@ -1129,6 +1155,7 @@ function viewOfSession(session: SessionVal): SessionView {
     endedBy: session.endedBy,
     wokenBy: session.wokenBy,
     wokenAt: session.wokenAt,
+    wokenFrom: session.wokenFrom,
     kept: session.kept,
     guide: session.guide,
     cause: session.cause,
@@ -1220,6 +1247,12 @@ function mayBrowse(
   );
 }
 
+/**
+ * How long a running session goes untaking its deliveries before whoever answers for it hears: a guess
+ * until "session/unheard: cleared" (session-sql.ts logUnheard) has measured how long these last.
+ */
+const UNHEARD_TOLD_MS = 10 * 60_000;
+
 /** The wait before a session/listed push's next try, after `attempt` failures before this one. */
 function listedRetryMs(attempt: number): number {
   return Math.min(
@@ -1274,6 +1307,7 @@ export type {
   SessionPending as Pending,
   SessionGoalBody as GoalBody,
   SessionModelBody as ModelBody,
+  SessionModelLimit as ModelLimit,
   SessionRoleBody as RoleBody,
   SessionLine as Line,
   SessionUndoBody as UndoBody,
@@ -1339,6 +1373,7 @@ export {
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,
+  UNHEARD_TOLD_MS,
   readGoal,
   viewOfSession as viewOf,
   GOALS_TOP,

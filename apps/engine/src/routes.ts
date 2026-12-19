@@ -234,6 +234,17 @@ const DOMAIN_ROUTES: readonly Route[] = [
       "Built, then once more forced if its tmp object is gone: each pass a FORWARD and an R2 head; then the get it streams.",
   },
   {
+    aspect: "code",
+    method: "POST",
+    path: "/search/query",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A code search over this repository's own index, under a search grant: the one Container call (FORWARD). The segments its manifest names, at most twice SEARCH_MAX_SEGMENTS, the Container reads through its egress, which are its subrequests, not this Worker's.",
+    // Nothing is written (the rows suite: read 1, written 0). The egress's mint is crypto alone.
+    rows: { read: 20, written: 0 },
+  },
+  {
     aspect: "logs",
     method: "POST",
     path: "/logs/zip",

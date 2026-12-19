@@ -105,6 +105,44 @@ interface ListingChoice {
   readonly effortMax: string | null;
 }
 
+/** Where its goal stands: `idle` is unmet with nothing pending; `done` and `cleared`, it has none now. */
+type ListingGoalState = "working" | "says_done" | "idle" | "done" | "cleared";
+
+interface ListingEvidence {
+  readonly kind: "pull_request" | "check_run" | "deployment" | "comment";
+  readonly ref: string;
+}
+
+/** The agent's word that it's done, not called yet. */
+interface ListingGoalClaim {
+  readonly at: number;
+  readonly evidence: readonly ListingEvidence[];
+}
+
+/** The last call on its goal: the reason's first line. */
+interface ListingGoalCall {
+  readonly verdict: "done" | "not_yet";
+  readonly by: number;
+  readonly at: number;
+  readonly reason: string;
+  readonly evidence: readonly ListingEvidence[];
+}
+
+/** The goal it was last set (account/goal). */
+interface ListingGoal {
+  readonly state: ListingGoalState;
+  readonly sentence: string;
+  readonly setBy: number;
+  readonly setAt: number;
+  readonly claim: ListingGoalClaim | null;
+  readonly lastCall: ListingGoalCall | null;
+  /**
+   * The goal's version at its Account, which a call names so it never answers a goal set since; null
+   * where the row was told before facts carried it, until the goal next changes.
+   */
+  readonly version: number | null;
+}
+
 /**
  * Its machine (program#394: a codespace, in GitHub's terms; account/machine): the container githost
  * runs it in, which only an agent that has run in githost's own container has.
@@ -168,6 +206,8 @@ interface ListingRow {
   readonly run: ListingRun;
   /** What its live session is on (`owner/name#12`), or null. */
   readonly goal: string | null;
+  /** The goal it was set, with its claim and last call; null when none ever was. */
+  readonly held: ListingGoal | null;
   readonly stop: ListingStop | null;
   /** What stopped it that nobody chose, counted or not (a stop may stand on it as well). */
   readonly incident: ListingIncident | null;
@@ -176,7 +216,7 @@ interface ListingRow {
   /** Its machine; null while it has none. */
   readonly machine: ListingMachine | null;
   readonly status: ListingStatus | null;
-  /** When its run, stop, spent budget or readiness last changed. */
+  /** When its run, stop, spent budget, goal or readiness last changed. */
   readonly changedAt: number;
   /** When it last spoke: its newest status's time, or when it was made while it has none. */
   readonly saidAt: number;
@@ -207,16 +247,21 @@ interface ListingQuery {
   readonly limit: number;
 }
 
-/** A row as GET /agents/listing answers it: its status only for a reader of the agent's statuses. */
+/** A row as GET /agents/listing answers it: its status and held goal only for a reader of the agent's. */
 interface ListingListed extends Omit<ListingRow, "machine"> {
   /** Its machine, its repository null for one who doesn't read the agent's statuses. */
   readonly machine: ListingMachineListed | null;
-  /** The reader doesn't read its statuses, so `status` null says nothing. */
+  /** The reader doesn't read its statuses or its goal, so `status` and `held` null say nothing. */
   readonly statusWithheld: boolean;
   /** It's on something the reader may not know of, so `goal` null doesn't mean it's on nothing. */
   readonly goalWithheld: boolean;
   /** An organization's agent whose chain starts from a person who's no longer a member: stopped. */
   readonly creatorLeft: boolean;
+  /**
+   * Whether the reader may call its goal done or not yet now, as auth's GoalOps.mayCall judges it from
+   * the chain: over whoever set it, and over a call that still stands. False with no `held`.
+   */
+  readonly mayCall: boolean;
 }
 
 /** GET /agents/listing's answer. */
@@ -238,6 +283,11 @@ export type {
   ListingChoice as Choice,
   ListingIncident as Incident,
   ListingIncidents as Incidents,
+  ListingEvidence as Evidence,
+  ListingGoal as Goal,
+  ListingGoalCall as GoalCall,
+  ListingGoalClaim as GoalClaim,
+  ListingGoalState as GoalState,
   ListingListed as Listed,
   ListingMachine as Machine,
   ListingMachineListed as MachineListed,

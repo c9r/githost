@@ -57,7 +57,14 @@ import {
   parseSince,
   renderAsk,
 } from "../hooks/register.ts";
-import { startStub, type Stub, type StubLine } from "./stub.ts";
+import {
+  NO_FILES,
+  NO_PROCESS,
+  NO_TRANSCRIPT,
+  startStub,
+  type Stub,
+  type StubLine,
+} from "./stub.ts";
 
 /** Claude Code's `$.store`, in memory. */
 function memoryStore(): Store & { held: Map<string, unknown> } {
@@ -117,7 +124,12 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
   let n = 0;
   return {
     // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-    fs: { write: async () => undefined, rename: async () => undefined },
+    fs: {
+      write: async () => undefined,
+      rename: async () => undefined,
+      ...NO_FILES,
+    },
+    process: NO_PROCESS,
     mcp: {
       async call(server, tool, args) {
         assert.equal(server, "githost");
@@ -159,6 +171,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
     store: memoryStore(),
     session: {
       messages: async () => session.transcript.map((text) => ({ text })),
+      ...NO_TRANSCRIPT,
     },
     clock: {
       every: () => undefined,
@@ -166,7 +179,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
       sleep: (ms) => new Promise((r) => void setTimeout(r, ms).unref()),
     },
     env: { get: async () => undefined },
-    ui: { log: (t) => void logs.push(t) },
+    ui: { log: (t) => void logs.push(t), status: () => undefined },
   };
 }
 
@@ -2170,9 +2183,13 @@ void describe("in Claude Code", () => {
     assert.deepEqual(HIDDEN, [
       "mcp__githost__take_delivery",
       "mcp__githost__ack_delivery",
+      "mcp__githost__waiting_delivery",
       "mcp__githost__session",
       "mcp__githost__report_usage",
       "mcp__githost__status_since",
+      "mcp__githost__begin_session",
+      "mcp__githost__append_transcript",
+      "mcp__githost__end_session",
       "mcp__githost__turn_end",
       "mcp__githost__turn_rest",
     ]);
@@ -2438,7 +2455,12 @@ void describe("in Claude Code", () => {
       const ticks: (() => unknown)[] = [];
       const h: Host = {
         // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-        fs: { write: async () => undefined, rename: async () => undefined },
+        fs: {
+          write: async () => undefined,
+          rename: async () => undefined,
+          ...NO_FILES,
+        },
+        process: NO_PROCESS,
         mcp: {
           call: (_server, tool) =>
             silent.has(tool)
@@ -2456,10 +2478,13 @@ void describe("in Claude Code", () => {
             return {};
           },
         },
-        session: { messages: async () => [] },
+        session: {
+          messages: async () => [],
+          ...NO_TRANSCRIPT,
+        },
         env: { get: async () => "a-runner-started-this" },
         clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
-        ui: { log: () => undefined },
+        ui: { log: () => undefined, status: () => undefined },
         store: memoryStore(),
       };
       /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */

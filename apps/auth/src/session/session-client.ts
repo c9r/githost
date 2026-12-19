@@ -211,6 +211,21 @@ async function setSessionModel(
   return response.json<ModelChoice>();
 }
 
+/** `GET /session/model`: what's chosen for the agent's next session, null where nobody chose. */
+async function getSessionModel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<ModelChoice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/model",
+    null,
+  );
+  return response.json<ModelChoice>();
+}
+
 /** `GET /session/runs-on`: what the agent runs on, null where githost doesn't know, for one it made (auth `session`). */
 async function getRunsOn(
   access: Client.AccountAccess,
@@ -691,6 +706,7 @@ export {
   getSessionToken,
   getEnds,
   getRunsOn,
+  getSessionModel,
   getStartOf,
   setSessionModel,
   removeFolder,

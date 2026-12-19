@@ -42,4 +42,21 @@ async function pages(
   ).json<Wiki.Pages>();
 }
 
-export { make, pages, savePage };
+/**
+ * `GET /wiki/search` in the wiki `wikiId`: the pages that say `ask.q`, best first (a reader may).
+ * Thrown: 404, 422 (no word to look for).
+ */
+async function search(
+  access: CollabAccess,
+  wikiId: number,
+  ask: Wiki.Search,
+): Promise<Wiki.Found> {
+  const query = new URLSearchParams({ q: ask.q });
+  if (ask.page !== undefined) query.set("page", String(ask.page));
+  if (ask.perPage !== undefined) query.set("per_page", String(ask.perPage));
+  return (
+    await callRepo(access, wikiId, "GET", "/wiki/search?" + query.toString())
+  ).json<Wiki.Found>();
+}
+
+export { make, pages, savePage, search };

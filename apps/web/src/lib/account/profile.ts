@@ -67,6 +67,7 @@ import { goalOfKey } from "../sessions";
 import type { WriteTo } from "./write-to";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 import { readAgentKeys, type AgentKeys } from "./agent-keys";
+import type { StartsOn } from "../runs-on";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -453,6 +454,11 @@ export interface AgentProfile {
   /** Creator first, up to its person: an agent can do no more than any of them. */
   readonly chain: readonly string[];
   /**
+   * What the viewer may do to it, by each act's own check (auth's page read): who they are to it, not
+   * what it's doing, which the page weighs as well.
+   */
+  readonly may: Page.May;
+  /**
    * What it's for, set by whoever it answers to: its sentence, its brief (null for a reader outside
    * its chain), the issue that carries it, and who set it when. Null where it has none, where the
    * viewer may not see it, and where it isn't known yet.
@@ -465,6 +471,11 @@ export interface AgentProfile {
     readonly setAt: number;
   } | null;
   readonly stopped: { readonly org: string } | null;
+  /**
+   * What its grant lets it start agents on (#236), where the viewer may read its grant; null where
+   * they may not, or its grant has none.
+   */
+  readonly startsOn: StartsOn | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
@@ -1001,6 +1012,7 @@ export async function agentProfile(
   const budget = partOrNull(page.budget);
   const tokens = partOrNull(page.tokens);
   const goal = partOrNull(page.goal)?.goal ?? null;
+  const held = partOrNull(page.grant)?.grant ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
@@ -1217,6 +1229,7 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
+    may: page.may,
     goal:
       goal === null
         ? null
@@ -1228,6 +1241,11 @@ export async function agentProfile(
             setAt: goal.setAt,
           },
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    startsOn:
+      held === null ||
+      ((held.models ?? null) === null && (held.effort ?? null) === null)
+        ? null
+        : { models: held.models ?? null, effortMax: held.effort ?? null },
     imported: account.placeholder,
     retired:
       tree.retired === null

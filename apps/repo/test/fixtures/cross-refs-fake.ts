@@ -5,6 +5,7 @@ import type * as ProjectFactsPort from "../../src/repo/project-facts-port.ts";
 export const NO_CROSS_REFS: CrossRefsPort.Port = {
   repoIds: async () => new Map(),
   tell: async () => "gone",
+  dropSubLink: async () => "gone",
 };
 
 /** Projects that hold no item: for tests that don't watch them (project-items.test.ts does). */

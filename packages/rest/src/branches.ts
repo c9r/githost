@@ -1,8 +1,8 @@
 // Branches and the rules on them, as GitHub's REST answers them: the branch list and one branch
 // (each with whether a protection rule covers it), the rules that apply to a branch, and the
 // repository's rulesets. Each classic protection rule here is one GitHub ruleset, always active,
-// on its pattern (main's pulls/protection.ts rulesetJson): its id a stable hash of the pattern, so
-// it survives edits and a pattern protected again is the same ruleset.
+// on its pattern: its id is the repository's id and the rule's number there (rulesetId), so it names
+// one ruleset on all of githost and survives edits, a change of pattern included.
 //
 // Every read: the directory's repoByName (1) and one Repo call (1). The Repo decides who reads
 // (contents:read) and, for one ruleset, whether its bypass_actors show (rules:admin).
@@ -13,6 +13,7 @@
 // already adds its rules to that pattern's: rulesets on one pattern are one ruleset here.
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
+import { pairId, pairOf } from "@githost/github-shapes/ids";
 import { mostSpecific } from "@githost/repo/patterns";
 import type * as Protection from "@githost/repo/protection";
 import {
@@ -122,15 +123,26 @@ export async function getBranch(
   };
 }
 
-/** A pattern's ruleset id: FNV-1a of the normalized pattern, 31 bits, never 0 (main's rulesetId). */
-export function rulesetId(pattern: string): number {
-  let h = 0x811c9dc5;
-  for (const ch of pattern) {
-    h ^= ch.codePointAt(0) ?? 0;
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  const id = h & 0x7fffffff;
-  return id === 0 ? 1 : id;
+/**
+ * A rule's ruleset id: its repository's id and its number there (github-shapes' pairId), so it names
+ * one ruleset on the whole of githost, as GitHub's ids do, and keeps it when its pattern changes.
+ */
+export function rulesetId(
+  repoId: number,
+  v: Pick<Protection.Val, "number">,
+): number {
+  return pairId(repoId, v.number);
+}
+
+/** The rule of `rules` an id names; undefined for one of another repository, or of none. */
+function ruleById(
+  repoId: number,
+  rules: readonly Protection.Val[],
+  id: number,
+): Protection.Val | undefined {
+  const named = pairOf(id);
+  if (named === undefined || named.scope !== repoId) return undefined;
+  return rules.find((r) => r.number === named.number);
 }
 
 /** The merge queue's parameters as GitHub's `merge_queue` rule names them. */
@@ -204,7 +216,7 @@ function rulesetShape(
   v: Protection.Val,
   o: { readonly whole: boolean; readonly actors: boolean },
 ) {
-  const id = rulesetId(v.pattern);
+  const id = rulesetId(d.id, v);
   const at = iso(v.updatedAt);
   return {
     id,
@@ -272,7 +284,7 @@ export async function branchRules(
   const source = {
     ruleset_source_type: "Repository",
     ruleset_source: d.owner + "/" + d.name,
-    ruleset_id: rulesetId(v.pattern),
+    ruleset_id: rulesetId(d.id, v),
     pattern: patternName(v.pattern),
   };
   return ruleObjects(v.rule).map((o) => ({ ...o, ...source }));
@@ -296,7 +308,7 @@ export async function getRuleset(
 ) {
   const d = await repoOf(deps, owner, name);
   const { rules, actors } = await readRules(deps.collab, d.id, true);
-  const v = rules.find((r) => rulesetId(r.pattern) === id);
+  const v = ruleById(d.id, rules, id);
   if (v === undefined) throw notFound();
   return rulesetShape(deps, d, v, { whole: true, actors });
 }
@@ -586,7 +598,7 @@ export async function updateRuleset(
 ) {
   const d = await repoOf(deps, owner, name);
   const { rules: stored } = await readRules(deps.collab, d.id, false);
-  const was = stored.find((r) => rulesetId(r.pattern) === id);
+  const was = ruleById(d.id, stored, id);
   if (was === undefined) throw notFound();
   const target = targetOf(
     b,
@@ -609,14 +621,15 @@ export async function updateRuleset(
     rules ?? [],
     rules !== undefined,
   );
-  if (pattern !== was.pattern) {
-    if (stored.some((r) => r.pattern === pattern))
-      throw invalid(
-        "conditions: " + pattern + " has a ruleset already: change that one",
-      );
-    await deleteRule(deps.collab, d.id, was.pattern);
-  }
-  const v = await putRule(deps.collab, d.id, pattern, write);
+  if (pattern !== was.pattern && stored.some((r) => r.pattern === pattern))
+    throw invalid(
+      "conditions: " + pattern + " has a ruleset already: change that one",
+    );
+  // A new pattern moves the rule in the Repo's one write, keeping its number and so its id.
+  const v = await putRule(deps.collab, d.id, pattern, {
+    ...write,
+    ...(pattern === was.pattern ? {} : { from: was.pattern }),
+  });
   return rulesetShape(deps, d, v, { whole: true, actors: true });
 }
 
@@ -629,7 +642,7 @@ export async function deleteRuleset(
 ): Promise<void> {
   const d = await repoOf(deps, owner, name);
   const { rules } = await readRules(deps.collab, d.id, false);
-  const v = rules.find((r) => rulesetId(r.pattern) === id);
+  const v = ruleById(d.id, rules, id);
   if (v === undefined) throw notFound();
   await deleteRule(deps.collab, d.id, v.pattern);
 }

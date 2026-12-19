@@ -96,18 +96,10 @@ fn start_program(
     // A Claude Code login that has run once; `githostd trust` marks the agents' folder trusted,
     // as register and join do (the fake refuses an untrusted folder, as `claude --bg` does).
     std::fs::write(home.join("claude/.claude.json"), r#"{"numStartups": 1}"#).unwrap();
-    let t = Command::new(env!("CARGO_BIN_EXE_githostd"))
-        .args(["trust", "--home"])
-        .arg(&home)
-        .env("CLAUDE_CONFIG_DIR", home.join("claude"))
-        .output()
-        .unwrap();
-    assert!(
-        t.status.success() && String::from_utf8_lossy(&t.stdout).contains("now trusts"),
-        "githostd trust: {}{}",
-        String::from_utf8_lossy(&t.stdout),
-        String::from_utf8_lossy(&t.stderr)
-    );
+    // `"untrusted": true` among the knobs is a computer whose folder nobody has trusted yet.
+    if knobs["untrusted"] != true {
+        trust(&home);
+    }
     // Stand-ins for what Claude Code's sandbox runs on Linux, which a CI machine may not have or
     // let run. `"bwrap": "refuses"` among the knobs is a computer where it's installed and can't start.
     let bin = home.join("bin");
@@ -142,6 +134,22 @@ fn start_program(
         .spawn()
         .unwrap();
     Runner { child, home }
+}
+
+/// `githostd trust`, as register and join run it.
+fn trust(home: &Path) {
+    let t = Command::new(env!("CARGO_BIN_EXE_githostd"))
+        .args(["trust", "--home"])
+        .arg(home)
+        .env("CLAUDE_CONFIG_DIR", home.join("claude"))
+        .output()
+        .unwrap();
+    assert!(
+        t.status.success() && String::from_utf8_lossy(&t.stdout).contains("now trusts"),
+        "githostd trust: {}{}",
+        String::from_utf8_lossy(&t.stdout),
+        String::from_utf8_lossy(&t.stderr)
+    );
 }
 
 fn ack_of(fake: &Fake, job: &str, secs: u64) -> serde_json::Value {
@@ -332,7 +340,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
             && row["prompt"]
                 .as_str()
                 .unwrap()
-                .contains("From owner, who started you:\nFix the thing."),
+                .contains("From owner, who started you:\n> Fix the thing."),
         "{row}"
     );
     assert_eq!(row["flags"]["noChrome"], true);
@@ -499,7 +507,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     }
     let t = t2(&fake);
     assert!(
-        t.contains("who started you again:\\nCarry on."),
+        t.contains("who started you again:\\n> Carry on."),
         "the resume's prompt: {t}"
     );
     assert!(
@@ -1184,6 +1192,38 @@ fn a_session_started_without_the_plugin_isnt_woken_once_its_agent_has_a_budget()
     drop(r);
 }
 
+/// What refuses a new session is asked before the old one is ended. On a computer whose Claude Code has
+/// since become too old to keep an agent to its own files, the agent goes on in the session it has.
+#[test]
+fn a_renewal_refused_for_an_old_claude_code_leaves_the_session_running() {
+    let fake = Fake::start();
+    fake.agent("dana", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dana")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dana/.fake-claude.json"),
+        json!({ "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dana" }, "session": "s-dana-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+
+    std::fs::create_dir_all(r.home.join("claude/fake")).unwrap();
+    std::fs::write(r.home.join("claude/fake/version"), "2.1.0").unwrap();
+    fake.push_job(
+        json!({ "id": "d2", "kind": "fresh", "agent": { "login": "dana" }, "session": "s-dana-2", "ends": "s-dana-1" }),
+    );
+    let a = ack_of(&fake, "d2", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(a["error"].as_str().unwrap().contains("2.1.0"), "{a}");
+    assert!(a.get("ended").is_none(), "{a}");
+    let st: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("state.json")).unwrap()).unwrap();
+    assert_eq!(st["sessions"]["s-dana-1"]["state"], "running", "{st}");
+}
+
 /// A renewal done here whose answer githost never heard. Asked for work first, githost would give up
 /// on a job long unanswered: it would put back the session that ended, and have the new one stopped.
 #[test]
@@ -1823,8 +1863,8 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
 }
 
 /// On a person's own computer a session is started in acceptEdits whatever `permission_mode` says,
-/// with Claude Code's file-writing tools off, and githostd says so once, in its record and its
-/// report's warnings.
+/// with Claude Code's file-writing tools off, and githostd says so: once in its record, and in its
+/// reports' conditions, which githost's page for the computer shows.
 #[test]
 fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says() {
     let fake = Fake::start();
@@ -1850,6 +1890,15 @@ fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says()
         .filter(|w| w.contains("acceptEdits") && w.contains("bypassPermissions"))
         .collect();
     assert_eq!(said.len(), 1, "{said:?}");
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/report"
+            && c.2["conditions"].as_array().is_some_and(|a| {
+                a.iter().any(|w| {
+                    w.as_str()
+                        .is_some_and(|w| w.contains("acceptEdits") && w.contains("bypassPermissions"))
+                })
+            })
+    });
     // Its settings say the same, and refuse a prompt rather than wait for one.
     let settings: serde_json::Value = serde_json::from_slice(
         &std::fs::read(r.home.join("sessions/s-pm-1/settings.json")).unwrap(),
@@ -1869,6 +1918,38 @@ fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says()
             && prompt.contains("with your shell"),
         "{prompt}"
     );
+}
+
+/// A folder nobody has trusted is said in every report, without the person's home folder's name,
+/// and once `githostd trust` runs, the next report no longer says it: the page is right when the
+/// person looks again, with no restart.
+#[test]
+fn a_folder_trusted_while_githostd_runs_is_no_longer_said() {
+    let fake = Fake::start();
+    let r = start_runner(&fake, json!({}), json!({ "untrusted": true }));
+    let untrusted = |c: &(String, String, serde_json::Value)| {
+        c.1 == "/api/runner/report"
+            && c.2["conditions"].as_array().is_some_and(|a| {
+                a.iter().any(|w| w.as_str().is_some_and(|w| w.contains("doesn't trust")))
+            })
+    };
+    let said = fake.wait_call(30, untrusted).2;
+    let home = std::env::var("HOME").unwrap_or_default();
+    if home.len() > 1 {
+        assert!(!said["conditions"].to_string().contains(&format!("{home}/")), "{said}");
+    }
+    let before = fake.calls("/api/runner/report").len();
+    trust(&r.home);
+    // Only what's reported after the trust counts.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let reports = fake.calls("/api/runner/report");
+        if reports[before..].iter().any(|c| c.2["conditions"].is_array() && !untrusted(c)) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "still said: {:?}", reports.last());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 /// What githost chose is what Claude Code is started on, over the runner's own setting. A wake keeps

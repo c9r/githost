@@ -754,11 +754,18 @@ async function suspendedRoute(
 
 /**
  * Choose the model and effort the agent's next session starts on, `{model?, effort?}`, null choosing
- * none. Nothing is started, and a live session goes on with what it has. auth decides who may.
+ * none; or read what's chosen. Nothing is started, and a live session goes on with what it has. auth
+ * decides who may.
  *
+ * @route GET /api/v3/users/:agent/model
  * @route PUT /api/v3/users/:agent/model
  */
 async function modelRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method === "GET") {
+    const r = await resolve(call, login, false);
+    const chosen = await SessionClient.getSessionModel(access(call, r), ref(r));
+    return json({ model: chosen.model, effort: chosen.effort });
+  }
   if (call.request.method !== "PUT") throw notAllowed();
   const b = await bodyOf(call.request);
   const r = await resolve(call, login, true);
@@ -1368,9 +1375,10 @@ async function ownWebSession(call: RestCall, id: string): Promise<Response> {
 /**
  * @route POST /api/v3/user/web-session
  *
- * {next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their
- * own full personal token and nothing else (auth's POST /browser/code decides: 403 otherwise). The
- * web session it opens ends no later than that token. `next` is a path on this site, "/" when absent; anything else is 422. 201
+ * {next?}: a one-time URL (60 s) that signs a browser in as the caller: a person, made with their
+ * own full personal token and nothing else, or an agent, made with its own token (not a session's or
+ * a browser's), whose browser keeps that token's limits (auth's POST /browser/code decides: 403
+ * otherwise). The web session it opens ends no later than that token. `next` is a path on this site, "/" when absent; anything else is 422. 201
  * {url, expires_at}. The URL is shown here once: whoever has it within its minute signs in as them.
  */
 async function personWebSession(call: RestCall): Promise<Response> {

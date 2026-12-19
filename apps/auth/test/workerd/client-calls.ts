@@ -579,6 +579,8 @@ const CALLS = {
     const ref = refOf(f);
     return RunnerClient.verifyRunner(access, ref);
   },
+  "POST /runner/leave": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.leaveRunner(account(f, sent), refOf(f)),
   "POST /runner/container": (f: AnyFixture, sent: Sent[]) =>
     RunnerClient.verifyContainer(account(f, sent), refOf(f)),
   "POST /codespaces/claim": (
@@ -663,6 +665,8 @@ const CALLS = {
     f: Fixture<Session.ModelBody, unknown>,
     sent: Sent[],
   ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/model": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getSessionModel(account(f, sent), refOf(f)),
   "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (

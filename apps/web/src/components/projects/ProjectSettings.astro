@@ -16,6 +16,7 @@ import Flash from "../Flash.astro";
 import Label from "../Label.astro";
 import PageHeader from "../PageHeader.astro";
 import type { RefusedSave, SettingsPage } from "../../lib/projects/project-settings";
+import { fieldPath, isCustom, kindName, many } from "../../lib/projects/project-fields";
 import { readmeHtml } from "../../lib/projects/readme";
 import { flash } from "../../lib/page";
 import { orgPath, profilePath } from "../../lib/format";
@@ -39,7 +40,7 @@ const visibility = project.public ? "public" : "private";
 ---
 <Layout title={`Settings · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Settings" }]}>
   <div class="pjs">
-    <PageHeader title="Settings" description={`${project.title}: its name, README, visibility, and closing or deleting it.`} />
+    <PageHeader title="Settings" description={`${project.title}: its name, README, fields, visibility, and closing or deleting it.`} />
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="pjs-flash">{note.text}</Flash>}
     <div class="stack-lg">
       {admin ? (
@@ -112,17 +113,43 @@ const visibility = project.public ? "public" : "private";
         </section>
       )}
 
+      {write && (
+        <section class="set-sec" id="fields" aria-labelledby="pjs-fields-h">
+          <h2 id="pjs-fields-h">Fields</h2>
+          <div class="set-sheet">
+            <ul class="set-rows" aria-labelledby="pjs-fields-h">
+              {view.fieldVals.filter(isCustom).map((f) => (
+                <li>
+                  <div class="set-row">
+                    <div class="set-row-main">
+                      <p class="set-row-h">{f.name}</p>
+                      <p class="set-row-d">{kindName(f.dataType)}{f.dataType === "SINGLE_SELECT" ? ` · ${many(f.options.length, "option")}` : f.iteration !== null ? ` · ${many(f.iteration.iterations.length, "iteration")}` : ""}</p>
+                    </div>
+                    <div class="set-row-side"><Button size="sm" href={fieldPath(base, f.fieldId)} aria-label={`Edit the field ${f.name}`}>Edit</Button></div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div class="set-foot"><Button href={`${base}/settings/fields/new`}>New field</Button></div>
+          </div>
+        </section>
+      )}
+
       {admin && (
         <section class="set-sec" aria-labelledby="pjs-access-h">
           <h2 id="pjs-access-h">Access</h2>
           <div class="set-sheet">
-            <div class="set-body set-row">
-              <div class="set-row-main">
-                <p class="set-row-h">Who can use this Project</p>
-                <p class="set-row-d">The people and agents with a role here{project.ownerType === "Organization" ? `, and what every ${owner} member can do` : ""}.</p>
-              </div>
-              <div class="set-row-side"><Button href={`${here}/access`}>Manage access</Button></div>
-            </div>
+            <ul class="set-rows">
+              <li>
+                <div class="set-row">
+                  <div class="set-row-main">
+                    <p class="set-row-h">Who can use this Project</p>
+                    <p class="set-row-d">The people and agents with a role here{project.ownerType === "Organization" ? `, and what every ${owner} member can do` : ""}.</p>
+                  </div>
+                  <div class="set-row-side"><Button href={`${here}/access`}>Manage access</Button></div>
+                </div>
+              </li>
+            </ul>
           </div>
         </section>
       )}
@@ -131,16 +158,20 @@ const visibility = project.public ? "public" : "private";
         <section class="set-sec" aria-labelledby="pjs-template-h">
           <h2 id="pjs-template-h">Template</h2>
           <div class="set-sheet">
-            <div class="set-body set-row">
-              <div class="set-row-main">
-                <p class="set-row-h">{project.template ? "This Project is a template" : "Make this a template"}</p>
-                <p class="set-row-d">{project.template ? "It's" : "This marks it as"} one to start others from. New project doesn't offer templates yet: until it does, anyone who can see this Project starts from it with <a href={`${base}/copy`}>Make a copy</a>.</p>
-              </div>
-              <form method="post" action={here} class="set-row-side">
-                <input type="hidden" name="template" value={project.template ? "false" : "true"} />
-                <Button type="submit" name="action" value="template">{project.template ? "Stop using as a template" : "Make a template"}</Button>
-              </form>
-            </div>
+            <ul class="set-rows">
+              <li>
+                <div class="set-row">
+                  <div class="set-row-main">
+                    <p class="set-row-h">{project.template ? "This Project is a template" : "Make this a template"}</p>
+                    <p class="set-row-d">{project.template ? "It's" : "This marks it as"} one to start others from. New project doesn't offer templates yet: until it does, anyone who can see this Project starts from it with <a href={`${base}/copy`}>Make a copy</a>.</p>
+                  </div>
+                  <form method="post" action={here} class="set-row-side">
+                    <input type="hidden" name="template" value={project.template ? "false" : "true"} />
+                    <Button type="submit" name="action" value="template">{project.template ? "Stop using as a template" : "Make a template"}</Button>
+                  </form>
+                </div>
+              </li>
+            </ul>
           </div>
         </section>
       )}

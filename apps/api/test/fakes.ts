@@ -28,6 +28,7 @@ import type {
   accountsByLoginsQuery,
   agentsByIdsQuery,
   agentsByLoginsQuery,
+  inOwnTreeQuery,
   repoByNameQuery,
   repoTenantQuery,
   reposByIdsQuery,
@@ -79,6 +80,7 @@ import type {
   Listing,
   Places,
   Reach,
+  Status,
   Timeline,
   Views,
   teamGrantBySlug,
@@ -1335,6 +1337,7 @@ function fakeAccount(s: Sent): Answer {
       body: {
         accountId: Number(s.name.replace(/^\D+/, "")),
         revokedAt: 1_700_000_000_000,
+        withoutOwner: null,
       } satisfies Agents.Revoked,
     };
   if (s.method === "POST" && s.path === "/retire")
@@ -1754,13 +1757,13 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
-    const commit = (oid: string, parents: string[]) => ({
+    const commit = (oid: string, parents: string[], body = "") => ({
       oid,
       tree: "d".repeat(40),
       parents,
       author: sig,
       committer: sig,
-      message: "Pins " + oid.slice(0, 1) + "\n",
+      message: "Pins " + oid.slice(0, 1) + "\n" + body,
       pushedBy: null,
       provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
     });
@@ -1783,7 +1786,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           perPage: 30,
           commits: [
             commit("b".repeat(40), ["a".repeat(40)]),
-            commit("c".repeat(40), ["b".repeat(40)]),
+            // A body and a co-author, for GraphQL's messageBody and authors.
+            commit(
+              "c".repeat(40),
+              ["b".repeat(40)],
+              "\nSo the version holds.\n\nCo-authored-by: Hubot <hubot@example.com>\n",
+            ),
           ],
           files: null,
           filesTruncated: false,
@@ -1909,6 +1917,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     return {
       status: 200,
       body: {
+        asOf: 0,
+        unread: { names: [], ids: [] },
         found:
           (Array.isArray(ids) && ids.includes(501)) ||
           JSON.stringify(field(s.body, "names") ?? []).includes(
@@ -2236,6 +2246,19 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         members: 0,
       } satisfies Reach.Team,
     };
+  // An owner named by a site administrator, where none can act.
+  const namedOwner = /^\/reach\/owners\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && namedOwner !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(namedOwner[1]),
+        role: "owner",
+        state: "active",
+      } satisfies Reach.Member,
+    };
+  if (s.method === "POST" && s.path === "/reach/owners/tell")
+    return { status: 204, body: null };
   // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
   const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && put !== null)
@@ -2267,14 +2290,20 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: 501,
       } satisfies Reach.TeamReposAnswer,
     };
-  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
+  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members")) {
+    // Its one member, 101, a member: ?role= keeps it or leaves none.
+    const role = new URL("https://t" + s.path).searchParams.get("role");
+    const members: Reach.TeamMember[] =
+      role === "maintainer" ? [] : [{ accountId: 101, role: "member" }];
     return {
       status: 200,
       body: {
-        accountIds: [101],
+        accountIds: members.map((m) => m.accountId),
+        members,
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  }
   if (s.method === "PUT" && s.path === "/reach/teams/7")
     return field(s.body, "slug") === "scout"
       ? {
@@ -2305,9 +2334,29 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
   if (s.method === "DELETE" && member !== null)
     return { status: 204, body: null };
+  // An agent is never made a maintainer (reach-ops putTeamMember).
+  if (
+    s.method === "PUT" &&
+    member !== null &&
+    Number(member[1]) === 2 ** 40 + 1025 &&
+    field(s.body, "role") === "maintainer"
+  )
+    return {
+      status: 422,
+      body: {
+        type: "validation",
+        message: "An agent can't be a team's maintainer",
+      },
+    };
   if (s.method === "PUT" && member !== null)
-    return Number(member[1]) === 101
-      ? { status: 204, body: null }
+    return Number(member[1]) === 101 || Number(member[1]) === 2 ** 40 + 1025
+      ? {
+          status: 200,
+          body: {
+            role:
+              field(s.body, "role") === "maintainer" ? "maintainer" : "member",
+          } satisfies Reach.TeamMemberPut,
+        }
       : {
           status: 422,
           body: {
@@ -2394,6 +2443,7 @@ async function fakeTenant(
             retiredAt: null,
             run: { state: "none", since: null, session: null },
             goal: null,
+            held: null,
             stop: null,
             incident: null,
             spend: null,
@@ -2410,6 +2460,7 @@ async function fakeTenant(
             readyForYou: false,
             statusWithheld: true,
             goalWithheld: false,
+            mayCall: false,
             creatorLeft: false,
           },
         ],
@@ -2528,6 +2579,16 @@ async function fakeTenant(
       } satisfies Timeline.Page,
     };
   }
+  // The newest a caller may read (statuses-ops.ts getNewestStatus): asked as someone who doesn't read
+  // mona/scout's, so the repositories to ask, each at the bound.
+  if (s.path.startsWith("/statuses/newest"))
+    return {
+      status: 200,
+      body: {
+        reads: false,
+        named: [501, 502, 503, 504].map((repoId) => ({ repoId, statusId: 4 })),
+      } satisfies Status.Newest,
+    };
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
   if (s.path.startsWith("/statuses")) {
     const said = {
@@ -2614,7 +2675,13 @@ async function fakeTenant(
           status: 200,
           body: {
             grants: [
-              { accountId: 101, role: "admin", refs: null, paths: null },
+              {
+                accountId: 101,
+                role: "admin",
+                refs: null,
+                paths: null,
+                giverRoot: null,
+              },
             ],
             next: null,
           } satisfies Reach.GrantsAnswer,
@@ -2628,8 +2695,16 @@ async function fakeTenant(
                 role: "write",
                 refs: ["refs/heads/bot/**"],
                 paths: ["docs"],
+                // Given by its own tree's first agent: itself.
+                giverRoot: SCOUT_ID,
               },
-              { accountId: 9999, role: "read", refs: null, paths: null },
+              {
+                accountId: 9999,
+                role: "read",
+                refs: null,
+                paths: null,
+                giverRoot: null,
+              },
             ],
             next: 9999,
           } satisfies Reach.GrantsAnswer,
@@ -2844,6 +2919,7 @@ const REPO_VIEW: Repo.View = {
       hasProjects: false,
       hasWiki: false,
       archived: false,
+      secretScanningPushProtection: true,
       allowMergeCommit: true,
       allowSquashMerge: true,
       allowRebaseMerge: true,
@@ -2899,6 +2975,7 @@ function editedRepo(asked: unknown): Repo.Val {
       hasProjects: flag("hasProjects"),
       hasWiki: flag("hasWiki"),
       archived: flag("archived"),
+      secretScanningPushProtection: flag("secretScanningPushProtection"),
       allowMergeCommit: flag("allowMergeCommit"),
       allowSquashMerge: flag("allowSquashMerge"),
       allowRebaseMerge: flag("allowRebaseMerge"),
@@ -3084,6 +3161,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "On the carriers",
             issue: { number: 7 },
+            first: null,
             removed: null,
           },
         ],
@@ -3091,6 +3169,20 @@ async function fakeRepo(
     };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
+    if (s.method === "GET" && /^\/statuses\/\d+\/\d+$/.test(s.path))
+      return {
+        status: 200,
+        body: {
+          homeId: 101,
+          statusId: 4,
+          agentId: 2 ** 40 + 1025,
+          at: Date.UTC(2026, 11, 3),
+          text: "On the carriers",
+          issue: { number: 7 },
+          first: null,
+          removed: null,
+        } satisfies Said.Val,
+      };
     if (s.method === "POST")
       return {
         status: 201,
@@ -3112,6 +3204,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "",
             issue: { number: 7 },
+            first: null,
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -3409,10 +3502,14 @@ async function fakeRepo(
   return await fakeLog(s, log);
 }
 
-/** A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found. */
+/**
+ * A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found,
+ * and so is every hook route to a caller who sends no seal (the repository isn't public).
+ */
 function fakeWebhooks(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0] ?? "";
   if (!path.startsWith("/webhooks")) return undefined;
+  if (s.authorization === null) return NOT_FOUND;
   const asked: unknown = s.body;
   const url = field(asked, "url");
   const hook: Webhooks.Val = {
@@ -4041,6 +4138,7 @@ function fakeCi(s: Sent): Answer | undefined {
           bypassTeams: [],
           mergeQueue: null,
         },
+        number: 1,
         migrated: false,
         updatedBy: 101,
         updatedAt: 0,
@@ -4503,8 +4601,9 @@ function fakeIssues(s: Sent): Answer | undefined {
       status: 200,
       body: {
         items: [{ ...issue, number: 2, parent: 1 }],
+        order: [{ repoId: null, number: 2 }],
         next: null,
-      } satisfies Repo.Page<Issues.Val>,
+      } satisfies Issues.SubIssuePage,
     };
   if (
     /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
@@ -4875,6 +4974,16 @@ function directoryRows(
       return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
+  // inOwnTreeQuery: no agent here was made by an agent, so an agent's own tree above it is itself.
+  if (sql.startsWith("WITH RECURSIVE p (agent, root)"))
+    return jsonParam(params).flatMap((pair: unknown) => {
+      if (!Array.isArray(pair)) return [];
+      const agent: unknown = pair[0];
+      const root: unknown = pair[1];
+      return typeof agent === "number" && agent === root
+        ? [{ agent, root } satisfies RowOf<typeof inOwnTreeQuery>]
+        : [];
+    });
   if (sql.includes("FROM json_each(?) p"))
     return jsonParam(params).flatMap((pair) => {
       if (!Array.isArray(pair)) return [];
@@ -4981,6 +5090,13 @@ function directoryRows(
         created_at: 1,
       }));
   }
+  // Organizations with no owner who can act (org-owners.ts): one, while another hasn't told its owners.
+  if (sql.includes("EXISTS (SELECT 1 FROM org_owners x"))
+    return [{ id: 501, login: "acceptance" }];
+  if (sql.includes("org_owners_told WHERE at IS NULL) AS complete"))
+    return [{ complete: 0 }];
+  if (sql.includes("FROM org_owners_told WHERE at IS NULL ORDER BY random()"))
+    return [{ id: 501 }];
   // The site administrators by login (siteAdminsBetween), from the start: `siteAdmins`' accounts.
   if (sql.includes("WHERE a.site_admin = 1 AND a.login_lc > ?")) {
     const n = Number(params.at(-1));
@@ -5228,19 +5344,34 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       status: 200,
       body: {
         team: ORG_TEAM,
-        onTeam: account === null ? null : account === "101",
+        // mona maintains it; her agent mona/scout is a member.
+        onTeam:
+          account === null
+            ? null
+            : account === "101" || account === String(2 ** 40 + 1025),
+        role:
+          account === "101"
+            ? "maintainer"
+            : account === String(2 ** 40 + 1025)
+              ? "member"
+              : null,
       } satisfies Reach.TeamNamedAnswer,
     };
   }
-  return teamMembers?.[1] === String(ORG_TEAM.teamId)
-    ? {
-        status: 200,
-        body: {
-          accountIds: [101],
-          next: null,
-        } satisfies Reach.TeamMembersAnswer,
-      }
-    : NOT_FOUND;
+  if (teamMembers?.[1] !== String(ORG_TEAM.teamId)) return NOT_FOUND;
+  // Its one member, mona, its maintainer: ?role=member leaves none.
+  const members: Reach.TeamMember[] =
+    new URLSearchParams(search ?? "").get("role") === "member"
+      ? []
+      : [{ accountId: 101, role: "maintainer" }];
+  return {
+    status: 200,
+    body: {
+      accountIds: members.map((m) => m.accountId),
+      members,
+      next: null,
+    } satisfies Reach.TeamMembersAnswer,
+  };
 }
 
 /** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */

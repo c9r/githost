@@ -2,7 +2,7 @@
 /**
  * A Project's archived items (GitHub's Archive; lib/projects/project-archive.ts): the latest archived
  * first, searched by title. Someone who may write brings one back by its Restore, or several by
- * their checkboxes (PickBar); anyone else reads them.
+ * their checkboxes (PickBar), or deletes one, asked first (DeleteItem); anyone else reads them.
  *
  * @example <ProjectArchive page={page} url={Astro.url} />
  */
@@ -16,6 +16,7 @@ import Pagination from "../Pagination.astro";
 import Time from "../Time.astro";
 import TitleText from "../TitleText.astro";
 import ItemState from "./ItemState.astro";
+import DeleteItem from "./DeleteItem.astro";
 import PickBar from "./PickBar.astro";
 import { cursorLinks, withCursor } from "../../lib/cursor-trail";
 import { orgPath, profilePath } from "../../lib/format";
@@ -79,9 +80,13 @@ const counted = total === 1 ? "1 archived item" : `${total.toLocaleString("en-US
                   <p class="small muted pja-meta">{r.ref !== undefined && <>{r.ref} · </>}{i.archivedAt !== null && <>archived <Time at={i.archivedAt} /></>}</p>
                 </div>
                 {can && (
-                  <form method="post" action={here} class="pja-one">
-                    <button type="submit" class="btn btn-sm" name="only" value={i.itemId}>Restore<span class="sr-only"> “{title}”</span></button>
-                  </form>
+                  <div class="pja-one">
+                    <form method="post" action={here}>
+                      <button type="submit" class="btn btn-sm" name="only" value={i.itemId}>Restore<span class="sr-only"> “{title}”</span></button>
+                    </form>
+                    <button type="button" class="btn btn-sm btn-invisible pja-del" popovertarget={`pja-del-${i.itemId}`} aria-label={`Delete “${title}” from project…`} style={`anchor-name: --pja-del-${i.itemId}`}><Icon name="trash" /></button>
+                    <DeleteItem id={`pja-del-${i.itemId}`} item={i.itemId} title={title} type={i.content.type} from={r.from} action={here} />
+                  </div>
                 )}
               </li>
             );
@@ -110,6 +115,9 @@ const counted = total === 1 ? "1 archived item" : `${total.toLocaleString("en-US
   .pja-title { font-weight: var(--fw-medium); }
   .pja-title a { color: var(--fg-default); text-decoration: none; }
   .pja-title a:hover { text-decoration: underline; }
-  .pja-one { margin: 0; }
-  @media (pointer: coarse) { .pja-one .btn { min-height: 44px; } }
+  .pja-one { display: flex; align-items: center; gap: var(--space-1); }
+  .pja-one form { margin: 0; }
+  .pja-del { color: var(--fg-muted); }
+  .pja-del:hover { color: var(--fg-danger); }
+  @media (pointer: coarse) { .pja-one .btn { min-width: 44px; min-height: 44px; } }
 </style>

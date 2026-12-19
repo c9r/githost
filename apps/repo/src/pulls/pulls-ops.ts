@@ -884,51 +884,89 @@ function recordFacts(
 
 /**
  * The fork holding the head was deleted, by `by` (null: not known, as when a read finds it gone): the
- * pull stays, its head at refs/pull/<n>/head, and its timeline's head_ref_deleted names the deleter.
- * `kept`: the head's packs are this repository's own now (a public head's, listed as it went), so
- * the ref is advertised from here on; else it is once forks/adopt keeps the head.
+ * pull stays, and its timeline's head_ref_deleted names the deleter. Its refs/pull/<n>/head is
+ * advertised while its head is stored here: copied before, or kept by forks/adopt next.
  */
 function markHeadGone(
   access: Repo.ContextAccess,
   number: number,
   by: Repo.Actor | null,
   now: number,
-  kept = false,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
     mustPullRow(access, number);
     PullsSql.update(context.sql, { number, headGoneAt: now });
-    if (kept) PullsSql.markHeadKept(context.sql, number, now);
     // The timeline's row, as GitHub's: once, since a pull already head-gone isn't marked again.
-    IssuesSql.insertEvent(
-      context.sql,
-      number,
-      by,
-      { event: "head_ref_deleted" },
-      now,
-    );
-    IssuesOps.emit(
-      access,
-      // Someone in another repository, with no role or relation here, as a fork's pusher (forks-ops.ts).
-      by === null
-        ? null
-        : recorded({
-            actor: by,
-            role: null,
-            relation: "none",
-            act: {
-              ...Acts.nobody,
-              accountId: by.accountId,
-              ownerId: by.ownerId,
-            },
-          }),
-      "pulls.head_deleted",
-      pullSubject(number),
-      {},
-      now,
-    );
+    headMoved(access, number, by, now, {
+      event: "head_ref_deleted",
+      type: "pulls.head_deleted",
+    });
   });
+}
+
+/** The deleted fork holding the head was restored, by `by`: the pull follows it again. */
+function markHeadBack(
+  access: Repo.ContextAccess,
+  number: number,
+  by: Repo.Actor | null,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    mustPullRow(access, number);
+    PullsSql.update(context.sql, { number, headGoneAt: null });
+    PullsSql.clearHeadKept(context.sql, number);
+    headMoved(access, number, by, now, {
+      event: "head_ref_restored",
+      type: "pulls.head_restored",
+    });
+  });
+}
+
+/** The timeline's row and the event for a head deleted or restored elsewhere, in the caller's transaction. */
+function headMoved(
+  access: Repo.ContextAccess,
+  number: number,
+  by: Repo.Actor | null,
+  now: number,
+  what:
+    | {
+        readonly event: "head_ref_deleted";
+        readonly type: "pulls.head_deleted";
+      }
+    | {
+        readonly event: "head_ref_restored";
+        readonly type: "pulls.head_restored";
+      },
+): void {
+  IssuesSql.insertEvent(
+    access.context.sql,
+    number,
+    by,
+    { event: what.event },
+    now,
+  );
+  IssuesOps.emit(
+    access,
+    // Someone in another repository, with no role or relation here, as a fork's pusher (forks-ops.ts).
+    by === null
+      ? null
+      : recorded({
+          actor: by,
+          role: null,
+          relation: "none",
+          act: {
+            ...Acts.nobody,
+            accountId: by.accountId,
+            ownerId: by.ownerId,
+          },
+        }),
+    what.type,
+    pullSubject(number),
+    {},
+    now,
+  );
 }
 
 /**
@@ -2869,10 +2907,22 @@ function readPullPage(
   const page = readIssuePage(access, acting, number, params);
   const own =
     acting === null ? undefined : pendingReview(access, acting, number);
+  const threads = newestThreads(access, number);
   return {
     pull,
     viewer: {
       ...page.viewer,
+      reacted: [
+        ...(page.viewer.reacted ?? []),
+        ...(acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              access.context.sql,
+              "review-comment",
+              threads.items.flatMap((t) => t.comments.map((c) => c.commentId)),
+              acting.actor.accountId,
+            )),
+      ],
       pull: pullAllowances(
         access.context.sql,
         acting,
@@ -2889,7 +2939,7 @@ function readPullPage(
       number,
       Pulls.PAGE_VERDICTS,
     ),
-    threads: newestThreads(access, number),
+    threads,
     unresolved: PullsSql.countUnresolvedThreads(access.context.sql, number),
     pending: own ?? null,
     labels: page.labels,
@@ -2927,6 +2977,7 @@ export {
   recordFacts,
   turnAt,
   markHeadGone,
+  markHeadBack,
   recordMerged,
   requestReviewers,
   swapReviewer,

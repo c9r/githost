@@ -6,8 +6,9 @@
  * may read it. With no goal known, the page says nothing here (never "no goal": one not yet reported
  * reads the same).
  *
- * The brief is Markdown, shown as written: rendering it is a call to the engine the page has no
- * room for.
+ * The brief is Markdown, rendered here with no call (lib/projects/readme.ts: raw HTML shown as
+ * written, links only to the web or this site, pictures as links). A reader outside its chain is told
+ * who reads it instead, since auth gives them none.
  *
  * @example <GoalLine goal={{ sentence: "Radius search ships", body: "", issue: { repository: "ines/maps", number: 12 }, setBy: "ines", setAt: 0 }} viewer="ines" />
  */
@@ -15,6 +16,7 @@ import Time from "../Time.astro";
 import type { AgentProfile } from "../../lib/account/profile";
 import { blobPath, issuePath, profilePath } from "../../lib/format";
 import { refKey, type RefsNow } from "../../lib/status-refs";
+import { readmeHtml } from "../../lib/projects/readme";
 
 interface Props {
   goal: NonNullable<AgentProfile["goal"]>;
@@ -22,19 +24,26 @@ interface Props {
   viewer: string | null;
   /** What the page's references point to now: a goal that's only its issue's name says its title. */
   links: RefsNow;
+  /** How the agent goes by in sentences. */
+  short: string;
 }
-const { goal, viewer, links } = Astro.props;
+const { goal, viewer, links, short } = Astro.props;
 /** About one line at 1440 and two at 390: a sentence past it is cut, and shown whole when opened. */
 const CUT = 120;
-const issue = goal.issue;
-const issueText = issue === null ? null : "number" in issue ? `${issue.repository}#${issue.number}` : `${issue.repository}/${issue.path}`;
+const set = goal.issue;
+const setKey = set === null ? null : refKey("number" in set ? { repo: set.repository, number: set.number } : { repo: set.repository, path: set.path });
+const setText = set === null ? null : "number" in set ? `${set.repository}#${set.number}` : `${set.repository}/${set.path}`;
+// The issue is named only to a viewer who reads its repository (the page's one read of what it
+// names, as the viewer): naming one in a repository they can't read says it exists.
+const issue = setKey !== null && links.has(setKey) ? set : null;
+const issueText = issue === null ? null : setText;
 // A goal set as an issue alone has its name for a sentence, which says nothing: its title says what it's for.
-const named = issue === null ? null : links.get(refKey("number" in issue ? { repo: issue.repository, number: issue.number } : { repo: issue.repository, path: issue.path })) ?? null;
+const named = setKey === null ? null : links.get(setKey) ?? null;
 const said = goal.sentence.trim();
-const sentence = named !== null && (said === "" || said === issueText) ? named.title : said;
+const sentence = named !== null && (said === "" || said === setText) ? named.title : issue === null && (said === "" || said === setText) ? "An issue you can't read" : said;
 const cut = sentence.length > CUT ? `${sentence.slice(0, CUT - 1).trimEnd()}…` : null;
 const issueHref = issue === null ? null : "number" in issue ? issuePath(issue.repository, issue.number) : blobPath(issue.repository, "HEAD", issue.path);
-const body = goal.body?.trim() ?? "";
+const brief = goal.body === null ? null : readmeHtml(goal.body);
 ---
 <details class="goal-line">
   <summary>
@@ -47,7 +56,7 @@ const body = goal.body?.trim() ?? "";
       {issueHref !== null && <><a href={issueHref}>{issueText}</a> · </>}
       Set by {goal.setBy === viewer ? "you" : <a href={profilePath(goal.setBy)}>{goal.setBy}</a>} <Time at={goal.setAt} />
     </p>
-    {body !== "" && <div class="goal-body">{body}</div>}
+    {goal.body === null ? <p class="goal-meta">Only {short} and those above it can read its brief.</p> : brief !== undefined && <div class="goal-body markdown" set:html={brief} />}
   </div>
 </details>
 <style>
@@ -74,8 +83,11 @@ const body = goal.body?.trim() ?? "";
     padding: var(--space-3);
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-container);
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--fg-default);
   }
+  /* Its headings are the brief's own, under the page's: no louder than its words. */
+  .goal-body :global(:is(h2, h3, h4, h5, h6)) { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-sm); }
+  .goal-body :global(> :first-child) { margin-top: 0; }
+  .goal-body :global(> :last-child) { margin-bottom: 0; }
 </style>

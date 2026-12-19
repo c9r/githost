@@ -23,6 +23,11 @@ interface MoveOptions {
   readonly until?: number | undefined;
   /** Its Remote Control link, as its runner said it (an ack or a report): told only when it's new. */
   readonly remoteControlUrl?: string | undefined;
+  /**
+   * Out of stopping into `state`: a renewal its runner never answered, whose old session was never
+   * ended there (jobs-ops.ts finish). Nothing else leaves stopping but for ended.
+   */
+  readonly unstop?: boolean | undefined;
   /** What its newest answer really ran on, as a report said it: told only when it's new. */
   readonly ran?: RanOn | undefined;
   /** The cause it shares with other moves: one runner report ending several sessions. */
@@ -79,7 +84,7 @@ function moveSession(
   const ran =
     o.ran === undefined ? undefined : SessionsSql.setRan(sql, id, o.ran);
   const noted = ran ?? linked;
-  if (before.state === "stopping" && state !== "ended") {
+  if (before.state === "stopping" && state !== "ended" && o.unstop !== true) {
     if (o.nativeId !== undefined) {
       const named = SessionsSql.setNativeId(sql, id, o.nativeId);
       if (named !== undefined && o.quiet !== true)
@@ -240,7 +245,7 @@ function moved(
  * A report heard: held in memory (`context.heard`), and written only when what's stored would
  * mislead once the object is gone (MECHANISMS.md rule 3). So the first report since the object
  * started writes (the runner row and its folders), and after it only a change: whether it keeps
- * budgets, its disk free by DISK_STEP, its folders' set or one's size by FOLDER_STEP. A report
+ * budgets, what stands on it (its conditions), its disk free by DISK_STEP, its folders' set or one's size by FOLDER_STEP. A report
  * that changes nothing writes nothing.
  */
 function noteHeard(
@@ -251,6 +256,7 @@ function noteHeard(
   const sql = context.sql;
   const before = context.heard;
   const diskFree = report.disk_free ?? null;
+  const conditions = report.conditions ?? [];
   const folders = report.folders.map((f) => ({
     agent: f.agent.toLowerCase(),
     bytes: f.bytes,
@@ -259,9 +265,16 @@ function noteHeard(
   if (
     before === undefined ||
     report.budgets !== context.entity.budgets ||
+    !sameConditions(conditions, context.entity.conditions) ||
     moved(storedDiskFree, diskFree, DISK_STEP)
   ) {
-    const entity = RunnerSql.seen(sql, now, diskFree, report.budgets);
+    const entity = RunnerSql.seen(
+      sql,
+      now,
+      diskFree,
+      report.budgets,
+      conditions,
+    );
     if (entity !== undefined) context.entity = entity;
     storedDiskFree = diskFree;
   }
@@ -284,6 +297,10 @@ function noteHeard(
     storedFolders,
   };
   context.entity = withHeard(context.entity, context.heard);
+}
+
+function sameConditions(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((c, i) => c === b[i]);
 }
 
 /** The runner row with what was heard since the object started in place of what's stored. */

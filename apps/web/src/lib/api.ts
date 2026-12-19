@@ -232,6 +232,8 @@ export interface RepoDetail {
     refused_at: number;
     message: string;
   }[];
+  /** On a fork's front pages: the repository it was forked from, null where the viewer can't open it. */
+  forked_from?: string | null;
   /** Where the owner's plan is shown, with plan_warnings. */
   plan_page?: string;
 }
@@ -344,7 +346,15 @@ export interface DiffFile {
   /** Additions plus deletions, null where unread. */
   lines?: number | null | undefined;
   /** Why `patch` is null under the diff budget (docs/api/repositories.md); null when inline. */
-  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
+  /** "whitespace": with whitespace hidden (lib/diff-view.ts), its only change was whitespace. */
+  omitted?:
+    | "budget"
+    | "large"
+    | "binary"
+    | "generated"
+    | "whitespace"
+    | null
+    | undefined;
   /** With compare's hl=1: per patch line, `[class, text]` tokens or null (docs/API.md). */
   hl?: (Array<[string, string]> | null)[];
 }
@@ -937,6 +947,7 @@ export interface CombinedStatus {
 export interface SearchRepo {
   name: string;
   full_name: string;
+  private: boolean;
   owner: { login: string };
   html_url: string;
   description: string | null;
