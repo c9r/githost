@@ -1644,9 +1644,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/notifications",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready within it (≤ 50 s), as one delivery leased two minutes: rest takeDelivery (the Inbox's take or its channel, the directory batch: 2). 401 for anonymous.",
+      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready within it (≤ 50 s), as one delivery leased two minutes: rest takeDelivery (the Inbox's take or its channel, for a person which senders are their own agents, the directory batch: 3). 401 for anonymous.",
   },
   {
     aspect: "rest",
