@@ -438,14 +438,14 @@ export function userSettingsNav(
     {
       key: "watching",
       label: "Watching",
-      icon: "bell",
+      icon: "eye",
       href: settingsPath("watching"),
       enabled: true,
     },
     {
       key: "notifications",
       label: "Notifications",
-      icon: "device-mobile",
+      icon: "bell",
       href: settingsPath("notifications"),
       enabled: true,
     },
