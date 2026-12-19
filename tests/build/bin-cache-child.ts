@@ -16,7 +16,7 @@ mkdirSync(out, { recursive: true });
 const r = await cachedBuild(
   {
     dir,
-    names: ["githost-engine", "githost-runner"],
+    names: ["githost-engine", "githost-job-runner"],
     hash: (name) => `src-${name}`,
     toolchain: "test-host-000000000000",
     log: () => {},
@@ -26,7 +26,7 @@ const r = await cachedBuild(
     appendFileSync(counter, i);
     await new Promise((r) => setTimeout(r, 2000));
     const paths: Record<string, string> = {};
-    for (const name of ["githost-engine", "githost-runner"])
+    for (const name of ["githost-engine", "githost-job-runner"])
       writeFileSync((paths[name] = join(out, name)), `${name} from ${i}`);
     return paths;
   },

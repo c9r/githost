@@ -123,10 +123,24 @@ const RECORD_ROUTES: readonly Route[] = [
     // plus each seek's first, a seek for each of at most TOP_STATES (8) open states and none: at
     // ?limit=10, 11 + 2 × 10. Then the shown cards' rows, numbers and assignees: 11 each, and a
     // numbered issue's assignees (GitHub's 10 each). Home asks for 3, measured in
-    // test/record-top.test.ts at ≤ 20.
+    // test/record-top.test.ts at ≤ 25 (22 and 23, flat from 300 issues to 3,000).
     rows: { read: 200, written: 0 },
     summary:
       "The top of the repository's own order (contents:read): the open cards of its root board with the lowest ranks, ?limit= 1 to 10 (3 by default), in the order Home's \"What comes first\" shows them (rank, then project depth, then path), each card's path, project, number, title, state, rank and assignees, and whether more follow. From two indexes, so its reads don't grow with the number of issues. `indexed` false, and no cards, where the root's schema names its state or rank by other keys than the default's: read the board. Record.Top.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/board/grid",
+    accepts: read,
+    // can() 1, the engine's views.yaml read 1, the directory twice (who the cards name, by id and by
+    // login), and `@me`'s login ≤ 1.
+    subrequests: 5,
+    // The cards (≤ ITEMS_SCAN, 6,000), each its number's row and a numbered issue's labels and
+    // assignees; whether there were more (≤ 2,001); the schemas, the default branch's tip and meta.
+    rows: { read: 20_000, written: 0 },
+    summary:
+      "A project's board in the Projects shapes (contents:read), ?project=<path>, ?view=<a views.yaml slug> (else the first), and a view page's query as GET /views/:n/page takes it (a roadmap's window and fields with the grid's): the board's cards (its issue files, at most 2,000, and at the root the numbered issues) as items, its schema's state and summed keys as fields, its views.yaml as views. {page: Projects.ViewPage (its grid, or its roadmap), warnings, viewsFile, pending, truncated}. 404 for no such project or view.",
   },
   {
     aspect: "record",

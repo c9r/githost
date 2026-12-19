@@ -257,7 +257,7 @@ if (prebuilt !== undefined) {
     await shutdown(1);
   }
   engineBin = join(prebuilt, "githost-engine");
-  runnerBin = join(prebuilt, "githost-runner");
+  runnerBin = join(prebuilt, "githost-job-runner");
 } else await buildHere();
 
 /** Build in the checkout, under its build lock. */
@@ -270,7 +270,7 @@ async function buildHere(): Promise<void> {
       buildNative({
         onBinary: (name, path) => {
           if (name === "githost-engine") engineBin = path;
-          if (name === "githost-runner") runnerBin = path;
+          if (name === "githost-job-runner") runnerBin = path;
         },
       }),
       Promise.resolve().then(() => {
@@ -549,8 +549,8 @@ if (!ownRunner) await runnerHeld.free();
 if (ownRunner) {
   const why =
     runnerBin === undefined
-      ? "cargo built no githost-runner"
-      : staleBinary("githost-runner", runnerBin);
+      ? "cargo built no githost-job-runner"
+      : staleBinary("githost-job-runner", runnerBin);
   if (why !== null || runnerBin === undefined) {
     await runnerHeld.free();
     log(`runner not started: ${why ?? "no binary"}; serving on without it`);
