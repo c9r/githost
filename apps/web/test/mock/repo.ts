@@ -336,7 +336,15 @@ function code(action: string, p: Record<string, unknown>): Response {
           deletions: 0,
           binary: false,
         };
-        const alone = text(p.path) === big.path;
+        // One whose lines arrive but are more than a page opens with: folded, its lines left out.
+        const long = {
+          ...big,
+          path: "data/long.txt",
+          additions: 300,
+          patch: `@@ -0,0 +1,300 @@\n${Array.from({ length: 300 }, (_, i) => `+long row ${String(i + 1)}\n`).join("")}`,
+          omitted: null,
+        };
+        const alone = text(p.path) === big.path || text(p.path) === long.path;
         return answered({
           base: oid(0xa0),
           head: oid(0xa1),
@@ -352,8 +360,16 @@ function code(action: string, p: Record<string, unknown>): Response {
           perPage: 250,
           commits: commits.slice(0, 2).reverse(),
           files: alone
-            ? [{ ...big, patch: "@@ -0,0 +1,1 @@\n+id,name\n", omitted: null }]
-            : [...pullDiff, { ...big, patch: null, omitted: "budget" }],
+            ? text(p.path) === long.path
+              ? [long]
+              : [
+                  {
+                    ...big,
+                    patch: "@@ -0,0 +1,1 @@\n+id,name\n",
+                    omitted: null,
+                  },
+                ]
+            : [...pullDiff, long, { ...big, patch: null, omitted: "budget" }],
           filesTruncated: !alone,
           totalFiles: alone ? 1 : 3000,
           totalFilesCapped: !alone,

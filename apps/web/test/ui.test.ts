@@ -2362,6 +2362,20 @@ void describe("server rendering", () => {
     assert.match(one, /to one file/);
     assert.match(one, /id,name/);
     assert.doesNotMatch(one, /src\/parse\.ts/);
+    // A long file folds without sending its lines, says why, and its own page has them all.
+    assert.doesNotMatch(page, /long row \d/);
+    const long =
+      /Large diffs are not rendered by default\.[\s\S]{0,20}?<a href="([^"]+)"[^>]*data-load-diff="data\/long\.txt"/.exec(
+        page,
+      );
+    assert.ok(long !== null, "a Load diff link on the long file");
+    const all = await (
+      await fetch(`${base}${long[1]!.replaceAll("&amp;", "&")}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(all, /long row 1</);
+    assert.match(all, /long row 300</);
   });
 
   void test("compare where a pull request is already open for the branches links it instead of the form", async () => {
