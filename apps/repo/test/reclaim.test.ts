@@ -2746,7 +2746,19 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
   async function atUpdate(
     repoId: number,
     started: JobRequest[],
-    { bytes, unreachable }: { bytes: number; unreachable: number },
+    {
+      bytes,
+      unreachable,
+      hidden = 0,
+      unscanned = false,
+    }: {
+      bytes: number;
+      unreachable: number;
+      /** Of the live bytes, those only hidden roots reach. */
+      hidden?: number;
+      /** No scan had looked: the packs are listed hidden, as a rewrite's kept output is. */
+      unscanned?: boolean;
+    },
     n = 1,
   ): Promise<string[]> {
     const keys = await repository(repoId, n, started);
@@ -2759,11 +2771,16 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
           key,
           bytes,
           live: bytes - unreachable,
+          hidden,
           unreachable,
           duplicates: 0,
         })),
         scanned,
       );
+      if (unscanned) {
+        c.sql.exec("DELETE FROM pack_live");
+        c.sql.exec("UPDATE packs SET hidden = 1");
+      }
       PacksSql.setScannedAt(c.sql, scanned);
       for (const statement of updateGuard
         .split(";")
@@ -3010,6 +3027,60 @@ describe("the roots log's update guard (guard-sql.ts)", () => {
       expect(ReclaimOps.state(c.sql, 9603).guard?.first).toMatchObject({
         pack: pick,
         dropped: 10 * MiB - 1000,
+      });
+    });
+  });
+
+  it("doesn't hold a rewrite for dropping what only hidden roots reached at the update, once they've gone", async () => {
+    const started: JobRequest[] = [];
+    // A deleted branch's 9 MiB, which a kept tip reached at the update; its window since out.
+    const [pick] = await atUpdate(9621, started, {
+      bytes: 10 * MiB,
+      unreachable: 0,
+      hidden: 9 * MiB,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await step(9621);
+    const first = started.at(-1);
+    expect(rewriteOf(first).pack).toBe(pick);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warned = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await reportAndSwap(9621, first ?? fail(), rewritten(first, MiB));
+      expect(said.mock.calls.flat().join(" ")).not.toContain(
+        "held for a person",
+      );
+    } finally {
+      said.mockRestore();
+      warned.mockRestore();
+    }
+    await inRepo(9621, (c) => {
+      const state = ReclaimOps.state(c.sql, 9621);
+      expect(state.guard?.held).toEqual([]);
+      // The first replacement waits its day, as any does.
+      expect(state.guard?.first).toMatchObject({
+        pack: pick,
+        dropped: 9 * MiB,
+        judged: 9 * MiB,
+      });
+    });
+  });
+
+  it("counts a pack listed hidden, which no scan had looked at, as all reached only by hidden roots", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await atUpdate(9622, started, {
+      bytes: 25 * MiB,
+      unreachable: 0,
+      unscanned: true,
+    });
+    if (pick === undefined) throw new Error("one pack");
+    await inRepo(9622, (c) => {
+      expect(GuardSql.selectGuarded(c.sql, pick)).toMatchObject({
+        hidden: true,
+        unreachable: null,
+        onlyHidden: 25 * MiB,
       });
     });
   });

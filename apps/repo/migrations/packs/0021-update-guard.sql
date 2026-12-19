@@ -7,7 +7,10 @@
 --
 -- pack_guard: each pack listed at the update (a repack of guarded packs passes it on to its
 -- output). `unreachable`, `duplicates`, `scanned_at`: the last scan's (pack_live) before the
--- update, null where none had looked. `hidden`: listed hidden (what only kept roots reach), as a
+-- update, null where none had looked. `only_hidden`: of its bytes, those that scan found only
+-- hidden roots reach (kept tips, drafts, open decisions, the merge queue), which may go when one
+-- of those does, in the ordinary way; all of them for a pack listed hidden, which holds nothing
+-- else; null where no scan had looked at a pack that isn't. `hidden`: listed hidden (what only kept roots reach), as a
 -- pack put back is listed again. `replaced_at`: when it was first replaced (kept a week from
 -- then). `held`: why a rewrite of it was held, until a person lets it go; `released_at`: when they
 -- did, after which its rewrite isn't compared again.
@@ -18,14 +21,16 @@ CREATE TABLE pack_guard (
   hidden INTEGER NOT NULL,
   unreachable INTEGER,
   duplicates INTEGER,
+  only_hidden INTEGER,
   scanned_at INTEGER,
   replaced_at INTEGER,
   held TEXT,
   held_at INTEGER,
   released_at INTEGER
 ) WITHOUT ROWID;
-INSERT INTO pack_guard (key, objects, bytes, hidden, unreachable, duplicates, scanned_at)
-SELECT p.key, p.objects, p.bytes, p.hidden, l.unreachable, l.duplicates, l.at
+INSERT INTO pack_guard (key, objects, bytes, hidden, unreachable, duplicates, only_hidden, scanned_at)
+SELECT p.key, p.objects, p.bytes, p.hidden, l.unreachable, l.duplicates,
+  CASE WHEN p.hidden != 0 THEN p.bytes ELSE l.hidden END, l.at
 FROM packs p LEFT JOIN pack_live l ON l.key = p.key;
 
 -- The repository's guard, only where it had packs at the update. `since`: the update. `first`: the

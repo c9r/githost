@@ -16,6 +16,11 @@ interface GuardedPack {
   /** The last scan's before the update, or null where none had looked. */
   readonly unreachable: number | null;
   readonly duplicates: number | null;
+  /**
+   * Of its bytes, those that scan found only hidden roots reach (kept tips, drafts, open decisions):
+   * they may go when those roots do. All of them for a pack listed hidden; null where none had looked.
+   */
+  readonly onlyHidden: number | null;
   readonly scannedAt: number | null;
   /** When it was first replaced, or null. */
   readonly replacedAt: number | null;
@@ -32,7 +37,10 @@ interface GuardFirst {
   /** The pack's bytes, and those the replacement would leave out of every pack. */
   readonly bytes: number;
   readonly dropped: number;
-  /** What the last scan before the update judged it held that nothing needs (unreachable and duplicated), or null for unscanned. */
+  /**
+   * What the last scan before the update judged it held that nothing needs (unreachable and
+   * duplicated), or that only hidden roots reached; null for unscanned.
+   */
   readonly judged: number | null;
   /** Branches and tags deleted or force-pushed since that scan: what may have left more to drop. */
   readonly changed: number;
@@ -60,6 +68,7 @@ type GuardedRow = {
   hidden: number;
   unreachable: number | null;
   duplicates: number | null;
+  only_hidden: number | null;
   scanned_at: number | null;
   replaced_at: number | null;
   held: string | null;
@@ -74,6 +83,7 @@ const guardedOf = (r: GuardedRow): GuardedPack => ({
   hidden: r.hidden !== 0,
   unreachable: r.unreachable,
   duplicates: r.duplicates,
+  onlyHidden: r.only_hidden,
   scannedAt: r.scanned_at,
   replacedAt: r.replaced_at,
   held: r.held,
@@ -253,8 +263,8 @@ function stopped(sql: SqlStorage): boolean {
 
 /**
  * A repack merged guarded packs: its output holds what they did, judged only by the code before
- * the update, so it's guarded in their place. What they held unreachable it holds still (a merge
- * drops duplicates only), and what they duplicated it doesn't.
+ * the update, so it's guarded in their place. What they held unreachable, or only hidden roots
+ * reached, it holds still (a merge drops duplicates only), and what they duplicated it doesn't.
  */
 function passOn(
   sql: SqlStorage,
@@ -267,19 +277,26 @@ function passOn(
   hidden: boolean,
 ): void {
   const [row] = sql
-    .exec<{ guarded: number; unreachable: number | null; unscanned: number }>(
-      `SELECT COUNT(*) AS guarded, SUM(unreachable) AS unreachable, SUM(unreachable IS NULL) AS unscanned FROM pack_guard WHERE key IN (SELECT value FROM json_each(?))`,
+    .exec<{
+      guarded: number;
+      unreachable: number | null;
+      unscanned: number;
+      only_hidden: number | null;
+      unknown: number;
+    }>(
+      `SELECT COUNT(*) AS guarded, SUM(unreachable) AS unreachable, SUM(unreachable IS NULL) AS unscanned, SUM(only_hidden) AS only_hidden, SUM(only_hidden IS NULL) AS unknown FROM pack_guard WHERE key IN (SELECT value FROM json_each(?))`,
       JSON.stringify(inputs),
     )
     .toArray();
   if (row === undefined || row.guarded === 0) return;
   sql.exec(
-    "INSERT OR IGNORE INTO pack_guard (key, objects, bytes, hidden, unreachable, duplicates, scanned_at) VALUES (?, ?, ?, ?, ?, 0, NULL)",
+    "INSERT OR IGNORE INTO pack_guard (key, objects, bytes, hidden, unreachable, duplicates, only_hidden, scanned_at) VALUES (?, ?, ?, ?, ?, 0, ?, NULL)",
     output.key,
     output.objects,
     output.bytes,
     hidden ? 1 : 0,
     row.unscanned > 0 ? null : (row.unreachable ?? 0),
+    row.unknown > 0 ? null : (row.only_hidden ?? 0),
   );
 }
 
