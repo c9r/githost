@@ -250,7 +250,8 @@ describe("a job's reports", () => {
         ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
       });
     const going = { status: "in_progress" };
-    expect((await ask(r.path, null, going)).status).toBe(401);
+    // No seal at all is a stranger: this repository is private, so it answers as a missing one would.
+    expect((await ask(r.path, null, going)).status).toBe(404);
     expect((await ask(r.path, r.seal, going)).status).toBe(200);
     expect((await ask(r.path + "/log", r.seal)).status).toBe(200);
     const kept = await ask(

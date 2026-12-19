@@ -45,6 +45,12 @@ const INBOUND_FIXTURES: readonly InboundFixture[] = [
   { name: "a wake", queue: Inbound.WAKE_QUEUE, message: wake, accepted: true },
   { name: "a took", queue: Inbound.WAKE_QUEUE, message: took, accepted: true },
   {
+    name: "a gone",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...took, kind: "gone" },
+    accepted: true,
+  },
+  {
     name: "a wake with fields besides its own is read",
     queue: Inbound.WAKE_QUEUE,
     message: { ...wake, writers: [ACCOUNTS.stranger] },

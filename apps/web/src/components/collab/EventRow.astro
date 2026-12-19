@@ -144,7 +144,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.bypass && <Bypassed bypass={e.bypass} />}</>}
       {ev === "head_ref_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "head_ref_force_pushed" && <>force-pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.before && <> over <Oid oid={e.before} /></>}</>}
-      {ev === "head_ref_deleted" && <>deleted the repository this pull request's head came from; githost keeps its head here</>}
+      {ev === "head_ref_deleted" && <>deleted the repository this pull request's head came from</>}
       {ev === "locked" && <>locked the conversation</>}
       {ev === "unlocked" && <>unlocked the conversation</>}
       {ev === "ready_for_review" && <>marked this ready for review</>}

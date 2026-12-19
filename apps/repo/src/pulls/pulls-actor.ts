@@ -171,6 +171,8 @@ async function receivePullsMessage(
     case "pulls/outdate":
       await receivePullsOutdate(access.context, message);
       return;
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
