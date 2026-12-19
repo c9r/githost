@@ -565,7 +565,8 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
 
     // Every request it made as the runner said which githostd made it, so githost can tell a copy
     // that's out of date. `--version` says the same.
-    let me = format!("githostd/{}", env!("CARGO_PKG_VERSION"));
+    // Built for a test, it's no release.
+    let me = format!("githostd/{}-dev", env!("CARGO_PKG_VERSION"));
     let said = fake.state.0.lock().unwrap().user_agents.clone();
     assert_eq!(said, [me.clone()].into(), "{said:?}");
     let v = Command::new(env!("CARGO_BIN_EXE_githostd"))
