@@ -65,6 +65,7 @@ const Who = (login: string) => (me(login) ? "You" : login);
         <input type="hidden" name="action" value="goal-call" />
         <input type="hidden" name="agent" value={agentId} />
         <input type="hidden" name="login" value={login} />
+        {g.version !== null && <input type="hidden" name="version" value={g.version} />}
         {!mine && <p class="gl-other">{g.setBy} set it, and hasn't answered yet. You can answer for them.</p>}
         <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit" name="verdict" value="done" formnovalidate>Done<span class="sr-only">: {shown}'s goal</span></button>
         <details class="gl-not" open={called === "no-reason"}>

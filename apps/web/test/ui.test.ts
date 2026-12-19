@@ -5361,6 +5361,8 @@ void describe("server rendering", () => {
       part("builder-1"),
       /<input type="hidden" name="agent" value="1099511627777"/,
     );
+    // The goal as she saw it, so an answer never settles one set since.
+    assert.match(part("builder-1"), /name="version" value="3"/);
     assert.doesNotMatch(
       part("builder-1"),
       /hasn&#39;t answered yet|hasn't answered yet/,
