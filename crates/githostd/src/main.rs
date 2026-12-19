@@ -215,9 +215,9 @@ fn leave(home: &std::path::Path, without_saving: bool) {
             eprintln!("  - {u}");
         }
         eprintln!(
-            "\nThis computer is still on githost, and nothing of githostd's was taken off it. Once \
-             that work is saved, run `githostd leave` again. Or run `githostd leave --without-saving` \
-             to leave it where it is and go anyway."
+            "\nThis computer is still on githost, and nothing of githostd's was taken off it. Push \
+             that work to githost from each folder above, then run `githostd leave` again. Or run \
+             `githostd leave --without-saving` to leave it where it is and go anyway."
         );
         std::process::exit(1);
     }
@@ -232,14 +232,14 @@ fn leave(home: &std::path::Path, without_saving: bool) {
     match &off {
         Ok(true) => println!("took this computer off {host}"),
         Ok(false) => {
-            println!("{host} no longer takes this computer's credential: it was already off")
+            println!("this computer was already off {host}")
         }
         Err(e) if !without_saving => {
             eprintln!(
                 "\nNot leaving: couldn't take this computer off githost ({e}).\nIts sessions are \
                  ended, and nothing of githostd's was taken off it. Run `githostd leave` again once \
-                 {host} can be reached. Or run `githostd leave --without-saving` to take githostd \
-                 off this computer anyway, and remove the computer at {computers}."
+                 {host} can be reached. Or run `githostd leave --without-saving`, which leaves \
+                 without telling githost, then remove the computer at {computers}."
             );
             std::process::exit(1);
         }
