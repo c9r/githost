@@ -4800,7 +4800,11 @@ const TENANTS: Record<
         { slug: "triage", teamId: 3, name: "Triage", members: 0 },
       ];
       const team = known.find((t) => t.slug === bySlug[1]);
-      if (team === undefined) return failed(404, "Not Found");
+      if (team === undefined)
+        return new Response(
+          JSON.stringify({ type: "not-found", message: "Not Found" }),
+          { status: 404, headers: { "content-type": "application/json" } },
+        );
       // ada (101) maintains core, as its members say.
       const account = url.searchParams.get("account");
       const role = team.teamId === 1 && account === "101" ? "maintainer" : null;
