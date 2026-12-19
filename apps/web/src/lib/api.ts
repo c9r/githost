@@ -902,7 +902,12 @@ export interface CheckRun {
   started_at: string | null;
   completed_at: string | null;
   details_url: string | null;
-  output: { title: string | null; summary: string | null };
+  output: {
+    title: string | null;
+    summary: string | null;
+    text: string | null;
+    annotations_count: number;
+  };
   creator: CiUser;
   workflow_run_id: number | null;
 }
