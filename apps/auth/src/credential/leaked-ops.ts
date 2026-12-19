@@ -8,10 +8,14 @@
 // Which ones end here: personal tokens (ghp_), web sessions (gho_), and agents' session tokens.
 // Runner, connector and installation tokens aren't kept in these tables and aren't ended yet: they
 // count as unknown (the design's "missing").
+//
+// Nothing is logged of a credential but its id.
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as ConnectorOps from "../connector/connector-ops.ts";
+import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialOps from "./credential-ops.ts";

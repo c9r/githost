@@ -644,7 +644,7 @@ void test("a stored copy that differs from what was sent is a failed upload, and
   }
 });
 
-void test("a backup reads back from its bucket, one repository at a time, and a damaged object is named", async () => {
+void test("a backup reads back from its bucket, a few repositories at a time each in a folder of its own, and a damaged object is named", async () => {
   const root = mkdtempSync(join(tmpdir(), "backup-readback-"));
   const b = await bucket();
   try {
@@ -663,13 +663,15 @@ void test("a backup reads back from its bucket, one repository at a time, and a 
     const scratch = join(root, "scratch");
     const seen: string[] = [];
     const same = async (dir: string): Promise<string[]> => {
-      const repo = relative(scratch, dir).split("\\").join("/");
+      const [own = "", owner = "", name = ""] = relative(scratch, dir)
+        .split("\\")
+        .join("/")
+        .split("/");
+      const repo = owner + "/" + name;
       seen.push(repo);
-      // One repository at a time: nothing of another is in the scratch folder.
-      assert.deepEqual(readdirSync(scratch), [repo.split("/")[0]!]);
-      assert.deepEqual(readdirSync(join(scratch, repo.split("/")[0]!)), [
-        repo.split("/")[1]!,
-      ]);
+      // Each repository in a folder of its own: nothing of another is in it.
+      assert.deepEqual(readdirSync(join(scratch, own)), [owner]);
+      assert.deepEqual(readdirSync(join(scratch, own, owner)), [name]);
       return JSON.stringify(tree(dir)) ===
         JSON.stringify(tree(join(folder, repo)))
         ? []
