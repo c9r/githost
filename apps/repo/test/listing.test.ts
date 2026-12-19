@@ -4,6 +4,9 @@
 // the page and stay flat as the team grows, and by id for auth's lists (GET /agents/listing/rows).
 // A spend tick writes the row alone; agents a Tenant held before the table are filled in from what
 // it already had.
+import * as DirectoryOps from "../src/tenant/directory/directory-ops.ts";
+import * as MadeSql from "../src/tenant/reach/made-sql.ts";
+import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
@@ -1582,6 +1585,58 @@ describe("the owner's listing row", () => {
     expect(measured.page.read).toBeLessThanOrEqual(3 * 12);
     expect(measured.fill.read).toBeLessThanOrEqual(8_000);
     expect(measured.fill.written).toBeLessThanOrEqual(3_100);
+  });
+
+  it("asks whether a page of agents have a role on a repository for a few rows each", async () => {
+    const ask = async (n: number) =>
+      await runInDurableObject(
+        env.TenantDomain.getByName(T),
+        (instance: TenantDomain, state: DurableObjectState) => {
+          const context = instance.initContext();
+          if (context === undefined) throw new Error("no Tenant");
+          const { sql } = context;
+          const REPO = 70_000;
+          sql.exec(
+            "INSERT OR IGNORE INTO repos (repo_id, name, owner_id, visibility, created_at, updated_at) VALUES (?, 'web', ?, 'public', 0, 0)",
+            REPO,
+            A.person,
+          );
+          // A lead a person made, with a role, and those it made, every other one shut out.
+          const lead = AGENT + 5000;
+          const made = Array.from({ length: n }, (_, i) => lead + 1 + i);
+          AuditSql.act(state.storage, { actor: Audit.NOBODY, now: 1 }, () => {
+            ReachSql.putAccess(sql, REPO, lead, {
+              role: "write",
+              refs: null,
+              paths: null,
+            });
+            for (const [i, accountId] of made.entries()) {
+              MadeSql.put(sql, {
+                accountId,
+                anchorId: lead,
+                chain: JSON.stringify([lead, A.person]),
+                repos: null,
+                seenAt: 1,
+              });
+              if (i % 2 === 1) ReachSql.shutOut(sql, REPO, accountId);
+            }
+          });
+          const meter = metered(sql);
+          const { agents } = DirectoryOps.agentsWithRole(
+            { ...context, sql: meter.sql },
+            REPO,
+            new URLSearchParams({ ids: made.join(",") }),
+          );
+          return { agents: agents.length, read: meter.rows().read };
+        },
+      );
+    const measured = { 30: await ask(30), 100: await ask(100) };
+    console.log("which agents have a role on a repository", measured);
+    expect(measured[30].agents).toBe(15);
+    expect(measured[100].agents).toBe(50);
+    // As many for each however many are asked: 25 for one another agent made.
+    expect(measured[100].read).toBeLessThanOrEqual(100 * 25);
+    expect(measured[30].read).toBeLessThanOrEqual(30 * 25);
   });
 
   it("counts only the live agents each made, once the revoked ones held before are taken off", async () => {

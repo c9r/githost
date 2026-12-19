@@ -262,4 +262,14 @@ function issues(
   ];
 }
 
-export { get, issues, keep, list, remove };
+export {
+  get,
+  issues,
+  keep,
+  list,
+  namesOf,
+  readerOf,
+  remove,
+  saidTo,
+  shownAmong,
+};

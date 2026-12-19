@@ -6,9 +6,10 @@
 //! before reading those few; here each object is read from R2 by range through its pack's stored
 //! index, deltas through ranged reads of their bases (ranged.rs `Store`), and nothing is filled.
 //! Only the reads that name a path at a commit and walk no history come here: `blob`, `blobs`
-//! and `contents` of a file, a page of `log`, and `prefix` (commits by abbreviated ids: the packs'
-//! indexes and a few headers). A directory's listing sizes every entry, and everything else walks
-//! history, so those fill (code.rs `handle`).
+//! and `contents` of a file, a page of `log`, `prefix` (commits by abbreviated ids: the packs'
+//! indexes and a few headers), and a `commit`'s page (its diff against its first parent, up to
+//! COMMIT_FILES files: on githost, 9.5 s to fill every pack for a diff of six). A directory's
+//! listing sizes every entry, and everything else walks history, so those fill (code.rs `handle`).
 //!
 //! The answers are code.rs's, word for word. Whatever this can't answer the same way (an object
 //! it couldn't find or read, a path written unusually) it leaves to the fill, which answers it.
@@ -30,7 +31,7 @@ use crate::readable::{self, Judge, Readable};
 use crate::{Cfg, Res, Using, adopt_local, cached, reclaim};
 
 /// The actions read here when the cache doesn't hold every listed pack.
-pub(crate) const ACTIONS: [&str; 5] = ["blob", "blobs", "contents", "log", crate::code::PREFIX];
+pub(crate) const ACTIONS: [&str; 6] = ["blob", "blobs", "commit", "contents", "log", crate::code::PREFIX];
 
 /// The most ranged gets one read makes: a path of a few trees and a blob, each down its delta
 /// chain, is tens. Past it (a pathological chain), the fill answers: one download, not minutes of
@@ -67,10 +68,12 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
     }
     let opened = started.elapsed();
     let gateway = ranged::Gateway(cfg);
-    let store = Store::new(packs, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
+    let most = if action == "commit" { COMMIT_GETS } else { MOST_GETS };
+    let store = Store::new(packs, &gateway, &cfg.fill.1).most_gets(most);
     let out = match action {
         "blob" => blob(&store, o),
         "blobs" => blobs(&store, o),
+        "commit" => commit(cfg, &store, o),
         "contents" => contents(&store, o),
         "log" => log(&store, o).map(Some),
         crate::code::PREFIX => prefix(&store, o, judge.as_ref().map(|(j, _)| j)).map(Some),
@@ -85,6 +88,144 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
     let how = if out.is_some() { "by range" } else { "filled instead" };
     eprintln!("code {action} {repo}: {how}, packs opened in {opened:?}, {gets} gets of {bytes} bytes, {:?} in all", started.elapsed());
     Ok(out)
+}
+
+/// The most files a commit's page reads by range: past them (a merge's first-parent diff can touch
+/// thousands), the fill answers. Each is a blob or two, read a round of gets at a time.
+const COMMIT_FILES: usize = 100;
+/// The most gets a commit's page makes by range: its trees level by level, then its blobs, each a
+/// round of gets at once (`Store::prefetch`). Past it, the fill answers, before the gets one after
+/// another (60-120 ms each on githost.ai) would take longer than the fill.
+const COMMIT_GETS: usize = 400;
+/// The most bytes of objects a commit's page holds by range; past it, the fill answers.
+const COMMIT_BYTES: usize = 32 << 20;
+
+/// code.rs `commit`, word for word: its diff against its first parent. The objects it reads are
+/// few and known before it runs: the commit, its parent, the trees where the two differ (a tree
+/// diff enters no other), and the changed files' blobs. So they're read here by range, level by
+/// level, into the object memory of an empty repository, and code.rs's own `commit` runs on that.
+/// An object it wanted and this didn't read fails it, and the fill answers instead.
+fn commit(cfg: &Cfg, store: &Store, o: &Value) -> Res<Option<Out>> {
+    use gix::objs::Kind;
+    let id = api::oid(o, "oid")?;
+    let mut held = Held::default();
+    // Another kind of object, or none here: the fill's answer (code.rs `at_another_kind`).
+    if held.read(store, &id)? != Some(Kind::Commit) {
+        return Ok(None);
+    }
+    let (tree, parent) = {
+        let c = gix::objs::CommitRef::from_bytes(held.bytes(&id), gix::hash::Kind::Sha1)?;
+        (c.tree(), c.parents().next())
+    };
+    let base = match parent {
+        None => None,
+        Some(p) => {
+            if held.read(store, &p)? != Some(Kind::Commit) {
+                return Ok(None);
+            }
+            Some(gix::objs::CommitRef::from_bytes(held.bytes(&p), gix::hash::Kind::Sha1)?.tree())
+        }
+    };
+    // The trees where the two differ, a level at a time; the changed files' blobs as they're met.
+    let mut level: Vec<(Option<ObjectId>, Option<ObjectId>)> = vec![(base, Some(tree))];
+    let (mut blobs, mut files) = (Vec::new(), 0);
+    while !level.is_empty() {
+        let ids: Vec<ObjectId> = level.iter().flat_map(|(a, b)| [*a, *b]).flatten().collect();
+        store.prefetch(&ids);
+        let mut next = Vec::new();
+        for (a, b) in level {
+            let (Some(old), Some(new)) = (held.tree(store, a)?, held.tree(store, b)?) else { return Ok(None) };
+            for (old, new) in paired(&old, &new) {
+                if old == new {
+                    continue;
+                }
+                let tree_of = |s: Side| s.filter(|(_, m)| m.is_tree()).map(|(i, _)| i);
+                let (ta, tb) = (tree_of(old), tree_of(new));
+                if ta.is_some() || tb.is_some() {
+                    next.push((ta, tb));
+                }
+                let blob_of = |s: Side| s.filter(|(_, m)| m.is_blob() || m.is_link()).map(|(i, _)| i);
+                let (ba, bb) = (blob_of(old), blob_of(new));
+                if ba.is_some() || bb.is_some() || [old, new].iter().flatten().any(|(_, m)| m.is_commit()) {
+                    files += 1;
+                }
+                blobs.extend([ba, bb].into_iter().flatten());
+                if files > COMMIT_FILES {
+                    return Ok(None);
+                }
+            }
+        }
+        level = next;
+    }
+    store.prefetch(&blobs);
+    for b in &blobs {
+        if held.read(store, b)?.is_none() || held.bytes > COMMIT_BYTES {
+            return Ok(None);
+        }
+    }
+    let mut g = api::open(&cfg.data.join(".by-range"))?;
+    g.objects.set_object_memory(held.objects);
+    match crate::code::commit(cfg, &g, o) {
+        Ok(out) => Ok(Some(out)),
+        Err(e) => {
+            eprintln!("code commit by range: {e}: filled instead");
+            Ok(None)
+        }
+    }
+}
+
+/// A tree's entries: each one's name, id and mode.
+type Entries = Vec<(Vec<u8>, ObjectId, EntryMode)>;
+/// One side of a name in two trees: its id and mode, or None where that tree has no entry.
+type Side = Option<(ObjectId, EntryMode)>;
+
+/// The objects a commit's page read by range, for an empty repository's object memory.
+#[derive(Default)]
+struct Held {
+    objects: gix::odb::memory::Storage,
+    bytes: usize,
+}
+
+impl Held {
+    /// Read `id` into what's held → its kind; None: not here.
+    fn read(&mut self, store: &Store, id: &ObjectId) -> Res<Option<gix::objs::Kind>> {
+        if let Some((kind, _)) = self.objects.get(id) {
+            return Ok(Some(*kind));
+        }
+        let mut buf = Vec::new();
+        let Some(d) = store.find(id, &mut buf)? else { return Ok(None) };
+        let kind = d.kind;
+        self.bytes += d.data.len();
+        self.objects.insert(*id, (kind, d.data.to_vec()));
+        Ok(Some(kind))
+    }
+
+    /// The bytes of `id`, read already.
+    fn bytes(&self, id: &ObjectId) -> &[u8] {
+        self.objects.get(id).map_or(&[], |(_, b)| b.as_slice())
+    }
+
+    /// The entries of tree `id` (none for None) → None: not here, or not a tree.
+    fn tree(&mut self, store: &Store, id: Option<ObjectId>) -> Res<Option<Entries>> {
+        let Some(id) = id else { return Ok(Some(Vec::new())) };
+        if self.read(store, &id)? != Some(gix::objs::Kind::Tree) {
+            return Ok(None);
+        }
+        let t = gix::objs::TreeRef::from_bytes(self.bytes(&id), gix::hash::Kind::Sha1)?;
+        Ok(Some(t.entries.iter().map(|e| (e.filename.to_vec(), e.oid.to_owned(), e.mode)).collect()))
+    }
+}
+
+/// Two trees' entries paired by name: each name's (old, new) sides.
+fn paired(old: &Entries, new: &Entries) -> Vec<(Side, Side)> {
+    let mut by: std::collections::BTreeMap<&[u8], (Side, Side)> = std::collections::BTreeMap::new();
+    for (n, i, m) in old {
+        by.entry(n).or_default().0 = Some((*i, *m));
+    }
+    for (n, i, m) in new {
+        by.entry(n).or_default().1 = Some((*i, *m));
+    }
+    by.into_values().collect()
 }
 
 /// Commits by abbreviated ids (code.rs `prefix_answer`): the candidates from each pack's index,

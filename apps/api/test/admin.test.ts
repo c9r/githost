@@ -370,6 +370,43 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
       expect([who, (await make(who, body)).status]).toEqual([who, status]);
     expect(w.sent.filter((s) => s.to === "repo-service")).toHaveLength(before);
   });
+
+  it("makes <repository>.wiki in the repository it's the wiki of, on S(api, admin); no one else may, and never without it (program#395)", async () => {
+    const w = fakeWorld();
+    const make = async (
+      who: "admin" | "person" | "agent",
+      name: string,
+      wiki: boolean | undefined = true,
+    ) =>
+      await call(w, "POST", "/api/admin/repos", {
+        auth: "Bearer " + w.accounts[who].token,
+        body: { owner: "acceptance", name, wiki },
+      });
+    expect(await make("admin", "pin.wiki")).toMatchObject({
+      status: 201,
+      body: { name: "pin.wiki", full_name: "acceptance/pin.wiki", id: 7777 },
+    });
+    const sent = w.sent.filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([["POST", "/wiki"]]);
+    const [wiki] = sent;
+    if (wiki === undefined) throw new Error("no call");
+    expect(await claimAt(wiki, "repo")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+    for (const [who, name, status] of [
+      ["person", "pin.wiki", 403],
+      ["agent", "pin.wiki", 403],
+      ["admin", "not-here.wiki", 404],
+    ] as const)
+      expect([who, (await make(who, name)).status]).toEqual([who, status]);
+    // Not said to be one: an ordinary repository named so before wikis never becomes pin's wiki.
+    expect((await make("admin", "pin.wiki", false)).status).toBe(422);
+    expect((await make("admin", "pin")).status).toBe(400);
+    expect(w.sent.filter((s) => s.to === "repo")).toHaveLength(1);
+    expect(w.sent.some((s) => s.to === "repo-service")).toBe(false);
+  });
 });
 
 describe("an administrator's expiry of kept tips (POST /api/admin/repos/:repo/kept/expire)", () => {
