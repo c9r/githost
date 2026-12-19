@@ -416,12 +416,15 @@ function take(
  * What a self-hosted runner's socket is handed now: the jobs it already holds (pushed before, not yet
  * answered: it may have restarted and lost them, and ignores one it's running), then new ones while
  * there's room, PUSH_BURST at most. `again` false on a push after an answer, when what it holds it has.
+ * A removed runner is handed nothing, not even what it held: those are handed again by renewHeld, not
+ * `hand`, so they're refused here as `hand` refuses new ones.
  */
 function push(
   context: Ctx.Context,
   now: number,
   again: boolean,
 ): RunnerQueue.Job[] {
+  if (context.entity.revokedAt !== null) return [];
   const jobs: RunnerQueue.Job[] = again
     ? JobsSql.renewHeld(context.sql, now + JobsSql.SILENT_MS).map((j) =>
         handed(j, j.leaseUntil ?? now),

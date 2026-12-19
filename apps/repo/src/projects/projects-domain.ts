@@ -581,6 +581,14 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseFieldPatch(await readObject(request)),
           ),
         );
+      case "PATCH /fields/:fieldId(\\d+)/option":
+        return json(
+          await ProjectsOps.patchOption(
+            ctx,
+            fieldId,
+            ProjectsParse.parseOptionPatch(await readObject(request)),
+          ),
+        );
       case "DELETE /fields/:fieldId(\\d+)":
         return json(await ProjectsOps.deleteField(ctx, fieldId));
       case "GET /items":
@@ -702,8 +710,7 @@ class ProjectDomain extends DurableObject<Env> {
         return await conflictAware(() => ProjectsOps.moveItem(ctx, itemId, m));
       }
       case "DELETE /items/:itemId(\\d+)":
-        await ProjectsOps.deleteItem(ctx, itemId);
-        return noContent();
+        return json(await ProjectsOps.deleteItem(ctx, itemId));
       case "PUT /folder":
         return json(
           await ProjectsOps.setFolder(
@@ -731,6 +738,14 @@ class ProjectDomain extends DurableObject<Env> {
             ctx,
             viewNumber,
             ProjectsParse.parseViewPatch(await readObject(request)),
+          ),
+        );
+      case "PATCH /views/:viewNumber(\\d+)/column":
+        return json(
+          await ProjectsOps.patchColumn(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseColumnPatch(await readObject(request)),
           ),
         );
       case "DELETE /views/:viewNumber(\\d+)":

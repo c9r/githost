@@ -14,6 +14,8 @@ import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
 import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
+import type * as Pulls from "../src/pulls/pulls.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
@@ -1661,6 +1663,87 @@ describe("its fields and items", () => {
     expect((await call(P, owner, "GET", "/views/99/items")).status).toBe(404);
   });
 
+  it("changes one column of a board and one option of its field, and leaves the others", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Columns");
+    const P = projectOf(p.id);
+    const { fields } = await ok(
+      call<Projects.Framed>(P, owner, "GET", "/fields"),
+    );
+    const status = fields.find((f) => f.name === "Status");
+    const [todo, doing, done] = status?.options ?? [];
+    if (
+      status === undefined ||
+      todo === undefined ||
+      doing === undefined ||
+      done === undefined
+    )
+      throw new Error("no Status");
+    const column = (body: unknown) =>
+      call<Projects.FramedView>(P, owner, "PATCH", "/views/1/column", body);
+    await ok(column({ key: doing.id, limit: 3 }));
+    await ok(column({ key: done.id, hidden: true }));
+    await ok(column({ key: todo.id, limit: 9 }));
+    const { view } = await ok(column({ key: todo.id, limit: null }));
+    expect(view.columns).toEqual({
+      limits: { [doing.id]: 3 },
+      hidden: [done.id],
+    });
+    expect(
+      (await ok(column({ key: done.id, hidden: false }))).view.columns,
+    ).toEqual({ limits: { [doing.id]: 3 }, hidden: [] });
+    expect((await column({ key: done.id, limit: 0 })).status).toBe(422);
+    expect((await column({ key: done.id, limit: "3" })).status).toBe(400);
+    expect((await column({ limit: 3 })).status).toBe(400);
+
+    // An item done stays done when Done is renamed; the other options are as they were.
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "One" }),
+    );
+    const { item: set } = await ok(
+      call<Projects.FramedItem>(
+        P,
+        owner,
+        "PATCH",
+        "/items/" + String(item.itemId),
+        { named: [{ field: "Status", value: "Done" }] },
+      ),
+    );
+    const option = (body: unknown) =>
+      call<Projects.FramedField>(
+        P,
+        owner,
+        "PATCH",
+        "/fields/" + String(status.fieldId) + "/option",
+        body,
+      );
+    const shipped = {
+      id: done.id,
+      name: "Shipped",
+      color: "PINK",
+      description: "Live",
+    };
+    expect((await ok(option(shipped))).field.options).toEqual([
+      todo,
+      doing,
+      shipped,
+    ]);
+    expect(
+      (
+        await ok(
+          call<Projects.FramedItem>(
+            P,
+            owner,
+            "GET",
+            "/items/" + String(item.itemId),
+          ),
+        )
+      ).item.values,
+    ).toEqual(set.values);
+    expect((await option({ ...shipped, name: todo.name })).status).toBe(422);
+    expect((await option({ ...shipped, id: "gone" })).status).toBe(404);
+  });
+
   it("archives several items in one write, lists the latest archived first, and brings them back in place", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Archive");
@@ -1730,7 +1813,7 @@ describe("its fields and items", () => {
     for (const gone of [two, four])
       expect(
         (await call(P, owner, "DELETE", "/items/" + String(gone))).status,
-      ).toBe(204);
+      ).toBe(200);
     expect(await counts()).toEqual({ all: 2, open: 2, n: 2, m: 2 });
     // The archive's page, count and repositories read only the archived rows (items_archived).
     const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
@@ -2142,10 +2225,17 @@ describe("its items follow their issues", () => {
     expect(used.read).toBeLessThanOrEqual(most.read);
     expect(used.written).toBeLessThanOrEqual(most.written);
 
-    // Deleting the item ends the membership in the Repo.
-    await ok(
-      call(projectOf(p.id), owner, "DELETE", "/items/" + String(item.itemId)),
+    // Deleting the item ends the membership in the Repo, and answers the item as it was.
+    const deleted = await ok(
+      call<{ item: { itemId: number; content: { type: string } } }>(
+        projectOf(p.id),
+        owner,
+        "DELETE",
+        "/items/" + String(item.itemId),
+      ),
     );
+    expect(deleted.item.itemId).toBe(item.itemId);
+    expect(deleted.item.content.type).toBe("Issue");
     expect(await members(repo.id)).toEqual([]);
   });
 
@@ -2382,6 +2472,122 @@ describe("its items follow their issues", () => {
     expect(warmAt120.read).toBeLessThanOrEqual(warmAt60.read);
   });
 
+  it("draws a table in its own order a page at a time, reading the same rows at 60 items as at 120", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "A long table");
+    const P = projectOf(p.id);
+    const ids: number[] = [];
+    const add = async (n: number) => {
+      for (let i = 1; i <= n; i++)
+        ids.push(
+          (
+            await ok(
+              call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+                title: "Row " + String(ids.length + 1),
+              }),
+            )
+          ).item.itemId,
+        );
+    };
+    await add(60);
+    const page = (after: string | null) =>
+      ok(
+        call<Projects.Grid>(
+          P,
+          owner,
+          "GET",
+          "/views/1/grid?layout=table&perCell=25" +
+            (after === null
+              ? ""
+              : "&group=all&column=all&after=" + encodeURIComponent(after)),
+        ),
+      );
+    const whole = async () => {
+      const got: number[] = [];
+      let after: string | null = null;
+      let total = 0;
+      do {
+        const g: Projects.Grid = await page(after);
+        const cell = g.groups[0]?.cells[0];
+        got.push(...(cell?.rows ?? []).map((r) => r.itemId));
+        after = cell?.after ?? null;
+        total = g.total;
+        expect(cell?.count).toBe(total);
+      } while (after !== null);
+      return { got, total };
+    };
+    expect(await whole()).toEqual({ got: ids, total: 60 });
+    const cold = () =>
+      rowsOf(P, async () => {
+        await runInDurableObject(P, (_o, state: DurableObjectState) => {
+          ProjectsSql.forget(state.storage.sql);
+        });
+        return page(null);
+      });
+    const at60 = await cold();
+    await add(60);
+    expect(await whole()).toEqual({ got: ids, total: 120 });
+    const at120 = await cold();
+    expect(at120.read).toBeLessThanOrEqual(at60.read);
+  });
+
+  it("says past 10,000 open items that it can't filter yet, still pages in order, and pauses auto-archive", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Too many");
+    const P = projectOf(p.id);
+    await ok(
+      call(P, owner, "PUT", "/workflows/auto-archive", {
+        enabled: true,
+        filter: "is:closed",
+      }),
+    );
+    const paused = async () =>
+      (await ok(call<Projects.FramedWorkflows>(P, owner, "GET", "/workflows")))
+        .autoArchivePaused;
+    expect(await paused()).toBeNull();
+    // One past Projects.MAX_COPIED_ITEMS.
+    const open = 10_001;
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      const creator = { id: 1, login: "p4801", type: "User" } as const;
+      ProjectsSql.takeItemIds(sql, open).forEach((id, i) =>
+        ProjectsSql.insertItem(
+          sql,
+          id,
+          {
+            type: "DraftIssue",
+            draft: { title: "Item " + String(i), body: "", assignees: [] },
+          },
+          creator,
+          i,
+        ),
+      );
+    });
+    const refused = await call(
+      P,
+      owner,
+      "GET",
+      "/views/1/grid?filter=" + encodeURIComponent("Item"),
+    );
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(refused.body)).toContain("10,001 open items");
+    // In its own order, a page, at any size.
+    const items = await ok(
+      call<Projects.FramedViewItems>(P, owner, "GET", "/views/1/items?first=5"),
+    );
+    expect([items.page.rows.length, items.page.total]).toEqual([5, open]);
+    const table = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?layout=table&perCell=5",
+      ),
+    );
+    expect(table.total).toBe(open);
+    expect(await paused()).toContain("10,001 open items");
+  });
+
   it("reads its open items once a wake, at open items × (1 + values set) rows", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Many");
@@ -2543,6 +2749,145 @@ describe("its items follow their issues", () => {
     );
     expect(field.read).toBeLessThanOrEqual(most("POST", "/fields").read);
     expect(field.written).toBeLessThanOrEqual(most("POST", "/fields").written);
+  });
+
+  it("says an issue's linked pull requests and a pull request's reviewers, as they change", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Linked");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const other = await makeRepo(OWNER);
+    const R = repoOf(repo.id);
+    const invited = await ok(
+      call(tenantOf(OWNER), owner, "POST", "/reach/invitations", {
+        kind: "repo",
+        repoId: repo.id,
+        inviteeId: MEMBER,
+        role: "write",
+      }),
+    );
+    const invite = String(Reflect.get(Object(invited), "inviteId"));
+    await ok(
+      call(
+        tenantOf(OWNER),
+        await sealOf(MEMBER),
+        "POST",
+        "/reach/invitations/" + invite + "/accept",
+      ),
+    );
+    const { number: issue } = await ok(
+      call<{ number: number }>(R, owner, "POST", "/issues", {
+        title: "Wrap the header",
+        body: "",
+      }),
+    );
+    const open = async (
+      at: { id: number },
+      title: string,
+      body: string,
+    ): Promise<number> =>
+      (
+        await ok(
+          call<Pulls.Stored>(repoOf(at.id), owner, "POST", "/pulls", {
+            title,
+            body,
+            head: { ref: title, oid: "b".repeat(40), repoId: at.id },
+            base: { ref: "main", oid: "a".repeat(40), repoId: at.id },
+          }),
+        )
+      ).issue.number;
+    const add = async (number: number): Promise<number> =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/items", {
+            repoId: repo.id,
+            owner: "p4801",
+            repo: repo.name,
+            number,
+          }),
+        )
+      ).item.itemId;
+    const factsOf = async (itemId: number) => {
+      const { item } = await ok(
+        call<Projects.FramedItem>(P, owner, "GET", "/items/" + String(itemId)),
+      );
+      if (item.content.type !== "Issue" && item.content.type !== "PullRequest")
+        throw new Error("no content");
+      return item.content.facts;
+    };
+
+    const issueItem = await add(issue);
+    expect((await factsOf(issueItem)).linkedPulls).toEqual([]);
+
+    // A pull request here names it, and one in another private repository does too: only the first is
+    // said, since whoever reads the item may not read the other.
+    const pull = await open(repo, "wrap", "Fixes #" + String(issue));
+    await open(
+      other,
+      "elsewhere",
+      "For p4801/" + repo.name + "#" + String(issue),
+    );
+    await runDurableObjectAlarm(repoOf(other.id));
+    await runDurableObjectAlarm(R);
+    const linked = { number: pull, title: "wrap", merged: false, draft: false };
+    expect((await factsOf(issueItem)).linkedPulls).toEqual([
+      { ...linked, state: "open" },
+    ]);
+
+    // The pull request closes: the issue didn't change, and its item says so.
+    await ok(
+      call(R, owner, "PATCH", "/pulls/" + String(pull), { state: "closed" }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(issueItem)).linkedPulls).toEqual([
+      { ...linked, state: "closed" },
+    ]);
+
+    // A reviewer is asked, then approves.
+    const asking = await open(repo, "review-me", "");
+    const pullItem = await add(asking);
+    expect((await factsOf(pullItem)).reviewers).toEqual([]);
+    const member = { id: MEMBER, login: "p4802", type: "User" };
+    const path = "/pulls/" + String(asking);
+    await ok(
+      call(R, owner, "POST", path + "/requested_reviewers", {
+        reviewers: [MEMBER],
+      }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(pullItem)).reviewers).toEqual([
+      { person: member, word: "requested" },
+    ]);
+    await ok(
+      call(R, await sealOf(MEMBER), "POST", path + "/reviews", {
+        event: "APPROVE",
+      }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(pullItem)).reviewers).toEqual([
+      { person: member, word: "approved" },
+    ]);
+
+    // Items from before the two were kept are told once, by the migration.
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE items SET facts = json_remove(facts, '$.linkedPulls', '$.reviewers')",
+      );
+    });
+    expect(await factsOf(pullItem)).not.toHaveProperty("reviewers");
+    await runInDurableObject(R, (o: RepoDomain, state: DurableObjectState) => {
+      const { sql } = state.storage;
+      sql.exec("DROP INDEX issue_events_xref_source");
+      sql.exec("DELETE FROM _schema");
+      o.schema.forget();
+      sql.exec(
+        "DELETE FROM _migrations WHERE aspect = 'project-items' AND version = 5",
+      );
+    });
+    await ok(call(R, owner, "GET", "/issues/" + String(issue)));
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(issueItem)).linkedPulls).toHaveLength(1);
+    expect((await factsOf(pullItem)).reviewers).toHaveLength(1);
   });
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
