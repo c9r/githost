@@ -44,14 +44,21 @@ const ask = (path: string): Promise<Response> =>
 
 /** Every ready repository's full name, a page at a time (GET /api/admin/repos, ≤500 a page). */
 async function* repositories(): AsyncGenerator<string> {
-  for (let path: string | null = "/api/admin/repos?limit=500"; path !== null; ) {
+  for (let path: string | null = "/api/admin/repos?limit=500"; path !== null;) {
     const r = await ask(path);
     if (r.status !== 200)
-      throw new Error(`listing repositories answered ${String(r.status)}: is the token the instance admin's?`);
+      throw new Error(
+        `listing repositories answered ${String(r.status)}: is the token the instance admin's?`,
+      );
     for (const repo of (await r.json()) as { full_name: string }[])
       yield repo.full_name;
-    const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1];
-    path = next === undefined ? null : new URL(next, base).pathname + new URL(next, base).search;
+    const next = /<([^>]+)>;\s*rel="next"/.exec(
+      r.headers.get("link") ?? "",
+    )?.[1];
+    path =
+      next === undefined
+        ? null
+        : new URL(next, base).pathname + new URL(next, base).search;
   }
 }
 
@@ -78,7 +85,8 @@ async function checked(fullName: string): Promise<Outcome> {
   }
   if (started === undefined) return { kind: "failed" };
   if (started.status === 404) return { kind: "gone" };
-  if (started.status !== 202 && started.status !== 200) return { kind: "failed" };
+  if (started.status !== 202 && started.status !== 200)
+    return { kind: "failed" };
   let body = (await started.json()) as Record<string, unknown>;
   if (body["empty"] === true) return { kind: "empty" };
   const id = body["id"];
@@ -88,18 +96,33 @@ async function checked(fullName: string): Promise<Outcome> {
     if (Date.now() > until) return { kind: "failed" };
     await sleep(POLL_MS);
     started = await ask(`${path}?id=${encodeURIComponent(id)}`);
-    if (started.status !== 200 && started.status !== 202) return { kind: "failed" };
+    if (started.status !== 200 && started.status !== 202)
+      return { kind: "failed" };
     body = (await started.json()) as Record<string, unknown>;
   }
   const names = body["names"];
   if (body["error"] !== undefined) return { kind: "failed" };
   if (names === undefined)
-    throw new Error("a check answered no counts: this instance's engine is from before them, so deploy first");
+    throw new Error(
+      "a check answered no counts: this instance's engine is from before them, so deploy first",
+    );
   return isNames(names) ? { kind: "counted", names } : { kind: "failed" };
 }
 
-const totals: Record<(typeof KINDS)[number], number> = { dot_git: 0, linked_gitmodules: 0, too_long: 0, other: 0 };
-const seen = { listed: 0, counted: 0, empty: 0, gone: 0, failed: 0, holding: 0 };
+const totals: Record<(typeof KINDS)[number], number> = {
+  dot_git: 0,
+  linked_gitmodules: 0,
+  too_long: 0,
+  other: 0,
+};
+const seen = {
+  listed: 0,
+  counted: 0,
+  empty: 0,
+  gone: 0,
+  failed: 0,
+  holding: 0,
+};
 for await (const fullName of repositories()) {
   seen.listed++;
   const out = await checked(fullName);
@@ -109,7 +132,8 @@ for await (const fullName of repositories()) {
     if (KINDS.some((k) => out.names[k] > 0)) seen.holding++;
     for (const k of KINDS) totals[k] += out.names[k];
   }
-  if (seen.listed % 25 === 0) console.error(`… ${String(seen.listed)} repositories so far`);
+  if (seen.listed % 25 === 0)
+    console.error(`… ${String(seen.listed)} repositories so far`);
 }
 console.log(
   JSON.stringify(
