@@ -4,7 +4,7 @@
 // Who may open it: whoever has a role here, and everyone who can read the repository while the setting
 // `publicStatuses` is on. It's one page, the same for all who may: while the setting is on it holds what
 // someone without a role may read, for members too, and while it's off, what a member may. An agent
-// that has lost its role is left out with its words.
+// that has lost its role, or whose person has, is left out with its words.
 //
 // Where an agent's newest can't be shown, its last that can is, and nothing says so.
 //
