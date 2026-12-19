@@ -108,6 +108,37 @@ interface InstanceBackup {
 /** How a deploy ended, as the deploying tool tells the instance (POST /api/admin/instance/deploy). */
 type DeployOutcome = "held" | "rolled_back";
 
+/** Whether a report's copy was uploaded, read back out of the bucket and found whole, with nothing that stopped it after. */
+function readBackWhole(report: BackupReportBody): boolean {
+  return (
+    report.uploaded !== null &&
+    report.stopped === null &&
+    report.readback !== null &&
+    report.readback.problems.length === 0
+  );
+}
+
+/**
+ * The run as its report tells it, for one whose end nobody saw: a deploy restarts the object that was
+ * watching, and a run that ended meanwhile would else count as failed, and be made again 2 hours on.
+ * The report is the last thing a run sends before it exits, so it says what its exit would have: that
+ * it succeeded only when every repository exported and the copy read back whole. A run whose end was
+ * seen, or with no report of its own, is answered as it is.
+ */
+function endedByReport(run: BackupRun, report: BackupReport | null): BackupRun {
+  if (run.ended !== undefined || report === null || report.at < run.startedAt)
+    return run;
+  const ok = readBackWhole(report) && report.failed.length === 0;
+  return {
+    ...run,
+    ended: {
+      at: report.at,
+      ok,
+      why: `its end went unseen; by its report it ${ok ? "succeeded" : "failed"}`,
+    },
+  };
+}
+
 /**
  * The newest verified run after a report comes `at`: the report's run when its copy was uploaded,
  * read back out of the bucket and found whole (`readback` with no problems, and nothing that
@@ -122,13 +153,7 @@ function verifiedAfter(
   report: BackupReportBody,
   at: number,
 ): InstanceBackup | null {
-  if (
-    report.uploaded === null ||
-    report.stopped !== null ||
-    report.readback === null ||
-    report.readback.problems.length > 0
-  )
-    return kept;
+  if (!readBackWhole(report)) return kept;
   return {
     at,
     repositories: report.done.length,
@@ -344,6 +369,7 @@ export type {
   InstanceStatus,
 };
 export {
+  endedByReport,
   BACKUP_PURPOSE,
   REPORT_MAX_BYTES,
   parseDeploy,
