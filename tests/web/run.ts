@@ -10321,7 +10321,7 @@ jobs:
       r = await b.get(tab);
       expect(
         // The header's spend against its budget (AgentHeader), and the Sessions tab's ledger.
-        /\$0\.00<\/span> spent, \$25\.00 left of \$25\.00/.test(r.html) &&
+        /\$0\.00<\/span><span[^>]*> of \$25\.00/.test(r.html) &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
