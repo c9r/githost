@@ -355,8 +355,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
-    // The answer is the item with all its values: 20, and 1 for each (≤ 50 fields), as MECHANISMS §4.
-    rows: { read: 70, written: 9 },
+    // The answer is the item with all its values: 20, and 1 for each (≤ 50 fields). Writes are 2, and
+    // 2 for each value set, up to all 50 in one call (MECHANISMS §4).
+    rows: { read: 70, written: 102 },
   },
   {
     aspect: "projects",
