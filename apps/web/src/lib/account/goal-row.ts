@@ -1,8 +1,8 @@
 // An agent's goal, acted on from its row in a list of what agents said (/agents, an organization's
 // Agents tab, components/agents/GoalBeside.astro):
 //
-// - answering an agent that says it's done: "Done", or "Not yet" with the reason it reads (auth's
-//   POST /goal/calls, one call);
+// - answering an agent that says it's done: "Done" or "Not yet", each with a reason the agent reads
+//   and the goal keeps, which auth requires (POST /goal/calls, one call);
 // - changing its goal, or setting its next one after Done (auth's PUT /goal). A change keeps the
 //   brief and the issue the goal had, which the list doesn't carry, so it reads them first (GET /goal,
 //   two calls in all). A next goal is its sentence alone.
@@ -15,7 +15,7 @@ import { formText } from "../form";
 import type { Services } from "../services/request";
 
 /**
- * What came of an act on a goal, for its row to say: it went, it was refused, "Not yet" said no why,
+ * What came of an act on a goal, for its row to say: it went, it was refused, an answer said no why,
  * or a goal had no words or too many.
  */
 export type GoalCalled =
@@ -30,6 +30,8 @@ export interface GoalActed {
   readonly agent: string;
   readonly called: GoalCalled;
   readonly typed?: string | undefined;
+  /** The answer that said no why. */
+  readonly verdict?: "done" | "not_yet" | undefined;
 }
 
 /** How long a goal's sentence may be (auth's Goal.MAX_SENTENCE, a session's goal text). */
@@ -72,9 +74,8 @@ async function callGoal(s: Services, form: FormData): Promise<GoalActed> {
   const version = /^\d{1,15}$/.test(seen) ? Number(seen) : null;
   if (id === null || (verdict !== "done" && verdict !== "not_yet"))
     return { agent, called: "refused" };
-  // The agent acts on the reason, so "Not yet" says why.
-  if (verdict === "not_yet" && reason === "")
-    return { agent, called: "no-reason" };
+  // Every answer says why (auth requires it): what shows it's met, or what's missing.
+  if (reason === "") return { agent, called: "no-reason", verdict };
   const refused = await refusedAs(
     () =>
       s.withSeal(async (on) => {
@@ -82,12 +83,7 @@ async function callGoal(s: Services, form: FormData): Promise<GoalActed> {
         return GoalClient.callGoal(
           await accessOf(s, on),
           { accountId: id },
-          // auth hears a reason with every call; "Done" is the one the button says.
-          {
-            verdict,
-            reason: verdict === "done" && reason === "" ? "Done." : reason,
-            version,
-          },
+          { verdict, reason, version },
         );
       }),
     () => ({ agent, called: "refused" }),

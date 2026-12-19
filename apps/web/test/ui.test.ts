@@ -5359,9 +5359,10 @@ void describe("server rendering", () => {
       part("builder-1"),
       /Says it&#39;s done: Atlas&#39;s index loads|Says it's done: Atlas's index loads/,
     );
+    // Each answer asks its reason, which the agent reads and the goal keeps.
     assert.match(
       part("builder-1"),
-      /name="verdict" value="done"[\s\S]*Not yet…/,
+      /Done…[\s\S]*name="verdict" value="done"[\s\S]*What shows it(&#39;|')s done\?[\s\S]*name="reason"[\s\S]*Not yet…[\s\S]*name="verdict" value="not_yet"/,
     );
     assert.match(
       part("builder-1"),
@@ -5381,8 +5382,8 @@ void describe("server rendering", () => {
     assert.match(part("ledger-bot"), /Two refunds are still missing\./);
     assert.doesNotMatch(part("ledger-bot"), /name="verdict"/);
     assert.doesNotMatch(part("quiet"), /class="gl/);
-    // "Done" goes to auth and back to the row, opened; "Not yet" with no reason asks for one; an
-    // answer auth refuses says so on the row.
+    // "Done" goes to auth with its reason and back to the row, opened; an answer with no reason asks
+    // for one; an answer auth refuses says so on the row.
     const answer = (fields: Record<string, string>) =>
       fetch(`${base}/agents`, {
         method: "POST",
@@ -5394,11 +5395,22 @@ void describe("server rendering", () => {
       agent: String(2 ** 40 + 1),
       login: "ada/builder-1",
       verdict: "done",
+      reason: "It loads in 0.4 s on the big index.",
     });
     assert.equal(done.status, 303);
     assert.equal(
       done.headers.get("location"),
       "/agents?answered=ada%2Fbuilder-1#a-builder-1",
+    );
+    const bareDone = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "done",
+    });
+    assert.equal(bareDone.status, 200);
+    assert.match(
+      await bareDone.text(),
+      /<details class="gl-not" open[\s\S]*Say what shows it/,
     );
     const bare = await answer({
       agent: String(2 ** 40 + 1),
@@ -5415,6 +5427,7 @@ void describe("server rendering", () => {
       agent: String(2 ** 40 + 5),
       login: "ada/ledger-bot",
       verdict: "done",
+      reason: "Balanced.",
     });
     assert.equal(refused.status, 200);
     assert.match(await refused.text(), /That answer didn(&#39;|')t go through/);

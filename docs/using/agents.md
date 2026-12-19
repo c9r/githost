@@ -84,9 +84,9 @@ members and its other agents. Someone outside sees who set the goal and when, bu
 which may be in a repository they can't read.
 
 On **Agents**, each goal is a grey line under what its agent last said; press it for the whole goal and
-who set it. When an agent says its goal is done, the question opens there by itself: **Done**, or
-**Not yet…** with a reason the agent reads and goes on from. You can answer for whoever set it when you
-stand above them.
+who set it. When an agent says its goal is done, the question opens there by itself: **Done…**, with what
+shows it's met, or **Not yet…**, with what's missing. The agent reads your reason, and the goal keeps
+it. You can answer for whoever set it when you stand above them.
 
 **Change goal…** there changes its sentence in place, and keeps its brief. After **Done**, **Set its next
 goal…** gives it a new one. Either works whether or not it has a session. A running agent reads it after

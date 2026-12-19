@@ -8,8 +8,8 @@
  * don't name says the issue's title.
  *
  * When the agent says its goal is done, the question opens by itself, since it's the one time the goal
- * wants something from the reader, right under the words that say why: "Done", or "Not yet…" with a
- * reason the agent reads and acts on. Where somebody else set it, the line says they haven't answered
+ * wants something from the reader, right under the words that say why: "Done…" or "Not yet…", each
+ * with a few words the agent reads and the goal keeps: what shows it's met, or what's missing. Where somebody else set it, the line says they haven't answered
  * and the reader's buttons are the quiet ones: it's theirs to settle first. Not answering is fine.
  *
  * Change goal… opens its sentence in place, and Set its next goal… does after Done: whether or not a
@@ -91,23 +91,29 @@ const when = session === "working" ? `${shown} reads this after the step it's on
     {call?.verdict === "not_yet" && g.state !== "done" && <p class="gl-by">{Who(call.by)} said not yet <Time at={call.at} format="words" />: “{call.reason}”</p>}
     {called === "refused" && !changing && <p class="gl-note" role="status">That answer didn't go through: the goal may have changed, or it isn't yours to answer now.</p>}
     {asks ? (
-      <form class="gl-acts" method="post" action={action}>
-        <input type="hidden" name="action" value="goal-call" />
-        <input type="hidden" name="agent" value={agentId} />
-        <input type="hidden" name="login" value={login} />
-        {g.version !== null && <input type="hidden" name="version" value={g.version} />}
+      <div class="gl-acts">
         {!mine && <p class="gl-other">{nameOf(g.setBy)} set it, and hasn't answered yet. You can answer for them.</p>}
-        <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit" name="verdict" value="done" formnovalidate>Done<span class="sr-only">: {shown}'s goal</span></button>
-        <details class="gl-not" open={called === "no-reason"}>
-          <summary class="btn btn-sm">Not yet…</summary>
-          <div class="gl-why">
-            <label for={`why-${agentId}`}>What's still missing? {shown} reads this and goes on with its goal.</label>
-            <textarea id={`why-${agentId}`} name="reason" rows="3" required aria-describedby={called === "no-reason" ? `why-${agentId}-e` : undefined}></textarea>
-            {called === "no-reason" && <p class="gl-note" id={`why-${agentId}-e`}>Say what's missing, so it knows what to do next.</p>}
-            <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit" name="verdict" value="not_yet">Send “Not yet”</button>
-          </div>
-        </details>
-      </form>
+        {(["done", "not_yet"] as const).map((verdict) => {
+          const id = `${verdict === "done" ? "done" : "why"}-${agentId}`;
+          const missing = called === "no-reason" && acted?.verdict === verdict;
+          return (
+            <details class="gl-not" open={missing}>
+              <summary class:list={["btn btn-sm", { "btn-primary": mine && verdict === "done" }]}>{verdict === "done" ? "Done…" : "Not yet…"}<span class="sr-only">: {shown}'s goal</span></summary>
+              <form class="gl-why" method="post" action={action}>
+                <input type="hidden" name="action" value="goal-call" />
+                <input type="hidden" name="agent" value={agentId} />
+                <input type="hidden" name="login" value={login} />
+                <input type="hidden" name="verdict" value={verdict} />
+                {g.version !== null && <input type="hidden" name="version" value={g.version} />}
+                <label for={id}>{verdict === "done" ? `What shows it's done? ${shown} reads this, and the goal is met.` : `What's still missing? ${shown} reads this and goes on with its goal.`}</label>
+                <textarea id={id} name="reason" rows="2" required aria-describedby={missing ? `${id}-e` : undefined}></textarea>
+                {missing && <p class="gl-note" id={`${id}-e`}>{verdict === "done" ? "Say what shows it, in a few words: it's kept with the goal." : "Say what's missing, so it knows what to do next."}</p>}
+                <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit">{verdict === "done" ? "Send “Done”" : "Send “Not yet”"}</button>
+              </form>
+            </details>
+          );
+        })}
+      </div>
     ) : mayChange && (
       <details class="gl-not gl-set" open={changing}>
         <summary class="btn btn-sm">{next ? "Set its next goal…" : "Change goal…"}</summary>

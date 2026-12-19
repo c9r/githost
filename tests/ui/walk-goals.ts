@@ -1,5 +1,5 @@
 // A walk for scripts/look.ts (--walk): goals on /agents, as mara, on the seeded team (scripts/seed-team.ts
-// sets five). She answers agents-routes' claim Done and sets its next goal; starts a "Not yet" on
+// sets five). She answers agents-routes' claim Done, with what shows it, and sets its next goal; starts a "Not yet" on
 // main-fix's, which platform-head set; and changes lead's in place. Pictures at 1440 in light and 390 in dark.
 //
 //   node $CARGO_HOME/../look.ts --mine --walk tests/ui/walk-goals.ts /agents
@@ -22,9 +22,16 @@ export default async function walk({
     await goal("agents-routes").evaluate((d) => (d as HTMLDetailsElement).open),
   );
   await shot("claimed");
+  // Done asks what shows it, as Not yet asks what's missing.
+  await row("agents-routes").getByText("Done…").click();
+  await row("agents-routes")
+    .locator("textarea[name=reason]")
+    .first()
+    .fill("It reads 300 agents in one call; routes-tests holds it there.");
+  await shot("done-why");
   await Promise.all([
-    page.waitForLoadState("load"),
-    row("agents-routes").getByRole("button", { name: /^Done/ }).click(),
+    page.waitForURL(/answered=/),
+    row("agents-routes").getByRole("button", { name: "Send “Done”" }).click(),
   ]);
   await page.waitForLoadState("load");
   check(
@@ -62,6 +69,7 @@ export default async function walk({
   await row("main-fix").getByText("Not yet…").click();
   await row("main-fix")
     .locator("textarea[name=reason]")
+    .last()
     .fill("The test passes, but the page still says roster in its title.");
   await shot("not-yet");
 
