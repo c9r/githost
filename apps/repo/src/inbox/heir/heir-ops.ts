@@ -15,8 +15,14 @@ import type * as Inbox from "../inbox.ts";
 import * as Stream from "../stream/stream.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
 
+/**
+ * What arrives for a retired agent that someone should still hear: what was addressed to it, and a run
+ * of its that failed since, a schedule's or the last one it set going, which has nobody else to say so.
+ */
 const isAddressed = (d: Inbox.Delivery): boolean =>
-  !d.look && d.reason !== null && addressed(d.reason);
+  !d.look &&
+  d.reason !== null &&
+  (addressed(d.reason) || d.reason === "ci_activity");
 
 /** A refusal a retry would meet again: the heir's Inbox is gone, or won't take it. */
 const isFinal = (error: unknown): boolean =>

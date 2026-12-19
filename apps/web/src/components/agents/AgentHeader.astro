@@ -203,9 +203,10 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
 <script>
   // Opening the page reaches for it (githost#145): start it, as a message would, without a press.
   // A failure here is quiet: a note it's sent still brings it back, and says so if it can't.
+  // Its address by attribute: the form has a field named `action`, and `wake.action` is that field.
   const wake = document.querySelector<HTMLFormElement>("form[data-wake-on-open]");
   if (wake !== null)
-    void fetch(wake.action, { method: "POST", body: new FormData(wake), redirect: "manual", credentials: "same-origin" }).catch(() => undefined);
+    void fetch(wake.getAttribute("action") ?? "", { method: "POST", body: new FormData(wake), redirect: "manual", credentials: "same-origin" }).catch(() => undefined);
 </script>
 <style>
   .ah { display: flex; flex-direction: column; gap: var(--space-4); }
