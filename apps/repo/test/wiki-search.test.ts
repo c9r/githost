@@ -315,12 +315,6 @@ describe("a wiki's search", () => {
         .toSorted(([a], [b]) => a.localeCompare(b)),
     ).toEqual([
       [
-        "Getting-Started.md",
-        "Getting Started",
-        ["Getting Started: as the gazetteer spells it. A miss answers 404."],
-      ],
-      ["Home.md", "Home", ["Home: from the query to the gazetteer."]],
-      [
         "design/Architecture.md",
         "Architecture",
         ["Architecture: then the gazetteer."],
@@ -330,6 +324,12 @@ describe("a wiki's search", () => {
         "Data Sources",
         ["Data Sources: the old gazetteer's table."],
       ],
+      [
+        "Getting-Started.md",
+        "Getting Started",
+        ["Getting Started: as the gazetteer spells it. A miss answers 404."],
+      ],
+      ["Home.md", "Home", ["Home: from the query to the gazetteer."]],
     ]);
   });
 
