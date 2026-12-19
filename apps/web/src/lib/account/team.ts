@@ -11,16 +11,15 @@
 // row per agent and an owner's feed of their agents' events; when those routes land, `readTeam`
 // switches to them and the page keeps its shape (TeamView is the seam).
 //
-// Bounds, in subrequests: the tree (1, again from the top for a refused cursor), the owner's newest
-// statuses (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
+// Bounds, in subrequests: the team (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
 // open (1) and recently closed (1) pull requests they read, and the
 // repositories these name (1), and the viewer's unread notifications with their directory names (2),
-// for what a mention said: at most 11, however many agents.
+// for what a mention said: at most 10, however many agents.
 
 import * as AgentsClient from "@githost/auth/agents-client";
-import type * as Agents from "@githost/auth/agents";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
+import type { Listing } from "@githost/repo/tenant";
 import type { Services } from "../services/request";
 import { onTenant } from "./on-tenant";
 import { threads, THREADS_LISTED, type Thread } from "../inbox/read";
@@ -28,16 +27,14 @@ import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
 import { issuePath, pullPath } from "../format";
 import { goalsRead } from "./tree";
-import { compactOf, type ShownCompact } from "./people-index";
+import { causeWords } from "./cause-words";
+import type { ShownCompact } from "./people-index";
 import { UNHEARD } from "./agent-state";
 
 /** Agents the page reads of the tree: auth's most. */
 export const TEAM_READ = 100;
 /** The pull requests each of the page's lists reads. */
 const PULLS_READ = 50;
-/** How deep the tree reads. */
-const TEAM_DEPTH = 8;
-
 /** An agent's newest words, and the issue they name. */
 export interface Said {
   readonly text: string;
@@ -72,6 +69,8 @@ export interface TeamAgent {
   readonly started: number;
   readonly condition: Condition;
   readonly said: Said | null;
+  /** The viewer may not read its statuses, so `said` null says nothing. */
+  readonly withheld: boolean;
   /** Notional dollars spent, all told; null before it has a budget or spends. */
   readonly spent: number | null;
   /** Its budget in dollars; null for none. */
@@ -218,9 +217,8 @@ export function tallyOf(a: TeamAgent): Tally {
 }
 
 /** An agent's state, with why where something's wrong or someone stopped it. */
-export function conditionOf(a: Agents.Listed): Condition {
-  const c = compactOf(a);
-  const session = a.session.session;
+export function conditionOf(a: Listing.Listed): Condition {
+  const { since, session } = a.run;
   if (a.creatorLeft)
     return {
       state: "stopped",
@@ -243,66 +241,38 @@ export function conditionOf(a: Agents.Listed): Condition {
       since: a.stop.at,
       session,
     };
-  if (c.state === "exhausted")
+  const exhaustedAt = a.spend?.exhaustedAt ?? null;
+  if (exhaustedAt !== null)
     return {
-      state: c.state,
+      state: "exhausted",
       label: null,
       why: "its budget is spent",
       chosen: false,
-      since: a.budget?.exhaustedAt ?? c.since,
+      since: exhaustedAt,
       session,
     };
-  if (c.state === "unheard")
+  if (a.incident !== null)
     return {
-      state: c.state,
-      label: null,
-      // The shared word (agent-state.ts), as the agent page and the tree say it.
-      why: UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1),
+      state: "stopped",
+      label: "Stopped",
+      why: causeWords(a.incident.cause),
       chosen: false,
-      since: c.since,
+      since: a.incident.since,
       session,
     };
   return {
-    state: c.state,
+    // An ended session is no live one.
+    state: a.run.state === "ended" ? "none" : a.run.state,
     label: null,
-    why: null,
+    // The shared word (agent-state.ts), as the agent page says it.
+    why:
+      a.run.state === "unheard"
+        ? UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1)
+        : null,
     chosen: false,
-    since: c.since,
+    since,
     session,
   };
-}
-
-/** What its newest session moment says went wrong, where it did: a stop by someone, a failed turn, a lost computer. */
-function momentWrong(
-  now: Tenant.Status.AgentNow | null,
-): { text: string; kind: Wrong["kind"]; at: number } | null {
-  if (now === null) return null;
-  if (now.moment === "failed")
-    return {
-      kind: "failed",
-      at: now.at,
-      text:
-        now.why === "wake-refused"
-          ? "couldn't be woken"
-          : now.why === "start"
-            ? "couldn't start"
-            : "stopped: a turn failed",
-    };
-  if (now.moment === "ended") {
-    if (now.why === "runner-lost")
-      return {
-        kind: "stopped",
-        at: now.at,
-        text: "stopped: its computer stopped answering",
-      };
-    if (now.why === "budget")
-      return {
-        kind: "budget",
-        at: now.at,
-        text: "stopped: its budget is spent",
-      };
-  }
-  return null;
 }
 
 /** Where the tree reads from: below one agent, after a cursor (null: from the top). */
@@ -315,32 +285,6 @@ export interface TreeAt {
 export interface Members {
   readonly agents: readonly TeamAgent[];
   readonly next: string | null;
-}
-
-/** A page of the tree: null where auth refuses the viewer. A cursor auth refuses (400) reads from the top. */
-async function treeOf(
-  s: Services,
-  owner: AgentsOwner,
-  at: TreeAt,
-): Promise<Agents.TreePage | null> {
-  const ask = (after: string | null) =>
-    s.withSeal(async (on) => {
-      s.budget.spend("auth agents tree");
-      return AgentsClient.agentTree(
-        {
-          AccountDomain: (await s.env()).AccountDomain,
-          token: on ?? undefined,
-        },
-        { accountId: owner.id },
-        { under: at.under, depth: TEAM_DEPTH, after, limit: TEAM_READ },
-      );
-    });
-  return ask(at.after).catch((e: unknown) => {
-    if (!(e instanceof HttpError)) throw e;
-    if (at.after !== null && e.status === 400) return ask(null);
-    if (e.status === 403 || e.status === 404) return null;
-    throw e;
-  });
 }
 
 /**
@@ -372,55 +316,54 @@ export async function hasAgents(
 }
 
 /**
- * A page of `owner`'s team, each agent with its state, its newest words and its spend: the tree (1, or
- * 2 for a refused cursor), the owner's newest statuses (1), and which of the repositories their
- * issues are in the viewer reads (1, when any names one). Words come from the 100 agents that
- * spoke last: one quieter than that reads as having said nothing lately.
+ * A page of `owner`'s team in tree order, each agent with its state, its newest words and its spend:
+ * the Tenant's listing (1) and which of the repositories their issues are in the viewer reads (1, when
+ * any names one). Null where the listing isn't the viewer's to read.
  */
 export async function readMembers(
   s: Services,
   owner: AgentsOwner,
   at: TreeAt,
 ): Promise<Members | null> {
-  const [tree, latest] = await Promise.all([
-    treeOf(s, owner, at),
-    onTenant(s, "tenant statuses latest", (a) =>
-      Tenant.latestStatuses(
-        a,
-        { tenantId: owner.id },
-        { creatorId: null, repoId: null, after: null, limit: TEAM_READ },
-      ),
+  const page = await onTenant(s, "tenant agents listing", (a) =>
+    Tenant.listing(
+      a,
+      { tenantId: owner.id },
+      {
+        sort: "tree",
+        incident: null,
+        below: at.under,
+        ready: false,
+        creator: null,
+        // A place in the tree is a path of hex digits (creator-path.ts): anything else reads from the top.
+        after:
+          at.after !== null && /^[0-9a-f]+$/.test(at.after) ? at.after : null,
+        limit: TEAM_READ,
+      },
     ),
-  ]);
-  if (tree === null) return null;
-  const words = new Map<number, Tenant.Status.Latest>();
-  for (const x of latest?.agents ?? []) words.set(x.agentId, x);
+  );
+  if (page === null) return null;
   // The issue a status names shows only where the viewer reads its repository: one read, or none.
   const reads = await goalsRead(
     s,
-    tree.agents.flatMap((a) => {
-      const i = words.get(a.key.accountId)?.status?.issue ?? null;
-      return i === null ? [] : [{ goal: `${i.repo}#1` }];
-    }),
+    page.agents.flatMap((a) =>
+      a.status === null || a.status.issue === null
+        ? []
+        : [{ goal: `${a.status.issue.repo}#1` }],
+    ),
   );
-  const agents = tree.agents
-    .filter((a) => !a.key.revoked)
+  const agents = page.agents
+    .filter((a) => a.revokedAt === null)
     .map((a): TeamAgent => {
-      const st = words.get(a.key.accountId)?.status ?? null;
-      const condition = conditionOf(a);
-      const m =
-        condition.why === null && condition.state === "none"
-          ? momentWrong(st?.agentNow ?? null)
-          : null;
+      const st = a.status;
       return {
-        id: a.key.accountId,
-        login: a.key.login,
+        id: a.accountId,
+        login: `${owner.login}/${a.login}`,
         depth: a.depth,
-        started: a.children,
-        condition:
-          m === null ? condition : { ...condition, why: m.text, since: m.at },
+        started: a.created,
+        condition: conditionOf(a),
         said:
-          st === null || st.removed !== null || st.text === ""
+          st === null || st.text === ""
             ? null
             : {
                 text: st.text,
@@ -432,15 +375,16 @@ export async function readMembers(
                       ? { repo: st.issue.repo, number: st.issue.number }
                       : { repo: st.issue.repo, path: st.issue.path },
               },
-        spent: a.budget === null ? null : micro(a.budget.spent),
+        withheld: a.statusWithheld,
+        spent: a.spend === null ? null : micro(a.spend.spent),
         budget:
-          a.budget === null || a.budget.budget === null
+          a.spend === null || a.spend.budget === null
             ? null
-            : micro(a.budget.budget),
-        revoked: a.key.revoked,
+            : micro(a.spend.budget),
+        revoked: false,
       };
     });
-  return { agents, next: tree.next };
+  return { agents, next: page.next };
 }
 
 const pulls = (

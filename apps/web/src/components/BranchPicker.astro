@@ -30,6 +30,8 @@ interface Props {
   allTags?: string | undefined;
   /** Which lists stop short of the repository's refs (a fixed page of each): the foot says so. */
   capped?: { branches: boolean; tags: boolean } | undefined;
+  /** Where a new branch is made (newBranchPath), for who can write: a link at the foot, which takes the filter's words as its name. */
+  create?: string | undefined;
   /** What the list is for, as its heading and the button's accessible description. */
   label?: string | undefined;
   align?: "start" | "end";
@@ -37,7 +39,7 @@ interface Props {
   open?: boolean;
   class?: string;
 }
-const { current, branches, tags = [], defaultBranch = null, href, all, allTags, capped, label = "Switch branches or tags", align = "start", open = false, class: cls } = Astro.props;
+const { current, branches, tags = [], defaultBranch = null, href, all, allTags, capped, create, label = "Switch branches or tags", align = "start", open = false, class: cls } = Astro.props;
 const short = current.replace(/^refs\/(heads|tags)\//, "");
 const isTag = current.startsWith("refs/tags/") || (!branches.includes(short) && tags.includes(short));
 const isCommit = !isTag && !branches.includes(short) && /^[0-9a-f]{7,40}$/.test(short);
@@ -90,6 +92,7 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
       </>}
       <p class="bpick-none" role="status" hidden>Nothing matches.</p>
     </div>
+    {create && <p class="bpick-foot"><a href={create} class="bpick-create" data-from={short}>New branch from {short}…</a></p>}
     {all && <p class="bpick-foot">{capped?.branches && <>Showing {branches.length}, latest pushed first · </>}<a href={all} data-bpick-all={capped?.branches ? "" : undefined}>View all branches</a></p>}
     {capped?.tags && allTags && <p class="bpick-foot">Showing {tags.length}, latest first · <a href={allTags}>View all tags</a></p>}
   </div>
@@ -106,6 +109,8 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
     const every = d.querySelector<HTMLAnchorElement>("[data-bpick-all]");
     const everyHref = every?.getAttribute("href") ?? "";
     const everyText = every?.textContent ?? "";
+    const create = d.querySelector<HTMLAnchorElement>(".bpick-create");
+    const plain = { href: create?.href ?? "", text: create?.textContent ?? "" };
     const apply = () => {
       const s = q.value.trim().toLowerCase();
       let any = false;
@@ -127,13 +132,22 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
         every.href = typed ? `${everyHref}?q=${encodeURIComponent(typed)}` : everyHref;
         every.textContent = typed ? `Search all branches for “${typed}”` : everyText;
       }
+      // A name nothing here has: the foot makes it.
+      if (create !== null) {
+        const taken = [...d.querySelectorAll<HTMLElement>(".bpick-lists li")].some((li) => li.dataset.name === typed.toLowerCase());
+        const to = new URL(plain.href);
+        if (typed !== "" && !taken) to.searchParams.set("name", typed);
+        create.href = to.href;
+        create.textContent = typed !== "" && !taken ? `Create branch “${typed}” from ${create.dataset.from ?? ""}` : plain.text;
+      }
     };
     q.addEventListener("input", apply);
-    // Enter in the filter goes to the first match, or with none listed, to the search of them all.
+    // Enter in the filter goes to the first match. With none, it searches every branch where the
+    // list stops short of them (the name may be one it left out), or else makes the branch.
     q.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
-      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? (q.value.trim() ? every : null))?.click();
+      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? (q.value.trim() ? every : null) ?? create)?.click();
     });
     // Opening it puts focus in the filter, ready to type.
     const panel = d.querySelector<HTMLElement>(".menu-panel[popover]");

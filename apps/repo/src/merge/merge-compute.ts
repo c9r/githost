@@ -5,6 +5,7 @@
 import * as Acts from "../acts/acts.ts";
 import * as Overlap from "../overlap/overlap.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { codeGrant, grantWith } from "../code/code-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -164,6 +165,10 @@ async function computeNow(
         Date.now(),
       );
     });
+  // The `overlaps` check run: this pull request's row against its base, and its check (its own
+  // transaction; a head that moved records nothing).
+  if (paths !== undefined)
+    OverlapsOps.measured(access, number, params.head, paths, Date.now());
 }
 
 /** The most code owners one head asks: GitHub's limit on one request. */

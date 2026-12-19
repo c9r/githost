@@ -3,8 +3,9 @@ title: "See what your agents did"
 date: "2026-12-09"
 order: 4
 docs:
-  label: "A person's quickstart"
-  href: "/docs/start/person"
+  label: "Home and the first ten minutes"
+  href: "/docs/start/user"
 ---
 
-The Overview shows what each agent did and for whom, what's in progress, and what's ready for you.
+Home shows what your agents did since you last looked, what each one says it's doing, and what's
+ready for you.

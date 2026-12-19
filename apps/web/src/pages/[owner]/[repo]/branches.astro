@@ -7,8 +7,14 @@
  * restored, its history, and Restore… for whoever can write, who alone sees them (`?confirm=restore&archive=`, posting here; lib/restore.ts).
  * The repository (2 calls), then a page of branches and, on repo's kept tips, a page of deleted
  * branches and the people who deleted them (2, lib/repo/kept.ts); a restore is 1 more.
+ *
+ * Writers make and delete branches here, as on GitHub: New branch (`?new=1`, or the branch picker's,
+ * posting here) names it and what it starts from (2 calls), and each branch but the default has
+ * Delete (1 call). One with an open pull request asks first (`?confirm=delete&branch=`). A deleted
+ * branch's tip is kept, to restore below.
  */
 import Button from "../../../components/Button.astro";
+import Confirm from "../../../components/Confirm.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
 import RestoreConfirm from "../../../components/RestoreConfirm.astro";
@@ -26,6 +32,8 @@ import { viewerCan } from "../../../lib/can";
 import { flash, load } from "../../../lib/page";
 import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
 import { readDeleted, repoRestore } from "../../../lib/repo/kept";
+import { createBranch, deleteBranch } from "../../../lib/repo/branch-writes";
+import { failure } from "../../../lib/collab-forms";
 import { repoPage } from "../../../lib/repo/page";
 import type { ArchivedRef, Kind } from "../../../lib/api";
 
@@ -42,17 +50,6 @@ const code = await Astro.locals.services.code();
 const list = await load(Astro, () => code.branches(name, { page: pageNo, q: filter !== "" ? filter : undefined }));
 if (list instanceof Response) return list;
 const canWrite = viewerCan(repo, "contents:write");
-let refusal: Refusal | null = null;
-if (Astro.request.method === "POST") {
-  if (!canWrite) return Astro.rewrite("/404");
-  const done = (_to: string, note: string) => `${branchesPath(name)}?${new URLSearchParams({ done: note })}`;
-  const r = await restoreAction(repoRestore(Astro.locals.services, found.repoId), name, await Astro.request.formData(), done, canWrite);
-  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
-  refusal = r.refusal;
-}
-// Who can write sees what was deleted: a deletion may be someone taking something back.
-const deleted = canWrite ? await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore)) : { items: [], next: null };
-if (deleted instanceof Response) return deleted;
 const here = (extra: Record<string, string> = {}) => {
   const p = new URLSearchParams();
   if (filter !== "") p.set("q", filter);
@@ -65,6 +62,47 @@ const here = (extra: Record<string, string> = {}) => {
   const s = p.toString();
   return `${branchesPath(name)}${s ? `?${s}` : ""}`;
 };
+let refusal: Refusal | null = null;
+// New branch's form, open (`?new=1`, or again after a refusal), with what was typed.
+let making: { name: string; from: string; next: string; error: string | null } | null =
+  canWrite && q.get("new") === "1" ? { name: q.get("name") ?? "", from: q.get("from") ?? "", next: q.get("next") ?? "", error: null } : null;
+let deleteError: string | null = null;
+if (Astro.request.method === "POST") {
+  if (!canWrite) return Astro.rewrite("/404");
+  const form = await Astro.request.formData();
+  const field = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v.trim() : "";
+  };
+  const action = field("action");
+  if (action === "create") {
+    const made = { name: field("name"), from: field("from"), next: field("next") };
+    try {
+      const branch = await createBranch(Astro.locals.services, found.repoId, made.name, made.from);
+      const said = new URLSearchParams({ done: `Created branch ${branch} from ${made.from}.` });
+      // From the branch picker, on to the new branch's files, as GitHub goes; from here, back here.
+      return Astro.redirect(made.next === "files" ? treePath(name, branch) : `${branchesPath(name)}?${said}`, 303);
+    } catch (e) {
+      making = { ...made, error: failure(e) };
+    }
+  } else if (action === "delete") {
+    const branch = field("branch");
+    try {
+      await deleteBranch(Astro.locals.services, found.repoId, branch);
+      return Astro.redirect(here({ done: `Deleted branch ${branch}. It's kept below for ${RESTORE_WINDOW_DAYS} days, if you want it back.` }), 303);
+    } catch (e) {
+      deleteError = `${branch}: ${failure(e)}`;
+    }
+  } else {
+    const done = (_to: string, note: string) => `${branchesPath(name)}?${new URLSearchParams({ done: note })}`;
+    const r = await restoreAction(repoRestore(Astro.locals.services, found.repoId), name, form, done, canWrite);
+    if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+    refusal = r.refusal;
+  }
+}
+// Who can write sees what was deleted: a deletion may be someone taking something back.
+const deleted = canWrite ? await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore)) : { items: [], next: null };
+if (deleted instanceof Response) return deleted;
 const kindOf = (a: ArchivedRef): Kind => (a.archived_by?.type === "Bot" ? "agent" : "user");
 const now = Date.now();
 const deletedRows = deleted.items.filter((a) => a.ref.startsWith("refs/heads/") && Date.parse(a.expires_at) > now);
@@ -72,6 +110,7 @@ const note = refusal === null ? flash(Astro.url) : null;
 const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
 const confirming = canWrite && asked ? deletedRows.find((a) => a.name === asked) : undefined;
 const { branches, total, listed, perPage } = list;
+const deleting = canWrite && q.get("confirm") === "delete" ? branches.find((b) => refName(b.name) === q.get("branch") && !b.default) : undefined;
 const pages = Math.max(1, Math.ceil((listed ?? total) / perPage));
 const at = (p: number) => {
   const s = new URLSearchParams();
@@ -101,12 +140,43 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
         nameError={refusal?.field ? refusal.text : undefined}
     />
   )}
+  {deleteError !== null && <Flash variant="danger" title="Not deleted." focus>{deleteError}</Flash>}
+  {making !== null && (
+    <Confirm id="new-branch" title="Create a branch" action={branchesPath(name)} value="create" confirm="Create branch" cancel={here()} neutral level={2} focus={making.error === null}>
+      It starts at the newest commit of the branch you make it from.
+      <Fragment slot="fields">
+        <input type="hidden" name="next" value={making.next} />
+        <div class="field">
+          <label for="nb-name">New branch name</label>
+          <input id="nb-name" name="name" type="text" class="input mono" required value={making.name} autocomplete="off" spellcheck="false" autocapitalize="off" {...(making.error !== null ? { "aria-invalid": "true", "aria-describedby": "nb-error" } : {})} />
+          {making.error !== null && <span class="nb-error" id="nb-error" role="alert">{making.error}</span>}
+        </div>
+        <div class="field">
+          <label for="nb-from">Source</label>
+          <input id="nb-from" name="from" type="text" class="input mono" required value={making.from !== "" ? making.from : (base ?? "")} list="nb-branches" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="nb-from-hint" />
+          <datalist id="nb-branches">{branches.map((b) => <option value={refName(b.name)} />)}</datalist>
+          <span class="hint" id="nb-from-hint">A branch, or a commit's full id.</span>
+        </div>
+      </Fragment>
+    </Confirm>
+  )}
+  {deleting !== undefined && (
+    <Confirm id="delete" title={`Delete ${refName(deleting.name)}?`} action={here()} value="delete" confirm="Delete branch" cancel={here()} level={2}>
+      {deleting.pull && <><a href={pullPath(name, deleting.pull.number)}>#{deleting.pull.number} {deleting.pull.title}</a> is open from this branch, and stays open with the commits it has. </>}The branch is kept for {RESTORE_WINDOW_DAYS} days, so you can restore it.
+      <input slot="fields" type="hidden" name="branch" value={refName(deleting.name)} />
+    </Confirm>
+  )}
+  {((total > 1 || filter !== "") || (canWrite && total > 0)) && (
+  <div class="br-tools">
   {(total > 1 || filter !== "") && (
     <form method="get" action={branchesPath(name)} class="br-filter" role="search" aria-label="Branches">
       <Icon name="search" />
       <input id="branch-q" type="search" name="q" value={filter} placeholder="Search branches…" aria-label="Search branches" autocomplete="off" spellcheck="false" maxlength="100" />
       <button type="submit" class="btn btn-sm">Find</button>
     </form>
+  )}
+  {canWrite && total > 0 && making === null && <Button variant="primary" size="sm" icon="git-branch" href={`${here({ new: "1" })}#new-branch`} class="br-new">New branch</Button>}
+  </div>
   )}
   {total === 0 && filter !== "" ? (
     <p class="blankslate inline">No branch name contains “{filter}”. <a href={branchesPath(name)}>See all branches</a></p>
@@ -121,7 +191,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
             <th scope="col">Last commit</th>
             <th scope="col">Against {base ?? "the default"}</th>
             <th scope="col">Pull request</th>
-            <th scope="col"><span class="sr-only">History and compare</span></th>
+            <th scope="col"><span class="sr-only">{canWrite ? "History, compare and delete" : "History and compare"}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -150,10 +220,18 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                   </span>
                 ) : <span class="muted">no PR</span>}
               </td>
-              <td class="actions tools">
+              <td class:list={["actions tools", { writes: canWrite }]}>
                 <span class="tools-in">
                   <Button variant="invisible" size="sm" icon="history" href={commitsPath(name, { ref: b.name })} title="History" aria-label={`History of ${refName(b.name)}`} />
                   {base && !b.default && <Button variant="invisible" size="sm" icon="git-compare" href={comparePath(name, base, refName(b.name))} title={`Compare with ${base}`} aria-label={`Compare ${refName(b.name)} with ${base}`} />}
+                  {canWrite && !b.default && (b.pull ? (
+                    <Button variant="invisible" size="sm" icon="trash" href={`${here({ confirm: "delete", branch: refName(b.name) })}#delete`} title="Delete" aria-label={`Delete ${refName(b.name)}`} />
+                  ) : (
+                    <form method="post" action={here()} class="br-del">
+                      <input type="hidden" name="branch" value={refName(b.name)} />
+                      <Button type="submit" variant="invisible" size="sm" icon="trash" name="action" value="delete" title="Delete" aria-label={`Delete ${refName(b.name)}`} />
+                    </form>
+                  ))}
                 </span>
               </td>
             </tr>
@@ -237,12 +315,21 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       inset-inline-end: calc(var(--sheet-inset) - var(--space-2));
       padding: 0;
     }
+    /* A finger's wider button, as one icon: the row holds three, and the card is 358px. */
+    .tools-in :global(.btn) { inline-size: var(--control-sm); padding-inline: 0; justify-content: center; }
     /* Room for both, so History stays in one column where a card has no Compare (the default). */
     .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
     :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
+    .writes .tools-in { inline-size: calc(3 * var(--control-sm) + 2 * var(--space-1)); }
+    :global(.cards table.data) tbody tr:has(.writes) th { padding-inline-end: 6.5rem; }
     /* A card says only what's there: no "—" against the default for the default, no "no PR". */
     :global(.cards table.data) td.nil { display: none; }
   }
+  .br-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+  .br-tools > .br-filter { flex: 1 1 14rem; }
+  .br-tools > :global(.br-new) { margin-inline-start: auto; }
+  .br-del { display: contents; }
+  .nb-error { color: var(--fg-danger); font-size: var(--text-sm); }
   /* Search branches: a field the width of a short name, the search glyph inside its start. */
   .br-filter { position: relative; display: flex; gap: var(--space-2); align-items: center; max-inline-size: 28rem; }
   .br-filter > :global(svg) { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-muted); pointer-events: none; }

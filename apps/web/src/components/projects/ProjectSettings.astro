@@ -4,7 +4,8 @@
  * then the Danger zone: visibility, close or reopen, and delete behind the Confirm pattern
  * (?confirm=delete), where the viewer types the Project's name. An admin changes all of it; a
  * writer may close and reopen; a reader sees the facts. Each form posts to this page, one action
- * each (lib/projects/project-settings.ts), and comes back with what happened.
+ * each (lib/projects/project-settings.ts), and comes back with what happened; a refused save comes back
+ * with what was typed (`refused`).
  *
  * @example <ProjectSettings page={page} url={Astro.url} />
  */
@@ -14,15 +15,16 @@ import Confirm from "../Confirm.astro";
 import Flash from "../Flash.astro";
 import Label from "../Label.astro";
 import PageHeader from "../PageHeader.astro";
-import type { SettingsPage } from "../../lib/projects/project-settings";
+import type { RefusedSave, SettingsPage } from "../../lib/projects/project-settings";
 import { flash } from "../../lib/page";
 import { orgPath, profilePath } from "../../lib/format";
 
 interface Props {
   page: SettingsPage;
   url: URL;
+  refused?: RefusedSave | undefined;
 }
-const { page, url } = Astro.props;
+const { page, url, refused } = Astro.props;
 const { view, base, here } = page;
 const { project, role } = view;
 const owner = project.ownerLogin;
@@ -30,7 +32,7 @@ const admin = role === "admin";
 const write = admin || role === "write";
 const closed = project.closedAt !== null;
 const confirm = url.searchParams.get("confirm");
-const note = flash(url);
+const note = refused === undefined ? flash(url) : { kind: "bad" as const, text: refused.text };
 const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
 const visibility = project.public ? "public" : "private";
 ---
@@ -46,11 +48,11 @@ const visibility = project.public ? "public" : "private";
             <div class="set-body">
               <div class="field">
                 <label for="pjs-title">Project name</label>
-                <input id="pjs-title" name="title" type="text" required maxlength="256" value={project.title} autocomplete="off" />
+                <input id="pjs-title" name="title" type="text" required maxlength="256" value={refused?.title ?? project.title} autocomplete="off" />
               </div>
               <div class="field">
                 <label for="pjs-desc">Short description</label>
-                <input id="pjs-desc" name="short_description" type="text" maxlength="350" value={project.shortDescription ?? ""} aria-describedby="pjs-desc-hint" autocomplete="off" />
+                <input id="pjs-desc" name="short_description" type="text" maxlength="350" value={refused?.description ?? project.shortDescription ?? ""} aria-describedby="pjs-desc-hint" autocomplete="off" />
                 <span class="hint" id="pjs-desc-hint">Shown under the Project's name, and in lists of Projects.</span>
               </div>
             </div>
@@ -79,9 +81,16 @@ const visibility = project.public ? "public" : "private";
             <div class="set-body">
               <div class="field">
                 <label for="pjs-readme" class="sr-only">README</label>
-                <textarea id="pjs-readme" name="readme" rows="10" class="mono pjs-readme" aria-describedby="pjs-readme-hint">{project.readme ?? ""}</textarea>
+                <textarea id="pjs-readme" name="readme" rows="10" class="mono pjs-readme" aria-describedby="pjs-readme-hint">{refused?.readme ?? project.readme ?? ""}</textarea>
+                <input type="hidden" name="readme_was" value={project.readme ?? ""} />
                 <span class="hint" id="pjs-readme-hint">Markdown. What the Project is for, how to use it, and who to ask.</span>
               </div>
+              {refused?.status === 409 && (
+                <details class="pjs-theirs" open>
+                  <summary>The README as it is now</summary>
+                  <pre class="pjs-readme-read">{project.readme ?? ""}</pre>
+                </details>
+              )}
             </div>
             <div class="set-foot"><Button type="submit" variant="primary" name="action" value="readme">Save</Button></div>
           </form>
@@ -92,6 +101,13 @@ const visibility = project.public ? "public" : "private";
           <div class="set-sheet"><pre class="set-body pjs-readme-read">{project.readme}</pre></div>
         </section>
       ) : null}
+
+      {!admin && refused !== undefined && (refused.readme ?? refused.description) !== undefined && (
+        <section class="set-sec" aria-labelledby="pjs-typed-h">
+          <h2 id="pjs-typed-h">What you typed</h2>
+          <div class="set-sheet"><pre class="set-body pjs-readme-read">{refused.readme ?? `${refused.title ?? ""}\n${refused.description ?? ""}`}</pre></div>
+        </section>
+      )}
 
       {admin && project.ownerType === "Organization" && (
         <section class="set-sec" aria-labelledby="pjs-template-h">

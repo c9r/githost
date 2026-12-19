@@ -125,6 +125,7 @@ const canRerun = Astro.locals.me !== null && viewerCan(found.detail, "actions:wr
           </form>
         )}
       </PageHeader>
+      {job.ended && <Flash variant={job.conclusion === "failure" ? "danger" : "attention"} title={job.ended.title + "."}>{job.ended.why}</Flash>}
       <dl class="summary sum panel">
         {jobTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {jobTook}</dd></div>
           : <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{jobTook || "not started"}</dd></div>}

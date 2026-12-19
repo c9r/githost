@@ -29,10 +29,12 @@ interface Props {
   action: string;
   /** The tab shown first: the page's `?write=`, Message unless it says comment. */
   tab?: "message" | "comment";
+  /** Words to start with, from a page that links here having written them (the codespace page's "Tell it…"). */
+  draft?: string;
   /** Inside the "On" card: no sheet of its own. */
   inCard?: boolean;
 }
-const { to, title, login, short, action, tab = "message", inCard = false } = Astro.props;
+const { to, title, login, short, action, tab = "message", draft = "", inCard = false } = Astro.props;
 const thread = to?.kind === "thread" ? to : null;
 const repos = to?.kind === "open" ? to.repos : [];
 const canComment = to !== null && (thread !== null || repos.length > 0);
@@ -80,7 +82,7 @@ const isMessage = shown === "message";
     )}
     <div class="field">
       <label for="write-text" class="sr-only">{isMessage ? `Your message to ${short}` : thread !== null ? `Your comment on ${named}` : "What it's to do"}</label>
-      <textarea id="write-text" name="text" rows={2} required maxlength="16384" placeholder={isMessage ? `Write to ${short}…` : thread !== null ? `Comment on ${cut}` : "What it's to do…"} aria-describedby="write-who" data-write data-placeholder-message={`Write to ${short}…`} data-placeholder-comment={thread !== null ? `Comment on ${cut}` : "What it's to do…"}></textarea>
+      <textarea id="write-text" name="text" rows={2} required maxlength="16384" placeholder={isMessage ? `Write to ${short}…` : thread !== null ? `Comment on ${cut}` : "What it's to do…"} aria-describedby="write-who" data-write data-placeholder-message={`Write to ${short}…`} data-placeholder-comment={thread !== null ? `Comment on ${cut}` : "What it's to do…"}>{draft}</textarea>
       {/* The one line that tells the two apart: who can read it. */}
       <span class="hint" id="write-who">
         <span data-for="message" hidden={!isMessage}>Only you, {short} and those above it can read this.</span>

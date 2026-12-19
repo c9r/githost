@@ -97,7 +97,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1532",
     check:
       "The repository list's page is at most 500 (PAGE), resumed by `after`.",
-    system: "packages/directory/src/read.ts:1238",
+    system: "packages/directory/src/read.ts:1260",
     anchor: "export async function instanceRepos(",
     status: "different",
     how: "At most 500 a page, a full page linking the next, as main. The cursor is the last id, not the name: by id, a page is an index range on D1 whatever the instance's size. scripts/backup.ts follows the link, so it reads the same. apps/api/test/admin.test.ts",
@@ -538,7 +538,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "internal.ts:60",
     "A CI dispatch token opens /internal/ci/ only.",
-    "apps/engine/src/job-domain.ts:145",
+    "apps/engine/src/job-domain.ts:157",
     "different",
     "Stronger: no /internal/ci door. JobDomain takes only repo's runner.job seal, and a job's runner a door secret derived from RUNNER_SECRET for that job. Its container holds nothing that opens githost: JobEgress adds a claim for that one job to each call it makes to api's /api/runner/ci/jobs routes.",
   ),

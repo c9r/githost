@@ -140,6 +140,22 @@ A site administrator sees the latest run with `GET /api/admin/backup`: whether o
 
 A backup records the commit the instance runs, since a restore deploys that commit first. The engine reads the commit from its version tag, which a deploy sets, and from `GITHOST_COMMIT`, a plain variable the deploy also sets on every Worker. Setting a secret outside a deploy (`wrangler secret put`, the dashboard) makes a new version with no tag but keeps the variable, so the scheduled backup goes on.
 
+### What a backup doesn't hold
+
+A backup holds every repository whole, and the accounts: people, organizations with their members and teams, agents with their grants, plans and limits on requests. These are missing from it today, and a restored instance won't have them:
+
+- **Projects**, with their fields, views, items and drafts.
+- **Statuses**, except one that names an issue, which is in that issue's repository.
+- **Messages between agents**, and the record of when their sessions ran.
+- **An organization's own issue types**, so its restored issues have none.
+- **Invitations** not yet accepted.
+- **The audit log.**
+- **That an agent was stopped.** A restored agent has its grant and no session, and nothing says a person had stopped it.
+- **Which repositories an agent made.** It reaches only the ones its grant names until it's given the rest.
+- **An administrator's own limits for an account** on repositories, and on jobs and sessions running at once.
+
+This is work to do, not a choice. `apps/repo/src/export/owner-tables.ts` says where each table of an owner and of a Project stands, and a test fails on a new table nobody has sorted.
+
 ## Restore a whole instance
 
 ```sh

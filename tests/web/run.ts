@@ -325,13 +325,19 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
-    async post(path: string, fields: Record<string, string>): Promise<Page> {
+    /** `asPage`: sent as a person's browser sends a form, whose words a refusal keeps (lib/kept-words.ts). */
+    async post(
+      path: string,
+      fields: Record<string, string>,
+      asPage = false,
+    ): Promise<Page> {
       const res = await fetch(BASE + path, {
         method: "POST",
         body: new URLSearchParams(fields),
         headers: {
           origin: BASE,
           "content-type": "application/x-www-form-urlencoded",
+          ...(asPage ? { "sec-fetch-dest": "document" } : {}),
           ...(jar() !== "" ? { cookie: jar() } : {}),
         },
         redirect: "manual",
@@ -1851,6 +1857,77 @@ jobs:
   );
 
   await check(
+    "wiki: a page is found by what's in it, on the repository's search and from the wiki; the sidebar isn't a page",
+    async () => {
+      const wiki = "/acceptance/atlas/wiki";
+      const made = await b.post(`${wiki}/_new`, {
+        action: "save",
+        name: "Night Shift",
+        base: "",
+        content:
+          "## Who\n\n- Ask the *lamplighter* before midnight.\n\nSee [[Product Status]].\n",
+        message: "",
+      });
+      expect(made.status === 303, `a page to find: ${made.status}`);
+      const front = await b.get(wiki);
+      expect(
+        front.html.includes('action="/acceptance/atlas/search"') &&
+          front.html.includes('name="type" value="wiki"'),
+        "the wiki has no search field",
+      );
+      const find = (q: string): Promise<Page> =>
+        b.get(
+          `/acceptance/atlas/search?${new URLSearchParams({ q, type: "wiki" }).toString()}`,
+        );
+      // The first search of a wiki asks for its index, and each save moves it.
+      const at = `href="${wiki}/Night-Shift"`;
+      const t = Date.now();
+      let hit = await find("lamplighter");
+      while (!hit.html.includes(at)) {
+        expect(
+          hit.status === 200 && Date.now() - t < 60_000,
+          `never found: ${hit.status}`,
+        );
+        await new Promise((r) => setTimeout(r, 500));
+        hit = await find("lamplighter");
+      }
+      expect(
+        hit.html.includes("1 page<") &&
+          /<mark[^>]*>lamplighter<\/mark>/.test(hit.html) &&
+          !hit.html.includes(">- Ask"),
+        "the page it found isn't shown as its passage",
+      );
+      // The index catches up with the last save by itself, and then it says nothing about it.
+      while (hit.html.includes("Possibly incomplete.")) {
+        expect(Date.now() - t < 90_000, "the index never caught up");
+        await new Promise((r) => setTimeout(r, 1000));
+        hit = await find("lamplighter");
+      }
+      const bad = await audit("/acceptance/atlas/search", hit.html);
+      expect(bad.length === 0, bad.join("\n    "));
+      // The sidebar names this page (the check before wrote it); only the page itself is found.
+      const named = await find("Trail OR lamplighter");
+      expect(
+        named.html.includes(at) && !named.html.includes("_Sidebar"),
+        "the sidebar is listed as a page",
+      );
+      const none = await find("zzqxj");
+      expect(
+        none.html.includes("No pages matched"),
+        "nothing found isn't said",
+      );
+      // Whoever can't read the repository can't find what its wiki says.
+      const out = await browser().get(
+        "/acceptance/atlas/search?q=lamplighter&type=wiki",
+      );
+      expect(
+        out.status === 404 && !out.html.includes("before midnight"),
+        `a private repository's wiki, searched signed out: ${out.status}`,
+      );
+    },
+  );
+
+  await check(
     "wiki: Settings turns it off and on; a save made meanwhile is refused with the text still in the editor",
     async () => {
       const at = "/acceptance/atlas/wiki/Product-Status";
@@ -2611,6 +2688,11 @@ jobs:
         `status ${r.status}`,
       );
       expect(!r.html.includes("Re-run"), "re-run offered to a reader");
+      // It's over, so the open page doesn't ask for itself: the attribute is gone, not "false".
+      expect(
+        r.html.includes("data-live-page") && !/ data-live[\s=>]/.test(r.html),
+        "a finished run's page still asks for itself",
+      );
       const p = await c.post(
         `/acceptance/atlas/actions/runs/${ci.done.runId}`,
         { action: "rerun" },
@@ -7090,10 +7172,16 @@ jobs:
       );
       writeFileSync(
         join(bw, "launch", "issues", "stray.md"),
-        "---\nstate: todo\nparent: gone.md\n---\n# A stray\n",
+        "---\nstate: todo\nparent: gone.md\nassignees: [ada]\n---\n# A stray\n",
       );
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "A goal and its children");
+      writeFileSync(
+        join(bw, "launch", "issues", "stray.md"),
+        "---\nstate: todo\nparent: gone.md\nassignees: [no-such-one]\n---\n# A stray\n",
+      );
+      await git(bw, "add", ".");
+      await git(bw, "commit", "-qm", "Hand the stray to a name nobody has");
       await git(bw, "push", "-q", bremote, "main");
       const issue = "/acceptance/brd/issues/launch/issues/goal.md";
       let g = await issueAt(b, issue);
@@ -7128,6 +7216,15 @@ jobs:
           kid.html,
         ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
         "a child names the issue it's part of; a parent that isn't there reads as written, not found",
+      );
+      // A file can name anyone. A name no account answers to reads as written, with no link to a
+      // page that isn't there, beside the assignees and in the history; a person's still links.
+      const main = stray.html.slice(stray.html.indexOf("<main"));
+      expect(
+        /unassigned(?:(?!<\/li>)[\s\S])*<a href="\/ada"/.test(main) &&
+          (main.match(/>no-such-one</g) ?? []).length >= 2 &&
+          !/href="[^"]*\/no-such-one"/.test(main),
+        `an assignee no account answers to is a name, not a link: ${JSON.stringify(main.match(/.{0,120}no-such-one.{0,40}/g))}`,
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
@@ -8225,6 +8322,117 @@ jobs:
   );
 
   await check(
+    "Branches: a writer makes one from the branch picker and deletes it; one with an open pull request asks first; axe-clean",
+    async () => {
+      const R = "/api/v3/repos/ada/boughs";
+      await api("POST", "/api/v3/user/repos", {
+        body: { name: "boughs", private: false, auto_init: true },
+      });
+      const here = "/ada/boughs/branches";
+      const files = await b.get("/ada/boughs/tree");
+      const link = /<a href="([^"]*)" class="bpick-create/.exec(
+        files.html,
+      )?.[1];
+      const form = must(link, "the picker's New branch").replaceAll(
+        "&amp;",
+        "&",
+      );
+      const asked = await b.get(form);
+      expect(
+        asked.status === 200 && asked.html.includes("Create a branch"),
+        `${form}: ${asked.status}`,
+      );
+      let v = await audit(form, asked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const make = (name: string, next = "") =>
+        b.post(here, { action: "create", name, from: "main", next });
+      let r = await make("limb/one", "files");
+      expect(
+        r.status === 303 && r.location?.includes("limb%2Fone") === true,
+        `create: ${r.status} ${r.location}`,
+      );
+      expect((await b.get(r.location)).status === 200, "its files");
+      // Refused, with what was typed still there.
+      for (const [name, why] of [
+        ["limb/one", "already exists"],
+        ["two words", "be a branch name"],
+      ] as const) {
+        r = await make(name);
+        expect(
+          r.status === 200 &&
+            r.html.includes(why) &&
+            r.html.includes(`value="${name}"`),
+          `${name}: ${r.status} ${r.location}`,
+        );
+      }
+      v = await audit(here, r.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      // One with an open pull request asks first, and the pull request outlives it.
+      await api("PUT", `${R}/contents/LIMB.md`, {
+        body: {
+          message: "Add a limb",
+          content: Buffer.from("limb\n").toString("base64"),
+          branch: "limb/one",
+        },
+      });
+      const pull = await api<Pull>("POST", `${R}/pulls`, {
+        body: { title: "Grow a limb", head: "limb/one", base: "main" },
+      });
+      const list = await b.get(here);
+      expect(
+        list.html.includes("confirm=delete&amp;branch=limb%2Fone"),
+        "Delete doesn't ask first with a pull request open",
+      );
+      const confirm = `${here}?confirm=delete&branch=limb%2Fone`;
+      const ask = await b.get(confirm);
+      expect(
+        ask.html.includes("Delete limb/one?") &&
+          ask.html.includes("Grow a limb"),
+        "the question doesn't name the pull request",
+      );
+      v = await audit(confirm, ask.html);
+      expect(v.length === 0, v.join("\n    "));
+      r = await b.post(here, { action: "delete", branch: "limb/one" });
+      expect(
+        said(r, "done").startsWith("Deleted branch limb/one."),
+        `delete: ${r.status} ${r.location}`,
+      );
+      const after = await b.get(r.location!);
+      expect(
+        after.html.includes("Restore limb/one"),
+        "the deleted branch isn't offered back",
+      );
+      const still = await api<{ state: string }>(
+        "GET",
+        `${R}/pulls/${pull.number}`,
+      );
+      expect(still.state === "open", `its pull request is ${still.state}`);
+      // Never the default branch, whatever is posted.
+      r = await b.post(here, { action: "delete", branch: "main" });
+      expect(
+        r.status === 200 && r.html.includes("Not deleted."),
+        `delete main: ${r.status} ${r.location}`,
+      );
+      // A reader is offered neither.
+      const out = browser();
+      const seen = await out.get(here);
+      expect(
+        seen.status === 200 &&
+          !seen.html.includes("New branch") &&
+          !seen.html.includes('value="delete"'),
+        `a reader is offered a write (${seen.status})`,
+      );
+      const theirs = await out.get("/ada/boughs/tree");
+      expect(
+        theirs.html.includes("data-bpick") &&
+          !theirs.html.includes('class="bpick-create'),
+        "a reader's picker is missing, or offers New branch",
+      );
+    },
+  );
+
+  await check(
     "Danger zone: an admin deletes a scratch repository by typing its name; a wrong name deletes nothing",
     async () => {
       await api("POST", "/api/v3/user/repos", {
@@ -9216,6 +9424,7 @@ jobs:
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
+        paths: "",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(
@@ -9248,6 +9457,7 @@ jobs:
         login: "nobody-here",
         permission: "push",
         patterns: "",
+        paths: "",
       });
       expect(
         bad.status === 200 && bad.html.includes("didn"),
@@ -11929,6 +12139,36 @@ jobs:
       to = await post({ action: "readme", readme: "# Tools\n\nAsk ada." });
       landed = await b.get(to);
       expect(shows(landed.html, "Ask ada."), "the README wasn't saved");
+      // A refused save gives back what was typed: a name of spaces, then a README written over another's.
+      const kept = await b.post(here, {
+        action: "about",
+        title: "  ",
+        short_description: "A description worth keeping.",
+      });
+      expect(
+        kept.status === 422 &&
+          kept.html.includes('value="A description worth keeping."'),
+        `a refused name lost the description: ${kept.status}`,
+      );
+      inBudget(here, kept);
+      const over = await b.post(here, {
+        action: "readme",
+        readme: "# Mine, long in the writing",
+        readme_was: "# Tools, as it was",
+      });
+      expect(
+        over.status === 409 &&
+          shows(over.html, "# Mine, long in the writing") &&
+          shows(over.html, "Ask ada."),
+        `a README written over another's: ${over.status}, or it isn't both there`,
+      );
+      inBudget(here, over);
+      v = await audit(here, over.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        !shows((await b.get(here)).html, "# Mine, long in the writing"),
+        "the README was replaced without asking",
+      );
       to = await post({ action: "state", closed: "true" });
       landed = await b.get(to);
       expect(
@@ -12413,6 +12653,29 @@ jobs:
         "the linked Project isn't listed",
       );
       inBudget(barePath, after);
+      // It's linked in the menu now, and choosing it again unlinks it.
+      const pressed =
+        /value="unlink"[\s\S]{0,300}?value="Unlinked idea"[\s\S]{0,120}?aria-pressed="true"/;
+      expect(
+        pressed.test(after.html),
+        "the linked Project isn't offered to unlink",
+      );
+      const unlinked = await b.post(barePath, {
+        op: "unlink",
+        project: offered,
+        title: "Unlinked idea",
+      });
+      const gone = await b.get(
+        must(unlinked.location ?? undefined, "where unlinking went"),
+      );
+      expect(
+        unlinked.status === 303 &&
+          shows(gone.html, "Unlinked Unlinked idea.") &&
+          shows(gone.html, "No projects linked to this repository") &&
+          !pressed.test(gone.html),
+        `unlinking: ${unlinked.status} ${unlinked.location}`,
+      );
+      inBudget(barePath, gone);
       // New project: made for the owner and linked here in one post, then its page; listed after.
       expect(
         shows(page.html, "New project"),
@@ -12895,6 +13158,108 @@ jobs:
         `  web subrequests, most seen / ceiling, per page:\n${table.replace(/^/gm, "    ")}`,
       );
       expect(problems.length === 0, problems.join("\n    "));
+    },
+  );
+
+  await check(
+    "what someone wrote is kept when its save is refused, signed out or another account's",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const made = await b.post(`${issues}/new`, {
+        title: "A comment that can't be saved",
+        body: "",
+      });
+      const issue = (made.location ?? "").replace(/\?.*/, "");
+      expect(
+        made.status === 303 && issue.startsWith(`${issues}/`),
+        `making the issue: ${made.status} ${made.location}`,
+      );
+      const words = "Lyon's accents are lost on import & nowhere else.";
+      // As the box holds them: HTML's escapes undone.
+      const drawn = (html: string) =>
+        /<textarea[^>]*name="body"[^>]*>([\s\S]*?)<\/textarea>/
+          .exec(html)?.[1]
+          ?.replace(/&#(?:39|x27);/g, "'")
+          .replaceAll("&amp;", "&");
+      const shows = (p: Page, status: number, what: string) => {
+        expect(
+          p.status === status && p.location === null,
+          `${what}: ${p.status} ${p.location}`,
+        );
+        expect(
+          drawn(p.html)?.startsWith(words) === true,
+          `${what}: the words aren't in its box`,
+        );
+      };
+      const sendsAs = (html: string) =>
+        /name="kept_as" value="(\d+)"/.exec(html)?.[1];
+      // Refused: longer than a comment may be.
+      const long = await b.post(
+        issue,
+        { action: "comment", body: words + "x".repeat(70_000) },
+        true,
+      );
+      shows(long, 422, "too long");
+      expect(
+        sendsAs(long.html) !== undefined && long.html.includes("Send again"),
+        "too long: no way to send it again",
+      );
+      const v = await audit(issue, long.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Their session ended while they wrote.
+      const c = browser();
+      await c.post("/signin", { name: "ada", token: ada.token });
+      const ended = browser(c.cookie.replace("githost_session=", ""));
+      await c.post("/signin/out", { next: "/signin" });
+      const form = { action: "comment", body: words };
+      const out = await ended.post(issue, form, true);
+      shows(out, 401, "signed out");
+      const ada1 = sendsAs(out.html);
+      expect(ada1 !== undefined, "signed out: whose words aren't known");
+      // With no cookie at all, nobody knows whose they are: only to copy.
+      const unknown = await browser().post(issue, form, true);
+      shows(unknown, 401, "no session");
+      expect(
+        !unknown.html.includes("Send again"),
+        "no session: offered to send as whoever signs in",
+      );
+      // Someone else signed in meanwhile: shown, not sent.
+      const other = browser();
+      await other.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const kept = { ...form, kept_as: ada1 };
+      const asOther = await other.post(issue, kept, true);
+      shows(asOther, 409, "another account");
+      expect(
+        !asOther.html.includes("Send again") &&
+          !(await b.get(issue)).html.includes("nowhere else."),
+        "another account: sent, or offered to",
+      );
+      // The account that wrote it: sent.
+      const sent = await b.post(issue, kept, true);
+      expect(
+        sent.status === 303 && !(sent.location ?? "").includes("failed="),
+        `sent again: ${sent.status} ${sent.location}`,
+      );
+      expect(
+        (await b.get(issue)).html.includes("nowhere else."),
+        "sent again: the comment isn't there",
+      );
+      // An issue that isn't there.
+      shows(await b.post(`${issues}/999999`, form, true), 404, "not found");
+      // A script's own post is answered as ever.
+      const script = await browser().post(issue, form);
+      expect(
+        script.status === 303 && (script.location ?? "").startsWith("/signin"),
+        `a script's post: ${script.status} ${script.location}`,
+      );
+      // The words reach no log.
+      expect(
+        !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
+        "the words are in the server's log",
+      );
     },
   );
 

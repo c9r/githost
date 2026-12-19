@@ -829,6 +829,9 @@ main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
 }
+.page > .archived-banner {
+  margin-bottom: var(--space-4);
+}
 /* The Code tab's views (Files, Branches, Tags…) are tabs too: they move between pages. A second,
    quieter strip under the repository's tabs, flush on its own divider: shorter tabs in muted words,
    the current one in ink with the underline. Components own no outer margin; the layout puts the
