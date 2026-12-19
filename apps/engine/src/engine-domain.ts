@@ -631,20 +631,50 @@ const MAX_MIRROR_REFS = 1000;
 const isObject = (v: unknown): v is object =>
   typeof v === "object" && v !== null;
 
+/** A job's body as streamed, and why its stream failed, once it has. */
+interface RootedBody {
+  readonly body: ReadableStream<Uint8Array>;
+  readonly fault: () => Error | undefined;
+}
+
 /**
  * The engine's JSON body for a reclaim job: `body`'s fields and `roots`, the object ids stored at
  * `roots.key` with its delta applied and its count checked (roots-body.ts), streamed from R2 into
- * the body a line at a time.
+ * the body a line at a time. A check that fails cuts the body short, and the engine then answers
+ * only that its JSON ended early: `fault` says why it was cut, which is what the job's report says.
  */
 async function withRoots(
   packs: R2Bucket,
   body: Record<string, unknown>,
   roots: JobRoots,
-): Promise<ReadableStream<Uint8Array>> {
+): Promise<RootedBody> {
   const stored = await packs.get(packKey(roots.key));
   if (stored === null)
     throw new Error(`The job's roots aren't stored (${roots.key})`);
-  return rootsBody(stored.body, body, roots.key, roots.delta, roots.count);
+  const reader = rootsBody(
+    stored.body,
+    body,
+    roots.key,
+    roots.delta,
+    roots.count,
+  ).getReader();
+  let fault: Error | undefined;
+  const watched = new ReadableStream<Uint8Array>({
+    async pull(c) {
+      try {
+        const r = await reader.read();
+        if (r.done) c.close();
+        else c.enqueue(r.value);
+      } catch (e) {
+        fault = e instanceof Error ? e : new Error(String(e));
+        c.error(fault);
+      }
+    },
+    cancel(why) {
+      return reader.cancel(why);
+    },
+  });
+  return { body: watched, fault: () => fault };
 }
 
 /** A job's split as the engine's body reads it (reclaim.rs Split). */
@@ -1477,20 +1507,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     },
   ): Promise<void> {
     const { kind } = record;
+    let rooted: RootedBody | undefined;
     try {
+      const roots =
+        native.roots ??
+        (native.rootsKey === undefined ? undefined : { key: native.rootsKey });
+      if (native.mirror === undefined && roots !== undefined)
+        rooted = await withRoots(this.env.packs, native.body, roots);
       const body =
         native.mirror !== undefined
           ? JSON.stringify({
               ...native.body,
               ...(await this.armMirror(record, native.mirror)),
             })
-          : native.roots !== undefined
-            ? await withRoots(this.env.packs, native.body, native.roots)
-            : native.rootsKey === undefined
-              ? JSON.stringify(native.body)
-              : await withRoots(this.env.packs, native.body, {
-                  key: native.rootsKey,
-                });
+          : (rooted?.body ?? JSON.stringify(native.body));
       // The index build is the engine's search route (search.rs), the others its own.
       const path = kind === "index" ? "/search/index" : `/${kind}`;
       headers.set("x-githost-job", record.jobId);
@@ -1499,7 +1529,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (res.status !== 202) {
         await this.endJob(record, {
           ok: false,
-          error: errorOf(value, res.status),
+          error: rooted?.fault()?.message ?? errorOf(value, res.status),
         });
         return;
       }
@@ -1518,7 +1548,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     } catch (e) {
       await this.endJob(record, {
         ok: false,
-        error: e instanceof Error ? e.message : String(e),
+        error:
+          rooted?.fault()?.message ??
+          (e instanceof Error ? e.message : String(e)),
       });
     }
   }
