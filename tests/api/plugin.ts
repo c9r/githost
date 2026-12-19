@@ -737,7 +737,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "plugin: a person's own session hears only their own agents, as a line in each session and words beside the next prompt (githost#287)",
     async () => {
-      const ada = await t.mk("pl-ada", "user");
+      const ada = await t.mk("pl-hear", "user");
       const otto = await t.mk("pl-otto", "user");
       // An agent of each, with its own full token.
       const agentOf = async (
@@ -745,17 +745,15 @@ export async function run(t: Helpers): Promise<void> {
         short: string,
         owner: string,
       ) => {
-        await ok("POST", "/api/v3/user/agents", {
-          auth: bearer(who),
-          body: { name: `${short}-${R}` },
-        });
-        const login = `${owner}/${short}-${R}`;
-        const minted = await ok<{ token: string }>(
+        const made = await ok<{ login?: string; token: string }>(
           "POST",
-          `/api/v3/users/${encodeURIComponent(login)}/tokens`,
-          { auth: bearer(who), body: { name: "pl" } },
+          "/api/v3/user/agents",
+          { auth: bearer(who), body: { name: `${short}-${R}` } },
         );
-        return { login, token: minted.token };
+        return {
+          login: made.login ?? `${owner}/${short}-${R}`,
+          token: made.token,
+        };
       };
       const mine = await agentOf(ada, "pl-prices", ada.name);
       const theirs = await agentOf(otto, "pl-lure", otto.name);
