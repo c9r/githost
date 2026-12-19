@@ -527,6 +527,9 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-outlabel { position: absolute; z-index: 1; top: 8px; height: 20px; display: flex; align-items: center; gap: 6px; left: calc(var(--s) * var(--day) + 6px); padding-inline: 4px; border-radius: 4px; background: var(--bg-canvas); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-muted); pointer-events: none; }
   .rm-goutlabel { top: 9px; height: 22px; color: var(--fg-default); }
   :global(.rm-outlabel.rm-out-lifted) { visibility: hidden !important; }
+  /* A long title beside a short bar or a day's dot is cut, as a bar's own title is. */
+  .rm-outlabel { max-width: 20rem; }
+  .rm-outlabel > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .rm-outlabel-before { left: auto; right: calc(100% - var(--e) * var(--day) + 6px); }
   /* A bar off the window: GitHub's arrow at that edge, with the item's title; it moves the window there. */
   .rm-off { position: absolute; top: 9px; display: inline-flex; align-items: center; gap: 2px; max-width: 18rem; padding: 0 6px 0 2px; height: 20px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); color: var(--fg-default); white-space: nowrap; text-decoration: none; }
@@ -688,7 +691,10 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
           bar.style.setProperty("--vis", `${Math.max(0, Math.floor(room))}px`);
         } else bar.style.removeProperty("--vis");
         const side = r.right < left + 40 ? "before" : r.left > right - 4 ? "after" : undefined;
+        // The chip names the bar at the edge; its title beside the bar would only collide with it.
+        const label = track.querySelector<HTMLElement>(":scope > .rm-outlabel");
         if (side === undefined) { chip?.remove(); continue; }
+        if (label !== null) label.style.visibility = "hidden";
         if (chip === null) {
           chip = document.createElement("button");
           chip.type = "button";

@@ -880,6 +880,7 @@ describe("can: a job an agent's run started", () => {
     action: Action,
     home: Partial<Reach.GrantAnswer> | undefined,
     how: "can" | "push" = "can",
+    event = "push",
   ): Promise<Counted> => {
     return await decideCounted(
       {
@@ -901,7 +902,7 @@ describe("can: a job an agent's run started", () => {
             {
               workflowId,
               title: null,
-              event: "push",
+              event,
               headOid,
               headBranch: "main",
               actor: by,
@@ -998,6 +999,25 @@ describe("can: a job an agent's run started", () => {
     expect(after.outcome).toEqual(no);
     const again = { resumedAt: STARTED + 1, retiredAt: STARTED + 2 };
     expect((await agentsRun({ ...cut, ...again })).outcome).toEqual(no);
+  });
+
+  it("goes on when a schedule started it after the agent retired, and stops when it was suspended first or revoked since", async () => {
+    const by = { accountId: AGENT_ID, ownerId: AGENT_OWNER };
+    const none = grant({ repos: [] });
+    const decided = async (
+      home: Partial<Reach.GrantAnswer>,
+      event: string,
+    ): Promise<unknown> =>
+      (await decideJob(by, "contents:write", home, "can", event)).outcome;
+    const no = refused(403, "agent-stopped");
+    const retired = { grant: none, retiredAt: STARTED - 1 };
+    expect(await decided(retired, "schedule")).toEqual(allowed);
+    // Anything else it seems to set going after it retired writes nothing.
+    for (const event of ["push", "workflow_dispatch", "issues"])
+      expect(await decided(retired, event), event).toEqual(no);
+    // Its home keeps no `retiredAt` for one suspended before it retired, and drops it on a revocation.
+    expect(await decided({ grant: none, stopped }, "schedule")).toEqual(no);
+    expect(await decided({ grant: none }, "schedule")).toEqual(no);
   });
 
   it("is left alone when a person started it, and refused when the agent's home isn't known", async () => {

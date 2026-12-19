@@ -3329,18 +3329,20 @@ function undoStart(
 /**
  * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it: a
  * session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
- * read, as the transcript is, by the agent, its person owner and its chain with a full credential, and
- * by whoever wrote it. Anyone else who may see the session or the goal (an owner of its organization, a
- * deputy, a site administrator, a fine-grained token) gets it without them. Callers have settled that
+ * read, as the transcript is, by its person owner and its chain with a full credential, and by whoever
+ * wrote it. The agent reads it on any credential of its own, since it was said to the agent: githost's
+ * plugin hands it over as the session starts. Anyone else who may see the session or the goal (an owner
+ * of its organization, a deputy, a site administrator, someone's fine-grained token) gets it without them. Callers have settled that
  * whoever is in its chain is still a member (requireReader, requireMayRun).
  */
 function readsBrief(access: Account.ContextAccess, by: number): boolean {
+  // It was said to the agent: the agent reads it on any credential of its own.
+  if (AccountOps.isSelf(access)) return true;
   const principal = AccountOps.principalOf(access);
   return (
     principal !== undefined &&
     principal.token === null &&
-    (AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
+    (AccountOps.isPersonOwner(access) ||
       principal.id === by ||
       chainOf(access.context).includes(principal.id))
   );

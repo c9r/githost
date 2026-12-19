@@ -34,8 +34,8 @@ a file of the wiki's own, `_Renamed.md`. A page renamed with git or by an agent 
 address doesn't lead on.
 
 Deleting a page keeps its history. To bring it back, open the edit that deleted it, in **Recent
-edits** or in the page's history, and choose **Bring this page back**. The page's old address leads to its history,
-unless the page was in a folder.
+edits** or in the page's history, and choose **Bring this page back**. The page's old address leads to its history too,
+unless it was deleted from a folder with git.
 
 ## Link pages
 
