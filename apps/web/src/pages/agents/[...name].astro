@@ -319,7 +319,7 @@ const now = Date.now();
 const mayCarry = me.kind === "user" && me.signedIn === true && a !== null && (a.agent.ownerType === "Organization" || a.agent.owner === me.name);
 const carriedBy = a?.agent.ownerType === "Organization" ? `Only an owner of ${a.agent.owner} can keep it going.` : "";
 // Who else reads what the viewer writes to it: everyone above it, named the way the page names them.
-const above = a === null ? undefined : a.chain.filter((l) => l !== me.name).map((l) => (l.includes("/") ? l.slice(l.indexOf("/") + 1) : l));
+const above = a === null ? null : a.chain.filter((l) => l !== me.name).map((l) => (l.includes("/") ? l.slice(l.indexOf("/") + 1) : l));
 const feedTail = `/-/read/activity/${login}`;
 // Where the live feed follows from: the newest page's tail, so nothing between render and poll is lost.
 const tail = feed?.tail ?? "";

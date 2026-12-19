@@ -32,16 +32,16 @@ interface Props {
   /** Words to start with, from a page that links here having written them (the codespace page's "Tell it…"). */
   draft?: string;
   /**
-   * Who else is above it, the viewer left out, by the names a reader knows them by; undefined where the
+   * Who else is above it, the viewer left out, by the names a reader knows them by; null where the
    * page doesn't know, which says "those above it". More than three are said that way too.
    */
-  above?: readonly string[];
+  above?: readonly string[] | null;
   /** Why what's written waits, a sentence, where nothing would read it now. */
   waits?: string | null;
   /** Inside the "On" card: no sheet of its own. */
   inCard?: boolean;
 }
-const { to, title, login, short, action, tab = "message", draft = "", above, waits = null, inCard = false } = Astro.props;
+const { to, title, login, short, action, tab = "message", draft = "", above = null, waits = null, inCard = false } = Astro.props;
 const thread = to?.kind === "thread" ? to : null;
 const repos = to?.kind === "open" ? to.repos : [];
 const canComment = to !== null && (thread !== null || repos.length > 0);
@@ -52,7 +52,7 @@ const cut = named.length > 48 ? `${named.slice(0, 47).trimEnd()}…` : named;
 const where = thread?.repo ?? repos[0]?.name ?? "";
 const tabHref = (t: "message" | "comment") => `${action}?write=${t}#write`;
 const isMessage = shown === "message";
-const others = above === undefined || above.length > 3 ? null : above;
+const others = above === null || above.length > 3 ? null : above;
 const readers =
   others === null ? `Only you, ${short} and those above it can read this.`
   : others.length === 0 ? `Only you and ${short} can read this.`
