@@ -18,6 +18,11 @@ interface CommitEdit {
    * when the file has changed since, whatever the tip; without it, the tip must be `expect`.
    */
   readonly base?: Repo.Oid | null | undefined;
+  /**
+   * Instead of content, which is then null: a file uploaded from a page before this commit, by its
+   * staged receive's id (commits-stage.ts). The caller's own, stored and not yet expired.
+   */
+  readonly staged?: string | undefined;
 }
 
 /** POST /commits: edits on `branch`, as one commit. */
