@@ -40,18 +40,16 @@ function receiveKnown(message: Known, ran: string[]): void {
   }
 }
 
-/** A switch that leaves a type out doesn't compile. */
-function receiveMissing(message: Newer, ran: string[]): void {
-  switch (message.type) {
-    case "billing/stripe":
-    case "billing/later":
-      ran.push(message.type);
-      return;
-    default:
-      // @ts-expect-error billing/refund isn't listed, so `message` isn't `never` here.
-      return Queue.unknownMessage(message);
-  }
-}
+/**
+ * What reaches a switch's default when it lists `Listed` of the union `M`: `never` only when it lists
+ * them all, so `unknownMessage(message)` there compiles only then.
+ */
+type AtDefault<M extends Queue.Message, Listed extends string> = Exclude<
+  M,
+  { readonly type: Listed }
+>;
+/** Checked by the test's typecheck: true only if the type holds. */
+const holds = <T extends true>(): T => true as T;
 
 async function withQueue(
   name: string,
@@ -125,10 +123,18 @@ const rows = (context: Queue.Context) =>
     .toArray();
 
 describe("a message of a type this code doesn't know", () => {
-  it("is a compile error in a switch that leaves it out", () => {
-    // The @ts-expect-error in receiveMissing is the test: it fails typecheck if the switch compiles.
+  it("is a compile error in a switch that leaves it out, and throws UnknownQueueMessage when stored", () => {
+    // A switch listing every type leaves `never` at its default; one leaving billing/refund out
+    // leaves billing/refund there, which unknownMessage's `never` parameter refuses.
+    holds<[AtDefault<Known, Known["type"]>] extends [never] ? true : false>();
+    holds<
+      AtDefault<Newer, Known["type"]> extends { type: "billing/refund" }
+        ? true
+        : false
+    >();
+    const stored = { type: "billing/refund", n: 1 } as unknown as Known;
     expect(() => {
-      receiveMissing({ type: "billing/refund", n: 1 }, []);
+      receiveKnown(stored, []);
     }).toThrow(Queue.UnknownQueueMessage);
   });
 
