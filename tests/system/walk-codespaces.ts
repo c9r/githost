@@ -10,6 +10,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ghPath } from "../gh/fetch-gh.ts";
@@ -245,6 +246,52 @@ try {
   ]);
   step(`gh codespace view -c ${name}`, viewed);
   if (!viewed.ok) fail("view failed");
+  // A shell on it, and a file each way (#472): through the Dev Tunnels relay this origin names, to githostd's door.
+  const shell = gh(token, [
+    "codespace",
+    "ssh",
+    "-c",
+    name,
+    "--",
+    "echo walked-in; pwd; whoami",
+  ]);
+  step(`gh codespace ssh -c ${name} -- 'echo walked-in; pwd; whoami'`, shell);
+  if (!shell.ok || !shell.out.includes("walked-in")) fail("no shell on it");
+  const here = join(tmpdir(), "walk-cp-" + randomBytes(4).toString("hex"));
+  writeFileSync(here, "carried across\n");
+  const sent = gh(token, [
+    "codespace",
+    "cp",
+    "-e",
+    "-c",
+    name,
+    here,
+    "remote:/tmp/walk-cp.txt",
+  ]);
+  step(`gh codespace cp -e -c ${name} <file> remote:/tmp/walk-cp.txt`, sent);
+  const read = gh(token, [
+    "codespace",
+    "ssh",
+    "-c",
+    name,
+    "--",
+    "cat /tmp/walk-cp.txt",
+  ]);
+  step("gh codespace ssh -- cat /tmp/walk-cp.txt", read);
+  if (!read.out.includes("carried across")) fail("the file didn't reach it");
+  const back = here + ".back";
+  const got = gh(token, [
+    "codespace",
+    "cp",
+    "-e",
+    "-c",
+    name,
+    "remote:/tmp/walk-cp.txt",
+    back,
+  ]);
+  step("gh codespace cp -e remote:/tmp/walk-cp.txt <file>", got);
+  if (!existsSync(back) || readFileSync(back, "utf8") !== "carried across\n")
+    fail("the file didn't come back");
   // Its agent is at work (or was just asked to start): a stop never ends that, and says so.
   step(
     `gh codespace stop -c ${name}`,
