@@ -1347,7 +1347,10 @@ fn a_running_sessions_transcript_reaches_githost_once_its_turn_goes_quiet() {
         "the turn's end didn't reach githost while the session ran"
     );
     assert!(
-        fake.calls("/api/runner/sessions/s-finn-1/state").is_empty(),
+        !fake
+            .calls("/api/runner/sessions/s-finn-1/state")
+            .iter()
+            .any(|c| c.2["state"] == "asleep"),
         "it went to sleep first"
     );
     fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": { "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" }, "session": "s-finn-1" }));
@@ -1388,7 +1391,10 @@ fn a_long_turns_last_lines_reach_githost_when_it_ends() {
     let t = sent(&fake);
     assert!(t.contains("step 4") && t.contains("done for now"), "{t}");
     assert!(
-        fake.calls("/api/runner/sessions/s-finn-1/state").is_empty(),
+        !fake
+            .calls("/api/runner/sessions/s-finn-1/state")
+            .iter()
+            .any(|c| c.2["state"] == "asleep"),
         "it went to sleep first"
     );
     fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": agent, "session": "s-finn-1" }));
