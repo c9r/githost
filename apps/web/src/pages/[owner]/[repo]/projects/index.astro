@@ -32,7 +32,7 @@ const owner = name.slice(0, name.indexOf("/"));
 // The owner's own list, one click from here (an organization's address; a person's redirects there).
 const ownersList = ownerProjectsPath(linkable?.projects[0]?.ownerType === "User" ? "users" : "orgs", owner);
 // The empty state's one line on how a project gets here, by what this viewer may do.
-const open = linkable?.projects.length ?? 0;
+const open = linkable?.projects.filter((p) => !p.linked).length ?? 0;
 const howTo =
   linkable !== undefined && open > 0 ? `${owner} has ${linkable.more ? `${open}+` : open} open ${open === 1 ? "project" : "projects"} to link: choose one under Link a project${tab.canCreate ? ", or start one with New project" : ""}.`
   : tab.canCreate ? "Start one with New project."
@@ -50,17 +50,17 @@ const folderOf = (p: Parameters<typeof folderHere>[0]) => {
     {actions && <Fragment slot="actions">
       {linkable !== undefined && (
         <Menu label="Link a project" caret align="end" class="rp-link" open={linkable.q !== ""}>
-          <p class="menu-head" id="link-project">Link a project to this repository</p>
+          <p class="menu-head" id="link-project">Projects linked to this repository</p>
           {(linkable.q !== "" || linkable.more) && <MenuFilter name="link_q" value={linkable.q} label="Find a project" shown={linkable.projects.length} total={linkable.more ? atLeast(linkable.projects.length) : exactly(linkable.projects.length)} noun={["project", "projects"]} hash="link-project" focus={linkable.q !== ""} />}
-          {linkable.projects.length === 0 ? <p class="menu-note">{linkable.q !== "" ? "No open project of the owner's matches." : `${owner} has no open projects to link.`}</p> : (
+          {linkable.projects.length === 0 ? <p class="menu-note">{linkable.q !== "" ? "No project matches." : `${owner} has no open projects to link.`}</p> : (
             <ul class="menu-list">
               {linkable.projects.map((p) => (
                 <li>
                   <form method="post" action={projectsPath(name)}>
-                    <input type="hidden" name="op" value="link" />
+                    <input type="hidden" name="op" value={p.linked ? "unlink" : "link"} />
                     <input type="hidden" name="project" value={p.id} />
                     <input type="hidden" name="title" value={p.title} />
-                    <button type="submit" class="menu-item"><Icon name="table" /><span class="rp-link-title">{p.title}</span><span class="muted">#{p.number}</span></button>
+                    <button type="submit" class="menu-item" aria-pressed={p.linked ? "true" : "false"} title={p.linked ? `Unlink ${p.title}` : `Link ${p.title}`}><Icon name="check" class="rp-check" /><span class="rp-link-title">{p.title}</span><span class="muted">#{p.number}</span></button>
                   </form>
                 </li>
               ))}
@@ -71,7 +71,7 @@ const folderOf = (p: Parameters<typeof folderHere>[0]) => {
       {tab.canCreate && <NewProject action={projectsPath(name)} note={`Owned by ${owner} and linked to this repository.`} refused={newRefused} />}
     </Fragment>}
     <Fragment slot="notes">
-      {tab.refused !== undefined && <Flash variant="danger" title={tab.refused.op === "create" ? "Not created." : "Not linked."} focus={tab.refused.op === "link"}>{tab.refused.text}</Flash>}
+      {tab.refused !== undefined && <Flash variant="danger" title={tab.refused.op === "create" ? "Not created." : tab.refused.op === "link" ? "Not linked." : "Not unlinked."} focus={tab.refused.op !== "create"}>{tab.refused.text}</Flash>}
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </Fragment>
     <Blankslate slot="none" level={2} icon="table" title="No projects linked to this repository">
@@ -87,5 +87,7 @@ const folderOf = (p: Parameters<typeof folderHere>[0]) => {
   .rp-folders > :global(svg) { color: var(--fg-muted); vertical-align: text-bottom; margin-inline-end: var(--space-1); }
   .rp-all { margin: var(--space-3) 0 0; }
   .rp-link-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* A linked one carries the check; the others keep its room, so the names line up. */
+  :global(.rp-link [aria-pressed="false"] .rp-check) { visibility: hidden; }
   :global(.rp-link .menu-panel) { max-width: min(24rem, calc(100vw - 2rem)); }
 </style>
