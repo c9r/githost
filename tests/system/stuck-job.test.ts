@@ -168,7 +168,7 @@ function stallingProxy(target: number): Promise<number> {
 before(async () => {
   const port = await servePort("");
   base = `http://127.0.0.1:${String(port)}`;
-  await run("cargo", ["build", "-q", "-p", "githost-runner"], {
+  await run("cargo", ["build", "-q", "-p", "githost-job-runner"], {
     cwd: ROOT,
     timeout: 900_000,
   });
@@ -176,7 +176,7 @@ before(async () => {
   const runnerPort = await servePort("");
   const proxyPort = await stallingProxy(port);
   const runner = spawn(
-    join(target, "debug/githost-runner"),
+    join(target, "debug/githost-job-runner"),
     [
       "--listen",
       `127.0.0.1:${String(runnerPort)}`,

@@ -39,7 +39,11 @@ const CODESPACES_ROUTES: readonly Route[] = [
     aspect: "codespaces",
     method: "POST",
     path: "/codespaces/start",
-    accepts: [service(["api"], "codespaces-start")],
+    accepts: [
+      service(["api"], "codespaces-start"),
+      // An organization's Actions secrets (`o<id>`), for a job in StartQuery's repository: boxes under DATA_KEYS.
+      service(["repo"], "actions-job"),
+    ],
     subrequests: 0,
     summary:
       "What applies to a start in Codespaces.StartQuery's repository: Codespaces.StartAnswer, boxes sealed to the engine, none for a secret with a place.",

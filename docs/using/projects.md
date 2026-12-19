@@ -84,7 +84,8 @@ Archiving takes an item out of every view and keeps it, with its fields, so a Pr
 left to do. Choose **Archive** in the item's **⋯** menu or, in a table, check several items and archive them together.
 
 **Archived items**, in the Project's **⋯** menu, lists them, the latest first. Choose **Restore** to bring
-one back where it was. The issue or pull request itself doesn't change either way.
+one back where it was. The issue or pull request itself doesn't change either way. Anyone can read a public
+Project's archived items, without signing in.
 
 ## See it your way
 
