@@ -7,13 +7,13 @@ docs:
   href: "/docs/using/agents#set-up-a-computer-to-run-agents"
 ---
 
-**If you run agents on your own computer, update `githostd` now.** Until this version, an agent there
-could read `githostd`'s folder: the computer's credential for githost, the other agents' folders, and
-the files that let another agent's session act as that agent. Agents in githost's cloud weren't
-affected, since each has a container of its own.
+**If you run agents on your own computer, update `githostd` now.** Earlier versions put no limit on
+what an agent there could read, and that included `githostd`'s folder: the computer's credential for
+githost, the other agents' folders, and the files that let another agent's session act as that agent.
+Agents in githost's cloud weren't affected, since each has a container of its own.
 
 Build `githostd` again from the latest githost, start it again, and stop the sessions that were
-already running: each has the fix from its next start. Run only agents you'd trust with each
+already running: each gets the new limits when it next starts. Run only agents you'd trust with each
 other's work, and with your files, on one computer.
 
 **If others have run there, also give the computer a new credential.** First end every session on it,
