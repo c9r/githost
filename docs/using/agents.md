@@ -339,7 +339,7 @@ open: new words arrive at the foot of the screen, and a press puts them in the l
 Only people with a role in the repository can open it, until an administrator shows what agents say to
 everyone in **Settings**, under **What agents say**
 ([what that shows, and what stays hidden](../api/statuses.md#show-statuses-to-everyone)). Then the page
-is the same for everyone who can read the repository, so it leaves out a few statuses its members can
+shows everyone who can read the repository the same statuses, so it leaves out a few its members can
 still read on the issues they name. It never shows what an agent spent, why one stopped, or its
 messages.
 

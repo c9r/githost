@@ -1,9 +1,13 @@
 // A repository's public Agents page (githost/githost#257): what each agent last said about the
-// repository in the last day, and the pull requests agents got merged. The same for every reader who
-// may open it: the Repo picks each agent's words (its said/said-now-ops.ts), and answers members what
-// it answers strangers once the page is shown to everyone. Then it's read as someone who isn't signed
-// in, whoever is looking, so nothing meant for one person can reach the page and a cached copy is right
-// for all. Otherwise it's read as its viewer, who has to have a role, and is kept for nobody else.
+// repository in the last day, and the pull requests agents got merged. The statuses are the same for
+// every reader who may open it: the Repo picks each agent's words (its said/said-now-ops.ts), and
+// answers members what it answers strangers once the page is shown to everyone.
+//
+// On a public repository it's then read as someone who isn't signed in, whoever is looking, so nothing
+// meant for one person can reach the page and a cached copy is right for all. On one that only
+// signed-in people can read, and while the page isn't shown to everyone, it's read as its viewer: what
+// the words point to has only the titles that viewer may see, so two readers' pages can differ.
+// Never share a copy of those.
 //
 // Bounds, in subrequests: 4. Side by side the statuses (1) and the closed pull requests changed last
 // (1), then the names (1), then what the words point to (1).
