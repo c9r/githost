@@ -427,6 +427,8 @@ describe("replication: recording", () => {
     expect(parsed).toMatchObject({ type: "repo/facts" });
     expect(parsed !== null && "archived" in parsed).toBe(false);
     expect(parseEvent({ ...sent, archived: "yes" })).toBeNull();
+    expect(parseEvent(sent)).toMatchObject({ publicStatuses: false });
+    expect(parseEvent({ ...sent, publicStatuses: "yes" })).toBeNull();
   });
 
   it("sends the facts from the ref-write door for every writer, the merge queue's too, and pushed_at only for a push", async () => {
