@@ -14,9 +14,9 @@ export type HappenedName = WebhookEventName | WebhookActionName;
 /**
  * The events a hook can register for. `pre-receive`: before a ref moves; pass or refuse. The rest
  * are what githost's webhooks are sent, by the same names: something happened, and the hook acts
- * through `$`, off the queue, at least once, as whoever landed register.ts (program projects/hooks
- * notebooks/mods.md). `issues` hears every action, `issues.labeled` that one. `schedule`: nothing
- * happened, it's time (`every` hour, day or week, `at` a UTC time), as whoever landed register.ts.
+ * through `$`, off the queue, at least once, as the repository's own bot (docs/using/mods.md, "Who it
+ * acts as"). `issues` hears every action, `issues.labeled` that one. `schedule`: nothing
+ * happened, it's time (`every` hour, day or week, `at` a UTC time).
  */
 export type HookEvent = "pre-receive" | "schedule" | HappenedName;
 export const EVENTS: readonly string[] = [
@@ -196,6 +196,35 @@ export function startGlobMatches(glob: string, login: string): boolean {
   return new RegExp(`^${re}$`, "i").test(login);
 }
 
+/** What register.ts may declare for its mods (`export const permissions`), as a workflow declares its token's. */
+export const MODS_PERMISSIONS = [
+  "contents",
+  "issues",
+  "pull_requests",
+] as const;
+export type ModsPermissions = Readonly<
+  Partial<Record<(typeof MODS_PERMISSIONS)[number], "read" | "write" | "none">>
+>;
+/** What a register.ts that declares none gives its mods: all a mod can do. */
+export const MODS_DEFAULT_PERMISSIONS: ModsPermissions = {
+  contents: "write",
+  issues: "write",
+  pull_requests: "write",
+};
+
+/** Why `v` isn't a `permissions` register.ts may declare; null: it is. */
+export function permissionsProblem(v: unknown): string | null {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return 'permissions is an object, as {issues: "write"}';
+  for (const [k, level] of Object.entries(v)) {
+    if (!(MODS_PERMISSIONS as readonly string[]).includes(k))
+      return `permissions: a mod can be given ${MODS_PERMISSIONS.join(", ")}, not ${k.slice(0, 40)}`;
+    if (level !== "read" && level !== "write" && level !== "none")
+      return `permissions: ${k} is "read", "write" or "none"`;
+  }
+  return null;
+}
+
 /** The repository's registration, from its default branch's `.githost/`. */
 export interface Registration {
   /** The `.githost` tree it was made from. */
@@ -203,6 +232,8 @@ export interface Registration {
   /** register.ts's blob id; null: no register.ts. */
   bundle: string | null;
   hooks: RegisteredHook[];
+  /** What register.ts declares its mods may do, the rest being none; null: it declares nothing. */
+  permissions: ModsPermissions | null;
 }
 
 /**
@@ -376,6 +407,8 @@ export interface SandboxRefResult {
 export type SandboxRegisterResult =
   | {
       hooks: Omit<RegisteredHook, "module">[];
+      /** register.ts's `export const permissions`, unchecked; absent: it has none. */
+      permissions?: unknown;
     }
   | { error: string };
 

@@ -1,9 +1,9 @@
 // `issues` hooks in the Workers runtime (pushhooks-events.ts, pushhooks-landing.ts): the Repo object
 // with fake ports, and a hooks leaf that runs the real sandbox runtime on a register() written here,
 // so a hook sees what githost sends and its effects go through every check. Covers: a comment by
-// whoever landed the file, once however often the message runs; who sets a hook off (a stranger, a
-// job, no one); what stops the file's writes (its lander's access, or the credential they landed it
-// with); and a landing kept when only the config changes.
+// the repository's mods bot, once however often the message runs; who sets a hook off (a stranger, a
+// job, no one); what stops the file's writes (its own permissions, or no one known to answer for it);
+// and a landing kept when only the config changes.
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import * as Acts from "../src/acts/acts.ts";
@@ -14,6 +14,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import { AGENT_IDS, MODS_ID } from "@githost/directory/read";
 import type { HookChanges } from "@githost/engine/contract";
 import type { HooksService } from "@githost/hooks/client";
 import { sandboxRuntime } from "@githost/hooks/sandbox";
@@ -39,7 +40,6 @@ import * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
 import * as PushHooks from "../src/pushhooks/pushhooks.ts";
 import { routePushHooks } from "../src/pushhooks/pushhooks-http.ts";
-import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as PushHooksStart from "../src/pushhooks/pushhooks-start.ts";
 import * as Inbound from "@githost/lib/inbound";
@@ -347,9 +347,11 @@ async function land(
   w: World,
   register: Register,
   landing: Landing = LANDED,
+  /** Its `export const permissions`. */
+  permissions?: unknown,
 ): Promise<void> {
   const hooks = checkRegistered(
-    await sandboxRuntime(EVENTS).register({ register }),
+    await sandboxRuntime(EVENTS).register({ register, permissions }),
   );
   if ("error" in hooks) throw new Error(hooks.error);
   const { sql } = w.access.context;
@@ -360,7 +362,8 @@ async function land(
       registration: {
         tree: "c".repeat(40),
         bundle: BUNDLE,
-        hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
+        permissions: hooks.permissions,
+        hooks: hooks.hooks.map((h) => ({ ...h, module: "register.ts" })),
       },
       code: "the test's leaf runs the function itself",
     },
@@ -474,7 +477,7 @@ const runs = (w: World) =>
   }));
 
 describe("a hook on an issue", () => {
-  it("comments as whoever landed register.ts, saying why, once however often it runs", async () => {
+  it("comments as the repository's mods, saying why and who answers, once however often it runs", async () => {
     const got = await inWorld(onBug, async (w) => {
       await land(w, onBug);
       bug(w, WRITER);
@@ -483,11 +486,15 @@ describe("a hook on an issue", () => {
       const calls = w.log.splice(0);
       if (m === undefined) throw new Error("nothing queued");
       await PushHooksEvents.receiveEvent(w.access, m);
-      return { comments: comments(w), runs: runs(w), calls, again: w.log };
+      const by = w.access.context.sql
+        .exec<{ id: number }>("SELECT id FROM acts WHERE hook = 'triage'")
+        .toArray()
+        .map((r) => ActsSql.select(w.access.context.sql, r.id));
+      return { comments: comments(w), runs: runs(w), calls, again: w.log, by };
     });
     expect(got.comments).toEqual([
       {
-        by: ADMIN,
+        by: MODS_ID,
         body:
           modLine("triage", "issues.labeled", "wren", "ada") +
           "\n\nA bug: It breaks",
@@ -507,12 +514,23 @@ describe("a hook on an issue", () => {
         },
       },
     ]);
-    // The payload's names, the leaf, whoever it writes as.
-    expect(got.calls).toEqual(["names", "leaf", "role 44"]);
+    // The payload's names, the leaf: the bot's own permissions are asked of no one.
+    expect(got.calls).toEqual(["names", "leaf"]);
+    // Its act says which hook, what set it off, and whom it answers to.
+    expect(got.by).toMatchObject([
+      {
+        accountId: MODS_ID,
+        login: "githost-mods[bot]",
+        chain: [ADMIN],
+        role: "write",
+        credential: { kind: "mod" },
+        cause: expect.any(Number) as unknown,
+      },
+    ]);
     expect(got.again).toEqual([]);
   });
 
-  it("after a push comments as whoever landed register.ts, never as whoever pushed", async () => {
+  it("after a push names whoever landed register.ts, never whoever pushed, as who answers", async () => {
     const onPush: Register = (on) => {
       on("push", function thanks($: Dollar) {
         $.comment({ issue: 1 }, "Landed");
@@ -524,24 +542,14 @@ describe("a hook on an issue", () => {
       bug(w, WRITER);
       push(w, ADMIN);
       await react(w);
-      const first = comments(w);
-      // And only while wren may: ada's own access lends the code nothing.
-      w.roles.delete(WRITER);
-      push(w, ADMIN);
-      await react(w);
-      return { first, after: comments(w).length, runs: runs(w) };
+      return comments(w);
     });
-    expect(got.first).toEqual([
+    expect(got).toEqual([
       {
-        by: WRITER,
+        by: MODS_ID,
         body: modLine("thanks", "push", "ada", "wren") + "\n\nLanded",
       },
     ]);
-    expect(got.after).toBe(1);
-    expect(got.runs[0]).toMatchObject({ hook: "thanks", outcome: "threw" });
-    expect(got.runs[0]?.message).toContain(
-      "wren landed register.ts and may not",
-    );
   });
 
   it("hears every action with `issues`, and what it logs is its run's message", async () => {
@@ -593,7 +601,7 @@ describe("a hook on an issue", () => {
     expect(
       got.runs.filter((r) => r.hook === "everyones").map((r) => r.outcome),
     ).toEqual(["pass", "pass"]);
-    expect(got.comments.map((c) => c.by)).toEqual([ADMIN, ADMIN]);
+    expect(got.comments.map((c) => c.by)).toEqual([MODS_ID, MODS_ID]);
   });
 
   it("tells who it names, but whoever did it, in words that wake no agent", async () => {
@@ -757,9 +765,10 @@ describe("what register.ts may write", () => {
   const attempt = (
     landing: Landing,
     change: (w: World) => void = () => {},
+    permissions?: unknown,
   ): Promise<{ message: string | null; commented: boolean }> =>
     inWorld(onBug, async (w) => {
-      await land(w, onBug, landing);
+      await land(w, onBug, landing, permissions);
       change(w);
       bug(w, WRITER);
       await react(w);
@@ -769,79 +778,83 @@ describe("what register.ts may write", () => {
         commented: comments(w).length > 0,
       };
     });
-  const token = (scopes: Readonly<Record<string, "read" | "write">>): Landing =>
-    landedBy(ADMIN, {
-      credential: { kind: "token", id: "t-1", scopes, refs: [], paths: [] },
-    });
-
-  it("is what whoever landed it could do now", async () => {
-    const ok = await attempt(LANDED);
-    expect(ok.commented).toBe(true);
+  it("doesn't change when whoever landed it leaves, on a public repository too", async () => {
     const gone = await attempt(LANDED, (w) => {
       w.roles.delete(ADMIN);
     });
-    expect(gone.commented).toBe(false);
-    expect(gone.message).toContain("ada landed register.ts and may not");
-  });
-
-  it("is nothing as someone removed, though anyone may comment on a public repository", async () => {
-    const as = (gone: number) =>
-      inWorld(
-        onBug,
-        async (w) => {
-          await land(w, onBug);
-          w.roles.delete(gone);
-          bug(w, WRITER);
-          await react(w);
-          return [comments(w).length, runs(w)[0]?.message ?? ""] as const;
-        },
-        "public",
-      );
-    const [byAda, why] = await as(ADMIN);
-    expect(byAda).toBe(0);
-    expect(why).toContain("ada landed register.ts and may not comment here");
-    expect((await as(STRANGER))[0]).toBe(1);
-  });
-
-  it("is within the credential it was landed with", async () => {
-    const without = await attempt(token({ contents: "write" }));
-    expect(without.commented).toBe(false);
-    expect(without.message).toContain("a token without issues: write");
-    const reads = await attempt(token({ contents: "write", issues: "read" }));
-    expect(reads.commented).toBe(false);
-    const with_ = await attempt(token({ contents: "write", issues: "write" }));
-    expect(with_.commented).toBe(true);
-    // Landed by no one githost can name.
-    const unknown = await attempt({ ...LANDED, act: Acts.nobody });
-    expect(unknown.commented).toBe(false);
-  });
-
-  it("is said to whoever lands it with a credential that can't comment", async () => {
-    const { act } = token({ contents: "write" });
-    const notes = await Promise.all(
-      [
-        onBug,
-        ((on) => on("pre-receive", function p() {})) satisfies Register,
-      ].map(async (register) => {
-        const hooks = checkRegistered(
-          await sandboxRuntime(EVENTS).register({ register }),
-        );
-        if ("error" in hooks) throw new Error(hooks.error);
-        const reg = {
-          tree: "c".repeat(40),
-          bundle: BUNDLE,
-          hooks: hooks.map((h) => ({ ...h, module: "register.ts" })),
-        };
-        return [
-          PushHooksLanding.landingNote(reg, act),
-          PushHooksLanding.landingNote(reg, LANDED.act),
-        ];
-      }),
+    expect(gone).toEqual({ message: null, commented: true });
+    // Nor when it's an agent whose manager then loses their access, or which is given another.
+    const agent = AGENT_IDS + 44;
+    const under = landedBy(agent, { ownerId: ADMIN, chain: [WRITER, ADMIN] });
+    const reassigned = await attempt(under, (w) => {
+      w.roles.clear();
+      w.roles.set(WRITER, "read");
+    });
+    expect(reassigned.commented).toBe(true);
+    const shown = await inWorld(
+      onBug,
+      async (w) => {
+        await land(w, onBug);
+        w.roles.delete(ADMIN);
+        bug(w, WRITER);
+        await react(w);
+        return comments(w).map((c) => c.by);
+      },
+      "public",
     );
-    expect(notes).toEqual([
-      [expect.stringContaining("without issues: write"), null],
-      [null, null],
-    ]);
+    expect(shown).toEqual([MODS_ID]);
+  });
+
+  it("is what its permissions declare, whatever it was landed with", async () => {
+    const as = (permissions: unknown, landing: Landing = LANDED) =>
+      attempt(landing, undefined, permissions);
+    expect((await as(undefined)).commented).toBe(true);
+    expect((await as({ issues: "write" })).commented).toBe(true);
+    for (const none of [{}, { issues: "read" }, { contents: "write" }]) {
+      const got = await as(none);
+      expect(got.commented).toBe(false);
+      expect(got.message).toContain(
+        "register.ts's permissions don't include issues:write",
+      );
+    }
+    const token = landedBy(ADMIN, {
+      credential: {
+        kind: "token",
+        id: "t-1",
+        scopes: { contents: "write", workflows: "write" },
+        refs: [],
+        paths: [],
+      },
+    });
+    expect((await as({ issues: "write" }, token)).commented).toBe(true);
+  });
+
+  it("is nothing while no one is known to answer for it", async () => {
+    const got = await attempt({ ...LANDED, act: Acts.nobody });
+    expect(got.commented).toBe(false);
+    expect(got.message).toContain("doesn't know who landed register.ts");
+  });
+
+  it("is refused as it's registered when it declares what no mod is given", async () => {
+    const problem = async (permissions: unknown) => {
+      const got = checkRegistered(
+        await sandboxRuntime(EVENTS).register({ register: onBug, permissions }),
+      );
+      return "error" in got ? got.error : got.permissions;
+    };
+    expect(await problem({ issues: "write" })).toEqual({
+      contents: "none",
+      issues: "write",
+      pull_requests: "none",
+    });
+    expect(await problem({ administration: "write" })).toContain(
+      "not administration",
+    );
+    expect(await problem({ secrets: "read" })).toContain("not secrets");
+    expect(await problem({ issues: "admin" })).toContain(
+      'issues is "read", "write" or "none"',
+    );
+    expect(await problem("write")).toContain("permissions is an object");
   });
 });
 
@@ -986,7 +999,7 @@ describe("an event's name", () => {
     const got = checkRegistered(
       await sandboxRuntime(EVENTS).register({ register: every }),
     );
-    expect("error" in got ? got.error : got.map((h) => h.event)).toEqual([
+    expect("error" in got ? got.error : got.hooks.map((h) => h.event)).toEqual([
       ...EVENTS,
     ]);
   });
@@ -1007,9 +1020,9 @@ describe("an event's name", () => {
           register: starts(matcher, {}),
         }),
       );
-    expect(await listed({ start: "ines/fixer" })).toMatchObject([
-      { name: "go", start: "ines/fixer" },
-    ]);
+    expect(await listed({ start: "ines/fixer" })).toMatchObject({
+      hooks: [{ name: "go", start: "ines/fixer" }],
+    });
     expect(JSON.stringify(await listed({}))).not.toContain("start");
     for (const start of ["fixer", "", 7, ["ines/fixer"]])
       expect(JSON.stringify(await listed({ start }))).toContain("whole login");
@@ -1234,6 +1247,7 @@ describe("a file registered before `push` was the webhook's", () => {
             registration: {
               tree: OLD,
               bundle: NEW,
+              permissions: null,
               hooks: [
                 {
                   module: "register.ts",
@@ -1526,24 +1540,26 @@ describe("a draft release", () => {
       { tag: "v1", was: { draft: is } },
     );
   };
-  const heard = (lander: number, is: boolean) =>
+  const heard = (permissions: unknown, is: boolean) =>
     inWorld(onRelease, async (w) => {
-      await land(w, onRelease, landedBy(lander));
+      await land(w, onRelease, LANDED, permissions);
       draft(w, is);
       await react(w);
       return runs(w).map((r) => [r.outcome, r.message]);
     });
 
-  it("is heard only when whoever landed the file may see it", async () => {
-    expect(await heard(WRITER, true)).toEqual([["pass", "seen: created"]]);
-    expect(await heard(STRANGER, true)).toEqual([
+  it("is heard only by mods that may write here, as who else sees one", async () => {
+    expect(await heard(undefined, true)).toEqual([["pass", "seen: created"]]);
+    expect(await heard({ issues: "write" }, true)).toEqual([
       [
         "skipped",
-        expect.stringContaining("sam, who landed register.ts, can't"),
+        expect.stringContaining("permissions don't include contents: write"),
       ],
     ]);
     // Published, anyone who reads the repository sees it.
-    expect(await heard(STRANGER, false)).toEqual([["pass", "seen: created"]]);
+    expect(await heard({ issues: "write" }, false)).toEqual([
+      ["pass", "seen: created"],
+    ]);
   });
 
   it("has its runs listed only for those who can write, and no tag in its hook's words", async () => {
@@ -2229,10 +2245,12 @@ describe("a hook that starts the agent the event names", () => {
       );
     expect(
       await listed("issues.labeled", { assignee: "octo/*" }),
-    ).toMatchObject([{ start: { assignee: ["octo/*"] } }]);
+    ).toMatchObject({ hooks: [{ start: { assignee: ["octo/*"] } }] });
     expect(
       await listed("pull_request", { reviewer: ["octo/*", "ines/bot"] }),
-    ).toMatchObject([{ start: { reviewer: ["octo/*", "ines/bot"] } }]);
+    ).toMatchObject({
+      hooks: [{ start: { reviewer: ["octo/*", "ines/bot"] } }],
+    });
     const refused: [string, unknown, string][] = [
       [
         "issues.labeled",

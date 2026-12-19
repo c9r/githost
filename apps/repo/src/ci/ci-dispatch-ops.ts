@@ -7,7 +7,7 @@
 // backoff, and fails at DISPATCH_HORIZON_MS. One that starts nothing ends, and nothing shows.
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
@@ -376,8 +376,9 @@ function recordDispatch(
   by: Events.By,
   now: number,
 ): void {
-  // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
-  if (event.actor === null || event.actor.accountId === JOB_ID) return;
+  // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off;
+  // nor does what a repository's mods do.
+  if (event.actor === null || isBuiltinBot(event.actor.accountId)) return;
   const eventId = "e" + String(event.seq);
   const pull = pullDispatchFor(context.sql, repo.repoId, event);
   const target =

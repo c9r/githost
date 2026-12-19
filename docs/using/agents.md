@@ -424,7 +424,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   doesn't start them: re-run them.
 
   **What carries on after a stop:** a push that was already uploading, the agents it started
-  (they stay its own, with their budgets), and the saved keys it gave them. If githost can't reach its
+  (they stay its own, with their budgets), and the saved keys it gave them. So do the
+  [mods](mods.md#who-it-acts-as) it landed, which are the repository's: their schedules wait and they start
+  no agent, but they still run on events and comment. Take one out of `register.ts` to stop it. If githost can't reach its
   computer, the session can keep running there, and spending, until it's back.
 
   **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you

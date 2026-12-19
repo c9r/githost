@@ -5,7 +5,7 @@
 // Pending reviews and their comments live in their own tables and are read only by the functions
 // named `pending…`, which take their author: nothing else (lists, counts, threads, the merge gate,
 // events) can show a draft to anyone else.
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -1470,7 +1470,10 @@ function selectPusher(
   if (row === undefined) return null;
   const act = ActsSql.select(sql, row.act);
   // A CI job's push is no account's: its run's people stand for it.
-  const accountId = act.accountId === JOB_ID ? null : act.accountId;
+  const accountId =
+    act.accountId === null || isBuiltinBot(act.accountId)
+      ? null
+      : act.accountId;
   const runPeople = ActsSql.runPeopleOf(sql, act);
   return accountId === null && runPeople.length === 0
     ? null

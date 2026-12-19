@@ -211,7 +211,7 @@ interface InboundModStartMessage {
   readonly run: number;
   /** The hook's name in register.ts. */
   readonly hook: string;
-  /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  /** Whoever landed register.ts, who answers for it: they must be able to start the agent by hand. */
   readonly lander: InboundModStartPerson;
   /**
    * Who chose the agent, when the event named it (`start: {assignee}` or `{reviewer}`): whoever
