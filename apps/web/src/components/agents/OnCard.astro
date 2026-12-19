@@ -13,11 +13,10 @@
  * whether it heard them, and that
  * earlier status under them in gray: what was said, and how its words changed after.
  *
- * @example <OnCard status={a.stream.latest} login="ines/builder-7" short="builder-7" state={agentState(f)} viewer="ines" />
+ * @example <OnCard status={a.stream.latest} links={a.links} login="ines/builder-7" short="builder-7" state={agentState(f)} viewer="ines" />
  */
-import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
+import { sessionPath, sessionsPath } from "../../lib/format";
 import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
-import { issueFilePath } from "../../lib/record";
 import { REACH, type AgentState } from "../../lib/account/agent-state";
 import type { SaidTo } from "../../lib/said-to";
 import type { AgentSession } from "../../lib/sessions";
@@ -26,11 +25,14 @@ import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
 import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
-import { namesIssue } from "../../lib/status-refs";
+import StatusLinks from "../statuses/StatusLinks.astro";
+import type { RefsNow } from "../../lib/status-refs";
 
 interface Props {
   /** Its newest status the viewer may read; null where it hasn't said one. */
   status: StreamStatus | null;
+  /** What the page's statuses point to (lib/status-links.ts). */
+  links: RefsNow;
   /** The agent, `owner/name`, for its sessions' addresses. */
   login: string;
   /** How it goes by in sentences. */
@@ -52,7 +54,7 @@ interface Props {
   /** Its status before this one, shown under the notes when there are some. */
   before?: StreamStatus | null | undefined;
 }
-const { status, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], comments = [], before = null, live } = Astro.props;
+const { status, links, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], comments = [], before = null, live } = Astro.props;
 const gone = shown.label === "Retired" || shown.label === "Revoked";
 // Remote Control: the link only reaches whoever the session reads it to (its person); others see
 // that it's on. Only while its session is up: a link that goes nowhere is never shown (githost#145).
@@ -75,8 +77,6 @@ const unfunded = shown.state === "exhausted";
 const reaching = pending !== undefined && !stopped && !unfunded && shown.state === "done";
 const late = reaching && now - pending.at >= REACH.worstMs;
 const pendingWords = (at: number): string => (now - at < REACH.typicalMs ? "Received" : "Received · on its way");
-const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
-const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 // What went wrong is fixed from here, in one step: a failed or stopped one started again, an
 // exhausted one funded. The Sessions tab has the forms.
 // Where the header shows its state (showState false), the header has the act too, and its label
@@ -101,10 +101,10 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   </header>
   {status !== null ? (
     <>
-      <p class="on-text"><StatusText text={status.text} home={status.issue?.repo} /></p>
+      <p class="on-text"><StatusText text={status.text} home={status.issue?.repo} links={links} /></p>
+      <StatusLinks said={status} links={links} />
       <p class="on-meta" data-at={status.at} data-new-kind="status" data-new-here>
         <Time at={status.at} />
-        {status.issue !== null && !("number" in status.issue && namesIssue(status.text, status.issue.number)) && <> · on <a class="on-issue" href={href(status.issue)}>{named(status.issue)}</a></>}
       </p>
     </>
   ) : (
@@ -197,7 +197,6 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   /* The status as it wrote it: in ink, a size up, its line breaks kept. */
   .on-text { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .on-meta { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
-  .on-issue { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
   .on-none { margin: 0; color: var(--fg-muted); }
   /* What was said to it since, each line a fact in ink; whether it heard, after it. */
   .on-notes { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }

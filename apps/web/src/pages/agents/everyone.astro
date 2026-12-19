@@ -109,14 +109,14 @@ const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next =
     {work.ready.length > 0 && (
       <section aria-labelledby="ready-h" class="ag-sec">
         <h2 id="ready-h" class="ag-h">With something open</h2>
-        <ul class="ag-sheet">{work.ready.map((r) => <AgentRow row={r} owner={owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} sameReach={sameReach !== null} />)}</ul>
+        <ul class="ag-sheet">{work.ready.map((r) => <AgentRow row={r} links={work.links} owner={owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} sameReach={sameReach !== null} />)}</ul>
         {work.moreReady && <p class="ag-note ink-links">More is open than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
       </section>
     )}
     {!onlyReady && <section aria-labelledby="agents-h" class="ag-sec">
       <h2 id="agents-h" class:list={["ag-h", { "sr-only": work.ready.length === 0 }]}>{work.ready.length > 0 ? "Everyone else" : "Everyone"}</h2>
       {work.rest.length > 0 ? (
-        <ul class="ag-sheet">{work.rest.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} sameReach={sameReach !== null} />)}</ul>
+        <ul class="ag-sheet">{work.rest.map((r) => <AgentRow row={r} links={work.links} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} sameReach={sameReach !== null} />)}</ul>
       ) : index.agents === null && !work.byWord && noAgents ? (
         <p class="ag-note">Only {owner.login} sees {owner.login}'s agents.</p>
       ) : noAgents && work.next === null && agentsAt.after === null ? (

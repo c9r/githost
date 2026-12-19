@@ -1,0 +1,53 @@
+---
+/**
+ * The issues and pull requests a status points to, under its words: each a row that opens it, with
+ * whether it's open, closed or merged, its title and its number. Nothing when it names none. The first
+ * few show; the rest are a click away.
+ *
+ * @example <StatusLinks said={status} links={links} />
+ */
+import StateLabel from "../StateLabel.astro";
+import { statusLinks, type RefsNow, type SaidStatus, type StatusLink } from "../../lib/status-refs";
+
+interface Props {
+  said: SaidStatus;
+  /** What the page's references point to, read once for the page (lib/status-links.ts). */
+  links: RefsNow;
+}
+const SHOWN = 3;
+const { said, links } = Astro.props;
+const all = statusLinks(said, links);
+// One left over takes no more room than the line that would hide it.
+const shown = all.length <= SHOWN + 1 ? all : all.slice(0, SHOWN);
+const rest = all.slice(shown.length);
+const WORD = { open: "Open", closed: "Closed", merged: "Merged" } as const;
+---
+{shown.length > 0 && ((row) => (
+  <div class="status-links">
+    <ul aria-label="What it names">{shown.map(row)}</ul>
+    {rest.length > 0 && <details><summary>{rest.length} more</summary><ul aria-label="What else it names">{rest.map(row)}</ul></details>}
+  </div>
+))((l: StatusLink) => (
+  <li>
+    <a href={l.href}>
+      {l.now !== null && <StateLabel kind={l.now.isPull ? "pull" : "issue"} state={l.now.state} label={WORD[l.now.state]} size="sm" />}
+      <span class="status-link-what">{l.now !== null && <><span class="status-link-title">{l.now.title}</span>{" "}</>}<span class="status-link-name">{l.name}</span></span>
+    </a>
+  </li>
+))}
+<style>
+  .status-links { margin-top: var(--space-1); font-size: var(--text-sm); line-height: var(--lh-normal); }
+  .status-links ul { list-style: none; margin: 0; padding: 0; }
+  /* The whole row opens it, with room for a finger. */
+  .status-links a { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1) 0; color: var(--fg-default); text-decoration: none; }
+  .status-links a :global(.state) { flex: none; }
+  .status-link-what { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+  .status-link-title { font-weight: var(--fw-medium); }
+  .status-link-name { color: var(--fg-muted); }
+  .status-links a:is(:hover, :focus-visible) .status-link-what { color: var(--fg-accent); text-decoration: underline; }
+  .status-links summary { width: fit-content; min-height: 24px; color: var(--fg-muted); cursor: pointer; }
+  @media (pointer: coarse) {
+    .status-links a { padding-block: var(--space-2); }
+    .status-links summary { padding-block: var(--space-2); }
+  }
+</style>

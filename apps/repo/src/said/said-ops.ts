@@ -249,13 +249,19 @@ function issues(
   );
   const file = (path: string, issue: Said.Issue): Said.IssueNow[] => {
     const f = files.get(path);
-    return f === undefined ? [] : [{ issue, title: f.title, open: f.open }];
+    return f === undefined ? [] : [
+          {
+            issue,
+            title: f.title,
+            isPull: false,
+            state: f.open ? "open" : "closed",
+          },
+        ];
   };
   return [
-    ...IssuesSql.selectTitles(sql, numbers).map(({ number, title, open }) => ({
+    ...IssuesSql.selectTitles(sql, numbers).map(({ number, ...now }) => ({
       issue: { number },
-      title,
-      open,
+      ...now,
     })),
     ...numbered.flatMap((f) => file(f.path, { number: f.number })),
     ...paths.flatMap((path) => file(path, { path })),

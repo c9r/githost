@@ -1397,6 +1397,28 @@ export default {
         ],
       });
     }
+    // What a page's statuses name: atlas's #3 is open and its #12 merged; anything else isn't there.
+    if (request.method === "POST" && url.pathname === "/reads/named") {
+      const body = (await request.json()) as {
+        refs: { owner: string; name: string; number?: number }[];
+      };
+      const held = new Map([
+        [3, { title: "Search is slow", isPull: false, state: "open" }],
+        [12, { title: "Cache the tiles", isPull: true, state: "merged" }],
+      ]);
+      return json({
+        found: body.refs.flatMap((r, ref) => {
+          const now =
+            r.owner === "acceptance" && r.name === "atlas"
+              ? held.get(r.number ?? 0)
+              : undefined;
+          return now === undefined
+            ? []
+            : [{ ref, repo: "acceptance/atlas", ...now }];
+        }),
+        unread: [],
+      });
+    }
     const action = /^\/code\/([A-Za-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
