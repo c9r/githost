@@ -27,6 +27,7 @@ import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
+import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -79,6 +80,12 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
   // Columns of issues: an aspect of its own, after the table it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
+  {
+    aspect: "issue-dependencies",
+    version: 1,
+    name: "dependencies",
+    sql: dependencies0001,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -115,6 +122,11 @@ type IssueRow = {
   /** Its sub-issues, and those of them closed. */
   readonly subTotal: number;
   readonly subClosed: number;
+  /** Its dependencies, open and all (migrations/issue-dependencies). */
+  readonly blockedByOpen: number;
+  readonly blockedByTotal: number;
+  readonly blockingOpen: number;
+  readonly blockingTotal: number;
   /** Its type's id (migration 15); null for none. */
   readonly typeId: number | null;
   /** Where it was imported from, as JSON (migration 17); null for an issue not imported. */
@@ -130,6 +142,8 @@ const ISSUE_COLUMNS =
   "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
   // Kept on the row (migrations/issues/0024-counts.sql): a read counts nothing.
   "i.comments, i.parent, i.sub_total AS subTotal, i.sub_closed AS subClosed, " +
+  "i.blocked_by_open AS blockedByOpen, i.blocked_by_total AS blockedByTotal, " +
+  "i.blocking_open AS blockingOpen, i.blocking_total AS blockingTotal, " +
   "i.type_id AS typeId, " +
   "(SELECT json_object('path', m.path, 'sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
   "FROM issue_import_credits c JOIN issue_imports m ON m.number = c.number WHERE c.part = 'issue/' || i.number) AS imported";
@@ -576,12 +590,13 @@ type IssueUpdate = IssueRowKey & {
 
 /**
  * Change the issue row; bumps its version and updated_at (never backwards). A state that changes
- * moves its parent's count of closed sub-issues with it, so every close and reopen keeps it.
+ * moves its parent's count of closed sub-issues with it, and the open counts of the issues it blocks
+ * and is blocked by, so every close and reopen keeps them.
  */
 function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   const columns: string[] = [];
   const values: (string | number | null)[] = [];
-  if (update.state !== undefined)
+  if (update.state !== undefined) {
     // Before the row's own update, which this reads the old state from: nothing when the state
     // stays or there's no parent.
     sql
@@ -592,6 +607,8 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
         update.number,
       )
       .toArray();
+    countState(sql, update.number, update.state);
+  }
   if (update.commentsDelta !== undefined) {
     columns.push("comments = comments + ?");
     values.push(update.commentsDelta);
@@ -777,6 +794,12 @@ function fromIssueRow(
     mergedAt: row.mergedAt,
     parent: row.parent,
     subIssues: { total: row.subTotal, completed: row.subClosed },
+    dependencies: {
+      blockedBy: row.blockedByOpen,
+      blocking: row.blockingOpen,
+      totalBlockedBy: row.blockedByTotal,
+      totalBlocking: row.blockingTotal,
+    },
     // A type no longer held (deleted from the organization) names nothing.
     type:
       row.typeId === null ? null : (selectHeldType(sql, row.typeId) ?? null),
@@ -937,6 +960,204 @@ function selectFamily(sql: SqlStorage, number: number): Issues.Family {
     parent: parent === undefined ? null : head(parent),
     subIssues: rows.filter((r) => r.isParent === 0).map(head),
   };
+}
+
+// ---- dependencies ----
+
+/**
+ * Before issue `number` becomes `state`: the open counts at the other end of each of its links, at
+ * most MAX_DEPENDENCIES each way. Nothing when the state stays.
+ */
+function countState(
+  sql: SqlStorage,
+  number: number,
+  state: Issues.State,
+): void {
+  const delta = state === "closed" ? -1 : 1;
+  const changes =
+    "AND EXISTS (SELECT 1 FROM issues s WHERE s.number = ?2 AND s.state <> ?3) RETURNING number";
+  sql
+    .exec(
+      "UPDATE issues SET blocked_by_open = blocked_by_open + ?1 WHERE number IN " +
+        "(SELECT blocked FROM issue_dependencies WHERE blocking = ?2) " +
+        changes,
+      delta,
+      number,
+      state,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE issues SET blocking_open = blocking_open + ?1 WHERE number IN " +
+        "(SELECT blocking FROM issue_dependencies WHERE blocked = ?2) " +
+        changes,
+      delta,
+      number,
+      state,
+    )
+    .toArray();
+}
+
+/** Count a link from `blocking` to `blocked` in (1) or out (-1), on both rows. */
+function countLink(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+  delta: 1 | -1,
+): void {
+  const open = "(SELECT COUNT(*) FROM issues o WHERE o.number = ?3 AND o.state = 'open')";
+  sql
+    .exec(
+      "UPDATE issues SET blocked_by_total = blocked_by_total + ?1, " +
+        "blocked_by_open = blocked_by_open + ?1 * " +
+        open +
+        " WHERE number = ?2 RETURNING number",
+      delta,
+      blocked,
+      blocking,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE issues SET blocking_total = blocking_total + ?1, " +
+        "blocking_open = blocking_open + ?1 * " +
+        open +
+        " WHERE number = ?2 RETURNING number",
+      delta,
+      blocking,
+      blocked,
+    )
+    .toArray();
+}
+
+function hasDependency(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_dependencies WHERE blocked = ? AND blocking = ?",
+        blocked,
+        blocking,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Link them, counted on both. The caller has checked it isn't there. */
+function insertDependency(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+  now: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO issue_dependencies (blocked, blocking, added_at) VALUES (?, ?, ?) RETURNING blocked",
+      blocked,
+      blocking,
+      now,
+    )
+    .toArray();
+  countLink(sql, blocked, blocking, 1);
+}
+
+/** Unlink them, counted on both. The caller has checked it's there. */
+function deleteDependency(
+  sql: SqlStorage,
+  blocked: number,
+  blocking: number,
+): void {
+  sql
+    .exec(
+      "DELETE FROM issue_dependencies WHERE blocked = ? AND blocking = ? RETURNING blocked",
+      blocked,
+      blocking,
+    )
+    .toArray();
+  countLink(sql, blocked, blocking, -1);
+}
+
+/** The numbers of the issues `number` blocks: at most MAX_DEPENDENCIES. */
+function selectBlockedNumbers(sql: SqlStorage, number: number): number[] {
+  return sql
+    .exec<{ readonly blocked: number }>(
+      "SELECT blocked FROM issue_dependencies WHERE blocking = ? ORDER BY blocked",
+      number,
+    )
+    .toArray()
+    .map((r) => r.blocked);
+}
+
+/** What blocks `number` and what it blocks, the latest linked first: at most MAX_DEPENDENCIES each. */
+function selectDependencies(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.Dependencies {
+  const side = (own: string, other: string): Issues.Dependency[] =>
+    sql
+      .exec<{
+        readonly number: number;
+        readonly title: string;
+        readonly state: string;
+        readonly stateReason: string | null;
+        readonly addedAt: number;
+      }>(
+        "SELECT i.number, i.title, i.state, i.state_reason AS stateReason, d.added_at AS addedAt " +
+          "FROM issue_dependencies d JOIN issues i ON i.number = d." +
+          other +
+          " WHERE d." +
+          own +
+          " = ? ORDER BY d.added_at DESC, i.number DESC",
+        number,
+      )
+      .toArray()
+      .map((r) => ({
+        repoId,
+        number: r.number,
+        title: r.title,
+        state: oneOf(STATES, r.state, "open"),
+        stateReason: orNull(STATE_REASONS, r.stateReason),
+        addedAt: r.addedAt,
+      }));
+  return {
+    blockedBy: side("blocked", "blocking"),
+    blocking: side("blocking", "blocked"),
+  };
+}
+
+/**
+ * A page of the issues that block `number` (`blocked_by`) or that it blocks (`blocking`), whole, the
+ * latest linked first.
+ */
+function selectDependencyIssues(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  side: "blocked_by" | "blocking",
+  limit: number,
+  skip: number,
+): Issues.Val[] {
+  const [own, other] =
+    side === "blocked_by" ? ["blocked", "blocking"] : ["blocking", "blocked"];
+  return sql
+    .exec<IssueRow>(
+      "SELECT " +
+        ISSUE_COLUMNS +
+        " FROM issue_dependencies d JOIN issues i ON i.number = d." +
+        other +
+        " WHERE d." +
+        own +
+        " = ? ORDER BY d.added_at DESC, i.number DESC LIMIT ? OFFSET ?",
+      number,
+      limit,
+      skip,
+    )
+    .toArray()
+    .map((row) => fromIssueRow(sql, repoId, row));
 }
 
 /** `parent`'s sub-issues' numbers in their order: at most Issues.MAX_SUB_ISSUES. */
@@ -3266,6 +3487,12 @@ export {
   selectSubIssues,
   selectSubIssueNumbers,
   selectFamily,
+  hasDependency,
+  insertDependency,
+  deleteDependency,
+  selectBlockedNumbers,
+  selectDependencies,
+  selectDependencyIssues,
   selectTypesReadAt,
   anyTyped,
   holdTypes,
