@@ -476,7 +476,7 @@ void describe("server rendering", () => {
     // and what its statuses name 1 (tests/web/budget.ts says when it goes back to 20).
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 21);
     const page = await res.text();
-    // First, what it's on: its newest status as it wrote it, when and on which issue, and its
+    // First, what it's on: its newest status as it wrote it, what it points to and when, and its
     // session's state beside it, before the note box and the stream.
     const on = page.slice(
       page.indexOf('id="on-h"'),
@@ -484,7 +484,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       on,
-      /Making a note\u2019s link open the file it names, at its line[\s\S]*?on <a[^>]*>[\w-]+\/atlas#3<\/a>/,
+      /Making a note\u2019s link open the file it names, at its line[\s\S]*?<a href="\/acceptance\/atlas\/issues\/3"[\s\S]*?Search is slow<[\s\S]*?#3<[\s\S]*? · Open</,
     );
     assert.doesNotMatch(on, /Assuming/);
     // ada's notes since the status before it sit on the card, each with whether it heard them, and
