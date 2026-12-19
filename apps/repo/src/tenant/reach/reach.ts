@@ -128,6 +128,8 @@ interface AgentGrant {
 interface AgentStop {
   readonly at: number;
   readonly by: string;
+  /** Why, in the words of who stopped it ('' when none; absent from an Account before it said). */
+  readonly why?: string;
 }
 
 /** A grant as /reach/role answers it: with its version. */

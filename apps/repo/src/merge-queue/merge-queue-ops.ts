@@ -315,8 +315,7 @@ function said(
 
 /**
  * Who enters a pull: the caller as can() answered (bypass decides a jump and skips what it may), or
- * an auto-merge's enabler (no bypass). The gate judges them as the merger, so the rule's
- * merger-approval applies to whoever enters it.
+ * an auto-merge's enabler (no bypass). The gate judges them as the merger.
  */
 interface Enterer {
   readonly acting: Issues.Acting;

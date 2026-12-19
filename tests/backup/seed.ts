@@ -12,6 +12,7 @@
 // shas repeat run to run). Server-made things (squash commit, ids, times) are whatever the host gives.
 // Node built-ins plus the git CLI.
 import { signInByLink } from "../signin/claim.ts";
+import { fetchSaying } from "../../scripts/backup.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -143,7 +144,7 @@ export async function seed({
     token = admin,
     headers: Record<string, string> = {},
   ): Promise<{ status: number; json: unknown }> {
-    const r = await fetch(base + path, {
+    const r = await fetchSaying(base + path, {
       method,
       headers: {
         authorization: `Bearer ${token}`,

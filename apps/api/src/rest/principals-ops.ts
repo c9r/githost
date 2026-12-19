@@ -36,7 +36,12 @@ import type * as Credential from "@githost/auth/credential";
 import { NONE } from "@githost/auth/budget";
 import { createFullToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
-import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
+import {
+  accountByLogin,
+  agentsByLogins,
+  namedByIds,
+  reads,
+} from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
@@ -514,7 +519,7 @@ async function putAgentGrant(
 
 /**
  * @route POST /api/v3/users/:agent/retire
- * End an agent for good (docs/api/accounts.md): auth's POST /retire at its Account, on the
+ * End an agent for good (docs/api/accounts.md): the agent by owner/name, retired too (1), then auth's POST /retire at its Account, on the
  * caller's seal, which decides who may (its creator, its chain, its owner, an owner of the org that
  * owns it, an administrator), ends its tokens and session, and hands what it held up a page at a
  * time in its own saga. A repeat changes nothing there. 202.
@@ -527,14 +532,26 @@ async function postRetire(
   const body = await bodyOf(call.request);
   const reason = optionalText(body, "reason") ?? null;
   const caller = await signedIn(call);
-  const o = await accountByLogin(reads(call.env.directory), owner);
-  if (o === undefined) throw notFound();
+  // Retired too: auth's retire answers a repeat as the first, changing nothing (docs/api/accounts.md).
+  const login = owner + "/" + name;
+  const agent = (
+    await agentsByLogins(reads(call.env.directory), [login], "retired-too")
+  ).get(login.toLowerCase());
+  if (agent === undefined) throw notFound();
   const access = { AccountDomain: call.env.AccountDomain, token: caller.seal };
-  const key = await resolveAgent(access, { accountId: o.id }, name);
-  await retireAgent(access, { accountId: key.accountId }, { reason });
+  await retireAgent(access, { accountId: agent.id }, { reason });
   return json(
     {
-      ...agentAnswer(call, { ...key, revoked: true }, undefined),
+      ...agentAnswer(
+        call,
+        {
+          accountId: agent.id,
+          login: agent.login,
+          name: agent.name,
+          revoked: true,
+        },
+        undefined,
+      ),
       retired: true,
     },
     202,

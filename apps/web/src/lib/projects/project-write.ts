@@ -449,6 +449,8 @@ function changesOf(href: ViewHref, v: ViewVal): ViewPatch {
       o.verticalGroupBy !== undefined && o.verticalGroupBy.length > 0
         ? o.verticalGroupBy
         : null,
+    sliceBy: o.sliceBy === undefined ? null : { field: o.sliceBy },
+    fieldSums: o.fieldSums ?? null,
     roadmap: roadmapChanged
       ? {
           zoom: o.zoom ?? v.roadmap.zoom,
@@ -489,8 +491,8 @@ function copyOf(
     // What POST /views doesn't take: githost's own settings, then a roadmap's.
     rest: {
       ...PATCH_NONE,
-      sliceBy: v.sliceBy === null ? null : { field: v.sliceBy },
-      fieldSums: v.fieldSums,
+      sliceBy: p.sliceBy ?? { field: v.sliceBy },
+      fieldSums: p.fieldSums ?? v.fieldSums,
       roadmap: p.roadmap ?? v.roadmap,
       columns: v.columns,
     },

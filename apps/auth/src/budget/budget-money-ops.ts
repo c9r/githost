@@ -21,12 +21,12 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
-import * as SessionOps from "../session/session-ops.ts";
 import { signService } from "../sign.ts";
 import * as BudgetClient from "./budget-client.ts";
 import * as BudgetLowOps from "./budget-low-ops.ts";
 import * as BudgetOps from "./budget-ops.ts";
 import * as BudgetSpendOps from "./budget-spend-ops.ts";
+import * as BudgetToldOps from "./budget-told-ops.ts";
 import * as Budget from "./budget.ts";
 import * as Ledger from "./ledger.ts";
 import * as LedgerSql from "./ledger-sql.ts";
@@ -248,7 +248,7 @@ function move(
   else if (uses && !wasSpent && books.exhaustedAt !== null)
     BudgetLowOps.noteSpent(context, books, undefined);
   else if (uses) BudgetLowOps.noteLow(context, books, now);
-  SessionOps.relist(context);
+  BudgetToldOps.moved(context);
 }
 
 /**

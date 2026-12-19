@@ -13,8 +13,8 @@ import migration0008 from "../../migrations/agents/0008-placeholder.sql";
 import migration0009 from "../../migrations/agents/0009-chosen.sql";
 import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
-import * as Session from "../session/session.ts";
-import type * as Stop from "../stop/stop.ts";
+import migration0012 from "../../migrations/agents/0012-retold.sql";
+import migration0013 from "../../migrations/agents/0013-tell-home.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -35,6 +35,8 @@ const agentsMigrations: readonly Migration[] = [
     name: "listed-tokens",
     sql: migration0011,
   },
+  { aspect: "agents", version: 12, name: "retold", sql: migration0012 },
+  { aspect: "agents", version: 13, name: "tell-home", sql: migration0013 },
 ];
 
 const OWNED_COLUMNS =
@@ -200,7 +202,7 @@ function markMade(sql: SqlStorage, accountId: number): Owned | undefined {
   sql
     .exec(
       "UPDATE OwnedAgent SET path = coalesce((SELECT c.path FROM OwnedAgent c WHERE c.accountId = ? " +
-        "AND c.made = 1 AND c.retiredAt IS NULL), '') || ?, changedAt = createdAt " +
+        "AND c.made = 1 AND c.retiredAt IS NULL), '') || ? " +
         "WHERE accountId = ? RETURNING accountId",
       row.creatorId,
       pathSegment(accountId),
@@ -360,110 +362,36 @@ function selectCreators(
   return new Map(rows.map((r) => [r.accountId, r.creatorId]));
 }
 
-// ---- The listing row (MECHANISMS.md §1, "Reading agents as a team")
+// ---- The owner's tree (MECHANISMS.md §1): its order and counts are here; each agent's state is
+// its home Tenant's listing row (account/run, account/spend, account/grant), read by id. 0010's
+// state columns are no longer written or read; a later landing drops them.
 
-/** The listing's columns past the owned ones, as the agent last told them. */
-const LISTING_COLUMNS =
-  "path, created, listedGeneration, runState, runSince, runSession, goal, stoppedAt, stoppedBy, " +
-  "stoppedRank, stoppedWhy, usageUncached, usageCached, usageOutput, activity, activitySince, budget, budgetSpent, budgetAllotted, budgetUnpriced, " +
-  "budgetExhaustedAt, changedAt, ready";
+/** The tree's columns past the owned ones. */
+const LISTING_COLUMNS = "path, created";
 
 type ListingRow = OwnedRow & {
   readonly path: string | null;
   readonly created: number;
-  readonly listedGeneration: number;
-  readonly runState: string;
-  readonly runSince: number | null;
-  readonly runSession: string | null;
-  readonly goal: string | null;
-  readonly stoppedAt: number | null;
-  readonly stoppedBy: string | null;
-  readonly stoppedRank: string | null;
-  readonly stoppedWhy: string | null;
-  readonly usageUncached: number | null;
-  readonly usageCached: number | null;
-  readonly usageOutput: number | null;
-  readonly activity: string | null;
-  readonly activitySince: number | null;
-  readonly budget: number | null;
-  readonly budgetSpent: number | null;
-  readonly budgetAllotted: number | null;
-  readonly budgetUnpriced: string | null;
-  readonly budgetExhaustedAt: number | null;
-  readonly changedAt: number;
-  readonly ready: number;
 };
 
-/** One of the owner's agents as its listing row has it. */
+/** One of the owner's agents where its tree has it: its path, depth and how many it made. */
 interface Listing extends Owned {
   readonly path: string;
   readonly depth: number;
   readonly created: number;
-  readonly listed: Session.OwnerListed;
 }
 
-const isRank = (value: string | null): value is Stop.Rank =>
-  value === "agent" || value === "person" || value === "owner";
-
 function fromListingRow(row: ListingRow): Listing {
-  const parsed: unknown =
-    row.budgetSpent === null ? [] : JSON.parse(row.budgetUnpriced ?? "[]");
   const path = row.path ?? pathSegment(row.accountId);
   return {
     ...fromOwnedRow(row),
     path,
     depth: depthOfPath(path),
     created: row.created,
-    listed: {
-      session: Session.compactOfRow({
-        state: row.runState,
-        since: row.runSince,
-        session: row.runSession,
-      }),
-      usage:
-        row.usageUncached === null
-          ? null
-          : {
-              tokens: {
-                uncached: row.usageUncached,
-                cached: row.usageCached ?? 0,
-                output: row.usageOutput ?? 0,
-              },
-              activity:
-                row.activity === "working" || row.activity === "idle"
-                  ? row.activity
-                  : null,
-              activitySince: row.activitySince,
-            },
-      budget:
-        row.budgetSpent === null
-          ? null
-          : {
-              budget: row.budget,
-              spent: row.budgetSpent,
-              allotted: row.budgetAllotted ?? 0,
-              unpriced: Array.isArray(parsed)
-                ? parsed.filter((u): u is string => typeof u === "string")
-                : [],
-              exhaustedAt: row.budgetExhaustedAt,
-            },
-      goal: row.goal,
-      stop:
-        row.stoppedAt === null || !isRank(row.stoppedRank)
-          ? null
-          : {
-              at: row.stoppedAt,
-              by: row.stoppedBy ?? "",
-              rank: row.stoppedRank,
-              why: row.stoppedWhy ?? "",
-            },
-      changedAt: row.changedAt,
-      readyForYou: row.ready === 1,
-    },
   };
 }
 
-/** One of the owner's made agents, live or not, as listed; undefined when none. */
+/** One of the owner's made agents, live or not, where its tree has it; undefined when none. */
 function selectListing(
   sql: SqlStorage,
   accountId: number,
@@ -481,7 +409,7 @@ function selectListing(
   return row === undefined ? undefined : fromListingRow(row);
 }
 
-/** Several of the owner's agents' listing rows, by id (a page's: at most a page). */
+/** Several of the owner's agents where the tree has them, by id (a page's: at most a page). */
 function selectListings(
   sql: SqlStorage,
   ids: readonly number[],
@@ -500,137 +428,70 @@ function selectListings(
   return new Map(rows.map((r) => [r.accountId, fromListingRow(r)]));
 }
 
-/** What a listing page asks: an order, a subtree, and where the last page ended. */
-interface ListingQuery {
-  /** `tree`: path order (the tree, siblings as made); `changed`: newest change first. */
-  readonly order: "tree" | "changed";
-  /** Only those below this path (a subtree, without its root); null: all. Tree order only. */
-  readonly below: string | null;
-  /** Only those waiting on their owner (readyForYou). Changed order only. */
-  readonly ready: boolean;
-  /** The previous page's `next`; null: the first page. */
-  readonly after: string | null;
-  readonly limit: number;
-}
-
 /**
- * A page of the owner's made, live agents' listing rows, at most `limit` + 1: one index range, so
- * the rows read follow the page (≤ limit + 1 index entries and their rows), never the team's size or
- * age. `after` is a path in tree order, `changedAt.accountId` in changed order.
+ * The agent told where its live session runs (session/listed, for RunnerPlacement): true when
+ * `generation` is newer than the last kept, which it now is; false for an older one, or an agent
+ * this owner hasn't made.
  */
-function pageListing(sql: SqlStorage, q: ListingQuery): Listing[] {
-  const columns = OWNED_COLUMNS + ", " + LISTING_COLUMNS;
-  if (q.order === "tree") {
-    const prefix = q.below ?? "";
-    const from = q.after !== null && q.after > prefix ? q.after : prefix;
-    return sql
-      .exec<ListingRow>(
-        "SELECT " +
-          columns +
-          " FROM OwnedAgent INDEXED BY OwnedAgentPath WHERE retiredAt IS NULL AND made = 1 " +
-          "AND path > ? AND path < ? ORDER BY path LIMIT ?",
-        from,
-        prefix + PATH_END,
-        q.limit + 1,
-      )
-      .toArray()
-      .map(fromListingRow);
-  }
-  const [atText, idText] = (q.after ?? "").split(".");
-  const at = q.after === null ? Number.MAX_SAFE_INTEGER : Number(atText);
-  const id = q.after === null ? Number.MAX_SAFE_INTEGER : Number(idText);
-  return sql
-    .exec<ListingRow>(
-      "SELECT " +
-        columns +
-        (q.ready
-          ? " FROM OwnedAgent INDEXED BY OwnedAgentReady WHERE ready = 1 AND "
-          : " FROM OwnedAgent INDEXED BY OwnedAgentChanged WHERE ") +
-        "retiredAt IS NULL AND made = 1 AND (changedAt, accountId) < (?, ?) " +
-        "ORDER BY changedAt DESC, accountId DESC LIMIT ?",
-      at,
-      id,
-      q.limit + 1,
-    )
-    .toArray()
-    .map(fromListingRow);
-}
-
-/** The cursor after one row of a changed-order page. */
-function changedCursor(listing: Listing): string {
-  return String(listing.listed.changedAt) + "." + String(listing.accountId);
-}
-
-/**
- * The agent told its state (session/listed): kept unless a newer generation is here. Its run, stop,
- * spent budget or readiness changing moves `changedAt` to `now`; spend alone writes the row and no
- * index. True when it was written; undefined for an agent this owner hasn't made.
- */
-function putListing(
+function putGeneration(
   sql: SqlStorage,
-  body: Session.ListedBody,
-  now: number,
-): boolean | undefined {
-  const held = sql
-    .exec<{
-      listedGeneration: number;
-      runState: string;
-      runSince: number | null;
-      runSession: string | null;
-      stoppedAt: number | null;
-      budgetExhaustedAt: number | null;
-      ready: number;
-    }>(
-      "SELECT listedGeneration, runState, runSince, runSession, stoppedAt, budgetExhaustedAt, ready " +
-        "FROM OwnedAgent WHERE accountId = ? AND made = 1",
-      body.agentId,
+  agentId: number,
+  generation: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE OwnedAgent SET listedGeneration = ? WHERE accountId = ? AND made = 1 " +
+          "AND listedGeneration < ? RETURNING accountId",
+        generation,
+        agentId,
+        generation,
+      )
+      .toArray().length === 1
+  );
+}
+
+/** Where asking the owner's agents to tell their home stands; undefined: nothing left to ask. */
+function selectRetell(
+  sql: SqlStorage,
+): { readonly after: number; readonly queued: boolean } | undefined {
+  const row = sql
+    .exec<{ after: number; queued: number }>(
+      "SELECT after, queued FROM AgentsRetell",
     )
     .toArray()[0];
-  if (held === undefined) return undefined;
-  if (body.generation <= held.listedGeneration) return false;
-  const { usage, budget, stop, compact } = body;
-  const exhaustedAt = budget?.exhaustedAt ?? null;
-  const ready = stop !== null || exhaustedAt !== null ? 1 : 0;
-  const changed =
-    held.runState !== compact.state ||
-    held.runSince !== compact.since ||
-    held.runSession !== compact.session ||
-    held.stoppedAt !== (stop?.at ?? null) ||
-    held.budgetExhaustedAt !== exhaustedAt ||
-    held.ready !== ready;
-  sql
-    .exec(
-      "UPDATE OwnedAgent SET listedGeneration = ?, runState = ?, runSince = ?, runSession = ?, " +
-        "goal = ?, stoppedAt = ?, stoppedBy = ?, stoppedRank = ?, stoppedWhy = ?, " +
-        "usageUncached = ?, usageCached = ?, usageOutput = ?, activity = ?, activitySince = ?, budget = ?, budgetSpent = ?, " +
-        "budgetAllotted = ?, budgetUnpriced = ?, budgetExhaustedAt = ?, ready = ?" +
-        (changed ? ", changedAt = ?" : "") +
-        " WHERE accountId = ? RETURNING accountId",
-      body.generation,
-      compact.state,
-      compact.since,
-      compact.session,
-      body.goal,
-      stop?.at ?? null,
-      stop?.by ?? null,
-      stop?.rank ?? null,
-      stop?.why ?? null,
-      usage?.tokens.uncached ?? null,
-      usage?.tokens.cached ?? null,
-      usage?.tokens.output ?? null,
-      usage?.activity ?? null,
-      usage?.activitySince ?? null,
-      budget?.budget ?? null,
-      budget?.spent ?? null,
-      budget?.allotted ?? null,
-      budget === null ? null : JSON.stringify(budget.unpriced),
-      exhaustedAt,
-      ready,
-      ...(changed ? [now] : []),
-      body.agentId,
+  return row === undefined
+    ? undefined
+    : { after: row.after, queued: row.queued === 1 };
+}
+
+function setRetellQueued(sql: SqlStorage): void {
+  sql.exec("UPDATE AgentsRetell SET queued = 1 RETURNING id").toArray();
+}
+
+/** The page up to `after` has been asked (its successor is queued); null: the last one has. */
+function setRetellAfter(sql: SqlStorage, after: number | null): void {
+  if (after === null)
+    sql.exec("DELETE FROM AgentsRetell RETURNING id").toArray();
+  else
+    sql.exec("UPDATE AgentsRetell SET after = ? RETURNING id", after).toArray();
+}
+
+/** The next `limit` of the owner's made, live agents above `after`, by id. */
+function selectMadeAfter(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 AND retiredAt IS NULL " +
+        "ORDER BY accountId LIMIT ?",
+      after,
+      limit,
     )
-    .one();
-  return true;
+    .toArray()
+    .map((r) => r.accountId);
 }
 
 /** Whether `id` is below `above`: made by it, or by one it made, and so on (MAX_CLAIMS_CHAIN up). */
@@ -861,19 +722,15 @@ function markListed(
   const retiring = mark.retired && row.retiredAt === null;
   const moving =
     !retiring && row.retiredAt === null && mark.creatorId !== row.creatorId;
-  const revoking = (row.revokedAt !== null) !== mark.revoked;
   sql
     .exec(
       "UPDATE OwnedAgent SET revokedAt = ?, " +
         "retiredAt = CASE WHEN ? THEN coalesce(retiredAt, ?) ELSE retiredAt END, " +
-        "creatorId = ?, markedAt = ?, changedAt = CASE WHEN ? THEN ? ELSE changedAt END " +
-        "WHERE accountId = ? RETURNING accountId",
+        "creatorId = ?, markedAt = ? WHERE accountId = ? RETURNING accountId",
       mark.revoked ? mark.at : null,
       mark.retired ? 1 : 0,
       mark.at,
       mark.creatorId,
-      mark.at,
-      moving || revoking ? 1 : 0,
       mark.at,
       accountId,
     )
@@ -933,7 +790,7 @@ function repathPage(sql: SqlStorage, repath: Repath): boolean {
   return moved === REPATH_PAGE;
 }
 
-export type { InTree, Listing, ListingQuery, Marked, Owned, Repath, Tree };
+export type { InTree, Listing, Marked, Owned, Repath, Tree };
 /** A member who left, as of `at`: a newer leaving starts the walk again; an older one is ignored. */
 function putMemberLeft(sql: SqlStorage, memberId: number, at: number): boolean {
   return (
@@ -1084,6 +941,10 @@ function selectHeadedBy(
 }
 
 export {
+  selectMadeAfter,
+  selectRetell,
+  setRetellAfter,
+  setRetellQueued,
   selectChains,
   selectHeads,
   selectHeadedBy,
@@ -1104,9 +965,7 @@ export {
   rechain,
   pageOwned,
   pageTree,
-  pageListing,
-  changedCursor,
-  putListing,
+  putGeneration,
   repathPage,
   selectListing,
   selectListings,
