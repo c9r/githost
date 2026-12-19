@@ -178,12 +178,16 @@ const tabs = [
 </Layout>
 <style>
   .ags { display: flex; flex-direction: column; gap: var(--space-5); }
-  .ags-tree { display: inline-flex; align-items: center; min-height: 32px; font-size: var(--text-sm); }
+  /* On the title's baseline, and tall enough to tap. */
+  :global(.page-header:has(.ags-tree)) { align-items: baseline; }
+  .ags-tree { display: inline-block; padding-block: var(--space-1); font-size: var(--text-sm); }
   .ags-stops { display: flex; gap: 0.625rem; align-items: flex-start; font-size: var(--text-body); line-height: var(--lh-normal); }
   .ags-stops > :global(.octicon) { flex: none; margin-top: 4px; color: var(--fg-danger); }
   .ags-stops ul { list-style: none; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
   .ags-stops a { font-weight: var(--fw-semibold); }
   .ags-day { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  /* A head over the sheet starts where its rows do: past its border, at its inset. On a phone the sheet meets the screen's edges, and the page's own padding is that inset. */
+  @media (min-width: 40.0625rem) { .ags-day { padding-inline-start: calc(var(--sheet-inset) + 1px); } }
   .ags-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ags-failed { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-start; padding: var(--space-5); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ags-failed > :global(.octicon) { margin-top: 4px; color: var(--fg-attention); }
