@@ -4,6 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import {
   PROJECTS_OF_MAX,
+  PROJECTS_OF_ROWS,
   type ItemStatus,
   type Listed,
   type ListedPage,
@@ -61,6 +62,35 @@ function rejoin(
     number,
     m.projectId,
   );
+}
+
+/**
+ * A restored Project's items here: each membership with its Status, and the folder it's the board of.
+ * A number the repository has no issue or pull request for is passed over. The caller's transaction.
+ */
+function restore(
+  sql: SqlStorage,
+  projectId: number,
+  items: readonly (Pick<Membership, "itemId"> & {
+    readonly number: number;
+    readonly status: ItemStatus;
+  })[],
+  folder: string | null,
+  now: number,
+): void {
+  for (const i of items)
+    sql.exec(
+      "INSERT INTO project_items (number, project_id, item_id, status_option, status_name, joined_at) " +
+        "SELECT number, ?, ?, ?, ?, ? FROM issues WHERE number = ? " +
+        "ON CONFLICT (number, project_id) DO UPDATE SET item_id = excluded.item_id, status_option = excluded.status_option, status_name = excluded.status_name",
+      projectId,
+      i.itemId,
+      i.status?.optionId ?? null,
+      i.status?.name ?? null,
+      now,
+      i.number,
+    );
+  if (folder !== null) setFolder(sql, projectId, folder);
 }
 
 /** The issue is no longer an item of `projectId`. */
@@ -147,8 +177,10 @@ function projectsOf(
 ): ProjectHolding[] {
   const rows = sql
     .exec<{ project_id: number; number: number }>(
-      "SELECT project_id, number FROM project_items WHERE number IN (SELECT value FROM json_each(?)) ORDER BY project_id, number",
+      // In the primary key's order, so the LIMIT stops the read: at most PROJECTS_OF_ROWS memberships.
+      "SELECT project_id, number FROM project_items WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number, project_id LIMIT ?",
       JSON.stringify(numbers.slice(0, PROJECTS_OF_MAX)),
+      PROJECTS_OF_ROWS,
     )
     .toArray();
   const held = new Map<number, number[]>();
@@ -277,6 +309,7 @@ export {
   markChanged,
   memberships,
   rejoin,
+  restore,
   setFolder,
   setAutoAdd,
   countAutoAddsBut,

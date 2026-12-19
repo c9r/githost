@@ -80,6 +80,9 @@ export async function deployInOrder(
       };
     }
     const failing = await ports.guard?.(d);
+    // Said when it holds too, so a guard that ran reads differently from one that didn't.
+    if (ports.guard !== undefined && failing === undefined)
+      ports.say(`  ${d.worker}: sign-in held after its upload`);
     if (failing !== undefined) {
       const uploaded = deploys.slice(0, i + 1);
       const back =

@@ -2423,8 +2423,9 @@ jobs:
         "no Open an issue box",
       );
       // The default tab sends a message, and the page shows it among what was said to the agent.
+      // Everyone above it is named (the viewer left out), or said as "those above it" past three.
       expect(
-        before.html.includes("Only you, scribe and those above it"),
+        /Only you(?:,| and) scribe\b[^<]* can read this\./.test(before.html),
         "the Message tab doesn't say who can read it",
       );
       const sent = await b.post(page, {
@@ -2547,6 +2548,26 @@ jobs:
           afterEdit.html.includes("· edited"),
         `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
       );
+      // Edited from a copy opened before that: refused, both versions shown, and theirs kept.
+      const late = await b.post(pr, {
+        action: "edit-comment",
+        entry: String(id),
+        markdown: "No second pass needed.",
+        markdown_was: "The quoting notes need a second pass.",
+      });
+      expect(
+        late.status === 409 &&
+          /<textarea[^>]*name="markdown"[^>]*>\s*No second pass needed\./.test(
+            late.html,
+          ) &&
+          /name="markdown_was"[^>]*value="The quoting notes need a third pass\."/.test(
+            late.html,
+          ) &&
+          late.html.includes("Save my version"),
+        `an edit of a comment changed since: ${late.status} ${late.location}`,
+      );
+      const cv = await audit(`${pr} (edit conflict)`, late.html);
+      expect(cv.length === 0, cv.join("\n    "));
       const del = await b.get(`${pr}?delete-comment=${id}`);
       expect(del.html.includes("Delete this comment?"), "Delete asks first");
       const dv = await audit(`${pr}?delete-comment`, del.html);
@@ -12349,6 +12370,17 @@ jobs:
       inBudget(`${base}/views/1`, table);
       let v = await audit(`${base}/views/1`, table.html);
       expect(v.length === 0, v.join("\n    "));
+      // Add item from repository: a repository's issues to check, at its most (the repository and them).
+      const adding = await b.get(
+        `${base}/views/1/add?repo=pj-org%2Fsite&state=all`,
+      );
+      expect(
+        adding.status === 200 && shows(adding.html, "Add selected items"),
+        `${base}/views/1/add: ${adding.status}`,
+      );
+      inBudget(`${base}/views/1/add`, adding);
+      v = await audit(`${base}/views/1/add`, adding.html);
+      expect(v.length === 0, v.join("\n    "));
       const boardPath = `${base}/views/${board.number}`;
       const shown = await b.get(boardPath);
       expect(shown.status === 200, `the board: ${shown.status}`);
@@ -12984,6 +13016,10 @@ jobs:
       inBudget(`${home}/views/1`, empty);
       v = await audit(`${home}/views/1`, empty.html);
       expect(v.length === 0, v.join("\n    "));
+      // With no repository named, the page offers the viewer's recent ones.
+      const choose = await b.get(`${home}/views/1/add`);
+      expect(choose.status === 200, `${home}/views/1/add: ${choose.status}`);
+      inBudget(`${home}/views/1/add`, choose);
     },
   );
 

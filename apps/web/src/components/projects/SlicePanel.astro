@@ -33,9 +33,10 @@ const by = (id: number | null) => href.with({ sliceBy: id === saved ? undefined 
     <span slot="summary"><span class="sr-only">Slice by </span>{name}</span>
     <p class="menu-head small">Slice by</p>
     <ul class="menu-list">
-      {sliceable.map((f) => <li><a href={by(f.fieldId)} aria-current={f.fieldId === slice.field ? "true" : undefined}>{f.name}{f.fieldId === slice.field && <Icon name="check" class="pj-slice-check" />}</a></li>)}
-      <li class="pj-slice-sep" role="separator"></li>
+      {/* First, so it's in sight however many fields the list scrolls through. */}
       <li><a href={by(null)}>No slice</a></li>
+      <li class="pj-slice-sep" role="separator"></li>
+      {sliceable.map((f) => <li><a href={by(f.fieldId)} aria-current={f.fieldId === slice.field ? "true" : undefined}>{f.name}{f.fieldId === slice.field && <Icon name="check" class="pj-slice-check" />}</a></li>)}
     </ul>
   </Menu>
   <ul>

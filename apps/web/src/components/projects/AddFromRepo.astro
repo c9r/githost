@@ -1,0 +1,106 @@
+---
+/**
+ * GitHub's "Add item from repository" (lib/projects/add-from-repo.ts): a repository, a search of its
+ * issues and pull requests, and a checkbox each; "Add selected items" posts them to the view in one
+ * write and lands back on it. Opened from a column's or group's Add item, the items take its values.
+ *
+ * @example <AddFromRepo page={page} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Blankslate from "../Blankslate.astro";
+import Button from "../Button.astro";
+import PageHeader from "../PageHeader.astro";
+import TitleText from "../TitleText.astro";
+import { orgPath, profilePath } from "../../lib/format";
+import { ADD_LISTED, type AddFromRepo } from "../../lib/projects/add-from-repo";
+
+interface Props {
+  page: AddFromRepo;
+}
+const { page: p } = Astro.props;
+const { project } = p;
+const owner = project.ownerLogin;
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const projectPath = p.viewPath.replace(/\/views\/[^/]+$/, "");
+const STATES = [
+  ["open", "Open"],
+  ["closed", "Closed"],
+  ["all", "All"],
+] as const;
+const WORD = { open: "", closed: "Closed", merged: "Merged" } as const;
+---
+<Layout title={`Add items · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: "Projects", href: projectPath.slice(0, projectPath.lastIndexOf("/")) }, { label: project.title, href: p.viewPath }, { label: "Add items" }]}>
+  <div class="pjr stack">
+    <PageHeader title="Add items from a repository" description={`Choose a repository, find its issues and pull requests, and add the ones you check to ${project.title}.`} />
+    <form class="pjr-find" method="get" action={`${p.viewPath}/add`}>
+      {p.presets.map((v) => <input type="hidden" name="v" value={v} />)}
+      <label class="pjr-l">Repository
+        <input class="input" type="text" name="repo" value={p.repo} placeholder="owner/name" autocomplete="off" required list="pjr-recent" spellcheck="false" autocapitalize="off" />
+      </label>
+      {p.recent.length > 0 && <datalist id="pjr-recent">{p.recent.map((r) => <option value={r} />)}</datalist>}
+      <label class="pjr-l pjr-q">Search titles
+        <input class="input" type="search" name="q" value={p.q} autocomplete="off" maxlength="256" />
+      </label>
+      <label class="pjr-l">Show
+        <select class="input" name="state">{STATES.map(([v, label]) => <option value={v} selected={p.state === v}>{label}</option>)}</select>
+      </label>
+      <Button type="submit">Find</Button>
+    </form>
+    {p.recent.length > 0 && (
+      <nav aria-label="Your recent repositories">
+        <p class="small muted">Your recent repositories</p>
+        <ul class="pjr-recent">
+          {p.recent.map((r) => {
+            const q = new URLSearchParams([["repo", r], ...p.presets.map((v) => ["v", v] as [string, string])]);
+            return <li><a href={`${p.viewPath}/add?${q.toString()}`}>{r}</a></li>;
+          })}
+        </ul>
+      </nav>
+    )}
+    {p.none !== undefined && <Blankslate level={2} icon="search" title={p.none}>Try another repository, other words, or another state.</Blankslate>}
+    {p.found !== undefined && p.rows.length > 0 && (
+      <form method="post" action={p.viewPath} class="pjr-pick">
+        <input type="hidden" name="op" value="add-batch" />
+        <input type="hidden" name="repo" value={p.found} />
+        {p.presets.map((v) => <input type="hidden" name="v" value={v} />)}
+        <fieldset>
+          <legend>Issues and pull requests in {p.found}{p.more && <span class="small muted"> · the latest {ADD_LISTED}; search to find others</span>}</legend>
+          <ul class="pjr-rows">
+            {p.rows.map((r) => (
+              <li>
+                <label>
+                  <input type="checkbox" name="n" value={r.number} />
+                  <span class="pjr-n">#{r.number}</span>
+                  <span class="pjr-t"><TitleText text={r.title} /></span>
+                  {(r.pull || WORD[r.state] !== "") && <span class="pjr-w small muted">{[r.pull ? "Pull request" : "", WORD[r.state]].filter((x) => x !== "").join(", ")}</span>}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+        <div class="pjr-go"><Button type="submit" variant="primary">Add selected items</Button></div>
+      </form>
+    )}
+  </div>
+</Layout>
+<style>
+  .pjr { max-width: 60rem; }
+  .pjr-find { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+  .pjr-l { display: grid; gap: var(--space-1); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .pjr-q { flex: 1 1 14rem; }
+  .pjr-recent { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
+  .pjr-recent a { display: inline-flex; align-items: center; min-height: 32px; }
+  .pjr-pick fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .pjr-pick legend { margin-bottom: var(--space-2); font-weight: var(--fw-semibold); }
+  .pjr-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-default); border-radius: var(--radius-card, var(--radius-control)); }
+  .pjr-rows li + li { border-top: 1px solid var(--border-default); }
+  .pjr-rows label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: var(--space-2) var(--space-3); cursor: pointer; overflow-wrap: anywhere; }
+  .pjr-rows label:hover { background: var(--bg-hover); }
+  .pjr-rows input { align-self: center; margin: 0; }
+  .pjr-n { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .pjr-t { flex: 1; min-width: 0; }
+  /* The button stays in reach while a long list scrolls, with nothing behind it but the list. */
+  .pjr-go { position: sticky; bottom: var(--space-3); margin-top: var(--space-3); pointer-events: none; }
+  .pjr-go > :global(*) { pointer-events: auto; }
+  @media (pointer: coarse) { .pjr-rows label, .pjr-recent a { min-height: 44px; align-items: center; } }
+</style>
