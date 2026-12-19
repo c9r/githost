@@ -2356,7 +2356,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Fine-grained tokens are refused (fineGrainedWrite, auth/can.ts:511) on every write in this slice: POST/PATCH/DELETE /user|orgs/:org/runners[/:id], POST/PATCH /users/:agent/sessions[/:id], POST .../renew, .../stop, .../wake, POST /users/:agent/budget.",
-      system: "apps/auth/src/session/session-ops.ts:312",
+      system: "apps/auth/src/session/session-ops.ts:317",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "different",
       how: "REST reaches the same ops on the caller's seal: runners through apps/api/src/rest/runners-ops.ts, sessions through apps/api/src/rest/sessions-ops.ts; the budget's /api/v3 route isn't ported (web and MCP reach it). api's own fine-grained write rule (refuseFineGrainedWrite) refuses first; then per op in the Account DO: requireFullCredential in requireRunnerRole('owner') (runner-ops.ts:132), requireMayRun (session-ops.ts:317, every start/renew/stop/goal/role/wake) and requireFunder (budget-ops.ts:351). As strong: it sits on the op, so every front (web, MCP, a future REST route) is covered.",
@@ -2476,7 +2476,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4114",
       check:
         "mayRun on start, renew, stop, PATCH goal/role and wake (/users/:agent/sessions...): the agent's person owner, someone in its chain (a person only while still a member of the owning org, inChain account.ts:4136), or a site admin; anyone else 404.",
-      system: "apps/auth/src/session/session-ops.ts:300",
+      system: "apps/auth/src/session/session-ops.ts:305",
       anchor: "async function requireMayRun(",
       status: "same",
       how: "",
@@ -2488,7 +2488,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4689",
       check:
         "Reading sessions (GET /users/:agent/sessions), a transcript page (GET .../transcript, account.ts:4859) and the budget (GET /users/:agent/budget, account.ts:5007): mayRun or the agent itself; else 404.",
-      system: "apps/auth/src/session/session-ops.ts:326",
+      system: "apps/auth/src/session/session-ops.ts:331",
       anchor:
         "async function requireReader(access: Account.ContextAccess): Promise<void> {",
       status: "different",
@@ -2501,7 +2501,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1749",
+      system: "apps/auth/src/session/session-ops.ts:1771",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2585,7 +2585,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:294",
       check:
         "repos (repositories the runner clones) is at most 10 names, each owner/name matching REPO with no '..', else 422.",
-      system: "apps/auth/src/session/session-ops.ts:663",
+      system: "apps/auth/src/session/session-ops.ts:668",
       anchor: "function reposOf(",
       status: "different",
       how: "The same bound, at the fronts and again in auth (Session.parseRepos), and the job clones the repositories named, else the goal's. Different: two whose folders would be the same are refused 422, where main's runner skipped the second without a word. tests/system/session-start.test.ts.",
@@ -2609,7 +2609,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:410",
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
-      system: "apps/auth/src/session/session-ops.ts:685",
+      system: "apps/auth/src/session/session-ops.ts:690",
       anchor: "async function keptDays(",
       status: "different",
       how: "The start asks the goal's Repo (GET /record/transcripts, S(auth, session)) and keeps its days with the session: 0 closes the transcript, so every append is refused for as long as the row lasts, and the job says transcripts: false. The repository's own policy, promised by docs/api/runners.md, so it stays. Different: only a repository of the agent's owner decides it, where main took any goal repository's word; a config that doesn't parse refuses the start (422, its line), where main recorded; a repository that doesn't answer refuses it (503), where main's start failed on the RPC; transcripts_days counts, where main compared the parser's string with a number and never applied it; and a session resuming one that kept none keeps none, since its log holds that conversation, where main took the new goal's setting. tests/system/session-start.test.ts.",
@@ -2750,7 +2750,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2923",
+      system: "apps/auth/src/session/session-ops.ts:2977",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -5074,7 +5074,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1970",
+      system: "apps/api/src/service.ts:1976",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -7095,7 +7095,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2563",
+      system: "apps/api/src/service.ts:2569",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7511,7 +7511,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2574",
+      system: "apps/api/src/service.ts:2580",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7560,7 +7560,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:2446",
+      system: "apps/api/src/service.ts:2452",
       anchor: "rateOf(routing.request) === undefined",
       status: "same",
       how: "",
@@ -7828,7 +7828,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:855",
       check:
         "Session acts — POST /users/:agent/sessions, PATCH, renew, stop, wake (:855-879) — refuse a fine-grained token.",
-      system: "apps/auth/src/session/session-ops.ts:312",
+      system: "apps/auth/src/session/session-ops.ts:317",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8483,7 +8483,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/mcp/supervise.ts:155",
       check:
-        "MCP `start_agent / agents / agent / stop_agent / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
+        "MCP `start_agent / agents / agent / cancel_session / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
       system: "apps/mcp/src/tools/supervisor-tools.ts:890",
       anchor: 'name: "start_agent",',
       status: "different",

@@ -3001,13 +3001,42 @@ describe("a session asleep on its owner's Claude limit", () => {
     // Said again while it waits (a report repeated), it's no new wait.
     await move(moveOf(id, 5, "asleep", { until: Date.now() + 60_000 }));
     expect(await heard()).toHaveLength(2);
-    // A time past, or a why, is no wait.
+    // Heard of only once the limit had reset: it's woken in a minute, however often that's said.
     await move(moveOf(id, 6, "running"));
-    await move(moveOf(id, 7, "asleep", { until: Date.now() - 1 }));
-    expect(await newest()).toMatchObject({ waitsUntil: null });
-    await move(moveOf(id, 8, "running"));
+    const waits = async (): Promise<number> =>
+      await runInDurableObject(
+        stubOf("agent"),
+        (_i, state) =>
+          state.storage.sql
+            .exec("SELECT 1 FROM actor_queue WHERE type = 'session/waited'")
+            .toArray().length,
+      );
+    const waiting = await waits();
+    const late = Date.now();
+    await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
+    const wait = await runInDurableObject(
+      stubOf("agent"),
+      (_i, state) =>
+        state.storage.sql
+          .exec<{ waitsUntil: number }>(
+            "SELECT waitsUntil FROM Session WHERE id = ?",
+            id,
+          )
+          .one().waitsUntil,
+    );
+    expect(wait - late).toBeGreaterThanOrEqual(60_000);
+    expect(wait - late).toBeLessThan(90_000);
+    await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
+    await move(moveOf(id, 8, "asleep", { until: late - 5_000 }));
+    expect(await newest()).toMatchObject({ waitsUntil: wait });
+    expect(await waits()).toBe(waiting + 1);
+    // A why is no wait.
+    await move(moveOf(id, 9, "running"));
     await move(
-      moveOf(id, 9, "asleep", { why: "failed: x", until: Date.now() + 60_000 }),
+      moveOf(id, 10, "asleep", {
+        why: "failed: x",
+        until: Date.now() + 60_000,
+      }),
     );
     expect(await newest()).toMatchObject({
       waitsUntil: null,

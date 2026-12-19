@@ -8,7 +8,12 @@ import * as Machine from "./machine.ts";
 
 /** The machine aspect's migrations, spread into the Domain's list. Append only. */
 const machineMigrations: readonly Migration[] = [
-  { aspect: "session-machines", version: 1, name: "initial", sql: migration0001 },
+  {
+    aspect: "session-machines",
+    version: 1,
+    name: "initial",
+    sql: migration0001,
+  },
 ];
 
 const COLUMNS = "machineId, name, answer, askedAt, answeredAt";

@@ -1490,7 +1490,7 @@ for (const m of TEAM) {
         if (s === undefined) return;
         await call(
           "POST",
-          `/api/v3/users/${login(m.name)}/sessions/${s}/stop`,
+          `/api/v3/users/${login(m.name)}/sessions/${s}/cancel`,
           by,
         );
         await take(s, { ok: true, kept: [] });

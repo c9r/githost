@@ -26,6 +26,8 @@ import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
+import * as Goal from "../goal/goal.ts";
+import * as GoalSql from "../goal/goal-sql.ts";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -1177,14 +1179,21 @@ async function startAs(
   const role = body.role ?? recast ?? (renewedNow ?? current)?.guide ?? null;
   // Given none, a start goes on with the goal its last session had: a renew's, a resumed
   // conversation's, or a stopped or failed one's started again (a restart from the Agents page or a
-  // person's connector names none). Saying it once is enough. A session on a person's own machine
-  // starts with none, so it's passed over unless it was given one. A role likewise, for a renew.
+  // person's connector names none). Saying it once is enough. A role likewise, for a renew.
+  // The agent's own goal says it, so one called done or cleared isn't taken up again; an agent whose
+  // goal was set before goals were the agent's has it only on those sessions. A session on a
+  // person's own machine starts with none, so it's passed over unless it was given one.
+  const agentGoal = GoalSql.select(sql, accountId);
   const goal =
     body.goal ??
-    renewed?.goal ??
-    resumes?.goal ??
-    SessionSql.selectLastGoal(sql, accountId) ??
-    null;
+    (agentGoal !== undefined
+      ? Goal.isHeld(agentGoal.state)
+        ? Goal.toSession(agentGoal)
+        : null
+      : (renewed?.goal ??
+        resumes?.goal ??
+        SessionSql.selectLastGoal(sql, accountId) ??
+        null));
   // A goal's repository says how long the transcript is kept; without one, a renewed or resumed
   // session's setting carries over. A resumed conversation's log holds what was said before, so
   // one that kept none still keeps none.
@@ -1238,6 +1247,18 @@ async function startAs(
   };
   const lifted = AuditActs.byCaller(access, now, () => {
     StopOps.requireSameStop(context, was.mark);
+    // Started on a goal, that's the agent's: the one it has already isn't set again.
+    if (
+      body.goal !== null &&
+      (agentGoal === undefined ||
+        !Goal.isHeld(agentGoal.state) ||
+        Session.goalKey(Goal.toSession(agentGoal)) !==
+          Session.goalKey(body.goal))
+    )
+      GoalSql.set(sql, accountId, Goal.ofSession(body.goal, body.message), {
+        by: by.id,
+        now,
+      });
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
     if (left !== undefined) endMachineSession(context, left, "renewed", now);
@@ -1287,6 +1308,7 @@ async function startAs(
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
     MachineSql.deleteSessionMachines(sql, accountId, pruned.ids);
+    GoalSql.forgetRests(sql, accountId, pruned.ids);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     const lifted = StopOps.lift(context, ref.id);
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
@@ -2351,12 +2373,19 @@ async function setGoal(
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
   const after = AuditActs.byCaller(access, now, () => {
-    const set = SessionSql.setGoal(context.sql, live, {
-      goal: body.goal,
-      message: body.message,
-      by: by.id,
-      now,
-    });
+    // The agent's goal is the record (goal-sql.ts); its session's follows it.
+    const held = GoalSql.select(context.sql, agent.accountId);
+    const act = { by: by.id, now };
+    if (body.goal !== null)
+      GoalSql.set(
+        context.sql,
+        agent.accountId,
+        Goal.ofSession(body.goal, body.message),
+        act,
+      );
+    else if (held !== undefined && Goal.isHeld(held.state))
+      GoalSql.clear(context.sql, agent.accountId, act);
+    const set = followGoal(context, { ...body, ...act });
     // That it was set, and its version: never the words, which stay where they can be taken out.
     if (set !== undefined)
       AuditSql.entry(context.sql, {
@@ -2374,32 +2403,57 @@ async function setGoal(
           set: set.goal !== null,
         },
       });
-    // Its owner's listing shows what it's on: told when that changed.
-    if (
-      set !== undefined &&
-      Session.goalKey(set.goal) !== Session.goalKey(live.goal)
-    )
-      recordRun(
-        context,
-        Session.compactOfRow(
-          SessionSql.ensureState(context.sql, agent.accountId),
-        ),
-      );
-    if (set !== undefined && by.id !== agent.accountId)
-      enqueueLine(context, {
-        kind: "goal",
-        session: set.id,
-        version: set.goalVersion,
-        now: Session.goalKey(set.goal),
-        was: Session.goalKey(live.goal),
-        by: by.id,
-        at: now,
-      });
     return set;
   });
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return Session.viewOf(after);
+}
+
+/** What the live session is told of its agent's goal. */
+interface GoalFollowed extends Session.GoalBody {
+  readonly by: number;
+  readonly now: number;
+  /** What its line says, where that isn't the goal alone: a call on it. */
+  readonly said?: string | undefined;
+}
+
+/**
+ * The live session's goal follows its agent's: set anew, shown on its owner's list, and a line queued
+ * for the agent. The session after, or undefined when none is live. Call it in the change's
+ * transaction.
+ */
+function followGoal(
+  context: Account.Context,
+  to: GoalFollowed,
+): Session.Val | undefined {
+  const { accountId } = context.entity;
+  const live = SessionSql.selectLive(context.sql, accountId);
+  if (live === undefined) return undefined;
+  const set = SessionSql.setGoal(context.sql, live, {
+    goal: to.goal,
+    message: to.message,
+    by: to.by,
+    now: to.now,
+  });
+  if (set === undefined) return undefined;
+  // Its owner's listing shows what it's on: told when that changed.
+  if (Session.goalKey(set.goal) !== Session.goalKey(live.goal))
+    recordRun(
+      context,
+      Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
+    );
+  if (to.by !== accountId)
+    enqueueLine(context, {
+      kind: "goal",
+      session: set.id,
+      version: set.goalVersion,
+      now: to.said ?? Session.goalKey(set.goal),
+      was: Session.goalKey(live.goal),
+      by: to.by,
+      at: to.now,
+    });
+  return set;
 }
 
 /**
@@ -3672,12 +3726,19 @@ function endedMoment(before: Session.Val, why: string): Moment {
 /** The longest a limit holds an agent asleep: a week's limit, and a day to spare. */
 const MAX_WAIT_MS = 8 * 24 * 3_600_000;
 
-/** When an asleep move's wait on its owner's Claude limit ends; null: it doesn't wait. */
+/** How soon an agent is woken when its limit had already reset by the time githost heard of it. */
+const LATE_WAIT_MS = 60_000;
+
+/**
+ * When an asleep move's wait on its owner's Claude limit ends; null: it doesn't wait. One already past
+ * ends in a minute, on githost's clock, so an agent heard from late is still woken. The same sleep said
+ * again is no move, so it neither moves the wake nor adds one.
+ */
 function waitOf(body: Session.MovedBody, now: number): number | null {
   const until = body.until;
   if (body.state !== "asleep" || body.why !== null) return null;
   if (typeof until !== "number" || !Number.isSafeInteger(until)) return null;
-  return until > now ? Math.min(until, now + MAX_WAIT_MS) : null;
+  return until > now ? Math.min(until, now + MAX_WAIT_MS) : now + LATE_WAIT_MS;
 }
 
 /**
@@ -3712,18 +3773,10 @@ async function tellWaited(
   }
   // The wait stays on the session until it runs (its running move clears it), so that move is said
   // to be back at work. Past `until`, it no longer holds a wake.
-  const over = (): void => SessionSql.setWaitsUntil(context.sql, live, null);
-  try {
-    const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
-    if (budget.spentAt !== null) return over();
-    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
-      id: agent.accountId,
-      login: agent.login,
-    });
-  } catch (error) {
-    console.error("session/waited: waking", agent.accountId, error);
-    if (error instanceof HttpError && error.status < 500) return over();
-    const attempt = (message.attempt ?? 0) + 1;
+  const attempt = (message.attempt ?? 0) + 1;
+  const woken = await wakeFromQueue(context, live, "session/waited");
+  if (woken === "refused") SessionSql.setWaitsUntil(context.sql, live, null);
+  if (woken === "later")
     QueueSql.enqueue(
       context.sql,
       { type: "session/waited", session: live.id, attempt },
@@ -3732,7 +3785,103 @@ async function tellWaited(
         scheduled: now + Session.listedRetryMs(attempt),
       },
     );
+}
+
+/**
+ * Wake an asleep session from the agent's own queue, as itself, unless its budget is spent (2 calls at
+ * most, the wake among them). `later`: it may pass when tried again.
+ */
+async function wakeFromQueue(
+  context: Account.Context,
+  live: Session.Val,
+  what: string,
+): Promise<"woken" | "refused" | "later"> {
+  const agent = context.entity;
+  try {
+    const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
+    if (budget.spentAt !== null) return "refused";
+    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
+      id: agent.accountId,
+      login: agent.login,
+    });
+    return "woken";
+  } catch (error) {
+    console.error(what + ": waking", agent.accountId, error);
+    return error instanceof HttpError && error.status < 500
+      ? "refused"
+      : "later";
   }
+}
+
+/**
+ * Keep a session's rest, and the wake it asked for in place of any it asked for before. The same rest
+ * said again is the one it has: since when it began, and no row written. Call it in a transaction.
+ */
+function keepRest(
+  context: Account.Context,
+  live: Session.Ref,
+  rest: Omit<Session.Rest, "wakeMessage">,
+): void {
+  const { sql } = context;
+  const before = GoalSql.selectRest(sql, live);
+  const same = (of: Omit<Session.Rest, "wakeMessage">): string =>
+    JSON.stringify([of.as, of.on, of.personOnly, of.wakeAt]);
+  if (before !== null && same(before) === same(rest)) return;
+  if (before !== null && before.wakeMessage !== null)
+    QueueSql.delete(sql, { messageId: before.wakeMessage });
+  const wakeMessage =
+    rest.wakeAt === null
+      ? null
+      : QueueSql.enqueue(
+          sql,
+          { type: "session/rested", session: live.id, wakeAt: rest.wakeAt },
+          { priority: Queue.PRIORITY_FOREGROUND, scheduled: rest.wakeAt },
+        ).messageId;
+  GoalSql.setRest(sql, live, { ...rest, wakeMessage });
+}
+
+/**
+ * The time a session asked to be woken at has come (session/rested): woken if it's asleep, since the
+ * harness's own timer died with its process. Running, that timer does it; on its owner's Claude limit,
+ * the limit's reset does (session/waited).
+ */
+async function tellRested(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly wakeAt: number;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const { sql, entity } = context;
+  const live = SessionSql.selectLive(sql, entity.accountId);
+  const now = Date.now();
+  if (
+    entity.type !== "Bot" ||
+    live === undefined ||
+    live.id !== message.session ||
+    live.state !== "asleep" ||
+    (live.waitsUntil !== null && live.waitsUntil > now) ||
+    StopOps.markOf(context) !== undefined ||
+    GoalSql.selectRest(sql, live)?.wakeAt !== message.wakeAt
+  )
+    return;
+  if ((await wakeFromQueue(context, live, "session/rested")) !== "later")
+    return;
+  const attempt = (message.attempt ?? 0) + 1;
+  QueueSql.enqueue(
+    sql,
+    {
+      type: "session/rested",
+      session: live.id,
+      wakeAt: message.wakeAt,
+      attempt,
+    },
+    {
+      priority: Queue.PRIORITY_FOREGROUND,
+      scheduled: now + Session.listedRetryMs(attempt),
+    },
+  );
 }
 
 /**
@@ -4298,6 +4447,7 @@ async function beginOnMachine(
     TranscriptOps.begin(context, ref.id, null);
     const pruned = SessionSql.prune(sql, accountId);
     MachineSql.deleteSessionMachines(sql, accountId, pruned.ids);
+    GoalSql.forgetRests(sql, accountId, pruned.ids);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     recompact(context);
     return { session: ref.id, again: false };
@@ -4366,8 +4516,16 @@ export {
   endsOf,
   startOf,
   sessionToken,
+  followGoal,
+  keepRest,
+  tellRested,
+  isFinalRefusal,
+  refreshAgent,
+  requireMayRun,
+  requireReader,
   setGoal,
   setRole,
+  wakeIfAsleep,
   startSession,
   liftStop,
   endSession,
