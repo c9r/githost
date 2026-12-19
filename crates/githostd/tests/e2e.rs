@@ -562,6 +562,22 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     // The reconcile reported to githost.
     let rep = fake.wait_call(10, |c| c.1 == "/api/runner/report");
     assert!(rep.2["disk_free"].as_u64().is_some(), "{rep:?}");
+
+    // Every request it made as the runner said which githostd made it, so githost can tell a copy
+    // that's out of date. `--version` says the same.
+    // Built for a test, it's no release.
+    let me = format!("githostd/{}-dev", env!("CARGO_PKG_VERSION"));
+    let said = fake.state.0.lock().unwrap().user_agents.clone();
+    assert_eq!(said, [me.clone()].into(), "{said:?}");
+    let v = Command::new(env!("CARGO_BIN_EXE_githostd"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(v.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&v.stdout).trim(),
+        me.replace('/', " ")
+    );
 }
 
 #[test]
