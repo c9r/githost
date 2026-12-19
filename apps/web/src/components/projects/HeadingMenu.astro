@@ -5,9 +5,11 @@
  * so anyone who reads the view can arrange it for themselves and nothing needs JavaScript. A sorted
  * column carries an arrow beside its name; choosing that sort again puts back the Project's own order.
  *
- * The title keeps its place, first and always shown: it only sorts.
+ * The title keeps its place, first and always shown: it only sorts. To someone who may change the
+ * Project, a field of its own (not a built-in one) also links to its Field settings, and to deleting
+ * it there, asked first, where it can go (lib/projects/project-fields.ts).
  *
- * @example <HeadingMenu name="Status" sorted="asc" sortHref={sortHref} left={href} right={href} hide={href} />
+ * @example <HeadingMenu name="Status" sorted="asc" sortHref={sortHref} left={href} right={href} hide={href} settings={href} />
  */
 import type { SortDirection } from "@githost/repo/projects";
 import Icon from "../Icon.astro";
@@ -23,8 +25,12 @@ interface Props {
   left: string | undefined;
   right: string | undefined;
   hide: string | undefined;
+  /** The field's own settings page; undefined for a built-in field, or a reader. */
+  settings?: string | undefined;
+  /** Whether it can be deleted there (Status can't, as on its page: FieldSettings). */
+  deletable?: boolean;
 }
-const { name, sorted, sortHref, left, right, hide } = Astro.props;
+const { name, sorted, sortHref, left, right, hide, settings, deletable = false } = Astro.props;
 const sorts = [
   { direction: "asc", label: "Sort ascending", icon: "sort-asc" },
   { direction: "desc", label: "Sort descending", icon: "sort-desc" },
@@ -50,6 +56,13 @@ const sorts = [
         <li><a href={hide}><Icon name="eye-closed" />Hide field</a></li>
       </>
     )}
+    {settings !== undefined && (
+      <>
+        <li class="hm-sep" role="separator"></li>
+        <li><a href={settings}><Icon name="gear" />Field settings</a></li>
+        {deletable && <li><a href={`${settings}?confirm=delete#delete`} class="hm-danger"><Icon name="trash" />Delete field…</a></li>}
+      </>
+    )}
   </ul>
 </Menu>
 <style>
@@ -59,5 +72,6 @@ const sorts = [
   :global(.hm-b:hover .hm-caret) { color: var(--fg-default); }
   .hm-sep { height: 1px; margin: var(--space-1) 0; background: var(--border-muted); list-style: none; }
   :global(.hm .hm-check) { margin-inline-start: auto; }
+  .hm-danger { color: var(--fg-danger); }
   @media (pointer: coarse) { :global(.btn.hm-b) { min-height: 44px; } }
 </style>
