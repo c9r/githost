@@ -739,11 +739,41 @@ async function pickRunner(
       ? notAllowed(context, first.runner)
       : Runner.choose(allowed, now);
   }
-  const named = loads.find((load) => load.runner.id === body.runner);
-  if (named === undefined) return { picked: false, why: "none" };
+  const [named, ...more] = namedIn(loads, body.runner);
+  if (named === undefined)
+    return {
+      picked: false,
+      why: "unknown",
+      runners: loads
+        .filter(may)
+        .map((l) => ({ id: l.runner.id, name: l.runner.name })),
+    };
+  if (more.length > 0)
+    return {
+      picked: false,
+      why: "ambiguous",
+      name: body.runner.trim(),
+      ids: [named, ...more].map((l) => l.runner.id).toSorted(),
+    };
   return may(named)
     ? Runner.pickedOf(named, now)
     : notAllowed(context, named.runner);
+}
+
+/**
+ * The runners a start's name matches: the one with that id, else those with that name (trimmed, any
+ * case). Two or more are refused, saying which ids to choose from.
+ */
+function namedIn(
+  loads: readonly Runner.Load[],
+  runner: string,
+): readonly Runner.Load[] {
+  const byId = loads.find((load) => load.runner.id === runner);
+  if (byId !== undefined) return [byId];
+  const name = runner.trim().toLowerCase();
+  return loads.filter(
+    (load) => load.runner.name.trim().toLowerCase() === name,
+  );
 }
 
 /** A start refused in githost's container, saying why; `credential` is undefined where this instance runs none. */

@@ -303,6 +303,20 @@ type RunnerPick =
       readonly container: RunnerContainer | null;
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" }
+  | {
+      /** The runner named is none of the owner's, by id or by name. */
+      readonly picked: false;
+      readonly why: "unknown";
+      /** The owner's computers the starter may start on, by name, to choose from. */
+      readonly runners: readonly { readonly id: string; readonly name: string }[];
+    }
+  | {
+      /** Two or more of the owner's computers have the name asked for. */
+      readonly picked: false;
+      readonly why: "ambiguous";
+      readonly name: string;
+      readonly ids: readonly string[];
+    }
   | ({
       /** `githost`'s container can't be had: containers off, no Claude credential, or one not for this agent. */
       readonly picked: false;

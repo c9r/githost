@@ -1169,6 +1169,25 @@ describe("starting", () => {
     });
   });
 
+  it("starts on a computer named by its name, resumes there by name, and refuses a name that's none of the owner's, listing theirs", async () => {
+    await world();
+    const first = await started({ runner: "Laptop" });
+    expect(await newest()).toMatchObject({ id: first, runner: "r1" });
+    await move(moveOf(first, 1, "running"));
+    expect(
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status,
+    ).toBe(204);
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    const unknown = await start({ runner: "studio" });
+    expect(unknown.status).toBe(422);
+    expect(unknown.body).toMatchObject({ type: "no-runner" });
+    expect(text(unknown.body, "message")).toContain("laptop (r1)");
+    const resumed = await start({ resume: true, runner: " LAPTOP " });
+    expect(resumed.status).toBe(202);
+    expect(resumed.body).toMatchObject({ resumes: first, runner: "r1" });
+  });
+
   it("puts a renewed session back to work when its runner never answered the renewal, unless it was stopped since", async () => {
     await world();
     const first = await started({ runner: "r1" });

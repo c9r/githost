@@ -75,7 +75,7 @@ import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as EndingOps from "../credential/ending-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
-import type * as Runner from "../runner/runner.ts";
+import * as Runner from "../runner/runner.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService, type Acting } from "../sign.ts";
 import * as Stop from "../stop/stop.ts";
@@ -126,6 +126,10 @@ const forbidden = (message: string): HttpError =>
 // ---- Bodies
 
 const RUNNER_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** A start's runner: an id, "githost", or one of the owner's computers by name (Runner.MAX_RUNNER_NAME). */
+const isRunnerAsked = (v: string): boolean =>
+  RUNNER_ID.test(v) ||
+  (v.trim() !== "" && v.length <= Runner.MAX_RUNNER_NAME && !/\p{Cc}/u.test(v));
 /** A role's name: the file `<roles>/<role>.md` in its program (the gateway's guide.ts ROLE). */
 const ROLE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const PROGRAM = /^[^/\s]+\/[^/\s]+$/;
@@ -186,10 +190,10 @@ function parseStartBody(body: unknown): Session.StartBody {
   if (typeof repos === "string") throw invalid(repos);
   if (
     runner !== null &&
-    (typeof runner !== "string" || !RUNNER_ID.test(runner))
+    (typeof runner !== "string" || !isRunnerAsked(runner))
   )
     throw invalid(
-      "runner: a runner's id, \"githost\" for its container, or null for the owner's pick",
+      "runner: a runner's id or name, \"githost\" for its container, or null for the owner's pick",
     );
   if (typeof fresh !== "boolean") throw invalid("fresh: true or false");
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
@@ -1165,8 +1169,9 @@ function writeGuide(
 }
 
 /**
- * The last session that ran, if a start asking to resume goes on from it: stopped, on a runner it
- * may use. Starts since that never ran (refused, or given up before their container came) have no
+ * The last session that ran, if a start asking to resume goes on from it: stopped, and resumed only
+ * where the runner the owner picks is the one it ran on (startAs; a runner named by its name is known
+ * only then). Starts since that never ran (refused, or given up before their container came) have no
  * conversation of their own, so they don't stand between the agent and the one it had; nor does one
  * on a person's own machine, which no runner can go on from.
  */
@@ -1182,8 +1187,7 @@ function resumable(
     last.state === "ended" &&
     // Or "stopped, not confirmed: …": its runner stops what's left of it before it takes a job.
     last.endedWhy?.startsWith("stopped") === true &&
-    last.nativeId !== null &&
-    (body.runner === null || body.runner === last.runner)
+    last.nativeId !== null
     ? last
     : undefined;
 }
@@ -1364,12 +1368,6 @@ async function startAs(
         message:
           "This session runs on someone's own machine, so it's renewed there: start a new conversation in Claude Code",
       });
-    if (body.runner !== null && body.runner !== live.runner)
-      throw new HttpError({
-        status: 422,
-        type: "wrong-runner",
-        message: "A renewed session stays on its runner",
-      });
     renewed = live;
   } else if (live === undefined || !asleepOnMachine(live)) {
     // Asleep only for want of budget, and funded since (requireRunnable refused it otherwise): it's
@@ -1380,13 +1378,21 @@ async function startAs(
     resumes = resumable(sql, accountId, body);
   } else resumes = resumable(sql, accountId, body);
   // Asked of the owner whether a runner is named or not: a computer takes only those its list allows,
-  // a resumed or renewed session's included.
+  // a resumed or renewed session's included. One named, by its id or its name, is asked for as named:
+  // the id it is decides whether the renewal stays put and whether the stopped session resumes.
   const { id: runner, container } = await pickRunner(
     access,
     agent,
     by,
-    renewed?.runner ?? resumes?.runner ?? body.runner,
+    body.runner ?? renewed?.runner ?? resumes?.runner ?? null,
   );
+  if (renewed !== undefined && runner !== renewed.runner)
+    throw new HttpError({
+      status: 422,
+      type: "wrong-runner",
+      message: "A renewed session stays on its runner",
+    });
+  if (resumes !== undefined && runner !== resumes.runner) resumes = undefined;
   if (body.size !== undefined && container === null)
     throw new HttpError({
       status: 422,
@@ -2458,11 +2464,25 @@ async function pickRunner(
               " can set ANTHROPIC_API_KEY as a Codespaces secret of " +
               picked.owner,
     });
+  if (!picked.picked && picked.why === "ambiguous")
+    throw new HttpError({
+      status: 422,
+      type: "ambiguous-runner",
+      message:
+        `More than one of this agent's owner's computers is named ${picked.name}: name one by its id (${picked.ids.join(", ")})`,
+    });
   if (!picked.picked && runner !== null)
     throw new HttpError({
       status: 422,
       type: "no-runner",
-      message: "There's no such runner of this agent's owner",
+      message:
+        "There's no runner of this agent's owner by that id or name" +
+        (picked.why !== "unknown"
+          ? ""
+          : picked.runners.length === 0
+            ? `, and none ${by.login} may start agents on`
+            : `. Those ${by.login} may start agents on: ` +
+              picked.runners.map((r) => `${r.name} (${r.id})`).join(", ")),
     });
   if (!picked.picked)
     throw new HttpError({

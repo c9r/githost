@@ -965,7 +965,7 @@ const startAgent: Tool = {
       runner: {
         type: "string",
         description:
-          "A runner's id, or \"githost\" for a container of githost's, to choose it yourself.",
+          "A runner's id or a computer's name, or \"githost\" for a container of githost's, to choose it yourself. Two of your person's computers with the name are refused, with both ids; one that isn't theirs is refused with those you may start on.",
       },
       role: ROLE,
       program: PROGRAM,

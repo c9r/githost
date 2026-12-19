@@ -868,7 +868,7 @@ describe("pick", () => {
     expect((await pick(null)).body).toMatchObject({ id: a.id, live: 0 });
   });
 
-  it("answers a named runner as it stands, and none for one removed", async () => {
+  it("answers a named runner as it stands, and none for one removed, listing those it may start on", async () => {
     await world();
     const a = await register("person", "person", "a");
     const b = await register("person", "person", "b");
@@ -885,8 +885,33 @@ describe("pick", () => {
       "/runners/" + b.id,
       null,
     );
-    expect((await pick(b.id)).body).toEqual({ picked: false, why: "none" });
+    expect((await pick(b.id)).body).toEqual({
+      picked: false,
+      why: "unknown",
+      runners: [{ id: a.id, name: "a" }],
+    });
     expect((await pick(null)).body).toMatchObject({ id: a.id });
+  });
+
+  it("takes a computer by its name, in any case, and refuses a name two share, with both ids", async () => {
+    await world();
+    const studio = await register("person", "person", "Studio laptop");
+    expect((await pick("studio LAPTOP")).body).toMatchObject({
+      picked: true,
+      id: studio.id,
+      name: "Studio laptop",
+    });
+    // An id first: a computer named as another's id is asked for by that id.
+    const named = await register("person", "person", studio.id);
+    expect((await pick(studio.id)).body).toMatchObject({ id: studio.id });
+    expect(named.id).not.toBe(studio.id);
+    const twin = await register("person", "person", "studio laptop");
+    expect((await pick("Studio laptop")).body).toEqual({
+      picked: false,
+      why: "ambiguous",
+      name: "Studio laptop",
+      ids: [studio.id, twin.id].toSorted(),
+    });
   });
 
   /** The pick for the agent, started by `by`. */

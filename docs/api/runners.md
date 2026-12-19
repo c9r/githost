@@ -272,6 +272,10 @@ triggering actor too. All three are null for a start by hand, an agent's lead's 
 as "Started by staleStatus, a rule in githost/program". GitHub has no session to borrow a shape from,
 but a rule's start is a run an event triggered, so it takes a run's names.
 
+`runner` is a runner's id, or one of the owner's computers by its name, in any case: two with that
+name are refused, 422 `ambiguous-runner`, with both ids to choose from, and a runner that's none of
+the owner's is 422 `no-runner`, listing the computers the starter may start agents on.
+
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, its owner
 keeps no Claude credential (a Codespaces secret named `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`,
