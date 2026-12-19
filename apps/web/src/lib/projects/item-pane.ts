@@ -7,8 +7,8 @@
 // redirect (303) back to the view they came from with the panel open, so a reload never posts again.
 //
 // Bounds, in subrequests: the panel's read, beside the view's, is the item (1) and, for an issue or
-// pull request, what it says now (1: the Project keeps no copy of its text); a view with the
-// panel open drops a Load more's cell (its page), so it costs no more than one with it. A write: the
+// pull request, what it says now (1: the Project keeps no copy of its text) and that as HTML (3 at
+// most); a view with the panel open drops a Load more's cell (its page). A write: the
 // directory's number (1), then one PATCH (1); a convert also names the repository in the directory
 // (1), then the convert (1).
 
@@ -20,6 +20,7 @@ import {
   type FramedItem,
   type GridRow,
 } from "@githost/repo/projects";
+import { bodies } from "../repo/collab";
 import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
@@ -52,6 +53,30 @@ export function withoutPane(url: URL): URL {
 export interface Pane extends FramedItem {
   /** What its issue or pull request says now; undefined for a draft, or when it can't be read. */
   readonly text: string | undefined;
+  /** That as HTML; undefined when there's none, or it couldn't be rendered (the text is shown). */
+  readonly html: string | undefined;
+}
+
+/**
+ * An issue's text as its own page shows it, its references read as its repository's. The panel
+ * opens without it: someone may read a repository's issues and not its code, which renders them.
+ */
+async function rendered(
+  s: Services,
+  at: {
+    readonly repoId: number;
+    readonly owner: string;
+    readonly repo: string;
+  },
+  text: string | undefined,
+): Promise<string | undefined> {
+  if (text === undefined || text.trim() === "") return undefined;
+  try {
+    const full = `${at.owner}/${at.repo}`;
+    return (await bodies(s, { repoId: at.repoId, full }, [text]))[0];
+  } catch {
+    return undefined;
+  }
 }
 
 /** The panel's read: the item with the Project's fields; undefined when it isn't there. */
@@ -64,12 +89,14 @@ export async function readPane(
     const got = await onProject(s, "project item", (a) =>
       ProjectsClient.item(a, projectId, itemId),
     );
-    if (contentFacts(got.item.content) === undefined)
-      return { ...got, text: undefined };
+    const facts = contentFacts(got.item.content);
+    if (facts === undefined)
+      return { ...got, text: undefined, html: undefined };
     const texts = await onProject(s, "project item text", (a) =>
       ProjectsClient.texts(a, projectId, [got.item]),
     );
-    return { ...got, text: texts.get(itemId) };
+    const text = texts.get(itemId);
+    return { ...got, text, html: await rendered(s, facts, text) };
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) return undefined;
     throw e;

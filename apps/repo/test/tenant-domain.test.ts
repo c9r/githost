@@ -19,6 +19,7 @@ import * as AuditActs from "../src/tenant/audit-acts.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
@@ -27,6 +28,8 @@ import * as StatusSql from "../src/tenant/status/status-sql.ts";
 import * as Status from "../src/tenant/status/status.ts";
 import type * as Timeline from "../src/tenant/timeline/timeline.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import type * as Directory from "../src/tenant/directory/directory.ts";
+import * as DirectoryOps from "../src/tenant/directory/directory-ops.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
@@ -2516,6 +2519,71 @@ describe("lists", () => {
     expect(bravo?.["createdAt"]).toBe(3000);
   });
 
+  it("reads a filtered page in as many rows however many repositories the owner has", async () => {
+    const out = await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("person")),
+      async (tenant: TenantDomain) => {
+        const context = tenant.initContext();
+        if (context === undefined) throw new Error("no Tenant");
+        const add = (from: number, to: number): void => {
+          for (let i = from; i < to; i++)
+            DirectorySql.putRepo(context.sql, {
+              repoId: 10_000 + i,
+              name: "r" + String(i).padStart(5, "0"),
+              ownerId: A.person,
+              visibility: i % 2 === 0 ? "private" : "public",
+              createdAt: 10_000 + i,
+            });
+        };
+        const exec = context.sql.exec.bind(context.sql);
+        const page = async (
+          narrow: Pick<Directory.ListReposQuery, "privacy" | "fork">,
+        ) => {
+          const cursors: ReturnType<SqlStorage["exec"]>[] = [];
+          Object.defineProperty(context.sql, "exec", {
+            configurable: true,
+            value: (query: string, ...bindings: unknown[]) => {
+              const cursor = exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            },
+          });
+          const answer = await DirectoryOps.listRepos(
+            context,
+            { kind: "all" },
+            {
+              ownerId: A.person,
+              sort: "name",
+              direction: null,
+              cursor: null,
+              limit: 30,
+              ...narrow,
+            },
+            Date.now(),
+          );
+          Reflect.deleteProperty(context.sql, "exec");
+          return {
+            found: answer.repos.length,
+            more: answer.next !== null,
+            read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+          };
+        };
+        const both = async () => ({
+          // Half of them match; none does, so the scan runs to its most (MAX_SCAN) and says there's more.
+          privately: await page({ privacy: "private" }),
+          forks: await page({ fork: true }),
+        });
+        add(0, 2_100);
+        const few = await both();
+        add(2_100, 2_600);
+        return { few, many: await both() };
+      },
+    );
+    expect(out.few.privately).toMatchObject({ found: 30, more: true });
+    expect(out.few.forks).toMatchObject({ found: 0, more: true });
+    expect(out.many).toEqual(out.few);
+  });
+
   it("orders by name case-insensitively by default, newest first by created, and one owner's alone", async () => {
     expect(names(await list(as("person"), "limit=100"))).toEqual([
       "alpha",
@@ -4577,14 +4645,16 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       });
     await invite(A.stranger);
     await invite(A.agent);
-    // To the org too: the world's invitation declined, and stranger invited again.
+    // To the org too, as its People page invites: the world's invitation declined, and stranger
+    // invited again.
     await ok(org(), "DELETE", "/reach/invitations/1", as("stranger"));
-    await ok(org(), "POST", "/reach/invitations", as("person"), {
-      kind: "org",
-      repoId: null,
-      inviteeId: A.stranger,
-      role: "member",
-    });
+    await ok(
+      org(),
+      "PUT",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+      { role: "member" },
+    );
     // The notices wait behind what else the invitations queued.
     for (let i = 0; i < 4; i += 1) await drainOrg();
     // Each Inbox holds the line: a repository's as a slot, to settle on its own queue
@@ -8520,7 +8590,10 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await numbers("&commenterId=" + String(A.member))).toEqual([2]);
     // involves: is the author too.
     expect(await numbers("&involvesId=" + String(A.person))).toEqual([1]);
-    for (const bad of ["&requestedId=x", "&noAssignee=yes"])
+    // user: and org: the repository's owner (orgRepo is the org's).
+    expect(await numbers("&ownerId=" + String(A.org))).toEqual([2, 1]);
+    expect(await numbers("&ownerId=" + String(A.person))).toEqual([]);
+    for (const bad of ["&requestedId=x", "&noAssignee=yes", "&ownerId=0"])
       expect(
         (await call(t, "GET", "/reviews?state=all" + bad, as("person"))).status,
       ).toBe(400);
@@ -12411,6 +12484,8 @@ describe("archived repositories, as the Tenant learns of them", () => {
         env.TenantDomain.getByName(t()),
         async (instance: TenantDomain, state: DurableObjectState) => {
           await state.storage.deleteAlarm();
+          // A wake holds nothing of the queue, nor of the alarm this deleted.
+          QueueSql.forget(state.storage.sql);
           Reflect.set(instance, "context", undefined);
           instance.initContext();
         },

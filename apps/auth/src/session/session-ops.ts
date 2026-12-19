@@ -503,7 +503,8 @@ function recompact(context: Account.Context): void {
  * What stopped the agent that nobody chose, and what it's about, or null while it works, rests with
  * nothing against it, or was stopped by someone. Its home counts the agents stopped by one thing
  * together, so `about` is the one thing that would put it right (MECHANISMS.md "Home"). A budget
- * above it is known spent here by what it refused: its last turn, or a wake (`heldAt`).
+ * above it is known spent here by what it refused: its last turn, or a wake (`heldAt`). Its own being
+ * spent is enough by itself, with a session still open or none yet: no call of its goes until it's funded.
  */
 function stoppedOf(
   context: Account.Context,
@@ -516,24 +517,34 @@ function stoppedOf(
   const session =
     SessionSql.selectOpen(sql, accountId) ??
     SessionSql.selectNewest(sql, accountId);
-  if (session === undefined) return null;
   // Its person closed it on their own machine: that's how such a run is over, not a stop.
-  if (session.state === "ended" && session.endedWhy === ENDED_THERE)
+  if (session?.state === "ended" && session.endedWhy === ENDED_THERE)
     return null;
   const budgetId = LedgerSql.selectFrom(sql, accountId);
   const spentAt =
     budgetId === accountId
       ? Ledger.spentAt(LedgerSql.booksOf(context))
       : heldAt;
-  const ending = Ending.endingOf({
-    state: session.state,
-    endedWhy: session.endedWhy,
-    wakeRefused: session.wakeRefused,
-    waitsUntil: session.waitsUntil,
-    exhausted: spentAt !== null,
-    by: null,
-  });
-  if (ending === null || !Ending.folds(ending.cause)) return null;
+  const ending =
+    session === undefined
+      ? null
+      : Ending.endingOf({
+          state: session.state,
+          endedWhy: session.endedWhy,
+          wakeRefused: session.wakeRefused,
+          waitsUntil: session.waitsUntil,
+          exhausted: spentAt !== null,
+          by: null,
+        });
+  if (ending === null && budgetId === accountId && spentAt !== null)
+    return {
+      cause: "budget",
+      about: budgetAbout(context, budgetId),
+      since: spentAt,
+      until: null,
+    };
+  if (session === undefined || ending === null || !Ending.folds(ending.cause))
+    return null;
   return {
     cause: ending.cause,
     about: aboutOf(context, session, ending.cause, budgetId),
@@ -543,6 +554,29 @@ function stoppedOf(
         : (session.endedAt ?? session.since),
     until: ending.until,
   };
+}
+
+/** Who a spent budget waits on: the account whose it is, or for its own, whoever last gave it money, or made it. */
+function budgetAbout(
+  context: Account.Context,
+  budgetId: number | undefined,
+): Ingest.AgentStopped["about"] {
+  const { accountId } = context.entity;
+  const account = (id: number): Ingest.AgentStopped["about"] => ({
+    kind: "account",
+    id: String(id),
+  });
+  if (budgetId !== undefined && budgetId !== accountId)
+    return account(budgetId);
+  const given = LedgerSql.booksOf(context).money.findLast(
+    (e) => e.agentId === accountId && e.microUsd > 0,
+  );
+  return account(
+    given?.otherId ??
+      given?.byId ??
+      AgentsSql.selectTree(context.sql, accountId)?.creatorId ??
+      accountId,
+  );
 }
 
 /** The one thing that would put a stop right. */
@@ -559,19 +593,7 @@ function aboutOf(
   });
   switch (cause) {
     case "budget":
-      // Its own share spent: whoever last gave it money, or made it.
-      if (budgetId === undefined || budgetId === accountId) {
-        const given = LedgerSql.booksOf(context).money.findLast(
-          (e) => e.agentId === accountId && e.microUsd > 0,
-        );
-        return account(
-          given?.otherId ??
-            given?.byId ??
-            AgentsSql.selectTree(context.sql, accountId)?.creatorId ??
-            accountId,
-        );
-      }
-      return account(budgetId);
+      return budgetAbout(context, budgetId);
     case "limit":
       // No session says which Claude login it's on, only whose: githost's own container runs on its
       // owner's key, Remote Control on the login of the person it answers to, a computer on its own.
@@ -4168,24 +4190,23 @@ async function wakeFromQueue(
 function keepRest(
   context: Account.Context,
   live: Session.Ref,
-  rest: Omit<Session.Rest, "wakeMessage">,
+  rest: Session.Rest,
 ): void {
   const { sql } = context;
   const before = GoalSql.selectRest(sql, live);
-  const same = (of: Omit<Session.Rest, "wakeMessage">): string =>
+  const same = (of: Session.Rest): string =>
     JSON.stringify([of.as, of.on, of.personOnly, of.wakeAt]);
   if (before !== null && same(before) === same(rest)) return;
-  if (before !== null && before.wakeMessage !== null)
-    QueueSql.delete(sql, { messageId: before.wakeMessage });
-  const wakeMessage =
-    rest.wakeAt === null
-      ? null
-      : QueueSql.enqueue(
-          sql,
-          { type: "session/rested", session: live.id, wakeAt: rest.wakeAt },
-          { priority: Queue.PRIORITY_FOREGROUND, scheduled: rest.wakeAt },
-        ).messageId;
-  GoalSql.setRest(sql, live, { ...rest, wakeMessage });
+  const wake = (wakeAt: number) =>
+    ({ type: "session/rested", session: live.id, wakeAt }) as const;
+  const was = before?.wakeAt ?? null;
+  if (was !== null && was !== rest.wakeAt) QueueSql.delete(sql, wake(was));
+  if (rest.wakeAt !== null)
+    QueueSql.enqueue(sql, wake(rest.wakeAt), {
+      priority: Queue.PRIORITY_FOREGROUND,
+      scheduled: rest.wakeAt,
+    });
+  GoalSql.setRest(sql, live, rest);
 }
 
 /**
@@ -4567,8 +4588,10 @@ function sessionHeard(
   context.storage.transactionSync(() => {
     SessionSql.noteHeard(context.sql, accountId, body.at);
     const live = SessionSql.selectLive(context.sql, accountId);
-    if (live !== undefined && SessionSql.markHeard(context.sql, live))
+    if (live !== undefined && SessionSql.markHeard(context.sql, live)) {
+      SessionSql.logUnheard(live.unheardAt, body.at, "listen");
       recompact(context);
+    }
   });
 }
 

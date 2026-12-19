@@ -102,9 +102,13 @@ const seconds = (ms: number): number => Math.floor(ms / 1000);
 
 /**
  * An anonymous caller's state, from the limiter's yes or no (`ok`): it counts nowhere we can read,
- * so only the limit, the window's end and, on a refusal, nothing remaining are known.
+ * so only the limit (AnonLimiter's, or the one it was charged to), the window's end and, on a refusal, nothing remaining are known.
  */
-function anonymousRate(ok: boolean, now: number): RateState {
+function anonymousRate(
+  ok: boolean,
+  now: number,
+  anonLimit = ANON_LIMIT,
+): RateState {
   const s = seconds(now);
   const reset = s - (s % ANON_PERIOD_S) + ANON_PERIOD_S;
   const bucket = (limit: number) => ({
@@ -114,7 +118,7 @@ function anonymousRate(ok: boolean, now: number): RateState {
     reset,
   });
   return {
-    core: bucket(ANON_LIMIT),
+    core: bucket(anonLimit),
     graphql: bucket(0),
     web: bucket(0),
     resource: "core",

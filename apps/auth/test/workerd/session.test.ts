@@ -28,7 +28,7 @@ import {
   runInDurableObject,
   SELF,
 } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
@@ -1577,11 +1577,11 @@ describe("an agent revoked or retired while its session runs", () => {
         },
         { priority: Queue.PRIORITY_FOREGROUND },
       );
-      const held = QueueSql.claim(c.sql, Date.now());
+      const held = QueueSql.claim(c.sql, Date.now()).claimed;
       if (held?.type !== "billing/stripe") throw new Error("not claimed");
-      QueueSql.release(c.sql, held, {
-        heldUntil: Date.now() + 6 * HOUR_MS,
-        ran: true,
+      QueueSql.hold(c.sql, held, {
+        until: Date.now() + 6 * HOUR_MS,
+        attempts: 12,
       });
     });
     const answer = await call(
@@ -1606,7 +1606,7 @@ describe("an agent revoked or retired while its session runs", () => {
           .map((r) => [r.type, r.heldUntil !== null, r.scheduled > now]),
       ),
     ).toEqual([
-      ["billing/stripe", true, false],
+      ["billing/stripe", true, true],
       ["session/stop", false, true],
     ]);
   });
@@ -3408,15 +3408,16 @@ describe("a session asleep on its owner's Claude limit", () => {
     expect(await heard()).toHaveLength(2);
     // Heard of only once the limit had reset: it's woken in a minute, however often that's said.
     await move(moveOf(id, 6, "running"));
-    const waits = async (): Promise<number> =>
-      await runInDurableObject(
-        stubOf("agent"),
-        (_i, state) =>
-          state.storage.sql
-            .exec("SELECT 1 FROM actor_queue WHERE type = 'session/waited'")
-            .toArray().length,
+    // One wake is queued, whatever the waits: when it last comes, a later wait joining an earlier one's.
+    const wakesAt = async (): Promise<unknown[]> =>
+      await runInDurableObject(stubOf("agent"), (_i, state) =>
+        state.storage.sql
+          .exec<{ at: number }>(
+            "SELECT COALESCE(latest, scheduled) AS at FROM actor_queue WHERE type = 'session/waited'",
+          )
+          .toArray()
+          .map((r) => r.at),
       );
-    const waiting = await waits();
     const late = Date.now();
     await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
     const wait = await runInDurableObject(
@@ -3434,7 +3435,7 @@ describe("a session asleep on its owner's Claude limit", () => {
     await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
     await move(moveOf(id, 8, "asleep", { until: late - 5_000 }));
     expect(await newest()).toMatchObject({ waitsUntil: wait });
-    expect(await waits()).toBe(waiting + 1);
+    expect(await wakesAt()).toEqual([wait]);
     // A why is no wait.
     await move(moveOf(id, 9, "running"));
     await move(
@@ -3943,6 +3944,51 @@ describe("the wake check", () => {
       Money.spent(c, 1);
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+  });
+
+  it("logs how long a session went unheard, and what ended it, once each", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const markedAt = (): Promise<number> =>
+      inAccount(AGENT, (c) => {
+        const at = SessionSql.selectLive(c.sql, AGENT)?.unheardAt;
+        if (at === undefined || at === null) throw new Error("not marked");
+        return at;
+      });
+    const take = async (at: number): Promise<void> => {
+      await call(
+        AGENT,
+        await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+        "POST",
+        "/session/heard",
+        { at },
+      );
+    };
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const lines = (): unknown[] =>
+      info.mock.calls.filter((c) => c[0] === "session/unheard: cleared");
+    try {
+      await wakeCheck({ at: 1001 });
+      const end = (await markedAt()) + 90_000;
+      await take(end);
+      // Nothing is marked now, so a second take says nothing.
+      await take(end + 1);
+      expect(lines()).toEqual([
+        ["session/unheard: cleared", { ms: 90_000, cleared: "listen" }],
+      ]);
+
+      await wakeCheck({ at: end + 2 });
+      await markedAt();
+      await move(moveOf(id, 2, "asleep"));
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toMatchObject([
+        "session/unheard: cleared",
+        { cleared: "asleep" },
+      ]);
+    } finally {
+      info.mockRestore();
+    }
   });
 });
 
@@ -4659,6 +4705,42 @@ describe("the owner's list", () => {
     expect(await runsTold()).toHaveLength(said);
     await move(moveOf(id, 3, "running"));
     expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
+  });
+
+  it("says its own spent budget stops it before its first session and while one is open, until it's funded or someone stops it", async () => {
+    await world();
+    const money = (change: (c: Account.Context) => void) =>
+      inAccount(AGENT, (c) => {
+        change(c);
+        c.storage.transactionSync(() => {
+          SessionOps.restop(c);
+        });
+      });
+    const budget = {
+      stopped: {
+        cause: "budget",
+        about: { kind: "account", id: String(ACCOUNTS.person) },
+        until: null,
+      },
+    };
+    await money((c) => {
+      Money.given(c, 5);
+      Money.spent(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "none", ...budget });
+    await money((c) => {
+      Money.given(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "none", stopped: null });
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await money((c) => {
+      Money.spent(c, 5);
+    });
+    expect(await lastRun()).toMatchObject({ state: "running", ...budget });
+    // Someone stopped it: that's what it waits on now, and they chose it.
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await lastRun()).toMatchObject({ state: "none", stopped: null });
   });
 
   it("has each agent it already had tell its home its run and spend, once, from the owner's next wake", async () => {

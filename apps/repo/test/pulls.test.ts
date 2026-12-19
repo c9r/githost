@@ -1,6 +1,7 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import * as ActsSql from "../src/acts/acts-sql.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type {
   CodeAction,
   CodeActions,
@@ -20,13 +21,16 @@ import type * as Issues from "../src/issues/issues.ts";
 import * as Pulls from "../src/pulls/pulls.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
 import * as Path from "../src/merge-queue/merge-queue-path.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
+import * as Protection from "../src/protection/protection.ts";
 import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import { destKey } from "../src/replication/replication.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import * as Rules from "./fixtures/rules.ts";
 import {
   AGENT,
   OTHER,
@@ -48,6 +52,8 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
 const D = "d".repeat(40);
+/** Rows one listed pull's status may read, its list row included (GET /pulls?status=true). */
+const MAX_STATUS_ROWS = 60;
 
 /** A pending comment's new text, naming no one. */
 function drafted(body: string): {
@@ -2666,5 +2672,94 @@ describe("pulls: whose move it is, as the Tenant hears it", () => {
     });
     expect(out.before).toBe("reviewers");
     expect(out.after).toBe("author");
+  });
+});
+
+describe("pulls: a list by number, with each pull's status", () => {
+  /** `sql`, its cursors kept, so the rows they read can be summed. */
+  const counted = (
+    sql: SqlStorage,
+  ): { sql: SqlStorage; rows: () => number } => {
+    const cursors: { readonly rowsRead: number }[] = [];
+    return {
+      sql: new Proxy(sql, {
+        get(target, key) {
+          if (key !== "exec")
+            return Reflect.get(target, key, target) as unknown;
+          return (query: string, ...values: unknown[]) => {
+            const cursor = target.exec(query, ...values);
+            cursors.push(cursor);
+            return cursor;
+          };
+        },
+      }),
+      rows: () => cursors.reduce((n, c) => n + c.rowsRead, 0),
+    };
+  };
+  const statusOf = (access: Repo.ContextAccess, numbers: readonly number[]) => {
+    const meter = counted(access.context.sql);
+    const on = {
+      ...access,
+      context: { ...access.context, sql: meter.sql },
+    };
+    const page = PullsSql.list(
+      meter.sql,
+      1001,
+      { numbers, state: "all", status: true },
+      30,
+    );
+    const status = MergeOps.listedStatus(on, page.items, true);
+    return { page, status, rows: meter.rows() };
+  };
+
+  it("answers those pulls alone, and reads the same rows whatever else is there", async () => {
+    const out = await withCollab((access) => {
+      const first = open(access, "one");
+      const second = open(access, "two", true);
+      const before = statusOf(access, [first.number, second.number]);
+      for (let i = 0; i < 40; i++) open(access, "more-" + String(i));
+      const after = statusOf(access, [first.number, second.number]);
+      return { first, second, before, after };
+    });
+    expect(out.after.page.items.map((p) => p.number)).toEqual([
+      out.second.number,
+      out.first.number,
+    ]);
+    expect(out.after.page.counts).toEqual({ open: 2, closed: 0 });
+    expect(
+      out.after.status.map((s) => [s.mergeableState, s.decision, s.rule]),
+    ).toEqual([
+      ["draft", null, null],
+      ["unknown", null, null],
+    ]);
+    expect(out.after.status[0]).toMatchObject({
+      autoMerge: null,
+      rollup: { checkRunsTotal: 0, statusesTotal: 0, checks: [], next: null },
+      verdicts: { items: [], total: 0 },
+    });
+    expect(out.after.rows).toBe(out.before.rows);
+    // About what one pull costs, twice: the budget beside the read it holds.
+    expect(out.after.rows).toBeLessThanOrEqual(MAX_STATUS_ROWS * 2);
+  });
+
+  it("says what the reviews come to where the base's rule requires one", async () => {
+    const out = await withCollab((access) => {
+      const pull = open(access);
+      Rules.put(access.context.sql, "main", Protection.MIGRATED, OWNER, T0);
+      const before = MergeOps.standing(access, pull.number);
+      PullsOps.submitReview(
+        access,
+        acting(OTHER, "write"),
+        pull.number,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      return { before, after: MergeOps.standing(access, pull.number) };
+    });
+    expect(out.before).toMatchObject({
+      decision: "review_required",
+      rule: { strict: false, approvals: 1 },
+    });
+    expect(out.after.decision).toBe("approved");
   });
 });

@@ -15,6 +15,9 @@ const at = (login: string) => `<a class="user-mention">@${login}</a>`;
 </figure>
 <style>
   .overlap { margin: 0; }
+  /* The comment keeps the space under its text that this picture was composed with; elsewhere a
+     comment ends at its last line (content.css). */
+  .one :global(.body-md > :last-child) { margin-bottom: var(--space-4); }
   @media (min-width: 44rem) { .overlap > div { zoom: 0.85; } }
   .overlap :global(.merge-box) { box-shadow: var(--shadow-card); }
   /* Of everything the box weighs, the row this is about. */

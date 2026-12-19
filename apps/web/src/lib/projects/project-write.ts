@@ -373,24 +373,42 @@ async function add(
   }
 }
 
-/** A date field, made: the roadmap uses it from the next read, so it says what to do next. */
-async function newField(
+/** A roadmap's date fields, made: it uses them from the next read, so it says what to do next. */
+async function newFields(
   s: Services,
   projectId: number,
   form: FieldForm,
 ): Promise<Outcome> {
-  await onProject(s, "project field create", (a) =>
-    ProjectsClient.createField(a, projectId, {
-      name: form.name,
-      dataType: "DATE",
-      options: [],
-      iteration: null,
-    }),
-  );
+  const made: string[] = [];
+  // One after the other (two at most), so they're in the order the form names them.
+  for (const name of form.names) {
+    try {
+      await onProject(s, "project field create", (a) =>
+        ProjectsClient.createField(a, projectId, {
+          name,
+          dataType: "DATE",
+          options: [],
+          iteration: null,
+        }),
+      );
+    } catch (e) {
+      const first = made[0];
+      if (first === undefined || !(e instanceof HttpError) || e.status >= 500)
+        throw e;
+      return refused(
+        `Added the date field “${first}”, but not “${name}”: ${e.message.replace(/\.$/, "")}.`,
+      );
+    }
+    made.push(name);
+  }
+  const names = made.map((n) => `“${n}”`).join(" and ");
   return {
     kind: "added",
     item: undefined,
-    said: `Added the date field “${form.name}”. Give an item a date on its row.`,
+    said:
+      made.length === 1
+        ? `Added the date field ${names}. Give an item a date on its row.`
+        : `Added the date fields ${names}. Give an item its dates on its row.`,
     undo: undefined,
   };
 }
@@ -550,6 +568,16 @@ async function viewWrite(
     );
     return said(href.with({}), `Renamed the view “${view.name}”.`);
   }
+  if (form.op === "view-move") {
+    // Saved at once, as GitHub's: the order is the Project's, not an unsaved change of this view.
+    const { view } = await onProject(s, "project view move", (a) =>
+      ProjectsClient.patchView(a, projectId, form.view, {
+        ...PATCH_NONE,
+        after: { viewNumber: form.after },
+      }),
+    );
+    return said(href.with({}), `Moved the view “${view.name}”.`);
+  }
   if (form.op === "view-delete") {
     const { view } = await onProject(s, "project view delete", (a) =>
       ProjectsClient.deleteView(a, projectId, n),
@@ -635,7 +663,7 @@ export async function projectWrite(
           : form.op === "set"
             ? await set(s, found.id, form)
             : form.op === "field"
-              ? await newField(s, found.id, form)
+              ? await newFields(s, found.id, form)
               : form.op === "add"
                 ? await add(s, found.id, form)
                 : refused("Nothing changed: the form names no view.");

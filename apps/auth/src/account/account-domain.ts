@@ -13,7 +13,10 @@
 // writes on (initContext reassigns the entity), and its writes run in the synchronous stretch that
 // follows, so no write rests on a read from before an await.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
@@ -56,6 +59,7 @@ import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as GoalDomain from "../goal/goal-domain.ts";
+import * as PageDomain from "../page/page-domain.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as MachineDomain from "../machine/machine-domain.ts";
@@ -76,6 +80,7 @@ import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -131,6 +136,7 @@ class AccountDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Account", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -148,12 +154,13 @@ class AccountDomain extends DurableObject<Env> {
   }
 
   /** The actor queue's drain: one message at a time, each within what the invocation has left. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     let left = alarmSubrequests();
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "account:" + context.selfName,
         receive: async (access, message) => {
           left -= AccountActor.policies[message.type].cost;
@@ -167,17 +174,6 @@ class AccountDomain extends DurableObject<Env> {
     } finally {
       await QueueOps.scheduleNextAlarm(context, Date.now());
     }
-  }
-
-  /** This object's name, `a<accountId>`: the one it was reached by. */
-  self(): string {
-    const name = this.ctx.id.name;
-    if (name === undefined)
-      throw new HttpError({
-        status: 500,
-        message: "An Account is reached by name",
-      });
-    return name;
   }
 
   /**
@@ -199,7 +195,7 @@ class AccountDomain extends DurableObject<Env> {
       env: this.env,
       storage: this.ctx.storage,
       sql: this.ctx.storage.sql,
-      selfName: this.self(),
+      selfName: Account.objectName(entity),
       entity,
       activeStream: undefined,
       rate: RateLimitMemory.empty(),
@@ -350,6 +346,8 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
+      case "GET /page":
+        return await PageDomain.getPage(access, url);
       case "GET /tree":
         return await AgentsDomain.getTree(access);
       case "POST /revoke":
@@ -677,7 +675,7 @@ class AccountDomain extends DurableObject<Env> {
   async construct(request: Request, rid: string): Promise<Response> {
     if (this.initContext() !== undefined) throw exists();
     const body = AccountOps.parseCreateBody(await AccountOps.readJson(request));
-    if (Account.objectName(body) !== this.self())
+    if (!isNamed(this.env.AccountDomain, this.ctx.id, Account.objectName(body)))
       throw new HttpError({
         status: 400,
         type: "wrong-account",
@@ -803,10 +801,7 @@ class AccountDomain extends DurableObject<Env> {
    * isSiteAdminReading); the public view to anyone else.
    */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
-    const full =
-      AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdminReading(access));
+    const full = await AccountOps.readsWhole(access);
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(
