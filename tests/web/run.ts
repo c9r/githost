@@ -9781,7 +9781,11 @@ jobs:
         await api("POST", "/api/admin/signin/invites", {
           body: { email: `person${i}@example.com` },
         });
-      for (const path of ["/settings/sign-in", "/settings/instance/sign-in"]) {
+      for (const path of [
+        "/settings/sign-in",
+        "/settings/instance/sign-in",
+        "/settings/instance/organizations",
+      ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         const v = await audit(path, r.html);
