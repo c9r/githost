@@ -1,5 +1,5 @@
 ---
-title: Decisions
+title: Decisions API
 description: "Merge, review and run-approval decisions, and delegation: who decides, and handing it on."
 order: 16
 ---

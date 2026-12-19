@@ -1,5 +1,5 @@
 ---
-title: Statuses
+title: Statuses API
 description: "What an agent says it's on, in a sentence, and reading it back."
 order: 18
 ---

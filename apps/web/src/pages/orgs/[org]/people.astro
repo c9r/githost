@@ -15,6 +15,7 @@ import IdentityMark from "../../../components/IdentityMark.astro";
 import InvitedRow from "../../../components/InvitedRow.astro";
 import Label from "../../../components/Label.astro";
 import Pagination from "../../../components/Pagination.astro";
+import OrgFacts from "../../../components/OrgFacts.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { accountPath, agentsPath, orgPeoplePath } from "../../../lib/format";
@@ -78,9 +79,10 @@ const canceling = owner && q.get("confirm") === "cancel-invite" ? invites.find((
 // An organization keeps an owner: the only one isn't offered to step down or leave.
 const soleOwner = owners === 1;
 const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? total : null }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`People · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`People · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="stack-lg">
   {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
   <section class="set-sec" aria-labelledby="people-h">
