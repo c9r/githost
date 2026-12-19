@@ -6439,7 +6439,52 @@ describe("an organization whose owners can't all act", () => {
     ]);
   });
 
-  it("names nobody who couldn't act either, and takes no caller but api's administrator", async () => {
+  it("takes web's administrator as api's, on their own seal, for naming an owner and telling the directory, and nothing else", async () => {
+    const web: Caller = {
+      kind: "service",
+      iss: "web",
+      purpose: "admin",
+      for: null,
+      on: "stranger",
+    };
+    expect((await call(t(), "PUT", owner(A.stranger), web)).status).toBe(409);
+    await revoke(A.person);
+    for (const [method, path] of [
+      ["PUT", member(A.stranger) + "/restore"],
+      ["DELETE", member(A.member)],
+      ["GET", "/audit"],
+    ] as const)
+      expect(
+        (
+          await call(
+            t(),
+            method,
+            path,
+            web,
+            method === "PUT" ? { role: "member" } : null,
+          )
+        ).status,
+        path,
+      ).toBe(401);
+    await ok(t(), "POST", "/reach/owners/tell", web);
+    expect(await ownersTold()).toEqual([A.person]);
+    expect(await ok(t(), "PUT", owner(A.stranger), web)).toMatchObject({
+      accountId: A.stranger,
+      role: "owner",
+    });
+    // The log names them, and says they did it as an administrator.
+    const log = (await ok(
+      t(),
+      "GET",
+      "/audit?why=no-owner",
+      as("stranger"),
+    )) as Audit.Page;
+    // Naming them owner also took back their open invitation, in the same act.
+    expect(log.entries).toHaveLength(2);
+    expect(log.entries.every((e) => e.entry.admin)).toBe(true);
+  });
+
+  it("names nobody who couldn't act either, and takes no caller but an administrator's", async () => {
     await revoke(A.person);
     await revoke(A.member);
     for (const id of [A.member, A.orgAgent, A.org, 987_654])

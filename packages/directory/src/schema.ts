@@ -20,6 +20,7 @@ export const DIRECTORY_MIGRATIONS = [
   "0015-agent-ids-int.sql",
   "0016-org-owners.sql",
   "0017-project-list-orders.sql",
+  "0018-project-counts.sql",
 ] as const;
 export const FACTS_MIGRATIONS = [
   "0001-facts.sql",
