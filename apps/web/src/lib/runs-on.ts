@@ -162,3 +162,28 @@ export function postedRunsOn(form: FormData): PostedRunsOn {
         : null;
   return { model, effort, wrong };
 }
+
+/** What an agent's grant lets it start agents on (#236): null in either for any. */
+export interface StartsOn {
+  readonly models: readonly string[] | null;
+  readonly effortMax: string | null;
+}
+
+/** A list in words: "a", "a and b", "a, b and c". */
+const listed = (items: readonly string[]): string =>
+  items.length <= 1
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`;
+
+/**
+ * The header's line for what its grant lets it start agents on: "Can start agents on Sonnet 5.5 and
+ * Haiku 5.5, up to high effort." Null where its grant limits neither.
+ */
+export function startsOnWords(on: StartsOn | null): string | null {
+  if (on === null || (on.models === null && on.effortMax === null)) return null;
+  const effort = on.effortMax === null ? "" : `up to ${on.effortMax} effort`;
+  if (on.models === null) return `Can start agents ${effort}.`;
+  if (on.models.length === 0) return "Can't start agents on any model.";
+  const models = `on ${listed(on.models.map(modelLabel))}`;
+  return `Can start agents ${models}${effort === "" ? "" : `, ${effort}`}.`;
+}
