@@ -291,7 +291,7 @@ const card = (path: string): Card => {
   return c;
 };
 const stop = async (n: Name, session: string): Promise<void> => {
-  await api("POST", `/api/v3/users/${login(n)}/sessions/${session}/stop`);
+  await api("POST", `/api/v3/users/${login(n)}/sessions/${session}/cancel`);
   await answer({ kept: [] });
 };
 
