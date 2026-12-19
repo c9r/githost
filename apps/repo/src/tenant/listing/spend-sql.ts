@@ -305,7 +305,9 @@ const team = (t: Total, day: number): Window =>
  * listing-spend-row/2: the rows a day (agent_spend, account 0 the team's) become each agent's window
  * ending today. What's older than DAYS days was the step's to let go. agent_spend stays, unwritten from
  * here, so code from before this can still read what was spent up to it; a later migration drops it
- * once the carry is checked against real Tenants.
+ * once the carry is checked against real Tenants. Rolled back past this and forward again, what older
+ * code added to agent_spend meanwhile isn't carried, since this has run: a few minutes' spend missing
+ * from the nine days, which is acceptable for what Home shows (each agent's own usage keeps it whole).
  */
 function carry(storage: DurableObjectStorage): void {
   const { sql } = storage;
