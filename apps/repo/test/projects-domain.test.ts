@@ -16,6 +16,7 @@ import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
+import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { declared, rowsOf } from "./rows-of.ts";
@@ -1863,6 +1864,17 @@ describe("its items follow their issues", () => {
     expect(
       (await ok(contains(owner, "repoId=" + String(repo.id) + "&numbers="))).numbers,
     ).toEqual([]);
+    // Within the rows it declares: a batch's numbers, found by the index on (repo_id, number).
+    const used = await rowsOf(P, () =>
+      contains(
+        owner,
+        `repoId=${String(repo.id)}&numbers=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}`,
+      ),
+    );
+    console.log("CONTAINS-ROWS", JSON.stringify(used));
+    const most = declared(PROJECTS_ROUTES, "GET", "/items/contains");
+    expect(used.read).toBeLessThanOrEqual(most.read);
+    expect(used.written).toBe(0);
 
     // A member reads the Project and not the private repository: nothing about its issues.
     expect(await contains(await sealOf(MEMBER), asked)).toEqual({
