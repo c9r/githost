@@ -223,6 +223,8 @@ const parts = dir === "" ? [] : dir.split("/");
         const bar = shown?.querySelector("progress");
         const said = shown?.querySelector<HTMLElement>(".up-sent");
         if (shown) shown.hidden = false;
+        // Said from the start, so the row reads as under way before the first progress event.
+        if (said) said.textContent = `${size(0)} of ${size(f.size)}`;
         const x = new XMLHttpRequest();
         x.open("POST", sendTo);
         x.responseType = "json";
