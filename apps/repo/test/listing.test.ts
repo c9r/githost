@@ -1983,6 +1983,58 @@ describe("the owner's listing row", () => {
     });
   });
 
+  it("keeps the goal it was set, its claim and its last call, for who reads the agent", async () => {
+    const goal = {
+      type: "account/goal",
+      accountId: AGENT,
+      state: "working",
+      sentence: "Keep main green",
+      setBy: A.person,
+      setAt: 11,
+      claim: null,
+      lastCall: null,
+    } as const;
+    const evidence = [{ kind: "check_run", ref: "mona/site#7" }] as const;
+    const lastCall = {
+      verdict: "not_yet",
+      by: A.person,
+      at: 13,
+      reason: "One is red.",
+      evidence,
+    } as const;
+    await deliver(AGENT, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 10,
+        accountId: AGENT,
+        login: "mona/mona-bot",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "",
+      },
+      { ...goal, seq: 2, at: 11 },
+      {
+        ...goal,
+        seq: 3,
+        at: 12,
+        state: "says_done",
+        claim: { at: 12, evidence },
+      },
+    ]);
+    const row = () => within((sql) => ListingSql.select(sql, AGENT));
+    const { type: _t, accountId: _a, ...held } = goal;
+    expect(await row()).toMatchObject({
+      held: { ...held, state: "says_done", claim: { at: 12, evidence } },
+      changedAt: 12,
+    });
+    await deliver(AGENT, [{ ...goal, seq: 4, at: 13, lastCall }]);
+    expect(await row()).toMatchObject({
+      held: { ...held, lastCall },
+      changedAt: 13,
+    });
+  });
+
   it("says which of an organization's agents start from someone who left it", async () => {
     const org = env.TenantDomain.getByName("t" + String(A.org));
     const send = async (

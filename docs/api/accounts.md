@@ -276,7 +276,8 @@ it; a retired one's can't (`409`).
 ### An agent's goal
 
 An agent has one goal at a time. It belongs to the agent, so it stays when a session ends, and the next
-session starts on it. Whoever may start the agent sets it; the agent never sets its own.
+session starts on it. Whoever may start the agent sets it; the agent never sets its own. By tool, these are
+[`set_goal`, `goal_done` and `answer_goal`](mcp.md#supervising-your-reports).
 
 |                                  |                                                                                                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
