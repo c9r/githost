@@ -3144,6 +3144,16 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(open, /issues\/csv\/quoting\.md/);
     assert.match(open, /Backslash escapes/);
+    // A file whose commit names someone else was pushed by Ada, not opened by them.
+    const words = open.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(
+      words,
+      /Backslash escapes.{0,120}pushed .{0,40}by .{0,20}ada ?, its commit naming Lin Q\./,
+    );
+    assert.match(
+      words,
+      /Quote-aware fields.{0,120}opened .{0,40}by .{0,20}ada/,
+    );
     assert.doesNotMatch(open, /Skip a BOM/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
     // The label menu lists repo's labels, and the milestone menu its milestones of both states.
@@ -3482,6 +3492,29 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an issue file whose commit names someone else says who pushed it, never that they opened it", async () => {
+    const r = await fetch(`${base}/acceptance/atlas/issues/roadmap.md`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const page = await r.text();
+    // A comment a CI job pushed is by its bot, which has no page to link.
+    assert.match(
+      page,
+      /github-actions\[bot\][\s\S]{0,400}?commented[\s\S]*?The nightly build passed\./,
+    );
+    assert.doesNotMatch(page, /agents\/github-actions/);
+    const said = page
+      .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    assert.match(
+      said,
+      /ada pushed this .{0,60}its commit names Lin Q\. as author/,
+    );
+    assert.match(said, /Its commit names Lin Q\. as author\./);
+    assert.doesNotMatch(said, /opened this/);
+  });
+
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
     const at = `${base}/acceptance/atlas/issues/csv/quoting.md`;
     const page = await (
@@ -3496,6 +3529,8 @@ void describe("server rendering", () => {
       page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
       /opened this .{0,40}· 1 comment\b/,
     );
+    // Its commit names Ada's own login: no one else to name.
+    assert.doesNotMatch(page, /as author/);
     // The opening's unticked box, in its label, with its Convert to issue form after it.
     assert.match(
       page,
