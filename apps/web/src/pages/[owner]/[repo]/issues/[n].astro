@@ -28,7 +28,7 @@ import SideSubscribe from "../../../../components/collab/SideSubscribe.astro";
 import SideParticipants from "../../../../components/collab/SideParticipants.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf, type IssueEvent, heardBy } from "../../../../lib/collab";
-import { after, failure, issueAction, refusedDependency, type RefusedDependency } from "../../../../lib/collab-forms";
+import { after, failure, issueAction, refusedRelationship, type RefusedRelationship } from "../../../../lib/collab-forms";
 import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { bodies, dependenciesOf, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
@@ -62,7 +62,7 @@ const place = { repoId: found.repoId, full: repo.name };
 
 // A relationship refused as it was typed (a number that isn't an issue here, say) is said beside its
 // field, with what was typed: the POST is answered with the page (docs/contributing/ui.md).
-let refusedDep: RefusedDependency | null = null;
+let refusedDep: RefusedRelationship | null = null;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
@@ -77,7 +77,7 @@ if (Astro.request.method === "POST") {
       Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "issues", detail: repo, openPulls: found.openPulls } };
       return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));
     }
-    refusedDep = refusedDependency(form, e);
+    refusedDep = refusedRelationship(form, e);
     if (refusedDep === null) return Astro.redirect(after(here, { failed: failure(e) }), 303);
     Astro.response.status = 422;
   }
@@ -236,12 +236,12 @@ const open = issue.state === "open";
       <div class="conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
-          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} imported={issue.imported_from === undefined ? undefined : { from: issue.imported_from, commits: commitPath(name, "") }} />
+          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} via={issue.via ?? undefined} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} imported={issue.imported_from === undefined ? undefined : { from: issue.imported_from, commits: commitPath(name, "") }} />
           <ol class="conv-list" data-more-list="timeline">
             {timeline.map((x) => "more" in x ? (
               <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
             ) : ((it, chunk) => it.k === "comment" ? (
-              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} heard={heardBy(it.c, Astro.locals.me?.name ?? null)} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} heard={heardBy(it.c, Astro.locals.me?.name ?? null)} user={it.c.user} forWhom={owners.get(it.c.user.login)} via={it.c.via ?? undefined} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                 actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                 editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                 deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} imported={it.c.imported_from === undefined ? undefined : { from: it.c.imported_from, commits: commitPath(name, "") }} /></li>

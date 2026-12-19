@@ -1,0 +1,68 @@
+---
+/**
+ * One relationship's field in the issue sidebar's Edit: a parent, "blocked by" or "blocking". Each takes
+ * an issue's number or words from its title. The form's own button follows the field, so Enter tries
+ * what's typed. When the words fit several issues, they follow it, each a button that makes that one the
+ * relationship; when the post was refused, why is said under the field.
+ */
+import Icon from "../Icon.astro";
+import type { RefusedRelationship } from "../../lib/collab-forms";
+
+interface Props {
+  /** The field's id; its line under it is `${id}-err`. */
+  id: string;
+  /** The field's name in the post. */
+  name: string;
+  label: string;
+  /** The form's button, and what each choice does. */
+  button: string;
+  /** What's in it before anything is typed: the current parent, say. */
+  value?: string;
+  required?: boolean;
+  /** This field's refusal, if the post just refused was this field's. */
+  refused: RefusedRelationship | null;
+}
+
+const { id, name, label, button, value, required = false, refused } = Astro.props;
+const err = `${id}-err`;
+const choices = refused?.choices ?? [];
+const described =
+  refused === null
+    ? {}
+    : choices.length > 0
+      ? { "aria-describedby": err, "data-focus-on-load": "" } as const
+      : { "aria-invalid": "true", "aria-errormessage": err, "data-focus-on-load": "" } as const;
+---
+<label for={id} class="small">{label} <span class="muted">(its number, or words from its title)</span></label>
+<input id={id} name={name} type="text" autocomplete="off" required={required} value={refused !== null ? refused.typed : value} {...described} />
+{refused !== null && choices.length === 0 && <p class="side-err small" id={err}>{refused.reason}</p>}
+<button type="submit" class="btn btn-sm">{button}</button>
+{choices.length > 0 && (
+  <>
+    <p class="side-choose small" id={err}>{refused?.reason}</p>
+    <ul class="rel-choices" aria-label="Issues to choose from">
+      {choices.map((c) => (
+        <li>
+          <button type="submit" name="pick" value={String(c.number)} class="btn btn-sm rel-choice">
+            <span class="sr-only">{button}: </span>
+            <Icon name={c.state === "open" ? "issue-opened" : "issue-closed"} class={c.state} />
+            <span>{c.title} <span class="muted">#{c.number}</span></span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  </>
+)}
+<style>
+  /* Why it wasn't made, under the field it was typed in. */
+  .side-err { margin: 0; color: var(--fg-danger); }
+  /* Several fit: a choice to make, not a mistake, so it isn't said in red. */
+  .side-choose { margin: var(--space-3) 0 0; color: var(--fg-default); }
+  /* Several titles hold the words: each a button that makes that one the relationship, and the last
+     thing in the form, so choosing ends it. */
+  .rel-choices { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .rel-choice { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; justify-content: stretch; width: 100%; padding-block: var(--space-1); white-space: normal; text-align: start; overflow-wrap: anywhere; }
+  .rel-choice :global(svg) { margin-top: 0.15rem; }
+  .rel-choice :global(svg.open) { color: var(--fg-success); }
+  .rel-choice :global(svg.closed) { color: var(--fg-done); }
+</style>

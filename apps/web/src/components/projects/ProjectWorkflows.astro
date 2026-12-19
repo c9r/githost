@@ -11,6 +11,7 @@ import Layout from "../../layouts/Layout.astro";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
 import Label from "../Label.astro";
+import WorkflowSwitch from "./WorkflowSwitch.astro";
 import PageHeader from "../PageHeader.astro";
 import type { WorkflowKind } from "@githost/repo/projects";
 import type { WorkflowsPage } from "../../lib/projects/project-workflows";
@@ -23,7 +24,7 @@ interface Props {
 }
 const { page, url } = Astro.props;
 const { read, base, here } = page;
-const { project, role, workflows, autoArchive, autoAdds, fields } = read;
+const { project, role, workflows, autoArchive, autoArchivePaused, autoAdds, fields } = read;
 const admin = role === "admin";
 const owner = project.ownerLogin;
 const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
@@ -50,15 +51,16 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
     {status === undefined && <p class="muted">This Project has no Status field, so its workflows have nothing to set.</p>}
     <ul class="pjw-list stack">
       {workflows.map((w) => (
-        <li id={`workflow-${w.number}`} class="set-sheet pjw-item">
+        <li id={`workflow-${w.number}`} class="pjw-entry">
           {note && at === `workflow-${w.number}` && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+          <div class="set-sheet pjw-item">
           {admin && status !== undefined ? (
             <form method="post" action={here}>
               <input type="hidden" name="workflow" value={String(w.number)} />
               <div class="set-body pjw-body">
                 <div class="pjw-head">
-                  <h2 class="pjw-name">{w.name}</h2>
-                  <Label variant={w.enabled ? "success" : "default"}>{w.enabled ? "On" : "Off"}</Label>
+                  <h2 class="pjw-name" id={`pjw-name-${w.number}`}>{w.name}</h2>
+                  <WorkflowSwitch id={`pjw-on-${w.number}`} labelledby={`pjw-name-${w.number}`} checked={w.enabled} />
                 </div>
                 <p class="pjw-when small muted">{WHEN[w.kind]}, set:</p>
                 <div class="pjw-set">
@@ -68,9 +70,8 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
                     {options.map((o) => <option value={o.id} selected={o.id === w.optionId}>{o.name}</option>)}
                   </select>
                 </div>
-                <label class="choice pjw-on"><input type="checkbox" name="enabled" checked={w.enabled} /> Turn on</label>
               </div>
-              <div class="set-foot"><Button type="submit" variant="primary">Save</Button></div>
+              <div class="set-foot pjw-save"><Button type="submit">Save</Button></div>
             </form>
           ) : (
             <div class="set-body pjw-body">
@@ -81,26 +82,28 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
               <p class="pjw-when small muted">{WHEN[w.kind]}, {optionName(w.optionId) === undefined ? "it sets nothing" : <>set Status to <strong>{optionName(w.optionId)}</strong></>}.</p>
             </div>
           )}
+          </div>
         </li>
       ))}
-      <li id="auto-archive" class="set-sheet pjw-item">
+      <li id="auto-archive" class="pjw-entry">
         {note && at === "auto-archive" && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+        <div class="set-sheet pjw-item">
         {admin ? (
           <form method="post" action={here}>
             <input type="hidden" name="op" value="archive" />
             <div class="set-body pjw-body">
               <div class="pjw-head">
-                <h2 class="pjw-name">Auto-archive items</h2>
-                <Label variant={autoArchive.enabled ? "success" : "default"}>{autoArchive.enabled ? "On" : "Off"}</Label>
+                <h2 class="pjw-name" id="pjw-name-archive">Auto-archive items</h2>
+                <WorkflowSwitch id="pjw-on-archive" labelledby="pjw-name-archive" checked={typed("auto-archive")?.on ?? autoArchive.enabled} />
               </div>
-              <p class="pjw-when small muted" id="pjw-archive-why">Archives items this filter matches, at once, within a minute of a change, and every few hours. They leave the views for <a href={`${base}/archive`}>Archived items</a>, where you can restore one; it then stays until the filter stops matching it.</p>
+              {autoArchivePaused !== null && <p class="pjw-when small" role="status">{autoArchivePaused}</p>}
+              <p class="pjw-when small muted" id="pjw-archive-why">Archives items this filter matches, at once, within a minute of a change, and every few hours. They leave the views for <a href={`${base}/archive`}>Archived items</a>, where you can restore one. One you restore stays unless it stops matching and matches again.</p>
               <div class="pjw-filter">
                 <label for="pjw-archive" class="pjw-field">Filter</label>
                 <input id="pjw-archive" name="filter" type="text" value={typed("auto-archive")?.filter ?? autoArchive.filter} required maxlength="1024" autocomplete="off" spellcheck="false" aria-describedby="pjw-archive-why" />
               </div>
-              <label class="choice pjw-on"><input type="checkbox" name="enabled" checked={typed("auto-archive")?.on ?? autoArchive.enabled} /> Turn on</label>
             </div>
-            <div class="set-foot"><Button type="submit" variant="primary">Save</Button></div>
+            <div class="set-foot pjw-save"><Button type="submit">Save</Button></div>
           </form>
         ) : (
           <div class="set-body pjw-body">
@@ -109,8 +112,10 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
               <Label variant={autoArchive.enabled ? "success" : "default"}>{autoArchive.enabled ? "On" : "Off"}</Label>
             </div>
             <p class="pjw-when small muted">Archives items that match <code>{autoArchive.filter}</code>, to <a href={`${base}/archive`}>Archived items</a>.</p>
+            {autoArchivePaused !== null && <p class="pjw-when small" role="status">{autoArchivePaused}</p>}
           </div>
         )}
+        </div>
       </li>
     </ul>
 
@@ -121,24 +126,24 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
       {autoAdds.length > 0 && (
         <ul class="pjw-list stack">
           {autoAdds.map((w) => (
-            <li id={`auto-add-${w.number}`} class="set-sheet pjw-item">
+            <li id={`auto-add-${w.number}`} class="pjw-entry">
               {note && at === `auto-add-${w.number}` && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+              <div class="set-sheet pjw-item">
               {admin ? (
                 <form method="post" action={here}>
                   <input type="hidden" name="number" value={String(w.number)} />
                   <div class="set-body pjw-body">
                     <div class="pjw-head">
-                      <h3 class="pjw-name"><a href={`/${w.owner}/${w.repo}`}>{w.owner}/{w.repo}</a></h3>
-                      <Label variant={w.enabled ? "success" : "default"}>{w.enabled ? "On" : "Off"}</Label>
+                      <h3 class="pjw-name" id={`pjw-name-add-${w.number}`}><a href={`/${w.owner}/${w.repo}`}>{w.owner}/{w.repo}</a></h3>
+                      <WorkflowSwitch id={`pjw-on-add-${w.number}`} labelledby={`pjw-name-add-${w.number}`} checked={typed(`auto-add-${w.number}`)?.on ?? w.enabled} />
                     </div>
                     <div class="pjw-filter">
                       <label for={`pjw-add-${w.number}`} class="pjw-field">Filter</label>
                       <input id={`pjw-add-${w.number}`} name="filter" type="text" value={typed(`auto-add-${w.number}`)?.filter ?? w.filter} maxlength="1024" placeholder="Every issue and pull request" autocomplete="off" spellcheck="false" />
                     </div>
-                    <label class="choice pjw-on"><input type="checkbox" name="enabled" checked={typed(`auto-add-${w.number}`)?.on ?? w.enabled} /> Turn on</label>
                   </div>
-                  <div class="set-foot pjw-foot">
-                    <Button type="submit" variant="primary" name="op" value="add-save">Save</Button>
+                  <div class="set-foot pjw-foot pjw-save">
+                    <Button type="submit" name="op" value="add-save">Save</Button>
                     <Button type="submit" variant="outline-danger" name="op" value="add-delete">Delete workflow</Button>
                   </div>
                 </form>
@@ -151,6 +156,7 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
                   <p class="pjw-when small muted">{w.filter === "" ? "Every issue and pull request." : <>Those that match <code>{w.filter}</code>.</>}</p>
                 </div>
               )}
+              </div>
             </li>
           ))}
         </ul>
@@ -180,6 +186,8 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
   .pjw { max-width: 48rem; }
   :global(.pjw-flash) { margin-bottom: var(--space-4); }
   .pjw-list { list-style: none; margin: 0; padding: 0; }
+  /* A card's notice stands above it, in its own space. */
+  .pjw-entry { display: grid; gap: var(--space-2); }
   .pjw-item form { margin: 0; }
   .pjw-body { display: grid; gap: var(--space-2); }
   .pjw-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -194,5 +202,31 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
   .pjw-adds form { margin: 0; }
   .pjw-adds-title { margin: 0; font-size: var(--text-lg); }
   .pjw-foot { flex-direction: row-reverse; justify-content: space-between; }
-  .pjw-on { font-size: var(--text-sm); }
+  .pjw-head { justify-content: space-between; }
+  /* With JavaScript the switch saves itself, so Save shows only once a setting beside it changes. */
+  :global(html.pjw-js) .pjw-save:not(.pjw-changed):not(.pjw-foot) { display: none; }
+  :global(html.pjw-js) .pjw-foot:not(.pjw-changed) :global(button[value="add-save"]) { display: none; }
 </style>
+<script>
+  // A switch saves its workflow as it's turned, with whatever else is set beside it, and so does a
+  // choice from a list (a workflow's Status); typing a filter shows that form's Save. Without this,
+  // each form's Save does both.
+  document.documentElement.classList.add("pjw-js");
+  for (const form of document.querySelectorAll<HTMLFormElement>(".pjw form")) {
+    const save = form.querySelector(".pjw-save");
+    const sw = form.querySelector<HTMLInputElement>("[data-pjw-switch]");
+    if (save === null || sw === null) continue;
+    sw.addEventListener("change", () => {
+      const button = save.querySelector<HTMLButtonElement>("button[type=submit]");
+      form.requestSubmit(button ?? undefined);
+    });
+    form.addEventListener("input", (e) => {
+      if (e.target !== sw && !(e.target instanceof HTMLSelectElement)) save.classList.add("pjw-changed");
+    });
+    for (const list of form.querySelectorAll("select"))
+      list.addEventListener("change", () => {
+        const button = save.querySelector<HTMLButtonElement>("button[type=submit]");
+        form.requestSubmit(button ?? undefined);
+      });
+  }
+</script>

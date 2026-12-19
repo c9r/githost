@@ -30,7 +30,7 @@ import { after, failure, issueAction, pullAction } from "../../../../../lib/coll
 import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-trail";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { budgeted } from "../../../../../lib/diff-budget";
-import { DIFF_WS_COOKIE, diffView, withWhitespace } from "../../../../../lib/diff-view";
+import { diffView, withView } from "../../../../../lib/diff-view";
 import { editConflict } from "../../../../../lib/edit-conflict";
 import { storedTexts } from "../../../../../lib/repo/stored-texts";
 import { flash, load } from "../../../../../lib/page";
@@ -45,7 +45,7 @@ const n = Astro.params.n!;
 const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
 if (num === 0) return Astro.rewrite("/404");
 // Whitespace hidden or shown: the address's `w`, else the reader's remembered choice (lib/diff-view.ts).
-const dv = diffView(Astro.url, Astro.cookies.get(DIFF_WS_COOKIE)?.value);
+const dv = diffView(Astro.url, (c) => Astro.cookies.get(c)?.value);
 if (dv.redirect !== null && Astro.request.method === "GET") return Astro.redirect(dv.redirect, 302);
 const { me } = Astro.locals;
 const s = Astro.locals.services;
@@ -74,6 +74,7 @@ const view = (file: string | undefined) => {
   if (replies) q.set("replies", "1");
   if (file !== undefined) q.set("file", file);
   if (dv.hidden) q.set("w", "1");
+  if (dv.split) q.set("diff", "split");
   const query = q.toString();
   return withCursor(query === "" ? path : `${path}?${query}`, at.cursor, at.trail);
 };
@@ -85,9 +86,10 @@ const withReplies = (t: Thread) => {
   q.set("replies", "1");
   if (loaded !== undefined) q.set("file", loaded);
   if (dv.hidden) q.set("w", "1");
+  if (dv.split) q.set("diff", "split");
   return `${withCursor(`${path}?${q.toString()}`, at.cursor, at.trail)}#discussion_r${t.comments.at(-1)?.id ?? t.root.id}`;
 };
-const filesPage = (k: number) => withWhitespace(k > 1 ? `${path}?page=${k}` : path, dv.hidden);
+const filesPage = (k: number) => withView(k > 1 ? `${path}?page=${k}` : path, dv);
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
@@ -178,9 +180,9 @@ const total = data.files.total;
         </FileTree>
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
-          <DiffOptions hidden={dv.hidden} back={here} />
+          <DiffOptions choice={dv} back={here} />
           {files.map((f, i) => (
-            <FileDiff reach={{ kind: "pull", repo: name, number: pull.number }} change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
+            <FileDiff split={dv.split} reach={{ kind: "pull", repo: name, number: pull.number }} change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
           ))}
           {data.files.last > 1 && <Pagination label="Changed file pages" page={pageNo} last={data.files.last} href={filesPage} />}
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} here={{ kind: "pull", repo: name, number: pull.number }} />

@@ -17,7 +17,7 @@ import {
   type Migration,
 } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/export/0001-exports.sql";
-import { EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
+import { EMPTIED, EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
 import { GHOST_ID } from "./restore-remap.ts";
 import {
   PAGE_BYTES,
@@ -555,6 +555,7 @@ function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
           from,
           top,
         );
+  const emptied = EMPTIED[t.name] ?? {};
   const rows: unknown[][] = [];
   let bytes = 0;
   let last = from;
@@ -562,7 +563,7 @@ function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
   let seen = 0;
   for (const r of page) {
     seen++;
-    const row = t.columns.map((c) => encode(r[c]));
+    const row = t.columns.map((c) => (c in emptied ? null : encode(r[c])));
     const n = JSON.stringify(row).length;
     if (rows.length > 0 && last > 0 && bytes + n > PAGE_BYTES) {
       more = true;

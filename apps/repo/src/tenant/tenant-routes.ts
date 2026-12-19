@@ -72,7 +72,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["auth", "repo"], "replication")],
     subrequests: 0,
     summary:
-      "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
+      "A batch of ≤100 events from one stream, in increasing seq order, applied in one transaction. Answers {acked, refused}. Recipients are computed here; the send runs on the next alarm turn.",
     rows: { read: 40, written: 32 },
   },
   {
@@ -272,6 +272,16 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/compare",
+    whileStopped: true,
+    accepts: [service(["auth"], "role-compare")],
+    subrequests: 0,
+    summary:
+      "A page of every agent here against every repository here, its role by today's rule beside the one its own rows would give (?agentId=&repoId=, where the last page got to): Reach.RoleComparison, counts alone. It changes nothing, and goes when the new rule decides.",
+  },
+  {
+    aspect: "reach",
     method: "POST",
     path: "/reach/members/which",
     whileStopped: true,
@@ -303,16 +313,16 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 3 + TOLD_AT_ONCE,
+    subrequests: 4 + TOLD_AT_ONCE,
     summary:
-      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). An agent the org or the caller owns joins at once, as a member only: its owner is read from the directory when it isn't known here (≤1). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). An agent the org or the caller owns joins at once, as a member only: its owner is read from the directory when it isn't known here (≤1). An owner's demotion asks the directory whether another owner can act (1), and clears the member's source at their home in the request (1). Refuses last-owner (none of the others can act: their accounts are revoked) and not-a-user.",
   },
   {
     aspect: "reach",
     method: "PUT",
     path: "/reach/members/:accountId/restore",
     accepts: [service(["api"], "admin")],
-    subrequests: 2 + TOLD_AT_ONCE,
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
       "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. An agent's owner is read from the directory (≤1), and must be a member here first. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
   },
@@ -321,9 +331,31 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 2 + TOLD_AT_ONCE,
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
-      "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). Refuses last-owner.",
+      "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). An owner's asks the directory whether another can act (1). Refuses last-owner.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/owners/:accountId",
+    accepts: [service(["api"], "admin")],
+    subrequests: 2 + TOLD_AT_ONCE,
+    // The owners read twice, 100 at most each (OwnersSql.selectOwnerIds); measured at 246 and 29 with 150.
+    rows: { read: 250, written: 30 },
+    summary:
+      "A site administrator (whom api has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/owners/tell",
+    accepts: [service(["api"], "admin")],
+    subrequests: 1,
+    // The owners, 100 at most; measured at 112 and 1 with 150.
+    rows: { read: 115, written: 2 },
+    summary:
+      "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
   },
   {
     aspect: "reach",

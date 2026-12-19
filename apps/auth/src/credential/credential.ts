@@ -123,12 +123,23 @@ interface TokenDef extends TokenRef, TokenLimits {
   readonly madeBy: number | null;
   /** What its maker presented: null with no maker, or for a token from before it was kept. */
   readonly madeWith: MadeWith | null;
+  /**
+   * Its person's own hands (gh's device flow): what they do with it is shown as theirs alone. Any
+   * other personal token's acts are shown as its name's, for its person (githost#112).
+   */
+  readonly ownHands: boolean;
 }
 
 interface TokenVal extends TokenDef {
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
   readonly createdAt: number;
+  /**
+   * A personal token's program's app id, random (lib's newTokenAppId): what its acts carry as
+   * GitHub's performed_via_github_app, and what GET /apps/:appId finds it by. A rotation keeps it.
+   * null for a session (githost#112).
+   */
+  readonly appId: number | null;
 }
 
 /** The SQL row: booleans as 0 or 1, the narrowing as JSON. */
@@ -151,6 +162,8 @@ type TokenRow = {
   readonly agentsOrg: number | null;
   readonly madeBy: number | null;
   readonly madeWith: string | null;
+  readonly ownHands: number;
+  readonly appId: number | null;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -217,6 +230,7 @@ function fromTokenRow(row: TokenRow): TokenVal {
   return {
     ...row,
     full: row.full !== 0,
+    ownHands: row.ownHands !== 0,
     permissions: decodePermissions(row.permissions),
     repositories: decodeRepositories(row.repositories),
     refs: decodeStrings("refs", row.refs),
@@ -365,8 +379,8 @@ const SESSION_COOKIE_S = SESSION_MAX_MS / 1000;
  */
 const TOUCH_MS = 3_600_000;
 
-/** A token as its account, owner or an administrator sees it: never its hash. */
-type TokenView = Omit<TokenVal, "hash" | "openedBy">;
+/** A token as its account and those over it see it: never its hash, its opener, or its app id. */
+type TokenView = Omit<TokenVal, "hash" | "openedBy" | "appId">;
 
 /**
  * POST /verify's body; the raw credential is the request's bearer. `aud` names the Workers the seal
@@ -507,6 +521,15 @@ interface CredentialTokenAgents {
   readonly next: number | null;
 }
 
+/**
+ * GET /apps/:appId: a person's named token as GitHub's app (githost#112): its app id and its name,
+ * which the record's acts already carry.
+ */
+interface CredentialApp {
+  readonly appId: number;
+  readonly name: string;
+}
+
 /** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
 /** The warnings before an agent's tokens run out: a week before, and the day before. */
 type CredentialEndingWarning = "week" | "day";
@@ -630,11 +653,18 @@ type CredentialSessionTokenVal = {
 type CredentialBrowserVal = {
   readonly accountId: number;
   readonly hash: string;
-  /** The agent's session it signs in for; a person's code: the full personal token that made it. */
+  /**
+   * The agent's session it signs in for; a person's code: the full personal token that made it; an
+   * agent's own link: its token, as `token`.
+   */
   readonly session: string;
   readonly next: string | null;
   readonly createdAt: number;
   readonly expiresAt: number;
+  /** The agent's own token that made it, for a browser no session made; else null. */
+  readonly token: string | null;
+  /** With `token`: the agent's grant version when the code was made, which its browser keeps. */
+  readonly grantVersion: number | null;
 };
 
 /** POST /browser/code's body: the caller's own session, and where its browser goes once signed in. */
@@ -704,6 +734,7 @@ export type {
   MadeWith,
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
+  CredentialApp as App,
   CredentialTokenAgentBody as TokenAgentBody,
   CredentialCarryBody as CarryBody,
   CredentialEndBody as EndBody,

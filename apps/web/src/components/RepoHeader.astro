@@ -14,8 +14,9 @@
  * @example <Layout title="…" repo={{ name, tab: "code", code: "activity" }}>
  */
 import type { RepoDetail } from "../lib/api";
-import { orgPath, repoPath } from "../lib/format";
+import { forkPath, forksPath, orgPath, repoPath } from "../lib/format";
 import { repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
+import Button from "./Button.astro";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
 import UnderlineNav from "./UnderlineNav.astro";
@@ -67,6 +68,15 @@ const overLine = (() => {
         {/* GitHub's label for an archived repository: "Public archive", in the attention color. */}
         {detail?.archived === true ? <Label variant="attention">{visibility === "public" ? "Public archive" : "Private archive"}</Label> : <Label>{visibility === "public" ? "Public" : "Private"}</Label>}
       </span>
+      {/* Fork, as GitHub has it beside the name: a page with the form (signing in first, for a stranger). */}
+      {detail !== undefined && (
+        <span class="repo-actions">
+          <span class="repo-fork">
+            <Button size="sm" href={forkPath(name)} icon="git-branch">Fork</Button>
+            {(detail.forks_count ?? 0) > 0 && <a class="repo-fork-n" href={forksPath(name)} aria-label={`${detail.forks_count} ${detail.forks_count === 1 ? "fork" : "forks"}`}>{detail.forks_count}</a>}
+          </span>
+        </span>
+      )}
     </div>
     {/* Where it came from, as GitHub has it under the name: never a name the viewer couldn't open. */}
     {detail?.forked_from !== undefined && (

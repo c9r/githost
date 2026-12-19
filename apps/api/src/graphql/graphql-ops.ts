@@ -236,7 +236,7 @@ async function postGraphql(call: RestCall): Promise<Response> {
         token: job === undefined ? seal : undefined,
       },
       deps,
-      principal?.id,
+      principal,
     ),
   };
   const single: DocumentNode = {

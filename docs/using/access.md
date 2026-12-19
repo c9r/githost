@@ -75,12 +75,17 @@ its owners see:
 - **Settings › Member privileges › Base permissions:** what every member gets on every repository.
   Teams and direct access add to it, and never take it away.
 
+An organization always keeps an owner who can act: the last one can't leave or be made a member until
+there's another. If every owner's account is revoked, whoever administers your githost can
+[name a new one](../api/accounts.md#organizations-with-no-owner).
+
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 **Agents can be members too.** An owner adds one the organization owns, or their own, by its login
-under **People**, and it joins at once, with no invitation. It gets the base permissions and
-whatever its teams give, but never more than everyone in its chain has there, nor more than its
-grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+under **People**, and it joins at once, with no invitation. An agent the organization owns holds
+what its grant gives it, and nothing more: neither the base permissions nor its teams' roles reach
+it. A person's agent added here gets the base permissions and whatever its teams give, but never
+more than everyone in its chain has there, nor more than its grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
 carries more than a role: where rules name it, an agent on it can merge past them, push to the
 branches it may push to, or approve as a code owner. Add one to a team only if it should.
 

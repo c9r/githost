@@ -10,6 +10,7 @@ import Button from "../../../components/Button.astro";
 import OrgFacts from "../../../components/OrgFacts.astro";
 import { HttpError } from "@githost/lib/http-error";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
+import { goalAnswer } from "../../../lib/account/goal-row";
 import { readOrg } from "../../../lib/account/orgs";
 import { readSpoke, readStopped } from "../../../lib/account/spoke";
 import { orgAgentsPath, orgAgentsSettingsPath } from "../../../lib/format";
@@ -24,6 +25,10 @@ const role = o.viewerRole;
 const owner = role === "owner";
 const q = Astro.url.searchParams;
 const before = role === null ? undefined : (q.get("before") ?? undefined);
+const here = (params: Record<string, string>) => orgAgentsPath(o.login, Object.keys(params).length > 0 ? params : undefined);
+// An answer to an agent that says its goal is done (components/agents/GoalBeside.astro).
+const answer = role === null ? null : await goalAnswer(services, Astro.request, Astro.url, here);
+if (answer !== null && "redirect" in answer) return Astro.redirect(answer.redirect, 303);
 const [page, stopped] = role === null
   ? [null, null]
   : await Promise.all([
@@ -36,9 +41,8 @@ const [page, stopped] = role === null
       owner && before === undefined ? readStopped(services) : null,
     ]);
 const rows = page?.rows ?? [];
-const links: RefsNow = role === null ? new Map() : await readStatusLinks(services, rows.flatMap((r) => (r.said === null ? [] : [r.said])));
+const links: RefsNow = role === null ? new Map() : await readStatusLinks(services, rows.flatMap((r) => [...(r.said === null ? [] : [r.said]), ...(r.goal === null ? [] : [{ text: r.goal.sentence, issue: null }])]));
 const self = me?.name?.toLowerCase() ?? "";
-const here = (params: Record<string, string>) => orgAgentsPath(o.login, Object.keys(params).length > 0 ? params : undefined);
 const tabs = orgTabs(o.login, role).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents" }));
 if (role === null) Astro.response.status = 403;
 const signIn = `/signin?${new URLSearchParams({ next: Astro.url.pathname }).toString()}`;
@@ -59,7 +63,7 @@ const signIn = `/signin?${new URLSearchParams({ next: Astro.url.pathname }).toSt
             {owner && <Button href={orgAgentsSettingsPath(o.login)}>Manage agents</Button>}
           </div>
         </div>
-        <AgentsSaid page={page} links={links} stopped={stopped} before={before} self={self} only={o.login} mayActOn={(x) => owner && x.toLowerCase() === o.login.toLowerCase()} here={here}>
+        <AgentsSaid page={page} links={links} stopped={stopped} before={before} self={self} only={o.login} mayActOn={(x) => owner && x.toLowerCase() === o.login.toLowerCase()} here={here} called={answer}>
           <Blankslate slot="empty" icon="cpu" title={`${o.login} has no agents yet`} level={2}>
             {owner ? <>Start one in <a href={orgAgentsSettingsPath(o.login, { new: "1" })}>Settings › Agents</a>, then give it access to a repository.</> : <>Its owners start them.</>}
           </Blankslate>

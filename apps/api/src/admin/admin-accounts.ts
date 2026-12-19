@@ -14,7 +14,8 @@
 // Subrequests: the caller's (CALLER_CALLS), auth's route (1), which makes three of its own: the
 // administrator check, the person by login, the identity in signin.
 //
-//   DELETE /api/principals/:name/token → 204   (B-24)
+//   DELETE /api/principals/:name/token
+//     → 200 {login, organizations_without_owner: [{id, login}], more, complete}   (B-24)
 //
 // A site administrator revokes an account and the agents it made (main's revokeTree; backup.ts
 // restores an account that was revoked so). Administrators only, as main: siteAdmin asks auth first,
@@ -22,7 +23,8 @@
 // an agent's `owner/name` (one segment, `owner%2Fname`), read from the directory's primary, as
 // backup.ts made it just before; 404 for no such live account. Then the Account's POST /revoke on
 // the caller's seal, where the Account asks the caller's own Account once more and marks the revoke
-// an administrator's, which only an administrator undoes. Subrequests: the caller's
+// an administrator's, which only an administrator undoes. The answer names the organizations a
+// person's revoke leaves with no owner who can act (admin-owners.ts). Subrequests: the caller's
 // (CALLER_CALLS), auth's site-admin (1), the directory (1), the Account (1).
 //
 //   PUT /api/admin/accounts/:login/grant {grant, chosen?} → 200 {login, grant, chosen}   (B-22)
@@ -171,11 +173,16 @@ async function deletePrincipalToken(
 ): Promise<Response> {
   const { caller } = await siteAdmin(call);
   const accountId = await liveAccountId(call, name);
-  await revokeAccount(
+  const { withoutOwner } = await revokeAccount(
     { AccountDomain: call.env.AccountDomain, token: ownSeal(caller) },
     { accountId },
   );
-  return new Response(null, { status: 204 });
+  return Response.json({
+    login: name,
+    organizations_without_owner: withoutOwner?.organizations ?? [],
+    more: withoutOwner?.more ?? false,
+    complete: withoutOwner?.complete ?? true,
+  });
 }
 
 /** main's grant limits: repositories and ref patterns. */
