@@ -111,9 +111,10 @@ export const CEILINGS: Record<string, number> = {
   // and, for a writer, the owner's Projects Link a project offers (1): 8 whatever the number linked.
   // A link that's refused draws the page after its write (+1); one that's made redirects first. New
   // project makes the Project at the owner's Tenant (1) and links it (1), then redirects to it before
-  // any read (6); refused, the page after the make (+1). The
+  // any read (6); refused, the page after the make (+1). An organization's templates, for New project
+  // (1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
-  "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/projects/index.astro": 10,
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, what agents said they're on about it (1) and their names (1, when
@@ -208,9 +209,9 @@ export const CEILINGS: Record<string, number> = {
   // the GET's ceiling: drawing it there would add the page (and a Load more's cell) to the write.
   // An owner's Projects (lib/projects/project-lists.ts): the shell's 2, the owner (an organization's
   // profile 3, a person's login 1), then the page with both counts (1), whatever the number of
-  // Projects. New project makes it at the owner's Tenant (+1) and redirects. An owner of the other
+  // Projects, and an organization's templates for New project (1). New project makes it at the owner's Tenant (+1) and redirects. An owner of the other
   // kind redirects after one more lookup.
-  "orgs/[org]/projects/index.astro": 7,
+  "orgs/[org]/projects/index.astro": 8,
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 9,

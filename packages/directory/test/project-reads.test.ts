@@ -13,6 +13,7 @@ import {
   listCursor,
   listedProjects,
   NEWEST_NUMBER,
+  ownerTemplates,
   type ListQuery,
   type ListScope,
   type ProjectsSeen,
@@ -278,6 +279,36 @@ void describe("what Link a project offers", () => {
   });
 });
 
+void describe("an organization's templates", () => {
+  void it("are its open ones the caller may see, by title; is:template lists them, closed ones too", async () => {
+    const d1 = new SqliteD1();
+    d1.migrate(MIGRATIONS);
+    d1.db.exec(
+      "INSERT INTO accounts (id, login, login_lc, type, created_at) VALUES (3, 'acme', 'acme', 'Organization', 1);" +
+        "INSERT INTO projects (id, owner_id, number, title, title_lc, public, closed, template, created_at, updated_at) VALUES " +
+        "(1, 3, 1, 'Release', 'release', 1, 0, 1, 1, 1), " +
+        "(2, 3, 2, 'Bug bash', 'bug bash', 0, 0, 1, 1, 2), " +
+        "(3, 3, 3, 'Old way', 'old way', 1, 1, 1, 1, 3), " +
+        "(4, 3, 4, 'Roadmap', 'roadmap', 1, 0, 0, 1, 4);",
+    );
+    const r = reads(d1);
+    const inside = { viewerId: 9, insideOf: 3 };
+    const titles = (ps: readonly { readonly title: string }[]) =>
+      ps.map((p) => p.title);
+    assert.deepEqual(titles(await ownerTemplates(r, 3, inside)), [
+      "Bug bash",
+      "Release",
+    ]);
+    assert.deepEqual(titles(await ownerTemplates(r, 3, stranger)), ["Release"]);
+    const listed = await listedProjects(r, { owner: 3 }, inside, {
+      ...all,
+      template: true,
+    });
+    assert.deepEqual(titles(listed.projects), ["Bug bash", "Release"]);
+    assert.deepEqual([listed.open, listed.closed], [2, 1]);
+    assert.equal(listed.projects[0]?.template, true);
+  });
+});
 void describe("the API's lists: open and closed in one, in number order", () => {
   const both: ListQuery = { ...all, closed: undefined, sort: NEWEST_NUMBER };
   const numbers = async (
