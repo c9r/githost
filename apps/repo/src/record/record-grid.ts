@@ -124,7 +124,9 @@ function statusOptions(input: FileBoardInput): Projects.FieldOption[] {
     return {
       id: v,
       name: v,
-      color: COLOR[look?.color ?? ""] ?? "GRAY",
+      // Without a color in the schema, the closed state is purple, as a closed issue's icon is, so
+      // what's finished is told from what isn't.
+      color: COLOR[look?.color ?? ""] ?? (v === closed ? "PURPLE" : "GRAY"),
       description: look?.description ?? "",
     };
   });

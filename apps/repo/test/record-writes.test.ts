@@ -1919,6 +1919,24 @@ describe("record: writes", () => {
     expect(out.last).toBe(422);
   });
 
+  it("the rows are as new as githost's own writes, until a push they don't hold", async () => {
+    const noted = await withCollab((access) => {
+      const { sql } = access.context;
+      RecordSql.metaSet(sql, "issues_from", "a");
+      const after = (old: string, commit: string) => {
+        RecordSql.noteAt(sql, old, commit);
+        return RecordSql.metaGet(sql, "issues_noted");
+      };
+      // One write on the index's tip, another on that; then one on a push the index hasn't read.
+      return Promise.resolve([
+        after("a", "b"),
+        after("b", "c"),
+        after("push", "d"),
+      ]);
+    });
+    expect(noted).toEqual(["b", "c", "c"]);
+  });
+
   it.each([
     ["not YAML", "views:\n  - name: [unclosed\n"],
     ["views: not a list", "views: just a sentence\n"],

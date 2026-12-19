@@ -190,6 +190,8 @@ function note(
   message: string,
   files: readonly Noted[],
   now: number,
+  /** The commit changed something these files aren't: the index is behind it until its pass. */
+  more = false,
 ): void {
   const { sql } = context;
   const commit = {
@@ -203,6 +205,7 @@ function note(
     accountId: caller.id,
     name: caller.login,
   });
+  let whole = !more && branch === context.entity.defaultBranch;
   context.storage.transactionSync(() => {
     for (const f of files) {
       RecordSql.noteWas(sql, f.path);
@@ -216,6 +219,7 @@ function note(
       // it meanwhile is a 409, never a wrong merge.
       const oid = committed.blobs[f.path];
       if (oid === undefined) {
+        whole = false;
         console.warn(
           "record: the commit names no blob at " +
             f.path +
@@ -252,6 +256,7 @@ function note(
     }
     // A new issue can be the parent another names from the top.
     RecordSql.settleParents(sql);
+    if (whole) RecordSql.noteAt(sql, committed.old, committed.commit);
   });
 }
 
@@ -1122,7 +1127,7 @@ async function changeColumns(
     tip,
   );
   // The schema file is the record pass's to index; the moved issues are noted at once.
-  note(context, answer.branch, caller, committed, message, noted, now);
+  note(context, answer.branch, caller, committed, message, noted, now, true);
   return {
     project,
     schema: path,

@@ -96,6 +96,8 @@ type MetaKey =
   | "armed"
   | "places"
   | "issues_from"
+  /** The commit githost's own writes brought the rows to, past `issues_from`: they hold all it changed (noteAt). */
+  | "issues_noted"
   | "issues_sig"
   | "issues_sources"
   | "issues_cursor"
@@ -1324,6 +1326,19 @@ function setNotedWas(sql: SqlStorage, path: string, was: FileRow | null): void {
   );
 }
 
+/**
+ * The rows hold everything `commit` changed, and they held `old` whole: the index's own tip, or one of
+ * githost's writes on top of it. After a push the pass hasn't read, they don't, and nothing is kept.
+ */
+function noteAt(sql: SqlStorage, old: string | null, commit: string): void {
+  if (
+    old !== null &&
+    (old === metaGet(sql, "issues_from") ||
+      old === metaGet(sql, "issues_noted"))
+  )
+    metaSet(sql, "issues_noted", commit);
+}
+
 function clearNoted(sql: SqlStorage, paths: readonly string[] | "all"): void {
   if (paths === "all") sql.exec("DELETE FROM record_noted");
   else
@@ -1559,6 +1574,7 @@ export {
   selectCommentId,
   setCommentReach,
   selectCommentReach,
+  noteAt,
   noteWas,
   setNotedWas,
   selectNotedWas,

@@ -160,6 +160,9 @@ async function changeViews(
       base: ownFile.oid,
     },
   ]);
+  // The index holds nothing of views.yaml, which is read when the page is: it's as caught up as it was.
+  if (writer.branch === context.entity.defaultBranch)
+    RecordSql.noteAt(context.sql, committed.old, committed.commit);
   return { path: own, commit: committed.commit, slug: w.slug };
 }
 

@@ -313,7 +313,11 @@ async function fileGrid(
     },
     pending:
       read.pending ||
-      (read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip),
+      (read.builtFrom !== null &&
+        tip !== undefined &&
+        read.builtFrom !== tip &&
+        // A write from a page is in the rows already: only a push waits for the pass.
+        RecordSql.metaGet(sql, "issues_noted") !== tip),
     truncated: read.truncated,
   };
 }

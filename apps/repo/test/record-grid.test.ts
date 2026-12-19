@@ -242,3 +242,12 @@ describe("a view's own settings in views.yaml", () => {
     expect(names({ op: "place", name: "Plan", after: "Plan" })).toBe("invalid");
   });
 });
+
+it("a closed state without a color is told from the open ones", () => {
+  const plain = { ...INPUT, schema: { ...INPUT.schema, looks: new Map() } };
+  const colors = RecordGrid.fieldsOf(plain)
+    .find((f) => f.fieldId === RecordGrid.FIELD.status)
+    ?.options.map((o) => [o.name, o.color]);
+  expect(colors).toContainEqual(["done", "PURPLE"]);
+  expect(colors).toContainEqual(["todo", "GRAY"]);
+});
