@@ -124,15 +124,31 @@ pub struct Built {
     pub trees_out: Vec<(String, Vec<u8>)>,
 }
 
+/// The most bytes a file's or a folder's name has on the file systems people check out to (ext4, APFS).
+pub const MAX_NAME_BYTES: usize = 255;
+
+/// Whether `name`, one entry of a tree, is one a clone can check out: git's own rules for a pushed tree
+/// (fsck's, through gix-validate: no `.` or `..`, no `/`, and no `.git` in any of the spellings a Mac or
+/// Windows file system reads as one, nor a `.gitmodules` that's a symlink), and at most MAX_NAME_BYTES.
+/// What Windows alone can't hold (`aux`, a `:`) git takes, and GitHub, and so does this. The engine's
+/// receive checks every pushed tree's names with it, and commits made here every path's.
+pub fn check_name(name: &[u8], symlink: bool) -> Result<(), String> {
+    use gix_validate::path::component;
+    if name.len() > MAX_NAME_BYTES {
+        return Err(format!("a file's or folder's name is at most {MAX_NAME_BYTES} bytes, or a clone can't check it out"));
+    }
+    let options = component::Options { protect_windows: false, protect_hfs: true, protect_ntfs: true };
+    component(name.into(), symlink.then_some(component::Mode::Symlink), options).map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Checks one path and returns it unchanged, or says why it's refused.
 pub fn check_path(p: &str) -> Result<(), String> {
     if p.is_empty() || p.len() > 4096 || p.starts_with('/') || p.ends_with('/') || p.contains('\0') {
         return Err(format!("bad path {p:?}"));
     }
     for seg in p.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." || seg.eq_ignore_ascii_case(".git") {
-            return Err(format!("bad path {p:?}"));
-        }
+        // Every file made here is a regular one (100644 or 100755), never a symlink.
+        check_name(seg.as_bytes(), false).map_err(|why| format!("bad path {p:?}: {why}"))?;
     }
     Ok(())
 }
@@ -662,9 +678,15 @@ mod tests {
         r.store(&b);
         let tip = b.out.commit;
         let mirror = r.mirror(&tip);
+        // As the engine's receive refuses them in a pushed tree (check_name): git's own spellings of .git, and
+        // a name past 255 bytes.
+        let long = format!("{}.md", "x".repeat(253));
         let bad: Vec<(Vec<Change>, &str)> = vec![
             (vec![(".git/config", Some(("x", None)))], "bad path"),
             (vec![("a/.GIT/x", Some(("x", None)))], "bad path"),
+            (vec![("git~1/config", Some(("x", None)))], ".git name"),
+            (vec![("a/.git./x", Some(("x", None)))], ".git name"),
+            (vec![(long.as_str(), Some(("x", None)))], "255 bytes"),
             (vec![("a//b", Some(("x", None)))], "bad path"),
             (vec![("a/../b", Some(("x", None)))], "bad path"),
             (vec![("/a", Some(("x", None)))], "bad path"),
