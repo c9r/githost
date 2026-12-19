@@ -254,6 +254,7 @@ class GraphqlData {
   private readonly filePages = new Memo<
     Awaited<ReturnType<typeof RestCommits.listPullFiles>>
   >();
+  private readonly commitLists = new Memo<GraphqlPullCommits>();
   private readonly releasePages = new Memo<Releases.List>();
   private readonly releaseReads = new Memo<Releases.Val | null>();
   private readonly ownerRepoPages = new Memo<Directory.ListReposAnswer>();
@@ -434,6 +435,24 @@ class GraphqlData {
           r.dir.name,
           number,
           { page, perPage: 100 },
+        ),
+    );
+  }
+
+  /**
+   * `pullCommits` source: a pull request's commits, oldest first, every one its Commits tab lists
+   * (at most RestCommits.PULL_COMMITS_MAX) in one page, with their authors' accounts (4).
+   */
+  pullCommits(r: GraphqlRepo, number: number): Promise<GraphqlPullCommits> {
+    return this.commitLists.once(
+      "commits " + r.dir.id + " " + number,
+      async () =>
+        await RestCommits.listPullCommits(
+          this.deps,
+          r.dir.owner,
+          r.dir.name,
+          number,
+          { page: 1, perPage: RestCommits.PULL_COMMITS_MAX },
         ),
     );
   }
@@ -1222,6 +1241,13 @@ class GraphqlData {
 }
 
 /** A repository read beside the opened ones: its Tenant entry as the caller reads it, and its names. */
+/** A pull request's commits as REST's list has them (rest listPullCommits), and how many it has. */
+type GraphqlPullCommits = Awaited<
+  ReturnType<typeof RestCommits.listPullCommits>
+>;
+/** One of them. */
+type GraphqlPullCommit = GraphqlPullCommits["items"][number];
+
 interface GraphqlOtherRepo {
   readonly entry: ReadableAnswer["found"][number]["repo"];
   readonly dir: DirectoryRepo;
@@ -1234,6 +1260,8 @@ function accountOf(names: Names, id: number): Account {
 
 export type {
   GraphqlFound,
+  GraphqlPullCommit,
+  GraphqlPullCommits,
   GraphqlSearchAsk,
   GraphqlSearchPage,
   GqlFailType,
