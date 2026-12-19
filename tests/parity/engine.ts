@@ -763,7 +763,7 @@ const ENGINE: readonly Row[] = [
   e(
     59,
     "size",
-    "crates/engine/src/api.rs:427",
+    "crates/engine/src/api.rs:421",
     "A tree diff lists at most 3000 changes, never loads a side over 4 MiB, and reads at most 64 MiB a page.",
     "crates/engine/src/api.rs:427",
     "same",
