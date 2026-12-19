@@ -45,7 +45,9 @@ const { action, note, templates = [], refused } = Astro.props;
 <style>
   .np-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
   .np-form p { margin-bottom: 0; }
-  .np-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .np-form label { display: block; font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  /* A field's label stands apart from the field before it, and close to its own. */
+  .np-form :is(.input, .np-err) + label { margin-top: var(--space-3); }
   .np-form :is(.input, select) { width: 100%; }
   .np-err { color: var(--fg-danger); }
   .np-acts { display: flex; justify-content: flex-end; }
