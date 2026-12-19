@@ -8,6 +8,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
@@ -215,8 +216,8 @@ function computeParams(
   readonly head: Repo.Oid;
   readonly tip: Repo.Oid;
   readonly owners: boolean;
-  /** The head is a fork's: the engine counts what a merge would carry (forks.md, "Merge"). */
-  readonly fork: boolean;
+  /** The head is a fork's, not stored here: the engine counts what a merge would carry (forks.md, "Merge"). */
+  readonly carry: boolean;
 } | null {
   const { sql } = access.context;
   MergeSql.clearCompute(sql, number);
@@ -230,7 +231,9 @@ function computeParams(
     head: pull.headOid,
     tip,
     owners: ruleFor(sql, pull.baseRef)?.rule.reviews?.codeOwners === true,
-    fork: pull.headRepoId !== access.context.entity.repoId,
+    carry:
+      pull.headRepoId !== access.context.entity.repoId &&
+      !ForksSql.holdsHead(sql, number, pull.headOid),
   };
 }
 
