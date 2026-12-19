@@ -857,35 +857,36 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/items",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1).",
+      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1), and what its items' issues say now, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/items",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1).",
+      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1), and the issue's body, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "GET",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
-    summary: "An item (?fields): the directory (1), the Project (1).",
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An item (?fields): the directory (1), the Project (1), and the issue's body, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "PATCH",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1).",
+      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1), and the issue's body, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
@@ -944,35 +945,36 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/users/:username/projectsV2/:project_number/items",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1).",
+      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1), and what its items' issues say now, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "POST",
     path: "/api/v3/users/:username/projectsV2/:project_number/items",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1).",
+      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1), and the issue's body, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "GET",
     path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
-    summary: "An item (?fields): the directory (1), the Project (1).",
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An item (?fields): the directory (1), the Project (1), and the issue's body, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "PATCH",
     path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1).",
+      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1), and the issue's body, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
@@ -987,18 +989,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "A page of the view's items, its filter applied, in its order (fields, per_page, after): the directory (1), the Project's GET /views/:n/items (1).",
+      "A page of the view's items, its filter applied, in its order (fields, per_page, after): the directory (1), the Project's GET /views/:n/items (1), and what its items' issues say now, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
     method: "GET",
     path: "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "As the org's: the directory (1), the Project's GET /views/:n/items (1).",
+      "As the org's: the directory (1), the Project's GET /views/:n/items (1), and what its items' issues say now, its GET /items/texts (1).",
   },
   {
     aspect: "projects",
