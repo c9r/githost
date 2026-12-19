@@ -176,6 +176,19 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     uploader_owner_id: "account",
   },
 
+  // Deployments: what was deployed where, how each went, and the environments.
+  environments: { repo_id: "repo" },
+  deployments: {
+    repo_id: "repo",
+    creator_id: "account",
+    creator_owner_id: "account",
+  },
+  deployment_statuses: {
+    repo_id: "repo",
+    creator_id: "account",
+    creator_owner_id: "account",
+  },
+
   // Protection: the protected patterns and their rules. Read in rowid order, so rowids matter.
   protection: { updated_by: "account" },
 

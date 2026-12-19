@@ -22,6 +22,7 @@ The API reference now lives in [`docs/api/`](api/index.md), one page per part, a
 - Events: pulled notifications: [api/events.md](api/events.md)
 - GitHub v3: tags and releases: [api/releases.md](api/releases.md#github-v3-tags-and-releases)
 - GitHub v3: forks: [api/releases.md](api/releases.md#github-v3-forks)
+- GitHub v3: deployments, statuses and environments: [api/deployments.md](api/deployments.md)
 - GitHub-shaped endpoints (/api/v3): [api/v3.md](api/v3.md#github-shaped-endpoints-apiv3)
 - Delegation (/api/v3/repos/{owner}/{repo}/decisions, a githost extension): [api/decisions.md](api/decisions.md#delegation-apiv3reposownerrepodecisions-a-githost-extension)
 - Rate limits: [api/rate-limits.md](api/rate-limits.md#rate-limits)
