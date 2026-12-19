@@ -251,8 +251,9 @@ const boardData =
     /* A phone reads lanes down: each lane's head, then its cells with items, each under its column's name. */
     .pj-lanes { display: block; overflow: visible; max-height: none; }
     .pj-heads { display: none; }
-    /* Who may write keeps the heads, for their menus: one row to scroll above the lanes, never one a lane. */
-    .pj-heads.steered { position: static; display: flex; gap: var(--space-2); margin-inline: calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-2); overflow-x: auto; scrollbar-width: none; }
+    /* Who may write keeps the heads, for their menus: one row to scroll above the lanes, never one a lane.
+       Positioned, so a limit's visually hidden words are clipped with it and never widen the page. */
+    .pj-heads.steered { position: relative; z-index: auto; display: flex; gap: var(--space-2); margin-inline: calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-2); overflow-x: auto; scrollbar-width: none; }
     .pj-heads.steered .pj-head { flex: none; max-width: 80%; padding: var(--space-1) var(--space-2); border-radius: var(--radius-container); }
     .pj-heads.steered .pj-col-desc { display: none; }
     .pj-lane { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); }
