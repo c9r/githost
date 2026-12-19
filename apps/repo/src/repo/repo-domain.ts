@@ -13,6 +13,8 @@
 //   and the alarm may run. After: initContext re-reads the row.
 // - await the route: each route's own account (see its ops).
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
+import { routeSecretScanning } from "../secret-scanning/secret-scanning-http.ts";
+import * as SecretScanningSql from "../secret-scanning/secret-scanning-sql.ts";
 import { DurableObject } from "cloudflare:workers";
 import type {
   AlarmInvocationInfo,
@@ -44,6 +46,7 @@ import { routeForks } from "../forks/forks-http.ts";
 import { routeWiki } from "../wiki/wiki-http.ts";
 import * as WikiOps from "../wiki/wiki-ops.ts";
 import * as WikiSql from "../wiki/wiki-sql.ts";
+import * as WikiIndexSql from "../wiki/wiki-index-sql.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
 import { routeRestore } from "../export/restore-http.ts";
@@ -136,6 +139,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RepoSql.migrations,
   // On the repository's row: after the repo aspect's.
   ...WikiSql.migrations,
+  ...WikiIndexSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,
   ...RefsSql.migrations,
@@ -171,6 +175,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
   ...MirrorSql.migrations,
+  ...SecretScanningSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -223,6 +228,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,
+  "secret-scanning": routeSecretScanning,
   releases: routeReleases,
   deployments: routeDeployments,
   environments: routeDeployments,

@@ -8,8 +8,9 @@
 // runner and two agents a person made in running sessions) and runs each action REPEAT times alone,
 // after a warm-up, with the serve's alarms quiet before and after; its rows are everything the trace
 // holds between. The receiver's long-poll waits 25 s, as the plugin's does. Prints a Markdown table:
-// per action, rows read and written (mean of the runs), and each use it reached with its own rows per
-// action, the most written first.
+// per action, rows read and written (mean of the runs), what it may cost whole where it declares
+// that (its `rows`, and the design's figure where it costs more today; rows.test.ts holds it), and
+// each use it reached with its own rows per action, the most written first.
 //
 // Then what each answered, cut short. ACTIONS=<words> runs only the actions whose names contain them
 // (ACTIONS=projects: the Projects ones). ROWS_DETAIL=1 prints, on stderr,
@@ -23,8 +24,8 @@ const ONLY = process.env.ACTIONS ?? "";
 const DETAIL = process.env.ROWS_DETAIL === "1";
 const world = await startWorld();
 const lines: string[] = [
-  "| Action | Read | Written | What it reached (invocations, R read and W written per action) |",
-  "|---|--:|--:|---|",
+  "| Action | Read | Written | May (design) | What it reached (invocations, R read and W written per action) |",
+  "|---|--:|--:|---|---|",
 ];
 /** What each action answered the first time, for whoever reads the walk. */
 const answers: string[] = [];
@@ -36,7 +37,7 @@ try {
       `no action's name contains "${ONLY}": ${all.map((a) => a.name).join("; ")}`,
     );
   const per = (total: number): string => String(Math.round(total / REPEAT));
-  for (const { name, act } of priced) {
+  for (const { name, act, rows, design } of priced) {
     const answer = await act(); // warm: a first use's own costs (a cache's fill) aren't the action's
     if (answer !== undefined && answer !== "")
       answers.push(`${name}: ${JSON.stringify(answer).slice(0, 600)}`);
@@ -56,8 +57,12 @@ try {
           `${r.key}${r.uses === REPEAT ? "" : ` ×${(r.uses / REPEAT).toFixed(1)}`} ${per(r.read.total)} R ${per(r.written.total)} W`,
       )
       .join("; ");
+    const may =
+      rows === undefined
+        ? ""
+        : `${String(rows.read)} R ${String(rows.written)} W${design === undefined ? "" : ` (${String(design.read)} R ${String(design.written)} W)`}`;
     lines.push(
-      `| ${name} | ${String(Math.round(read))} | ${String(Math.round(written))} | ${what} |`,
+      `| ${name} | ${String(Math.round(read))} | ${String(Math.round(written))} | ${may} | ${what} |`,
     );
     console.error(
       `${name}: ${String(Math.round(read))} read, ${String(Math.round(written))} written`,

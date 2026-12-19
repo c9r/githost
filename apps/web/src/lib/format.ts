@@ -324,6 +324,12 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/settings${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
+/** An organization's agents to manage, its owners' (Settings › Agents). */
+export const orgAgentsSettingsPath = (
+  org: string,
+  q?: Record<string, string>,
+) =>
+  `/orgs/${seg(org)}/settings/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|repositories|watching|notifications|sign-in|tokens|connections|agents|runners|plan]`. */
 export const settingsPath = (
@@ -661,7 +667,13 @@ export const ms = (at: string | null | undefined): number | null =>
 /** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches" | "actions" | "keys" | "mirror",
+  section?:
+    | "access"
+    | "branches"
+    | "actions"
+    | "keys"
+    | "mirror"
+    | "security_analysis",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */

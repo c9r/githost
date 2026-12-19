@@ -37,9 +37,11 @@ import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as DefaultChecks from "../src/default-checks/default-checks.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachAskersOps from "../src/tenant/reach/reach-askers-ops.ts";
+import * as ReachOps from "../src/tenant/reach/reach-ops.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
 import CHAIN_ROLES from "../migrations/reach/0020-chain-roles.sql";
+import TEAM_MAINTAINERS from "../migrations/reach/0022-team-maintainers.sql";
 import FAILED_CAUSES from "../migrations/timeline-causes/0001-failed-causes.sql";
 import * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
@@ -634,7 +636,7 @@ describe("the one rule", () => {
                 "Team " + String(teamId),
               );
               for (const id of team.members)
-                ReachSql.putTeamMember(sql, teamId, id);
+                ReachSql.putTeamMember(sql, teamId, id, null);
               for (const [repoId, role] of team.grants)
                 ReachSql.putTeamGrant(sql, repoId, teamId, role);
             }
@@ -1546,7 +1548,7 @@ describe("membership", () => {
         "/reach/teams/" + String(teamId) + "/members",
         as("person"),
       ),
-    ).toEqual({ accountIds: [], next: null });
+    ).toEqual({ accountIds: [], members: [], next: null });
   });
 
   it("tells auth a member left, so the tokens the member made for the org's agents end", async () => {
@@ -3848,6 +3850,7 @@ describe("team slugs", () => {
     ).toEqual({
       team: { teamId: Number(teamId), slug: "core", name: "Core", members: 1 },
       onTeam: null,
+      role: null,
     });
     expect(
       await ok(
@@ -3856,7 +3859,7 @@ describe("team slugs", () => {
         "/reach/teams/by-slug/core?account=" + String(A.member),
         as("person"),
       ),
-    ).toMatchObject({ onTeam: true });
+    ).toMatchObject({ onTeam: true, role: "member" });
     expect(
       await ok(
         o,
@@ -3864,7 +3867,7 @@ describe("team slugs", () => {
         "/reach/teams/by-slug/core?account=" + String(A.person),
         as("member"),
       ),
-    ).toMatchObject({ onTeam: false });
+    ).toMatchObject({ onTeam: false, role: null });
     for (const [path, who] of [
       ["/reach/teams/by-slug/ghosts", as("member")],
       ["/reach/teams/by-slug/core", as("stranger")],
@@ -3876,8 +3879,406 @@ describe("team slugs", () => {
   });
 });
 
+describe("team maintainers", () => {
+  beforeEach(buildWorld);
+  const o = (): string => tenantName("org");
+  /** A team of the org's, made by its owner: its path. */
+  const team = async (slug: string): Promise<string> =>
+    "/reach/teams/" +
+    String(
+      field(
+        await ok(o(), "POST", "/reach/teams", as("person"), {
+          slug,
+          name: slug,
+        }),
+        "teamId",
+      ),
+    );
+  const on = (at: string, id: number): string => at + "/members/" + String(id);
+  const status = async (
+    method: string,
+    path: string,
+    who: Caller,
+    body: unknown = null,
+  ): Promise<number> => {
+    const r = await call(o(), method, path, who, body);
+    await r.text();
+    return r.status;
+  };
+  /** The world's stranger, a member now: the invitation it holds, accepted. */
+  const strangerJoins = async (): Promise<void> => {
+    await ok(o(), "POST", "/reach/invitations/1/accept", as("stranger"));
+  };
+
+  it("lets a team's maintainer add and remove its members, set their roles and rename it", async () => {
+    await strangerJoins();
+    const core = await team("core");
+    expect(
+      await ok(o(), "PUT", on(core, A.member), as("person"), {
+        role: "maintainer",
+      }),
+    ).toEqual({ role: "maintainer" });
+    expect(
+      await ok(
+        o(),
+        "GET",
+        "/reach/teams/by-slug/core?account=" + String(A.member),
+        as("stranger"),
+      ),
+    ).toMatchObject({ onTeam: true, role: "maintainer" });
+    // The maintainer adds someone, as a member by default; a repeat sets the role, and one without
+    // a role leaves it.
+    expect(await ok(o(), "PUT", on(core, A.stranger), as("member"))).toEqual({
+      role: "member",
+    });
+    expect(
+      await ok(o(), "PUT", on(core, A.stranger), as("member"), {
+        role: "maintainer",
+      }),
+    ).toEqual({ role: "maintainer" });
+    expect(await ok(o(), "PUT", on(core, A.stranger), as("member"))).toEqual({
+      role: "maintainer",
+    });
+    // The filter: GitHub's ?role=.
+    const listed = async (role: string): Promise<unknown> =>
+      ok(o(), "GET", core + "/members" + role, as("person"));
+    expect(await listed("")).toMatchObject({
+      accountIds: [A.member, A.stranger].sort((a, b) => a - b),
+    });
+    expect(await listed("?role=all")).toMatchObject({
+      accountIds: [A.member, A.stranger].sort((a, b) => a - b),
+    });
+    await ok(o(), "PUT", on(core, A.stranger), as("member"), {
+      role: "member",
+    });
+    expect(await listed("?role=maintainer")).toEqual({
+      accountIds: [A.member],
+      members: [{ accountId: A.member, role: "maintainer" }],
+      next: null,
+    });
+    expect(await listed("?role=member")).toEqual({
+      accountIds: [A.stranger],
+      members: [{ accountId: A.stranger, role: "member" }],
+      next: null,
+    });
+    expect(
+      await status("GET", core + "/members?role=owner", as("person")),
+    ).toBe(400);
+    expect(
+      await status("PUT", on(core, A.stranger), as("member"), {
+        role: "owner",
+      }),
+    ).toBe(400);
+    // Someone not the org's member still can't join, whoever adds them.
+    expect(await status("PUT", on(core, A.agent), as("member"))).toBe(422);
+    // The maintainer takes them off, and renames the team.
+    expect(await status("DELETE", on(core, A.stranger), as("member"))).toBe(
+      204,
+    );
+    expect(
+      await ok(
+        o(),
+        "GET",
+        "/reach/teams/by-slug/core?account=" + String(A.stranger),
+        as("member"),
+      ),
+    ).toMatchObject({ onTeam: false, role: null });
+    expect(
+      await ok(o(), "PUT", core, as("member"), {
+        slug: "core-team",
+        name: "Core team",
+      }),
+    ).toMatchObject({ slug: "core-team", name: "Core team", members: 1 });
+    // A maintainer who makes themselves a member has nothing over the team after.
+    await ok(o(), "PUT", on(core, A.member), as("member"), { role: "member" });
+    expect(await status("PUT", on(core, A.person), as("member"))).toBe(403);
+  });
+
+  it("gives a maintainer nothing over another team, nor its deletion or grants, and a member nothing", async () => {
+    await strangerJoins();
+    const core = await team("core");
+    const docs = await team("docs");
+    await ok(o(), "PUT", on(core, A.member), as("person"), {
+      role: "maintainer",
+    });
+    await ok(o(), "PUT", on(core, A.stranger), as("person"));
+    await ok(o(), "PUT", on(docs, A.stranger), as("person"));
+    const rename = { slug: "mine", name: "Mine" };
+    const grant = "/grants/" + String(REPOS.orgRepo);
+    // Another team: its members, their roles, its name, and their own place on it.
+    expect(await status("PUT", on(docs, A.person), as("member"))).toBe(403);
+    expect(await status("DELETE", on(docs, A.stranger), as("member"))).toBe(
+      403,
+    );
+    expect(
+      await status("PUT", on(docs, A.member), as("member"), {
+        role: "maintainer",
+      }),
+    ).toBe(403);
+    expect(await status("PUT", docs, as("member"), rename)).toBe(403);
+    // Their own team: never its deletion or its repository grants, by id or by slug.
+    expect(await status("DELETE", core, as("member"))).toBe(403);
+    expect(
+      await status("PUT", core + grant, as("member"), { role: "admin" }),
+    ).toBe(403);
+    expect(
+      await status("PUT", "/reach/team-slugs/core" + grant, as("member"), {
+        role: "admin",
+      }),
+    ).toBe(403);
+    await ok(o(), "PUT", core + grant, as("person"), { role: "read" });
+    expect(await status("DELETE", core + grant, as("member"))).toBe(403);
+    expect(
+      await status("DELETE", "/reach/team-slugs/core" + grant, as("member")),
+    ).toBe(403);
+    // A plain member of the team: none of it, nor making themselves a maintainer.
+    for (const [method, path, body] of [
+      ["PUT", on(core, A.person), null],
+      ["PUT", on(core, A.stranger), { role: "maintainer" }],
+      ["PUT", on(core, A.member), { role: "member" }],
+      ["DELETE", on(core, A.member), null],
+      ["PUT", core, rename],
+      ["DELETE", core, null],
+    ] as const)
+      expect(await status(method, path, as("stranger"), body)).toBe(403);
+    // Outside the org: 404, as for anything else here.
+    const outsider = await status("PUT", on(core, A.member), as("newOrg"));
+    expect(outsider).toBe(404);
+    // A maintainer's fine-grained token is no maintainer's own act.
+    const tokened = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("member"),
+        token: {
+          id: "t1",
+          scopes: { administration: "write", metadata: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    const byToken = await env.TenantDomain.getByName(o()).fetch(
+      "https://tenant.local" + on(core, A.person),
+      { method: "PUT", headers: { Authorization: "Bearer " + tokened } },
+    );
+    expect(byToken.status).toBe(403);
+    await byToken.text();
+    // Nothing changed through any of it.
+    expect(await ok(o(), "GET", docs + "/members", as("person"))).toMatchObject(
+      {
+        members: [{ accountId: A.stranger, role: "member" }],
+      },
+    );
+    expect(await ok(o(), "GET", core + "/members", as("person"))).toMatchObject(
+      {
+        accountIds: [A.member, A.stranger].sort((a, b) => a - b),
+      },
+    );
+  });
+
+  it("keeps a maintainer off a slug another team has had, which CODEOWNERS may still name", async () => {
+    const core = await team("atlas");
+    const docs = await team("guide");
+    await ok(o(), "PUT", on(core, A.member), as("person"), {
+      role: "maintainer",
+    });
+    // guide is renamed away by its owner: its old slug is free, and still another team's name.
+    await ok(o(), "PUT", docs, as("person"), {
+      slug: "manual",
+      name: "Manual",
+    });
+    const r = await call(o(), "PUT", core, as("member"), {
+      slug: "guide",
+      name: "Guide",
+    });
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ type: "slug-taken" });
+    expect(
+      await status("PUT", core, as("member"), {
+        slug: "manual",
+        name: "Manual",
+      }),
+    ).toBe(409);
+    // Its own name back, or a new one, is theirs to give; an owner may give the old one.
+    expect(
+      await status("PUT", core, as("member"), {
+        slug: "atlas",
+        name: "Atlas!",
+      }),
+    ).toBe(200);
+    expect(
+      await status("PUT", core, as("person"), { slug: "guide", name: "Guide" }),
+    ).toBe(200);
+  });
+
+  it("makes an agent a maintainer only as far as the people it answers to are", async () => {
+    const core = await team("core");
+    // The org's agent joins the org; it can't be made core's maintainer, which no row of its own decides.
+    await ok(o(), "PUT", "/reach/members/" + String(A.orgAgent), as("person"), {
+      role: "member",
+    });
+    expect(
+      await status("PUT", on(core, A.orgAgent), as("person"), {
+        role: "maintainer",
+      }),
+    ).toBe(422);
+    // Its chain's person owns the org: it acts as a maintainer, without a place on the team.
+    expect(await status("PUT", on(core, A.member), as("orgAgent"))).toBe(200);
+    // Answering to someone who doesn't maintain core, its row does nothing.
+    const under = async (chain: readonly number[]): Promise<number> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { ...principal("orgAgent"), chain },
+      });
+      const r = await env.TenantDomain.getByName(o()).fetch(
+        "https://tenant.local" + on(core, A.member),
+        {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ role: "member" }),
+        },
+      );
+      await r.text();
+      return r.status;
+    };
+    expect(await under([A.member])).toBe(403);
+    // Once that person maintains core, so may the agent.
+    await ok(o(), "PUT", on(core, A.member), as("person"), {
+      role: "maintainer",
+    });
+    expect(await under([A.member])).toBe(200);
+    // A grant without administration: write on every repository makes it no maintainer.
+    await deliver(o(), { kind: "account", id: A.orgAgent }, [
+      grantEvent(3, A.orgAgent, 1, {
+        ...ORG_AGENT_GRANT,
+        scopes: { contents: "write", metadata: "read" },
+      }),
+    ]);
+    const narrowed = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: principal("orgAgent", 1),
+    });
+    const r = await env.TenantDomain.getByName(o()).fetch(
+      "https://tenant.local" + on(core, A.member),
+      { method: "PUT", headers: { Authorization: "Bearer " + narrowed } },
+    );
+    expect(r.status).toBe(403);
+    await r.text();
+  });
+
+  it("reads a team member from before roles as a member (0022)", async () => {
+    const core = await team("core");
+    const teamId = Number(core.split("/").at(-1));
+    await runInDurableObject(
+      env.TenantDomain.getByName(o()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        // team_members as it stood before 0022: no role, 0016's triggers on it.
+        for (const name of ["ai", "ad", "au"])
+          sql.exec("DROP TRIGGER audit_team_members_" + name);
+        sql.exec("ALTER TABLE team_members DROP COLUMN role");
+        sql.exec(
+          "CREATE TRIGGER audit_team_members_ai AFTER INSERT ON team_members BEGIN " +
+            "INSERT INTO audit_entry VALUES ('team-member', 'account', new.account_id, 'team', new.team_id, NULL, " +
+            "json_object('member', json('true'))); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER audit_team_members_ad AFTER DELETE ON team_members BEGIN " +
+            "INSERT INTO audit_entry VALUES ('team-member', 'account', old.account_id, 'team', old.team_id, " +
+            "json_object('member', json('true')), NULL); END",
+        );
+        seeded(state, () => {
+          sql.exec(
+            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
+            teamId,
+            A.member,
+          );
+        });
+        sql.exec(TEAM_MAINTAINERS);
+      },
+    );
+    expect(await ok(o(), "GET", core + "/members", as("person"))).toEqual({
+      accountIds: [A.member],
+      members: [{ accountId: A.member, role: "member" }],
+      next: null,
+    });
+    // A member, so not one who manages the team; made a maintainer, they are.
+    expect(await status("PUT", on(core, A.person), as("member"))).toBe(403);
+    await ok(o(), "PUT", on(core, A.member), as("person"), {
+      role: "maintainer",
+    });
+    expect(await status("PUT", on(core, A.person), as("member"))).toBe(200);
+  });
+});
+
 describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
+
+  // The Inbox's lists name a repository only where this says its owner reads it, so a public one
+  // must count for someone with no role there.
+  it("counts a public repository as read by anyone, and a private one only by a role", async () => {
+    const read = (
+      tenant: "person" | "org",
+      repoId: number,
+      accounts: readonly number[],
+    ): Promise<unknown> =>
+      ok(tenantName(tenant), "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [repoId],
+        accounts,
+      });
+    const strangers = [A.stranger, A.orgAgent];
+    expect(await read("person", REPOS.personRepo, strangers)).toEqual({
+      roles: strangers.map((accountId) => ({
+        repoId: REPOS.personRepo,
+        accountId,
+        role: "read",
+      })),
+    });
+    expect(await read("org", REPOS.orgRepo, [A.stranger])).toEqual({
+      roles: [],
+    });
+  });
+
+  // What a page of notifications adds for each repository it names (inbox/readable-ops.ts).
+  it("reads few rows for each repository a list asks about", async () => {
+    const rows = async (accountId: number): Promise<number> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(tenantName("org")),
+        (tenant: TenantDomain) => {
+          const context = tenant.initContext();
+          if (context === undefined) throw new Error("no Tenant");
+          const cursors: ReturnType<SqlStorage["exec"]>[] = [];
+          const exec = context.sql.exec.bind(context.sql);
+          Object.defineProperty(context.sql, "exec", {
+            configurable: true,
+            value: (query: string, ...bindings: unknown[]) => {
+              const cursor = exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            },
+          });
+          ReachOps.roles(context, [REPOS.orgRepo], [accountId]);
+          Reflect.deleteProperty(context.sql, "exec");
+          return cursors.reduce((n, c) => n + c.rowsRead, 0);
+        },
+      );
+    const read = {
+      owner: await rows(A.person),
+      member: await rows(A.member),
+      agent: await rows(A.orgAgent),
+    };
+    console.log("roles, rows a repository: " + JSON.stringify(read));
+    expect(Math.max(...Object.values(read))).toBeLessThanOrEqual(20);
+  });
 
   it("never answers a retired agent assignable or asked", async () => {
     const o = tenantName("org");
@@ -5733,15 +6134,19 @@ describe("a site administrator's org people and teams (S(api, admin), backup.ts'
     })) as { readonly teams: readonly { readonly teamId: number }[] };
     const teamId = teams[0]?.teamId ?? 0;
     const members = "/reach/teams/" + String(teamId) + "/members";
+    // A restore gives a maintainer back as one.
     expect(
-      (await call(t(), "PUT", members + "/" + String(A.member), api)).status,
-    ).toBe(204);
+      await ok(t(), "PUT", members + "/" + String(A.member), api, {
+        role: "maintainer",
+      }),
+    ).toEqual({ role: "maintainer" });
     // Someone not the org's member isn't a team's.
     expect(
       (await call(t(), "PUT", members + "/" + String(A.stranger), api)).status,
     ).toBe(422);
     expect(await ok(t(), "GET", members, api)).toEqual({
       accountIds: [A.member],
+      members: [{ accountId: A.member, role: "maintainer" }],
       next: null,
     });
     expect(await ok(t(), "GET", "/reach/teams", api)).toMatchObject({
@@ -6294,6 +6699,18 @@ describe("the feed and reviews, as a reader sees them", () => {
         { ...plain, issue: { repoId: 1, repo: "kiosk", number: 2 } },
         422,
       ],
+      // A copy for more than 4 other repositories, or for any without an issue.
+      [home, "agent", { ...plain, copies: [1] }, 422],
+      [
+        home,
+        "agent",
+        {
+          ...plain,
+          issue: { repoId: 9, repo: "x/y", number: 2 },
+          copies: [1, 2, 3, 4, 5],
+        },
+        422,
+      ],
     ] as const) {
       const refused = await call(object, "POST", "/statuses", as(who), body);
       expect(refused.status, JSON.stringify(body)).toBe(status);
@@ -6424,7 +6841,9 @@ describe("the feed and reviews, as a reader sees them", () => {
       env.TenantDomain.getByName("status-assuming-in-words"),
       (_instance: TenantDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
-        const [last, ...before] = [...StatusSql.migrations].reverse();
+        const [last, ...before] = StatusSql.migrations
+          .filter((m) => m.aspect === "status")
+          .reverse();
         if (last === undefined || last.version !== 6)
           throw new Error("status's newest migration isn't its 0006");
         applyAspectMigrations(state.storage, before.reverse());
@@ -6558,6 +6977,7 @@ describe("the feed and reviews, as a reader sees them", () => {
           const { sql } = state.storage;
           const s = StatusSql.insert(sql, {
             text,
+            copies: [],
             issue: { repoId: 9001, repo: "elsewhere/secret", number: 1 },
             at: 5,
             agentId,
@@ -6700,6 +7120,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       (_instance: TenantDomain, state: DurableObjectState) => {
         const s = StatusSql.insert(state.storage.sql, {
           text: "Moving the carriers",
+          copies: [],
           issue: null,
           at: now - 10 * 60_000,
           agentId: A.agent,
@@ -7760,6 +8181,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         (_instance: TenantDomain, state: DurableObjectState) =>
           StatusSql.insert(state.storage.sql, {
             text,
+            copies: [],
             issue: null,
             at: now - minutesAgo * 60_000,
             agentId: A.agent,
@@ -12590,6 +13012,79 @@ describe("a role change holds on the next read of every repository that held the
     return path;
   }
 
+  it("a status removed at its home, or in one repository that has a copy, is removed in every other, and asked again after one failed", async () => {
+    const repos = [7101, 7102, 7103] as const;
+    for (const id of repos) await repository(id);
+    const say = async (): Promise<number> =>
+      Number(
+        Reflect.get(
+          Object(
+            await ok(t(), "POST", "/statuses", as("orgAgent"), {
+              text: "The key is hunter2",
+              issue: { repoId: repos[0], repo: "x/a", number: 1 },
+              copies: [repos[1], repos[2]],
+            }),
+          ),
+          "id",
+        ),
+      );
+    const copies = (repoId: number, sql: string): Promise<unknown[]> =>
+      runInDurableObject(
+        env.RepoDomain.getByName("r" + String(repoId)),
+        (_i: unknown, state: DurableObjectState) =>
+          state.storage.sql.exec(sql).toArray(),
+      );
+    /** The repositories told that this one is removed. */
+    const told = async (id: number): Promise<number[]> => {
+      const found: number[] = [];
+      for (const r of repos)
+        if (
+          (
+            await copies(
+              r,
+              "SELECT 1 FROM said WHERE removed_at IS NOT NULL AND status_id = " +
+                String(id),
+            )
+          ).length > 0
+        )
+          found.push(r);
+      return found;
+    };
+    const remove = async (
+      id: number,
+      q: string,
+      who: Caller,
+    ): Promise<number> => {
+      const r = await call(t(), "DELETE", "/statuses/" + String(id) + q, who);
+      await r.text();
+      return r.status;
+    };
+    const text = async (id: number): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(t(), "GET", "/statuses/" + String(id), as("orgAgent"))),
+        "text",
+      );
+    const one = await say();
+    expect(await remove(one, "", as("orgAgent"))).toBe(204);
+    expect(await told(one)).toEqual([...repos]);
+    const two = await say();
+    const from = (repoId: number) =>
+      "?repoId=" + String(repoId) + "&by=" + String(A.person) + "&at=5";
+    expect(await remove(two, from(7199), repoSvc("status"))).toBe(404);
+    expect(await told(two)).toEqual([]);
+    // One can't take it now: the words stay at the home, so it's asked again.
+    await copies(repos[2], "ALTER TABLE said RENAME TO away");
+    expect(
+      await remove(two, from(repos[1]), repoSvc("status")),
+    ).toBeGreaterThanOrEqual(500);
+    expect(await text(two)).toBe("The key is hunter2");
+    await copies(repos[2], "ALTER TABLE away RENAME TO said");
+    expect(await remove(two, from(repos[1]), repoSvc("status"))).toBe(204);
+    // The one that asks empties its own.
+    expect(await told(two)).toEqual([repos[0], repos[2]]);
+    expect(await text(two)).toBe("");
+  });
+
   it("a collaborator removed, and a role lowered below what the read needs", async () => {
     await repository(701);
     await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
@@ -13086,6 +13581,76 @@ describe("the record of who was given access", () => {
       e.after,
     ]);
   const whole = (role: string): object => ({ role, refs: null, paths: null });
+
+  it("says a team maintainer's joining, role changes and leaving, a member's as before", async () => {
+    const team = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "keepers",
+      name: "Keepers",
+    });
+    const teamId = Number(field(team, "teamId"));
+    const at =
+      "/reach/teams/" + String(teamId) + "/members/" + String(A.member);
+    const entries = await added(async () => {
+      await ok(t(), "PUT", at, as("person"), { role: "maintainer" });
+      // The same role again changes nothing, and says nothing.
+      await ok(t(), "PUT", at, as("person"), { role: "maintainer" });
+      await ok(t(), "PUT", at, as("person"), { role: "member" });
+      // A plain member's try writes nothing.
+      await ok(t(), "PUT", at, as("member"), {}).catch(() => null);
+      await ok(t(), "PUT", at, as("person"), { role: "maintainer" });
+      await ok(t(), "DELETE", at, as("person"));
+      await ok(t(), "PUT", at, as("person"));
+    });
+    const as_ = (role: string): object => ({ member: true, role });
+    expect(short(entries)).toEqual([
+      [
+        "team-member",
+        "account",
+        A.member,
+        "team",
+        teamId,
+        null,
+        as_("maintainer"),
+      ],
+      [
+        "team-member",
+        "account",
+        A.member,
+        "team",
+        teamId,
+        as_("maintainer"),
+        as_("member"),
+      ],
+      [
+        "team-member",
+        "account",
+        A.member,
+        "team",
+        teamId,
+        as_("member"),
+        as_("maintainer"),
+      ],
+      [
+        "team-member",
+        "account",
+        A.member,
+        "team",
+        teamId,
+        as_("maintainer"),
+        null,
+      ],
+      // A member joins as 0016 said it.
+      [
+        "team-member",
+        "account",
+        A.member,
+        "team",
+        teamId,
+        null,
+        { member: true },
+      ],
+    ]);
+  });
 
   it("says who, through what, whose, to what, and the whole grant before and after", async () => {
     const path =

@@ -66,14 +66,13 @@ pub fn lines_at(
 /// The unified diff of one file with 3 lines of context, as `git diff` and the diff API show it:
 /// hunks only, no file headers. None for binary files.
 pub fn unified(old: &[u8], new: &[u8]) -> Option<String> {
-    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
     let binary = |d: &[u8]| d[..d.len().min(8000)].contains(&0);
     if binary(old) || binary(new) {
         return None;
     }
-    let input = InternedInput::new(old, new);
-    let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
-    crate::rawdiff::hunks(&d, &input).ok()
+    // A comment's hunk is always from the ordinary diff, as GitHub keeps it, however the diff was
+    // shown when it was written: a line's number is the same either way (linediff.rs).
+    crate::linediff::LineDiff::new(old, new, crate::linediff::Whitespace::Shown).hunks().ok()
 }
 
 /// GitHub's `diff_hunk` (the hunk header through the commented line) and `position` (lines below
