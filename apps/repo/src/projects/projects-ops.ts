@@ -34,6 +34,27 @@ interface ProjectPorts {
     number: number,
     m: { readonly projectId: number; readonly itemId: number },
   ) => Promise<Projects.JoinAnswer>;
+  /**
+   * A new issue, opened as the caller in its Repo (POST /issues): a draft converted. Its Repo
+   * decides whether the caller may.
+   */
+  readonly open: (
+    repoId: number,
+    issue: {
+      readonly title: string;
+      readonly body: string;
+      readonly assignees: readonly number[];
+    },
+  ) => Promise<{ readonly number: number }>;
+  /** A new Project made by its owner's Tenant (POST /projects), as the caller: a copy. */
+  readonly makeProject: (
+    ownerId: number,
+    make: {
+      readonly title: string;
+      readonly ownerLogin: string;
+      readonly template: Projects.ProjectTemplate;
+    },
+  ) => Promise<Projects.ProjectVal>;
   /** A repository told the Project is its folder `path`'s board (PUT /project-items/folders/:id). */
   readonly folder: (
     repoId: number,
@@ -72,6 +93,14 @@ interface ProjectPorts {
   readonly repoPermission: (
     repoId: number,
   ) => Promise<Projects.RepoPermission | null>;
+  /**
+   * The text of the repository's issues and pull requests with these numbers, as the caller may read
+   * them (1). Throws as the Repo answered (404 for one the caller can't read).
+   */
+  readonly texts: (
+    repoId: number,
+    numbers: readonly number[],
+  ) => Promise<Issues.Texts["texts"]>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
   /** The directory's counts: items not archived, and fields. */
@@ -323,6 +352,8 @@ function create(
       },
       now,
     );
+  if (c.template !== null && c.template.views.length > 0)
+    return fromTemplate(sql, made, c.template, c.creator, now);
   // GitHub's first view: "View 1", a table.
   ProjectsSql.insertView(
     sql,
@@ -336,7 +367,318 @@ function create(
     },
     now,
   );
-  return made;
+  return c.template === null
+    ? made
+    : fromTemplate(sql, made, c.template, c.creator, now);
+}
+
+/**
+ * A copy made from its template (copyProjectV2), after the built-in fields: the description and
+ * README, Status's options (their ids kept, so workflows and views naming them still do), the custom
+ * fields, the views and workflows with the source's field ids made this Project's, and the drafts
+ * with their values. Each checked as a write here would be; a template that doesn't hold is a 422,
+ * and the Tenant lets the number go.
+ */
+function fromTemplate(
+  sql: SqlStorage,
+  made: Projects.ProjectVal,
+  t: Projects.ProjectTemplate,
+  creator: Projects.ProjectPerson,
+  now: number,
+): Projects.ProjectVal {
+  const project: Projects.ProjectVal = {
+    ...made,
+    shortDescription: t.shortDescription,
+    readme: t.readme,
+  };
+  ProjectsSql.updateProject(sql, project, now);
+  const statusId = ProjectsSql.fieldNamed(sql, "Status");
+  if (t.status !== null && statusId !== undefined)
+    ProjectsSql.setOptions(sql, statusId, keptOptions(t.status));
+  // The source's field ids to this Project's: built-ins by name, each custom one as it's made.
+  const ids = new Map<number, number>();
+  const builtIn = new Map(
+    ProjectsSql.selectFields(sql).map((f) => [f.name, f.fieldId]),
+  );
+  if (t.fields.length + builtIn.size > Projects.MAX_FIELDS)
+    invalid(`a Project has at most ${String(Projects.MAX_FIELDS)} fields`);
+  for (const f of t.fields) {
+    const name = checkName(f.name);
+    if (
+      builtIn.has(name) ||
+      [...ids.values()].some(
+        (id) =>
+          ProjectsSql.selectField(sql, id)?.name.toLowerCase() ===
+          name.toLowerCase(),
+      )
+    )
+      invalid(`a field named ${name} is given twice`);
+    ids.set(
+      f.fieldId,
+      ProjectsSql.insertField(
+        sql,
+        {
+          name,
+          dataType: f.dataType,
+          options: f.dataType === "SINGLE_SELECT" ? keptOptions(f.options) : [],
+          iteration:
+            f.dataType === "ITERATION" && f.iteration !== null
+              ? iterationOf(f.iteration, keptIterations(f.iteration))
+              : null,
+        },
+        now,
+      ),
+    );
+  }
+  for (const b of t.builtIn) {
+    const here = builtIn.get(b.name);
+    if (here !== undefined) ids.set(b.fieldId, here);
+  }
+  const fields = ProjectsSql.selectFields(sql);
+  const to = (id: number): number =>
+    ids.get(id) ?? invalid(`field ${String(id)} isn't in the template`);
+  if (t.views.length > Projects.MAX_VIEWS)
+    invalid(`a Project has at most ${String(Projects.MAX_VIEWS)} views`);
+  for (const v of t.views) {
+    const view = checkView(fields, {
+      viewId: 0,
+      number: 0,
+      position: 0,
+      createdAt: now,
+      updatedAt: now,
+      name: checkViewName(v.name),
+      layout: v.layout,
+      filter: checkFilter(v.filter),
+      visibleFields: v.visibleFields.map(to),
+      sortBy: v.sortBy.map((x) => ({ ...x, fieldId: to(x.fieldId) })),
+      groupBy: v.groupBy.map(to),
+      verticalGroupBy: v.verticalGroupBy.map(to),
+      sliceBy: v.sliceBy === null ? null : to(v.sliceBy),
+      fieldSums: { ...v.fieldSums, fields: v.fieldSums.fields.map(to) },
+      roadmap: {
+        ...v.roadmap,
+        startField:
+          v.roadmap.startField === null ? null : to(v.roadmap.startField),
+        targetField:
+          v.roadmap.targetField === null ? null : to(v.roadmap.targetField),
+        markers: v.roadmap.markers.map((m) =>
+          m.kind === "milestone" ? m : { ...m, fieldId: to(m.fieldId) },
+        ),
+      },
+      columns: v.columns,
+      creator,
+    });
+    ProjectsSql.insertView(sql, view, now);
+  }
+  const status =
+    statusId === undefined
+      ? []
+      : (ProjectsSql.selectField(sql, statusId)?.options ?? []);
+  for (const w of t.workflows)
+    ProjectsSql.setWorkflow(
+      sql,
+      w.kind,
+      w.enabled,
+      status.some((o) => o.id === w.optionId) ? w.optionId : null,
+      now,
+    );
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  for (const d of t.drafts.slice(0, Projects.MAX_COPIED_DRAFTS)) {
+    const itemId = ProjectsSql.insertItem(
+      sql,
+      ProjectsSql.takeItemId(sql),
+      {
+        type: "DraftIssue",
+        draft: {
+          title: checkTitle(d.title),
+          body: checkBody(d.body),
+          assignees: [],
+        },
+      },
+      creator,
+      now,
+    );
+    for (const x of d.values) {
+      if (x.value === null) continue;
+      const field =
+        byId.get(to(x.fieldId)) ?? invalid("a draft's value names no field");
+      ProjectsSql.setValue(
+        sql,
+        itemId,
+        field.fieldId,
+        storedOf(field, x.value),
+        now,
+      );
+    }
+  }
+  return project;
+}
+
+/** A copy's options, their ids kept: GitHub's checks, with the given ids as the ones it had. */
+const keptOptions = (
+  given: readonly Projects.OptionSave[],
+): Projects.FieldOption[] =>
+  optionsOf(
+    given,
+    given.flatMap((o) =>
+      o.id === null
+        ? []
+        : [
+            {
+              id: o.id,
+              name: o.name,
+              color: o.color,
+              description: o.description,
+            },
+          ],
+    ),
+  );
+
+/** A copy's iterations, their ids kept. */
+const keptIterations = (
+  given: Projects.IterationSave,
+): Projects.IterationConfig => ({
+  startDay: 1,
+  duration: given.duration,
+  iterations: given.iterations.flatMap((it) =>
+    it.id === null
+      ? []
+      : [
+          {
+            id: it.id,
+            title: it.title,
+            startDate: it.startDate,
+            duration: it.duration,
+          },
+        ],
+  ),
+});
+
+/** GET /template: what a copy of this Project takes (copyProjectV2), its drafts when asked. A reader's. */
+async function template(
+  ctx: ProjectContext,
+  includeDrafts: boolean,
+): Promise<Projects.ProjectTemplate> {
+  const { project } = await allowed(ctx, "read");
+  return templateOf(ctx, project, includeDrafts);
+}
+
+function templateOf(
+  ctx: ProjectContext,
+  project: Projects.ProjectVal,
+  includeDrafts: boolean,
+): Projects.ProjectTemplate {
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const status = fields.find(
+    (f) => f.name === "Status" && f.dataType === "SINGLE_SELECT",
+  );
+  // Status is a single select, but built in: GitHub's built-ins are matched by name, never made.
+  const builtInNames = new Set(BUILT_IN.map((b) => b.name));
+  const custom = fields.filter(
+    (f) => CUSTOM.has(f.dataType) && !builtInNames.has(f.name),
+  );
+  const customIds = new Set(custom.map((f) => f.fieldId));
+  const saves = (os: readonly Projects.FieldOption[]): Projects.OptionSave[] =>
+    os.map((o) => ({
+      id: o.id,
+      name: o.name,
+      color: o.color,
+      description: o.description,
+    }));
+  const changed = ProjectsSql.selectWorkflows(ctx.sql);
+  return {
+    shortDescription: project.shortDescription,
+    readme: project.readme,
+    status: status === undefined ? null : saves(status.options),
+    builtIn: fields
+      .filter((f) => builtInNames.has(f.name))
+      .map((f) => ({ fieldId: f.fieldId, name: f.name })),
+    fields: custom.map((f) => ({
+      fieldId: f.fieldId,
+      name: f.name,
+      dataType:
+        f.dataType === "TEXT" ||
+        f.dataType === "NUMBER" ||
+        f.dataType === "DATE" ||
+        f.dataType === "SINGLE_SELECT" ||
+        f.dataType === "ITERATION"
+          ? f.dataType
+          : "TEXT",
+      options: saves(f.options),
+      iteration:
+        f.iteration === null
+          ? null
+          : {
+              startDate:
+                f.iteration.iterations[0]?.startDate ??
+                new Date(ctx.now).toISOString().slice(0, 10),
+              duration: f.iteration.duration,
+              iterations: f.iteration.iterations,
+            },
+    })),
+    views: ProjectsSql.selectViews(ctx.sql).map((v) => ({
+      name: v.name,
+      layout: v.layout,
+      filter: v.filter,
+      visibleFields: v.visibleFields,
+      sortBy: v.sortBy,
+      groupBy: v.groupBy,
+      verticalGroupBy: v.verticalGroupBy,
+      sliceBy: v.sliceBy,
+      fieldSums: v.fieldSums,
+      roadmap: v.roadmap,
+      columns: v.columns,
+    })),
+    workflows: [...changed].map(([kind, w]) => ({
+      kind,
+      enabled: w.enabled,
+      optionId: w.optionId,
+    })),
+    drafts: includeDrafts
+      ? ProjectsSql.selectDrafts(ctx.sql, Projects.MAX_COPIED_DRAFTS).map(
+          (d) => ({
+            title: d.content.type === "DraftIssue" ? d.content.draft.title : "",
+            body: d.content.type === "DraftIssue" ? d.content.draft.body : "",
+            values: d.values.flatMap((v): Projects.ValueSet[] =>
+              !customIds.has(v.fieldId) && v.fieldId !== status?.fieldId
+                ? []
+                : [
+                    {
+                      fieldId: v.fieldId,
+                      value:
+                        v.kind === "text"
+                          ? { text: v.text }
+                          : v.kind === "number"
+                            ? { number: v.number }
+                            : v.kind === "date"
+                              ? { date: v.date }
+                              : v.kind === "option"
+                                ? { optionId: v.optionId }
+                                : { iterationId: v.iterationId },
+                    },
+                  ],
+            ),
+          }),
+        )
+      : [],
+  };
+}
+
+/**
+ * copyProjectV2: a reader's here, then the new owner's Tenant numbers and makes the copy as the
+ * caller, who must be able to make a Project there. Subrequests: the Tenant (1), the new owner's
+ * Tenant (1).
+ */
+async function copy(
+  ctx: ProjectContext,
+  c: Projects.ProjectCopy,
+): Promise<Projects.ProjectVal> {
+  const { project } = await allowed(ctx, "read");
+  return ctx.ports.makeProject(c.ownerId, {
+    title: checkTitle(c.title),
+    ownerLogin: c.ownerLogin,
+    template: templateOf(ctx, project, c.includeDrafts),
+  });
 }
 
 async function view(ctx: ProjectContext): Promise<Projects.ProjectView> {
@@ -367,8 +709,21 @@ async function patch(
     p.title === null &&
     p.shortDescription === null &&
     p.readme === null &&
-    p.public === null;
+    p.public === null &&
+    p.template === null;
   const { project } = await allowed(ctx, onlyState ? "write" : "admin");
+  const lines = (t: string | null): string => (t ?? "").replace(/\r\n?/g, "\n");
+  if (
+    p.readme !== null &&
+    p.readmeWas !== null &&
+    lines(p.readmeWas) !== lines(project.readme) &&
+    lines(p.readme) !== lines(project.readme)
+  )
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the README changed since it was read",
+    });
   const next: Projects.ProjectVal = {
     ...project,
     title: p.title === null ? project.title : checkTitle(p.title),
@@ -378,6 +733,12 @@ async function patch(
         : p.shortDescription,
     readme: p.readme === null ? project.readme : p.readme,
     public: p.public ?? project.public,
+    template:
+      p.template === null
+        ? project.template
+        : p.template && project.ownerType !== "Organization"
+          ? invalid("Only an organization's Projects can be templates")
+          : p.template,
     closedAt:
       p.closed === null
         ? project.closedAt
@@ -669,11 +1030,7 @@ function parseCursor(raw: string): {
 
 async function items(
   ctx: ProjectContext,
-  q: {
-    readonly archived: Projects.Archived;
-    readonly first: number;
-    readonly after: string | undefined;
-  },
+  q: Projects.ItemsQuery,
 ): Promise<Projects.FramedItems> {
   const first = Math.min(Math.max(q.first, 0), Projects.MAX_PAGE);
   const page = ProjectsSql.selectItems(ctx.sql, {
@@ -681,16 +1038,60 @@ async function items(
     first,
     after: q.after === undefined ? undefined : parseCursor(q.after),
   });
-  const { readable } = await allowed(ctx, "read", reposOf(page.items));
-  const last = page.items.at(-1);
+  const kept = q.texts ? Projects.withinTextRepos(page.items) : page.items;
+  const more = page.more || kept.length < page.items.length;
+  const { readable } = await allowed(ctx, "read", reposOf(kept));
+  const last = kept.at(-1);
   return {
     ...framed(ctx),
     page: {
-      rows: page.items.map((i) => seen(readable, i)),
+      rows: kept.map((i) => seen(readable, i)),
       total: page.total,
-      after: page.more && last !== undefined ? cursorOf(last) : null,
+      after: more && last !== undefined ? cursorOf(last) : null,
     },
   };
+}
+
+/** A repository that answered it isn't the caller's to read: its texts are left out, not an error. */
+const unreadable = (e: unknown): boolean =>
+  e instanceof HttpError &&
+  (e.status === 404 || (e.status === 403 && e.type === "forbidden"));
+
+/**
+ * What these items' issues and pull requests say now: the Project keeps no copy, so each repository is
+ * asked, as the caller, for its own in one call, MAX_TEXT_REPOS at most. A draft's text is its item's.
+ */
+async function texts(
+  ctx: ProjectContext,
+  itemIds: readonly number[],
+): Promise<Projects.ItemTexts> {
+  await allowed(ctx, "read");
+  const byRepo = new Map<number, Map<number, number>>();
+  for (const r of ProjectsSql.selectContentRefs(ctx.sql, itemIds)) {
+    const numbers = byRepo.get(r.repoId) ?? new Map<number, number>();
+    numbers.set(r.number, r.itemId);
+    byRepo.set(r.repoId, numbers);
+  }
+  if (byRepo.size > Projects.MAX_TEXT_REPOS)
+    return invalid(
+      `at most ${String(Projects.MAX_TEXT_REPOS)} repositories' items at once`,
+    );
+  const read = await Promise.all(
+    [...byRepo].map(async ([repoId, numbers]) => {
+      try {
+        return (await ctx.ports.texts(repoId, [...numbers.keys()])).flatMap(
+          (t) => {
+            const itemId = numbers.get(t.number);
+            return itemId === undefined ? [] : [{ itemId, body: t.body }];
+          },
+        );
+      } catch (e) {
+        if (unreadable(e)) return [];
+        throw e;
+      }
+    }),
+  );
+  return { texts: read.flat() };
 }
 
 async function item(ctx: ProjectContext, itemId: number): Promise<WithItem> {
@@ -718,7 +1119,6 @@ async function factsOf(
     number: issue.number,
     isPull: issue.isPull,
     title: issue.title,
-    body: issue.body,
     state: issue.state,
     stateReason: issue.stateReason,
     merged: issue.mergedAt !== null,
@@ -796,15 +1196,16 @@ async function addItem(
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
+  if (runWorkflow(ctx, itemId, "item_added"))
+    await tellStatus(ctx, facts, itemId);
   return withItem(ctx, itemId, reads);
 }
 
 /**
  * The item's issue or pull request changed (its Repo's project-items/facts, PUT /items/facts): its
- * copy is told again, and GitHub's two default workflows run on it ("When your project initializes,
- * two workflows are enabled by default"): closed, or a pull request merged, sets Status to Done, when
- * the Status field has a Done option. Only on the change from open, so a Status someone set on a
- * closed item stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
+ * copy is told again, and the Project's workflows run on it (workflowsOf): closed, a pull request
+ * merged, or reopened sets Status as its workflow says, when it's on (GitHub's two defaults: closed
+ * and merged set Done). Only on a change of state, so a Status someone set meanwhile stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
  * Answers the item's id and Status, which its Repo keeps. The directory's logins: 1 subrequest.
  */
 async function contentChanged(
@@ -838,25 +1239,108 @@ async function contentChanged(
   const was = Projects.contentFacts(now.content) ?? notFound();
   ProjectsSql.setFacts(ctx.sql, now.itemId, facts, ctx.now);
   if (was.state === "open" && facts.state === "closed")
-    toStatus(ctx, now.itemId, "Done");
+    runWorkflow(
+      ctx,
+      now.itemId,
+      facts.merged && facts.isPull ? "pull_request_merged" : "item_closed",
+    );
+  else if (was.state === "closed" && facts.state === "open")
+    runWorkflow(ctx, now.itemId, "item_reopened");
   return { itemId: now.itemId, status: statusOf(ctx, now.itemId) };
 }
 
-/** A workflow's Status: the option named `name`, when the Project's Status field has one. */
-function toStatus(ctx: ProjectContext, itemId: number, name: string): void {
+/** Each workflow as the Project runs it now: GitHub's default where nobody has changed it. */
+function workflowsOf(ctx: ProjectContext): Projects.WorkflowVal[] {
+  const changed = ProjectsSql.selectWorkflows(ctx.sql);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
-  if (statusId === undefined) return;
-  const option = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
-    (o) => o.name === name,
-  );
-  if (option === undefined) return;
+  const options =
+    statusId === undefined
+      ? []
+      : (ProjectsSql.selectField(ctx.sql, statusId)?.options ?? []);
+  return Projects.WORKFLOWS.map((w) => {
+    const c = changed.get(w.kind);
+    const optionId =
+      c === undefined
+        ? (options.find((o) => o.name === w.status)?.id ?? null)
+        : options.some((o) => o.id === c.optionId)
+          ? c.optionId
+          : null;
+    return {
+      number: w.number,
+      kind: w.kind,
+      name: w.name,
+      enabled: c?.enabled ?? w.enabled,
+      optionId,
+      updatedAt: c?.updatedAt ?? null,
+    };
+  });
+}
+
+/**
+ * A workflow on the item, when it's on: Status set to its option. Answers whether it set one. Only
+ * here, in the Project's own write: an issue's Repo hears of it as its write's answer or tellStatus.
+ */
+function runWorkflow(
+  ctx: ProjectContext,
+  itemId: number,
+  kind: Projects.WorkflowKind,
+): boolean {
+  const w = workflowsOf(ctx).find((x) => x.kind === kind);
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (
+    w === undefined ||
+    !w.enabled ||
+    w.optionId === null ||
+    statusId === undefined
+  )
+    return false;
   ProjectsSql.setValue(
     ctx.sql,
     itemId,
     statusId,
-    { kind: "option", text: option.id },
+    { kind: "option", text: w.optionId },
     ctx.now,
   );
+  return true;
+}
+
+/** GET /workflows: a reader's. */
+async function workflows(
+  ctx: ProjectContext,
+): Promise<Projects.FramedWorkflows> {
+  const { role } = await allowed(ctx, "read");
+  return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
+}
+
+/**
+ * PATCH /workflows/:number: an admin's, as GitHub's workflows are the Project admins' to change.
+ * 422 for an option that isn't Status's.
+ */
+async function patchWorkflow(
+  ctx: ProjectContext,
+  number: number,
+  p: Projects.WorkflowPatch,
+): Promise<Projects.FramedWorkflows> {
+  const { role } = await allowed(ctx, "admin");
+  const now = workflowsOf(ctx).find((w) => w.number === number) ?? notFound();
+  if (p.optionId !== null) {
+    const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+    const options =
+      statusId === undefined
+        ? []
+        : (ProjectsSql.selectField(ctx.sql, statusId)?.options ?? []);
+    if (!options.some((o) => o.id === p.optionId))
+      invalid("a workflow sets one of Status's options");
+  }
+  ProjectsSql.setWorkflow(
+    ctx.sql,
+    now.kind,
+    p.enabled ?? now.enabled,
+    p.optionId ?? now.optionId,
+    ctx.now,
+  );
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
 }
 
 function checkBody(body: string): string {
@@ -887,9 +1371,50 @@ async function addDraft(
     creator,
     ctx.now,
   );
+  runWorkflow(ctx, itemId, "item_added");
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
   return withItem(ctx, itemId, new Set());
+}
+
+/**
+ * convertProjectV2DraftIssueItemToIssue: a writer's. The draft's title, body and assignees open an
+ * issue in the repository, as the caller (its Repo decides whether they may), which then records
+ * the membership; the item keeps its id, place and values, and is that issue from then on. 422 for
+ * an item that isn't a draft. Subrequests: the Tenant (1), a folder's repository judging the write
+ * (1), the issue opened (1), its membership (1), the directory's logins (1).
+ */
+async function convertDraft(
+  ctx: ProjectContext,
+  itemId: number,
+  to: Projects.ItemConvert,
+): Promise<WithItem> {
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
+  const item = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  if (item.content.type !== "DraftIssue")
+    return invalid("Only a draft converts to an issue");
+  const draft = item.content.draft;
+  const opened = await ctx.ports.open(to.repoId, {
+    title: draft.title,
+    body: draft.body,
+    assignees: draft.assignees.map((a) => a.id),
+  });
+  const { issue, extras } = await ctx.ports.join(to.repoId, opened.number, {
+    projectId: project.id,
+    itemId,
+  });
+  const facts = await factsOf(
+    ctx,
+    { repoId: to.repoId, owner: to.owner, repo: to.repo, number: issue.number },
+    issue,
+    extras,
+  );
+  // Deleted meanwhile: the issue stays in its repository, as any issue removed from a Project does.
+  if (ProjectsSql.selectItem(ctx.sql, itemId) === undefined) return notFound();
+  ProjectsSql.convertItem(ctx.sql, itemId, facts, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return withItem(ctx, itemId, new Set([to.repoId]));
 }
 
 type Stored =
@@ -969,6 +1494,47 @@ function storedOf(
         `${field.name} comes from the issue itself: change it there`,
       );
   }
+}
+
+/**
+ * A value given by names, as a ValueSet: the field by its name and an option or iteration by its,
+ * without regard to case; 422 naming what the Project has when one isn't there.
+ */
+function namedSetOf(
+  fields: readonly Projects.FieldVal[],
+  n: Projects.NamedSet,
+): Projects.ValueSet {
+  const lc = (s: string) => s.toLowerCase();
+  const field =
+    fields.find((f) => lc(f.name) === lc(n.field)) ??
+    invalid(
+      `no field ${JSON.stringify(n.field)} here: its fields are ${fields.map((f) => f.name).join(", ")}`,
+    );
+  const v = n.value;
+  if (v === null) return { fieldId: field.fieldId, value: null };
+  if (field.dataType === "SINGLE_SELECT") {
+    const o =
+      typeof v === "string"
+        ? field.options.find((x) => lc(x.name) === lc(v))
+        : undefined;
+    return o === undefined
+      ? invalid(
+          `${field.name} is one of ${field.options.map((x) => x.name).join(", ")}`,
+        )
+      : { fieldId: field.fieldId, value: { optionId: o.id } };
+  }
+  if (field.dataType === "ITERATION") {
+    const its = field.iteration?.iterations ?? [];
+    const i =
+      typeof v === "string"
+        ? its.find((x) => lc(x.title) === lc(v))
+        : undefined;
+    return i === undefined
+      ? invalid(`${field.name} is one of ${its.map((x) => x.title).join(", ")}`)
+      : { fieldId: field.fieldId, value: { iterationId: i.id } };
+  }
+  // Text, a number and a date as storedOf reads REST's raw value; anything else it refuses there.
+  return { fieldId: field.fieldId, value: { raw: v } };
 }
 
 /** An item changed since the caller read it (githost's web's `expect`): the item as it is now. */
@@ -1053,15 +1619,15 @@ async function patchItem(
   );
   await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, p.expect, readable);
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
     ctx,
     had,
-    p.values.map((v) => v.fieldId),
+    values.map((v) => v.fieldId),
   );
-  const byId = new Map(
-    ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
-  );
-  const sets = p.values.map((v) => {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const sets = values.map((v) => {
     const field =
       byId.get(v.fieldId) ?? invalid(`no field ${String(v.fieldId)} here`);
     if (v.value === null) {
@@ -1430,6 +1996,10 @@ async function createView(
       c.verticalGroupBy.length > 0
         ? c.verticalGroupBy
         : defaults.verticalGroupBy,
+    sliceBy: c.sliceBy,
+    fieldSums: c.fieldSums ?? defaults.fieldSums,
+    roadmap: c.roadmap ?? defaults.roadmap,
+    columns: c.columns ?? defaults.columns,
     creator: caller,
   });
   const view = ProjectsSql.insertView(ctx.sql, v, ctx.now);
@@ -1471,8 +2041,18 @@ async function patchView(
     updatedAt: ctx.now,
   });
   ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  if (p.after !== null) {
+    const after = p.after.viewNumber;
+    if (after === number) invalid("a view can't go after itself");
+    if (after !== null && ProjectsSql.selectView(ctx.sql, after) === undefined)
+      invalid(`after: ${String(after)} isn't a view here`);
+    ProjectsSql.moveView(ctx.sql, number, after);
+  }
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...framed(ctx), view: v };
+  return {
+    ...framed(ctx),
+    view: p.after === null ? v : (ProjectsSql.selectView(ctx.sql, number) ?? v),
+  };
 }
 
 /**
@@ -1625,11 +2205,13 @@ async function viewItems(
   ctx: ProjectContext,
   number: number,
   q: Projects.ViewItemsQuery,
-): Promise<Projects.FramedItems> {
+): Promise<Projects.FramedViewItems> {
   const live = ProjectsSql.selectLiveItems(ctx.sql);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
-  const view = views.find((v) => v.number === number) ?? notFound();
+  const view =
+    (number === 0 ? views[0] : views.find((v) => v.number === number)) ??
+    notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
   const got = ProjectsGrid.viewItems(
     {
@@ -1649,6 +2231,8 @@ async function viewItems(
     project,
     fields,
     page: { rows: got.items, total: got.total, after: got.after },
+    view,
+    views,
   };
 }
 
@@ -1673,6 +2257,12 @@ export {
   ItemConflict,
   STATUS_OPTIONS,
   addDraft,
+  convertDraft,
+  copy,
+  template,
+  texts,
+  workflows,
+  patchWorkflow,
   addItem,
   contentChanged,
   create,

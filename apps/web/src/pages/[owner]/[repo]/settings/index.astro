@@ -16,9 +16,9 @@ import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
-import { flash } from "../../../../lib/page";
+import { flash, unsent } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { deleteRepository, editAbout, setMergeSettings, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
+import { deleteRepository, editAbout, setArchived, setMergeSettings, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
@@ -34,11 +34,15 @@ const deletable = (repo.owner ?? "acceptance") !== "acceptance";
 const restoreWhere = found.view.repo.ownerId === services.viewerId ? "Settings › Repositories" : `${repo.owner ?? "its owner"}'s settings, under Deleted repositories`;
 const visibility = repo.visibility === "public" ? "public" : "private";
 const other = visibility === "public" ? "private" : "public";
-const canEdit = viewerCan(repo, "members:admin");
+// An archived repository's settings say so and change nothing but its archiving, visibility and deletion.
+const archived = repo.archived;
+const canEdit = viewerCan(repo, "members:admin") && !archived;
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
   if (form.get("action") === "about" && canEdit) {
+    const gone = unsent(form, { description: "description", default_branch: "default branch" });
+    if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
     const description = String(form.get("description") ?? "").trim();
     const branch = String(form.get("default_branch") ?? "").trim().replace(/^refs\/heads\//, "");
     try {
@@ -59,10 +63,31 @@ if (Astro.request.method === "POST" && canDelete) {
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 422 ? "Pull requests need at least one way to merge: nothing was changed." : `That didn't work: ${e.message}.` })}`, 303);
     }
   }
+  if (form.get("action") === "wiki" && canEdit) {
+    const on = form.get("has_wiki") === "on";
+    try {
+      await setWiki(services, found.repoId, on);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: on ? "The wiki is on." : "The wiki is off. Its pages are kept, and come back when you turn it on again." })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
   if (form.get("action") === "visibility" && deletable) {
     try {
       await setVisibility(services, found.repoId, other);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${fullName} is now ${other}.` })}#danger`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
+    }
+  }
+  if (form.get("action") === "archive" || form.get("action") === "unarchive") {
+    const to = form.get("action") === "archive";
+    try {
+      await setArchived(services, found.repoId, to);
+      const done = to ? `${fullName} is archived. It's read-only now: nobody can push, open or comment on issues and pull requests, or run workflows until it's unarchived.` : `${fullName} is unarchived. It takes pushes, issues and pull requests again.`;
+      return Astro.redirect(`${here}?${new URLSearchParams({ done })}#danger`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
@@ -97,7 +122,7 @@ const merging = found.view.repo.settings;
 const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquashMerge && "squash", merging.allowRebaseMerge && "rebase"].filter((m): m is string => m !== false);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo, openPulls: found.openPulls }} current="general">
-  <PageHeader title="General" description="Name, visibility, default branch, and how pull requests merge." />
+  <PageHeader title="General" description="Name, visibility, default branch, how pull requests merge, and the wiki." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <section class="set-sec" aria-labelledby="repo-h">
@@ -113,6 +138,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
             <dt>Merges by</dt><dd>{methods.join(", ").replace(/^./, (c) => c.toUpperCase())}</dd>
             <dt>Auto-merge</dt><dd>{merging.allowAutoMerge ? "On" : "Off"}</dd>
             <dt>After merging</dt><dd>{merging.deleteBranchOnMerge ? "The head branch is deleted" : "The head branch stays"}</dd>
+            <dt>Wiki</dt><dd>{merging.hasWiki ? "On" : "Off"}</dd>
           </>}
         </dl>
       </div>
@@ -162,6 +188,21 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
       </section>
     )}
 
+    {canEdit && (
+      <section class="set-sec" aria-labelledby="wiki-h">
+        <h2 id="wiki-h">Wiki</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body gen-pulls">
+            <div class="field">
+              <label class="choice"><input type="checkbox" name="has_wiki" checked={merging.hasWiki} aria-describedby="wiki-hint" /> This repository has a wiki</label>
+              <span class="hint" id="wiki-hint">Pages that whoever can read the repository reads, and whoever can push to it writes. Turning it off hides them and keeps them.</span>
+            </div>
+          </div>
+          <div class="set-foot"><Button type="submit" variant="primary" name="action" value="wiki">Save</Button></div>
+        </form>
+      </section>
+    )}
+
     {canDelete && (
       <section id="danger" aria-labelledby="danger-h" class="set-sec">
         <h2 id="danger-h">Danger zone</h2>
@@ -178,11 +219,25 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
                 </div>
                 {confirm === "visibility" && (
                   <Confirm id="visibility" title={`Make ${fullName} ${other}?`} action={here} value="visibility" confirm={`Make it ${other}`} cancel={`${here}#danger`}>
-                    {other === "public" ? "Anyone will be able to read it and clone it, its history included, signed in or not. Only those with access can push." : "Only the users, agents and teams with access will see it. Anyone else loses it at once."}
+                    {other === "public" ? "Anyone will be able to read it and clone it, its history and the commits in its pull requests included, signed in or not. Only those with access can push." : "Only the users, agents and teams with access will see it. Anyone else loses it at once."}
                   </Confirm>
                 )}
               </li>
             )}
+            <li>
+              <div class="set-row">
+                <div class="set-row-main">
+                  <p class="set-row-h">{archived ? "Unarchive this repository" : "Archive this repository"}</p>
+                  <p class="set-row-d">{archived ? "It's archived: read-only for everyone. Unarchiving lets people push, open issues and pull requests, and run workflows again." : "Mark it archived and read-only: nobody can push, open or comment on issues and pull requests, or run workflows. Everyone who could read it still can, and you can unarchive it here."}</p>
+                </div>
+                {confirm !== "archive" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=archive#danger`}>{archived ? "Unarchive this repository…" : "Archive this repository…"}</Button></div>}
+              </div>
+              {confirm === "archive" && (
+                <Confirm id="archive" title={archived ? `Unarchive ${fullName}?` : `Archive ${fullName}?`} action={here} value={archived ? "unarchive" : "archive"} confirm={archived ? "Unarchive this repository" : "Archive this repository"} cancel={`${here}#danger`} neutral={archived}>
+                  {archived ? "It takes pushes, issues, pull requests, comments and workflow runs again, from whoever had access." : "It becomes read-only for everyone, you included: pushes are refused, issues and pull requests can't be opened or commented on, and workflows stop running. Its pages say it's archived. You can unarchive it here at any time."}
+                </Confirm>
+              )}
+            </li>
             <li>
               <div class="set-row">
                 <div class="set-row-main">

@@ -8,7 +8,7 @@ import {
   repoByName,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import type { Shaping } from "@githost/github-shapes/people";
+import { repoPageUrl, type Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
   queueEntryShape,
@@ -24,6 +24,7 @@ import {
   mergePull as merge,
   MergeRefusedError,
   readMergeBox,
+  updateBranch as updateStored,
 } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
@@ -63,7 +64,7 @@ import {
   type Names,
 } from "./names.ts";
 import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
-import { RENDER_CALLS, withOneBodyHtml } from "./rendered.ts";
+import { type BodyMedia, RENDER_CALLS, withOneBody } from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -77,6 +78,7 @@ export const BOUNDS = {
   editPull: 5,
   requestReviewers: 6,
   mergePull: 2,
+  updateBranch: 2,
   createReview: 3,
   listReviews: 5,
   listReviewComments: 3,
@@ -344,7 +346,9 @@ function pullOf(
   d: DirectoryRepo,
   seen: PullsSeen,
   p: Pulls.Stored | Pulls.Listed | Pulls.Val,
-  gate: Merge.Gate | null = null,
+  gate:
+    | (Merge.Gate & { readonly codeOwners?: Merge.Owners | null })
+    | null = null,
 ) {
   const val: Pulls.Val =
     "autoMerge" in p
@@ -523,12 +527,12 @@ export async function getPull(
   owner: string,
   name: string,
   number: number,
-  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const d = await repoNamed(deps, owner, name);
   const pull = await pullNow(deps, d, number);
-  return await withOneBodyHtml(deps, d, pull, pull.body, html);
+  return await withOneBody(deps, d, pull, pull.body, media);
 }
 
 /** getPull's answer in a repository already looked up. One call fewer. */
@@ -538,7 +542,10 @@ export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
     readMergeBox(deps.collab, d.id, number),
   ]);
   const seen = await seenOf(deps, d, [p]);
-  return pullOf(deps, d, seen, p, box.gate);
+  return pullOf(deps, d, seen, p, {
+    ...box.gate,
+    codeOwners: box.codeOwners,
+  });
 }
 
 /**
@@ -719,6 +726,31 @@ export async function mergePull(
       // Ours: what of the base's rule the merger skipped, as the timeline's merge says it.
       bypass: done.bypass,
     },
+  };
+}
+
+/**
+ * `PUT /repos/:owner/:repo/pulls/:number/update-branch {expected_head_sha?, update_method?}`: the
+ * base's latest commits merged into the head branch, GitHub's 202 `{message, url}`. `update_method`
+ * (`merge` or `rebase`) is ours; GitHub takes it only in GraphQL. It's done when this answers. 2 calls.
+ */
+export async function updateBranch(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const method = oneOf(b, "update_method", ["merge", "rebase"] as const);
+  const expected = text(b, "expected_head_sha");
+  const d = await repoNamed(deps, owner, name);
+  await updateStored(deps.collab, d.id, number, {
+    method: method ?? "merge",
+    expected,
+  });
+  return {
+    message: "Updating pull request branch.",
+    url: `${repoPageUrl(deps.origin, d)}/pull/${String(number)}`,
   };
 }
 

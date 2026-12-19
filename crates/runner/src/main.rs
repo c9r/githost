@@ -22,7 +22,9 @@
 //! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read),
 //! GITHOST_RUNNER_JOBS (jobs at once; default the CPUs, at most 4; --jobs overrides),
 //! GITHOST_RUNNER_ALLOW_WRITE (colon-separated paths sandboxed jobs may write and read: caches the
-//! operator shares between jobs, such as a cargo target directory; every job can change them).
+//! operator shares between jobs, such as a cargo target directory; every job can change them),
+//! GITHOST_RUNNER_STUCK_SECS (how long the runner's own work may make no progress before its job ends
+//! failed, cause machine-stuck; default 1200).
 
 use githost_runner::exec::{Fallback, Limits, Sandbox};
 use githost_runner::job::Config;
@@ -138,6 +140,7 @@ fn main() {
         name: format!("githost-runner-{}", hostname()),
         kill_grace: Duration::from_millis(2500),
         heartbeat: Duration::from_secs(30),
+        stuck: Duration::from_secs(std::env::var("GITHOST_RUNNER_STUCK_SECS").ok().and_then(|v| v.parse().ok()).filter(|&n: &u64| n > 0).unwrap_or(20 * 60)),
     });
     let shared = Arc::new(Shared { cfg, gateway, slots: Slots::new(jobs), jobs: Mutex::default() });
     let server = tiny_http::Server::http(&listen).expect("listen");

@@ -38,6 +38,15 @@ const MERGE_ROUTES: readonly Route[] = [
   {
     aspect: "merge",
     method: "PUT",
+    path: "/pulls/:number(\\d+)/update-branch",
+    accepts: merging,
+    subrequests: 27,
+    summary:
+      "Bring the base's tip into the head branch (UpdateBranch, update-branch.ts): {method?: merge|rebase, expected?}, by the caller and judged as their push of it (contents:write on the head branch, a rebase's as a force push; path grants; linear history; push protection; the push hooks). 200 {oid, method}; 422 a head that isn't `expected`, nothing new on the base, a conflict, a closed pull, a head in another repository; 409 the branch moved meanwhile. can() ≤2, the paths' dry run ≤1, the Tenant's reserve 1, the login ≤1, the engine's merge 1, the hooks ≤3; into a public repository push protection's ≤18.",
+  },
+  {
+    aspect: "merge",
+    method: "PUT",
     path: "/pulls/:number(\\d+)/auto-merge",
     accepts: merging,
     subrequests: 1,

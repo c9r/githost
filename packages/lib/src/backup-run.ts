@@ -24,7 +24,15 @@ interface BackupRun {
   /** The commit the engine ran when it started the run, which a restore deploys first. */
   readonly sha: string;
   readonly ended?:
-    | { readonly at: number; readonly ok: boolean; readonly why: string }
+    | {
+        readonly at: number;
+        readonly ok: boolean;
+        readonly why: string;
+        /** Its Container never came up, so nothing ran: the tries in a row that didn't, and why the first didn't. */
+        readonly unstarted?:
+          | { readonly tries: number; readonly first: string }
+          | undefined;
+      }
     | undefined;
 }
 

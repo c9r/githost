@@ -159,6 +159,34 @@ void describe("mcp on serve:system", () => {
     ok(Array.isArray(field(inbox, "threads")), JSON.stringify(inbox));
   });
 
+  void it("open_issue names the open issue titled alike, and issues finds it by a title", async () => {
+    const repo = "acceptance/r1";
+    const first = await tool("open_issue", {
+      repo,
+      title: "Tile index is rebuilt on every start",
+      body: "It takes a minute.",
+    });
+    const second = await tool("open_issue", {
+      repo,
+      title: "The tile index gets rebuilt at each start",
+      body: "Seen again today.",
+    });
+    const named = (v: unknown): unknown[] => {
+      const list = field(v, "similar");
+      ok(Array.isArray(list), JSON.stringify(v));
+      return list.map((i) => field(i, "number"));
+    };
+    deepStrictEqual(named(second), [field(first, "number")]);
+    deepStrictEqual(
+      named(await tool("issues", { repo, similar: "Tile index rebuilt" })),
+      [field(second, "number"), field(first, "number")],
+    );
+    deepStrictEqual(
+      named(await tool("issues", { repo, similar: "Choose a font" })),
+      [],
+    );
+  });
+
   void it("reads the record page through the Repo, on mcp's claim", async () => {
     // Nothing pushed yet: the page is on its way (pending), with its parts empty.
     const page = await tool("record", { repo: "acceptance/r1" });
@@ -278,9 +306,10 @@ void describe("mcp on serve:system", () => {
       number: parent,
       markdown: "- [x] Plan\n- [ ] Write the notes\n",
     });
+    // Its number as text: what a session sends that began before the tool took a number.
     const made = await tool("promote", {
       repo,
-      subject: `issue:${String(parent)}`,
+      number: String(parent),
       item: "Write the notes",
     });
     const child = field(made, "number");
@@ -295,6 +324,17 @@ void describe("mcp on serve:system", () => {
       `- [x] Plan\n- Write the notes (#${String(child)})\n`,
     );
 
+    strictEqual(field(made, "parent"), parent);
+    strictEqual(
+      field(
+        await tool("issue", { repo, number: child }),
+        "issue",
+        "parent",
+        "number",
+      ),
+      parent,
+    );
+
     const path = "issues/launch.md";
     await tool("commit_files", {
       repo,
@@ -303,7 +343,8 @@ void describe("mcp on serve:system", () => {
         {
           path,
           base: null,
-          content: "---\nstate: todo\n---\n# Launch\n\n- [ ] Tell them\n",
+          content:
+            "---\nstate: todo\n---\n# Launch\n\n- [ ] Tell them\n- [ ] Ring them\n",
         },
       ],
     });
@@ -318,13 +359,24 @@ void describe("mcp on serve:system", () => {
     ok(typeof number === "number", "issues never listed the file");
     const beside = await tool("promote", {
       repo,
-      subject: `issue:${String(number)}`,
+      number,
       item: "Tell them",
     });
     strictEqual(field(beside, "subject"), "file:issues/tell-them.md");
     strictEqual(
       field(await tool("issue", { repo, number }), "issue", "body"),
-      "- [Tell them](tell-them.md)",
+      "- [Tell them](tell-them.md)\n- [ ] Ring them",
+    );
+    // And by `subject`, the argument such a session knows.
+    const older = await tool("promote", {
+      repo,
+      subject: "file:" + path,
+      item: "Ring them",
+    });
+    strictEqual(field(older, "subject"), "file:issues/ring-them.md");
+    strictEqual(
+      field(await tool("issue", { repo, number }), "issue", "body"),
+      "- [Tell them](tell-them.md)\n- [Ring them](ring-them.md)",
     );
   });
 

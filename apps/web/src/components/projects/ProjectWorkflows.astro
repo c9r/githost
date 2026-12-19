@@ -1,0 +1,96 @@
+---
+/**
+ * A Project's workflows (GitHub's Workflows): its built-in automations, each a sheet saying when it
+ * runs and what it sets, on or off. An admin sets each one's Status and turns it on or off in one
+ * form, saved on its own (lib/projects/project-workflows.ts); anyone else reads them.
+ *
+ * @example <ProjectWorkflows page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import Label from "../Label.astro";
+import PageHeader from "../PageHeader.astro";
+import type { WorkflowKind } from "@githost/repo/projects";
+import type { WorkflowsPage } from "../../lib/projects/project-workflows";
+import { flash } from "../../lib/page";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: WorkflowsPage;
+  url: URL;
+}
+const { page, url } = Astro.props;
+const { read, base, here } = page;
+const { project, role, workflows, fields } = read;
+const admin = role === "admin";
+const owner = project.ownerLogin;
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const status = fields.find((f) => f.name === "Status" && f.dataType === "SINGLE_SELECT");
+const options = status?.options ?? [];
+const note = flash(url);
+const WHEN: Record<WorkflowKind, string> = {
+  item_added: "When an item is added to this Project",
+  item_reopened: "When an issue or pull request in it is reopened",
+  item_closed: "When an issue or pull request in it is closed",
+  pull_request_merged: "When a pull request in it is merged",
+};
+const optionName = (id: string | null) => options.find((o) => o.id === id)?.name;
+---
+<Layout title={`Workflows · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Workflows" }]}>
+  <div class="pjw">
+    <PageHeader title="Workflows" description={`What ${project.title} does by itself as its items change.`} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} class="pjw-flash">{note.text}</Flash>}
+    {status === undefined && <p class="muted">This Project has no Status field, so its workflows have nothing to set.</p>}
+    <ul class="pjw-list stack">
+      {workflows.map((w) => (
+        <li id={`workflow-${w.number}`} class="set-sheet pjw-item">
+          {admin && status !== undefined ? (
+            <form method="post" action={here}>
+              <input type="hidden" name="workflow" value={String(w.number)} />
+              <div class="set-body pjw-body">
+                <div class="pjw-head">
+                  <h2 class="pjw-name">{w.name}</h2>
+                  <Label variant={w.enabled ? "success" : "default"}>{w.enabled ? "On" : "Off"}</Label>
+                </div>
+                <p class="pjw-when small muted">{WHEN[w.kind]}, set:</p>
+                <div class="pjw-set">
+                  <label for={`pjw-opt-${w.number}`} class="pjw-field">Status</label>
+                  <select id={`pjw-opt-${w.number}`} name="option">
+                    {w.optionId === null && <option value="" selected>Choose a status</option>}
+                    {options.map((o) => <option value={o.id} selected={o.id === w.optionId}>{o.name}</option>)}
+                  </select>
+                </div>
+                <label class="choice pjw-on"><input type="checkbox" name="enabled" checked={w.enabled} /> Turn on</label>
+              </div>
+              <div class="set-foot"><Button type="submit" variant="primary">Save</Button></div>
+            </form>
+          ) : (
+            <div class="set-body pjw-body">
+              <div class="pjw-head">
+                <h2 class="pjw-name">{w.name}</h2>
+                <Label variant={w.enabled ? "success" : "default"}>{w.enabled ? "On" : "Off"}</Label>
+              </div>
+              <p class="pjw-when small muted">{WHEN[w.kind]}, {optionName(w.optionId) === undefined ? "it sets nothing" : <>set Status to <strong>{optionName(w.optionId)}</strong></>}.</p>
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+    {!admin && <p class="small muted">Only the Project's admins change its workflows.</p>}
+  </div>
+</Layout>
+<style>
+  .pjw { max-width: 48rem; }
+  .pjw-flash { margin-bottom: var(--space-4); }
+  .pjw-list { list-style: none; margin: 0; padding: 0; }
+  .pjw-item form { margin: 0; }
+  .pjw-body { display: grid; gap: var(--space-2); }
+  .pjw-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .pjw-name { margin: 0; font-size: var(--text-md); }
+  .pjw-when { margin: 0; }
+  .pjw-set { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .pjw-field { font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .pjw-set select { min-width: 12rem; }
+  .pjw-on { font-size: var(--text-sm); }
+</style>

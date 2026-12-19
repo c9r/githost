@@ -81,6 +81,8 @@ import {
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
+  type MentionedAnswer,
+  type MentionedQuery,
 } from "./reach.ts";
 
 /** How long an invitation stays open: 7 days, as GitHub's. */
@@ -110,13 +112,8 @@ function countsAs(
   repoId: number,
   accounts: readonly number[],
 ): CountsAs | null {
-  const at = accounts.findIndex(
-    (id, i) =>
-      !ReachSql.inherits(accounts, i) ||
-      ReachSql.rankOn(context.sql, repoId, id, {
-        public: false,
-        direct: true,
-      }) > 0,
+  const at = accounts.findIndex((_, i) =>
+    ReachSql.countsItself(context.sql, repoId, accounts, i),
   );
   const id = accounts[at];
   return at < 1 || id === undefined
@@ -229,7 +226,7 @@ async function role(
   const { epoch } = context.entity;
   // Before the await below, with the rows just read: a change during it is one to tell.
   // No role is noted too: the repository may hold that while it's public.
-  ReachAskersOps.asked(context, q.repoId, Date.now());
+  ReachAskersOps.asked(context, q.asker ?? q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null
@@ -316,7 +313,10 @@ function putGrant(
   const ended =
     next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
   // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
-  if (ended) ReachSql.deleteMadeRepos(sql, accountId);
+  if (ended)
+    AuditActs.following(context, now, "agent-ended", () =>
+      ReachSql.deleteMadeRepos(sql, accountId),
+    );
   const given = next.grant === null ? null : JSON.stringify(next.grant);
   const limits =
     next.grant === null || next.grant === "unreadable"
@@ -500,6 +500,39 @@ function rolesSeen(
 }
 
 /**
+ * `GET /reach/mentioned`: what a comment box on a repository may know of an agent its viewer names.
+ * What the viewer may do and whether the agent works there, never its role, since a reader may not see who else has access (rolesSeen). The viewer
+ * reads a public repository like any other; the agent works there only by a role it was given,
+ * or anyone could name any agent on any public repository. No subrequests.
+ */
+function mentioned(
+  access: Tenant.ContextAccess,
+  viewer: Principal,
+  q: MentionedQuery,
+): MentionedAnswer {
+  const { context } = access;
+  const open = { public: true, direct: true };
+  const rank = Math.min(
+    TenantAuth.rankWithin(access, viewer, q.repoId, open),
+    MadeOps.rankOn(context, q.repoId, viewer.id, open, viewer.chain),
+  );
+  const reads = rank > 0;
+  return {
+    reads,
+    writes: rank >= ReachSql.rankOf("write"),
+    works:
+      reads &&
+      MadeOps.rankOn(
+        context,
+        q.repoId,
+        q.agentId,
+        { public: false, direct: true },
+        q.chain,
+      ) > 0,
+  };
+}
+
+/**
  * `GET /reach/role` for auth's wake check (auth `wake`, for an agent): only that agent's own role.
  * 403 for anyone else's.
  */
@@ -561,14 +594,17 @@ function grantWhole(
   repoId: number,
   grants: BulkAccessBody["grants"],
   now: number,
+  root: number | null = null,
 ): void {
   if (grants.length === 0) return;
   for (const g of grants) {
-    ReachSql.putAccess(context.sql, repoId, g.id, {
-      role: g.role,
-      refs: null,
-      paths: null,
-    });
+    ReachSql.putAccess(
+      context.sql,
+      repoId,
+      g.id,
+      { role: g.role, refs: null, paths: null },
+      root,
+    );
     ViewsOps.standingChanged(context, g.id, now);
     ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
   }
@@ -612,7 +648,8 @@ function made(
     now,
     "repository-made",
     () => {
-      grantWhole(context, repoId, own, now);
+      // Nobody outside its tree gave it this, so in a required review it counts as before.
+      grantWhole(context, repoId, own, now, rootOf(makers));
       // It reaches what it made, besides the repositories its grant names.
       const agents = own.map((o) => o.id).filter(isAgentId);
       ReachSql.insertMadeRepo(context.sql, agents, repoId);
@@ -1405,7 +1442,7 @@ function writeAccess(
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
         ViewsOps.uninvited(context, accountId, invite, now);
-      ReachSql.putAccess(sql, repoId, accountId, grant);
+      ReachSql.putAccess(sql, repoId, accountId, grant, giverRoot(access));
       ReachAskersOps.changed(context);
       ViewsOps.standingChanged(context, accountId, now);
       ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
@@ -1414,6 +1451,19 @@ function writeAccess(
     },
     why,
   );
+}
+
+/** Where an agent is giving a role, the first agent of its tree (the one a person made); else null. */
+function giverRoot(access: Tenant.ContextAccess): number | null {
+  const claims = access.opened?.claims;
+  if (claims === undefined || claims.kind === "service") return null;
+  const p = TenantAuth.principalOf(access);
+  return rootOf([p.id, ...p.chain]);
+}
+
+/** The first agent of a tree, from one of its agents and its chain: the one a person made. */
+function rootOf(accounts: readonly number[]): number | null {
+  return accounts.filter((id) => isAgentId(id)).at(-1) ?? null;
 }
 
 /** `asked` with each limit it leaves out as it stands; null lifts one. */
@@ -1950,8 +2000,12 @@ function assignable(
   for (let scanned = 0; ; scanned += 100) {
     if (scanned >= MAX_ASSIGNABLE_SCANNED) return stopped();
     const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    // A retired agent takes no work (roles), so it takes no place among the ids kept either: a
+    // team that has retired hundreds would otherwise be offered few of those at work.
+    const retired = DirectorySql.selectRetired(context.sql, page);
     for (const id of page) {
       cursor = id;
+      if (retired.has(id)) continue;
       const rank = MadeOps.rankOn(context, repoId, id, {
         public: false,
         direct: true,
@@ -2474,11 +2528,18 @@ async function accept(
       return { accountId: m.accountId, role: m.role, state: "active" };
     }
     if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {
-      ReachSql.putAccess(context.sql, row.repoId, row.inviteeId, {
-        role: row.role,
-        refs: ReachSql.patterns(row.refs),
-        paths: ReachSql.patterns(row.paths),
-      });
+      ReachSql.putAccess(
+        context.sql,
+        row.repoId,
+        row.inviteeId,
+        {
+          role: row.role,
+          refs: ReachSql.patterns(row.refs),
+          paths: ReachSql.patterns(row.paths),
+        },
+        // Invited by a person, or accepted by one for it: theirs to have given.
+        isAgentId(row.invitedBy) ? giverRoot(access) : null,
+      );
       ViewsOps.standingChanged(context, row.inviteeId, now);
       ViewsOps.grantChanged(context, row.repoId, row.inviteeId, row.role, now);
       ReachLoginsOps.joined(context, now);
@@ -2502,6 +2563,7 @@ export {
   requireOwnRole,
   roles,
   rolesSeen,
+  mentioned,
   teamsWhich,
   expandTeams,
   INVITATION_MS,

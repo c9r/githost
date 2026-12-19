@@ -118,7 +118,7 @@ impl Default for Config {
             reclaim_grace_secs: 24 * 3600,
             transcripts: true,
             tick_secs: 15,
-            report_secs: 300,
+            report_secs: 240,
             wake_check_secs: 60,
             idle_sleep_secs: 300,
             container: None,
@@ -184,7 +184,7 @@ impl Config {
             // A waiting container is paid for, and a wake takes seconds.
             idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
             // What's wrong (unsaved work, Claude not answering) is said in a report.
-            report_secs: secs("GITHOSTD_REPORT_SECS", 60)?,
+            report_secs: secs("GITHOSTD_REPORT_SECS", 240)?,
             container: Some(Container {
                 gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
                 save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,

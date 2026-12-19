@@ -114,7 +114,12 @@ export function agentState(f: AgentStateFacts): AgentState {
             ? "running"
             : compact.state,
       label: out ? undefined : word,
-      at: out ? (budget.exhaustedAt ?? compact.since) : compact.since,
+      // Unheard has no time of its own here: the message it hasn't heard says when it was sent.
+      at: out
+        ? (budget.exhaustedAt ?? compact.since)
+        : compact.state === "unheard"
+          ? null
+          : compact.since,
       live: true,
       by: null,
       why: out
@@ -142,9 +147,11 @@ export function agentState(f: AgentStateFacts): AgentState {
     e.cause === "retired" ||
     e.cause === "revoked"
   )
+    // Its session ended (End session, a renew): the agent isn't stopped, and a message brings it
+    // back. Stopped is a suspension's word alone, which the page says from the agent's halt.
     return {
       state: "none",
-      label: "Stopped",
+      label: "Session ended",
       at: newest.endedAt,
       live: false,
       by: e?.cause === "stopped" ? newest.endedBy : null,
@@ -163,7 +170,7 @@ export function agentState(f: AgentStateFacts): AgentState {
       e.cause === "budget"
         ? undefined
         : e.cause === "stop-unconfirmed"
-          ? "Stopped"
+          ? "Session ended"
           : "Failed",
     at: newest.endedAt,
     live: false,

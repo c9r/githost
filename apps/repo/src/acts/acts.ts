@@ -43,6 +43,11 @@ interface ActCredential {
   readonly kind: ActCredentialKind;
   /** The token's id, or the connected app's name. */
   readonly id: string | null;
+  /**
+   * Whether the token had limits of its own (a fine-grained token's), apart from its agent's grant's,
+   * which are in what follows too. Absent: recorded before githost kept it.
+   */
+  readonly limited?: boolean;
   /** The permissions each of those left, by GitHub's names; null: none narrowed them. */
   readonly scopes: Readonly<Record<string, "read" | "write">> | null;
   /** The ref pattern lists a ref had to match, every one; []: any ref. */
@@ -145,6 +150,56 @@ function pathScopesOf(a: ActDef): PathScope[] {
   return [...paths, ...held];
 }
 
+/**
+ * `a` held to `under`'s limits on paths and permissions as well as its own: what `a` did on top of
+ * `under`'s work, which still carries it.
+ */
+function heldTo(a: ActDef, under: ActDef): ActDef {
+  const { credential: c } = a;
+  // A job's limit is its kind's (JOB_SCOPE): as permissions, the same paths are held.
+  const below =
+    under.credential.kind === "job"
+      ? Object.fromEntries(
+          Object.entries(under.credential.scopes ?? {}).filter(
+            ([p]) => p !== "workflows" && p !== "administration",
+          ),
+        )
+      : under.credential.scopes;
+  return {
+    ...a,
+    credential: {
+      ...c,
+      scopes: bothScopes(c.scopes, below),
+      // Each limit once, however many commits were made on top of one another.
+      paths: [
+        ...c.paths,
+        ...under.credential.paths.filter(
+          (p) =>
+            !c.paths.some(
+              (q) => JSON.stringify(q.paths) === JSON.stringify(p.paths),
+            ),
+        ),
+      ],
+    },
+  };
+}
+
+/** The permissions both leave, each at the lower level; null: neither narrows them. */
+function bothScopes(
+  a: ActCredential["scopes"],
+  b: ActCredential["scopes"],
+): ActCredential["scopes"] {
+  if (a === null || b === null) return a ?? b;
+  const out: Record<string, "read" | "write"> = {};
+  for (const [permission, level] of Object.entries(a)) {
+    const other = b[permission];
+    if (other !== undefined)
+      out[permission] =
+        level === "write" && other === "write" ? "write" : "read";
+  }
+  return out;
+}
+
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const isText = (v: unknown): v is string | null =>
@@ -169,7 +224,10 @@ const isLevel = (v: unknown): v is "read" | "write" =>
 
 function credentialOf(v: unknown): ActCredential | undefined {
   if (typeof v !== "object" || v === null) return undefined;
-  const { kind, id, scopes, refs, paths } = v as Record<string, unknown>;
+  const { kind, id, limited, scopes, refs, paths } = v as Record<
+    string,
+    unknown
+  >;
   if (!isKind(kind) || !isText(id)) return undefined;
   const limits: [string, "read" | "write"][] = [];
   if (scopes !== null) {
@@ -191,6 +249,7 @@ function credentialOf(v: unknown): ActCredential | undefined {
   return {
     kind,
     id,
+    ...(typeof limited === "boolean" ? { limited } : {}),
     scopes: scopes === null ? null : Object.fromEntries(limits),
     refs,
     paths: folders,
@@ -273,6 +332,7 @@ export type {
 export {
   actorOf,
   appOf,
+  heldTo,
   kindOf,
   mayWrite,
   nobody,

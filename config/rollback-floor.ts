@@ -16,13 +16,25 @@
 
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
-  /** The newest commit carrying a destructive migration that githost.ai has applied. */
-  commit: "ab9c958a3360ec0e5b889be74340b1d24376163e",
+  /** The newest commit carrying a migration that githost.ai has applied and older code can't live with. */
+  commit: "c90632e021a535563dd8580005b70913ea73aa82",
   /** The migrations that made it the floor. */
-  migrations: ["apps/repo/migrations/reach/0021-askers-in-memory.sql"],
+  migrations: [
+    "packages/directory/migrations/directory/0015-agent-ids-int.sql",
+  ],
   /** Who moved it here, and when. */
   moved:
-    "live-ops, 2026-12-17: githost.ai took it with 17c83c01a0 (about 16:00 PT); reach 0021 drops role_askers, which code before it reads",
+    "live-ops, 2026-12-18: live on githost.ai since the evening of 2026-12-18 PT; its auth gives new agents ids from 2^30, which code before it takes for people's",
+  /**
+   * What code from after the floor shows wrongly on data newer code has changed, with nothing lost: no
+   * reason to refuse a deploy, but worth knowing before going back.
+   */
+  shownWrongly: [
+    {
+      path: "apps/repo/migrations/projects/0007-no-issue-text.sql",
+      why: "a Project no longer keeps a copy of an issue's text, so code from before 130724550f shows those items' text as empty; the text is still in the issue",
+    },
+  ],
   /**
    * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
    * with the same columns, say), by path, each with who judged it and why. A deploy going below one

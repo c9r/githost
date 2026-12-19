@@ -137,6 +137,72 @@ export async function claimRepo(
   return { error: owner?.live === 1 ? "limit" : "no owner" };
 }
 
+/** A repository's wiki row: its id and state, or none yet. */
+export interface WikiRow {
+  readonly id: number;
+  readonly state: "pending" | "ready" | "deleting" | "deleted";
+}
+
+/**
+ * Claim the wiki of ready repository `parentId` (program#395): a row named `<its name>.wiki` under
+ * its owner, `pending` until its Repo DO is set up (settleRepo), paid for by the parent's tenant,
+ * and `wiki_of` the parent. Its name and owner are the parent's as the directory holds them now,
+ * read in the insert itself. A redirect at the name ends. One subrequest. Undefined when the parent
+ * isn't a ready repository (or is itself a wiki). Throws Conflict when it already has a wiki (read
+ * it with wikiOf), with nothing written.
+ */
+export async function claimWiki(
+  w: Writer,
+  parentId: number,
+  at = Date.now(),
+): Promise<{ id: number; tenant: number; name: string } | undefined> {
+  const mine =
+    "SELECT id FROM repos WHERE wiki_of = ? AND state = 'pending' AND created_at = ?";
+  const [[made], [t]] = await write(w, [
+    statement<{ id: number; name: string }[]>({
+      sql:
+        "INSERT INTO repos (owner_id, name, name_lc, created_at, state, at, wiki_of) " +
+        "SELECT p.owner_id, p.name || '.wiki', p.name_lc || '.wiki', ?, 'pending', ?, p.id " +
+        "FROM repos p WHERE p.id = ? AND p.state = 'ready' AND p.wiki_of IS NULL " +
+        "RETURNING id, name",
+      params: [at, at, parentId],
+    }),
+    statement<{ id: number; tenant: number }[]>({
+      sql:
+        "INSERT INTO repo_tenants (id, tenant) " +
+        "SELECT w.id, t.tenant FROM repos w JOIN repo_tenants t ON t.id = w.wiki_of " +
+        "WHERE w.id IN (" +
+        mine +
+        ") RETURNING id, tenant",
+      params: [parentId, at],
+    }),
+    statement<{ repo_id: number }[]>({
+      sql:
+        "DELETE FROM repo_redirects WHERE (owner_id, name_lc) IN " +
+        "(SELECT owner_id, name_lc FROM repos WHERE id IN (" +
+        mine +
+        ")) RETURNING repo_id",
+      params: [parentId, at],
+    }),
+  ] as const);
+  if (made === undefined || t === undefined) return undefined;
+  return { id: made.id, tenant: t.tenant, name: made.name };
+}
+
+/** Repository `parentId`'s wiki row, read from the primary, or undefined when it has none. One subrequest. */
+export async function wikiOf(
+  r: Reads,
+  parentId: number,
+): Promise<WikiRow | undefined> {
+  const [rows] = await primary(r, [
+    statement<WikiRow[]>({
+      sql: "SELECT id, state FROM repos WHERE wiki_of = ?",
+      params: [parentId],
+    }),
+  ] as const);
+  return rows[0];
+}
+
 /** The Repo DO is set up: pending becomes ready. One subrequest. Whether it changed. */
 export async function settleRepo(
   w: Writer,
@@ -166,7 +232,7 @@ export async function markDeleting(
 }
 
 /**
- * A repository enters its restore window: ready becomes deleted, its name held, every read but
+ * A repository enters its restore window, its wiki with it: ready becomes deleted, its name held, every read but
  * deletedRepos blind to it. `at` is when it was deleted (restorable until at + the window), `by`
  * who deleted it (null: no one, as an account's retirement). One subrequest. Whether it changed (a
  * repeated call doesn't, and keeps the first time and deleter).
@@ -179,15 +245,15 @@ export async function markDeleted(
 ): Promise<boolean> {
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE id = ? AND state = 'ready' RETURNING id",
-      params: [at, by, id],
+      sql: "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE (id = ? OR wiki_of = ?) AND state = 'ready' RETURNING id",
+      params: [at, by, id, id],
     }),
   ]);
   return rows.length > 0;
 }
 
 /**
- * A deleted repository is restored: ready again under its name. One subrequest.
+ * A deleted repository is restored, its wiki with it: ready again under its name. One subrequest.
  * Whether it changed.
  */
 export async function restoreRepo(
@@ -197,8 +263,8 @@ export async function restoreRepo(
 ): Promise<boolean> {
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE id = ? AND state = 'deleted' RETURNING id",
-      params: [at, id],
+      sql: "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE (id = ? OR wiki_of = ?) AND state = 'deleted' RETURNING id",
+      params: [at, id, id],
     }),
   ]);
   return rows.length > 0;
@@ -303,6 +369,18 @@ export async function moveRepo(
       sql: "UPDATE repo_tenants SET tenant = ? WHERE id = ? AND tenant != ? RETURNING id",
       params: [tenantId, id, tenantId],
     }),
+    // Its wiki goes with it (program#395), with no redirect of its own: the parent's carries a
+    // reader to the parent, and the wiki's name follows from it.
+    statement<{ id: number }[]>({
+      sql: "UPDATE repos SET owner_id = ?, at = ? WHERE wiki_of = ? AND owner_id != ? RETURNING id",
+      params: [ownerId, at, id, ownerId],
+    }),
+    statement<{ id: number }[]>({
+      sql:
+        "UPDATE repo_tenants SET tenant = ? WHERE id = (SELECT id FROM repos WHERE wiki_of = ?) " +
+        "AND tenant != ? RETURNING id",
+      params: [tenantId, id, tenantId],
+    }),
   ] as const);
   return moved.length > 0 || tenant.length > 0;
 }
@@ -344,6 +422,25 @@ export async function renameRepo(
         toDo +
         " RETURNING id",
       params: [name, n, id, name],
+    }),
+    // Its wiki is renamed with it (program#395). A redirect at the wiki's new name ends, and its
+    // old name redirects, as the parent's does.
+    statement<{ repo_id: number }[]>({
+      sql:
+        "DELETE FROM repo_redirects WHERE name_lc = ? " +
+        "AND owner_id = (SELECT owner_id FROM repos WHERE wiki_of = ? AND name != ?) RETURNING repo_id",
+      params: [n + ".wiki", id, name + ".wiki"],
+    }),
+    statement<{ repo_id: number }[]>({
+      sql:
+        "INSERT INTO repo_redirects (owner_id, name_lc, repo_id, at) " +
+        "SELECT owner_id, name_lc, id, ? FROM repos WHERE wiki_of = ? AND name != ? " +
+        "AND name_lc != ? RETURNING repo_id",
+      params: [at, id, name + ".wiki", n + ".wiki"],
+    }),
+    statement<{ id: number }[]>({
+      sql: "UPDATE repos SET name = ?, name_lc = ? WHERE wiki_of = ? AND name != ? RETURNING id",
+      params: [name + ".wiki", n + ".wiki", id, name + ".wiki"],
     }),
   ] as const);
   return renamed.length > 0;

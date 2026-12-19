@@ -293,6 +293,13 @@ try {
     ),
   );
   await must("PUT", `/api/v3/user/runners/${id}/allowed/${lead}`, token);
+  // A grant only narrows: the lead reaches the program, and names it in its own grants, as a collaborator.
+  await must(
+    "PUT",
+    `/api/v3/repos/${repos[0]}/collaborators/${encodeURIComponent(lead)}`,
+    token,
+    { permission: "push" },
+  );
   const start = (agent: string, more: object): object => ({
     name: "start_agent",
     args: { agent, grant: grant(), message: "go", runner: id, ...more },
@@ -326,7 +333,12 @@ try {
       : [];
     return Promise.resolve(lines.length < 4 ? undefined : lines);
   });
-  console.log(calls.map((l) => l.slice(0, 260)).join("\n"));
+  console.log(calls.map((l) => l.slice(0, 900)).join("\n"));
+  expect(
+    "its calls refused",
+    calls.filter((l) => field(JSON.parse(l), "refused") !== null).length,
+    0,
+  );
   for (const [name, want] of [
     ["follows", ["claude-opus-5-5", "high", "creator", "creator"]],
     ["cheaper", ["claude-sonnet-5-5", "medium", "chosen", "chosen"]],
@@ -375,7 +387,7 @@ try {
     "\n## Stopped, then started again on another: the same conversation",
   );
   const stopped = field(s, "id");
-  await must("POST", `${sessions(cheaper)}/${String(stopped)}/stop`, token);
+  await must("POST", `${sessions(cheaper)}/${String(stopped)}/cancel`, token);
   await until("stopped", async () =>
     field(await must("GET", sessions(cheaper), token), "state") === "none"
       ? true
@@ -405,7 +417,7 @@ try {
   expect("a role file's bad word ends the start", field(s, "state"), "ended");
   console.log("    " + String(field(s, "ended_why")));
   const heard = await until("its maker told", async () => {
-    const list = await must("GET", "/api/v3/notifications?all=true", token);
+    const list = await must("GET", "/api/v3/user/notices?all=true", token);
     return (list as unknown[])
       .map((n) => String(field(n, "subject", "title")))
       .find((t) => t.includes("broken"));

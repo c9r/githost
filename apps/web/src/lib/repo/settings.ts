@@ -115,6 +115,28 @@ export async function setMergeSettings(
   await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { settings }));
 }
 
+/** Turns the repository's wiki on or off (GitHub's `has_wiki`). Off hides it; its pages are kept. */
+export async function setWiki(
+  s: Services,
+  repoId: number,
+  hasWiki: boolean,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: { hasWiki } }),
+  );
+}
+
+/** Archives the repository (read-only for everyone, GitHub's `archived`), or unarchives it. */
+export async function setArchived(
+  s: Services,
+  repoId: number,
+  archived: boolean,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: { archived } }),
+  );
+}
+
 /** Deletes the repository: restorable by its owner for 90 days, its name held meanwhile. */
 export async function deleteRepository(
   s: Services,

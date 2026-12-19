@@ -313,8 +313,13 @@ class ActorNode {
   id(): string {
     return accountNodeId(this.a.type, this.a.id);
   }
-  databaseId(): number {
-    return this.a.id;
+  /**
+   * GraphQL's `Int` is 32-bit and a value past it fails the whole query (`gh issue view` asks it of
+   * every assignee). Agents' ids are made under 2^31 (directory AGENT_IDS); one from before that
+   * answers null, which the nullable field allows, so the rest of the answer stands.
+   */
+  databaseId(): number | null {
+    return this.a.id <= 2 ** 31 - 1 ? this.a.id : null;
   }
   login(): string {
     return this.a.login;
@@ -502,6 +507,48 @@ function otherFactsOf(o: GraphqlOtherRepo): RepoFacts {
   };
 }
 
+/** A branch. */
+class RefNode {
+  readonly prefix = "refs/heads/";
+  readonly name: string;
+  private readonly ctx: GraphqlContext;
+  private readonly repo: {
+    readonly id: number;
+    readonly owner: string;
+    readonly name: string;
+  };
+  constructor(ctx: GraphqlContext, repo: RefNode["repo"], name: string) {
+    this.ctx = ctx;
+    this.repo = repo;
+    this.name = name;
+  }
+  id(): string {
+    return nodeId("Ref", this.repo, this.prefix + this.name);
+  }
+  /** `compare`: this branch as the base, against another of the repository's branches. */
+  async compare({ headRef }: { readonly headRef: string }) {
+    const at = headRef.indexOf(":");
+    if (
+      at >= 0 &&
+      headRef.slice(0, at).toLowerCase() !== this.repo.owner.toLowerCase()
+    )
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "comparing with a branch of another repository isn't served",
+      );
+    const c = await this.ctx.data.compare(
+      this.repo,
+      this.name,
+      headRef.slice(at + 1),
+    );
+    return {
+      aheadBy: c.ahead_by,
+      behindBy: c.behind_by,
+      status: c.status.toUpperCase(),
+    };
+  }
+}
+
 class RepositoryNode {
   readonly __typename = "Repository";
   private readonly ctx: GraphqlContext;
@@ -607,23 +654,15 @@ class RepositoryNode {
   description(): string | null {
     return this.f.description;
   }
-  defaultBranchRef(): {
-    readonly id: string;
-    readonly name: string;
-    readonly prefix: string;
-  } | null {
+  defaultBranchRef(): RefNode | null {
     const b = this.f.defaultBranch;
     return b === null
       ? null
-      : {
-          id: nodeId(
-            "Ref",
-            { id: this.f.id, owner: this.f.owner.login, name: this.f.name },
-            "refs/heads/" + b,
-          ),
-          name: b,
-          prefix: "refs/heads/",
-        };
+      : new RefNode(
+          this.ctx,
+          { id: this.f.id, owner: this.f.owner.login, name: this.f.name },
+          b,
+        );
   }
   createdAt(): string | null {
     return this.f.createdAt;
@@ -1382,6 +1421,13 @@ class PullRequestNode extends Conversation {
   }
   async maintainerCanModify(): Promise<boolean> {
     return (await this.pull()).value.maintainerCanModify;
+  }
+  async baseRef(): Promise<RefNode> {
+    return new RefNode(
+      this.ctx,
+      this.scope.dir,
+      short((await this.pull()).value.base.ref),
+    );
   }
   async baseRefName(): Promise<string> {
     return short((await this.pull()).value.base.ref);
@@ -3141,6 +3187,25 @@ const rootValue = {
         commitMessage: given(i.commitBody),
       })
       .catch(mutationFail("merge the pull request"));
+    return { clientMutationId: mutationId(i), pullRequest: s };
+  },
+  async updatePullRequestBranch(
+    {
+      input: i,
+    }: Input<{
+      readonly pullRequestId: string;
+      readonly expectedHeadOid: string | null | undefined;
+      readonly updateMethod: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = pullOf(ctx, i.pullRequestId);
+    await ctx.data
+      .updateBranch(s.scope, s.number, {
+        method: i.updateMethod === "REBASE" ? "rebase" : "merge",
+        expected: given(i.expectedHeadOid),
+      })
+      .catch(mutationFail("update the pull request's branch"));
     return { clientMutationId: mutationId(i), pullRequest: s };
   },
   async enablePullRequestAutoMerge(

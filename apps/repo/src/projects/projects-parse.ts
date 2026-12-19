@@ -57,6 +57,100 @@ function parseCreate(b: Json): Projects.ProjectCreate {
     number: id(b["number"], "number"),
     title: str(b["title"], "title"),
     creator: person(b["creator"]),
+    template:
+      b["template"] === undefined || b["template"] === null
+        ? null
+        : template(b["template"]),
+  };
+}
+
+const list = (v: unknown, name: string): unknown[] =>
+  Array.isArray(v) ? v : contract(name + " must be a list");
+
+const KINDS = new Set<string>(Projects.WORKFLOWS.map((w) => w.kind));
+
+/** A copy's template (Projects.ProjectTemplate), as its source Project read it and the Tenant passed it on. */
+function template(v: unknown): Projects.ProjectTemplate {
+  if (!isObject(v)) return contract("template must be an object");
+  return {
+    shortDescription: strOrNull(v["shortDescription"], "shortDescription"),
+    readme: strOrNull(v["readme"], "readme"),
+    status: options(v["status"]),
+    builtIn: list(v["builtIn"] ?? [], "template.builtIn").map((f) => {
+      if (!isObject(f)) return contract("a built-in field must be an object");
+      return {
+        fieldId: id(f["fieldId"], "a built-in's fieldId"),
+        name: str(f["name"], "a built-in's name"),
+      };
+    }),
+    fields: list(v["fields"], "template.fields").map((f) => {
+      if (!isObject(f)) return contract("a template field must be an object");
+      const dataType = f["dataType"];
+      if (typeof dataType !== "string" || !CUSTOM.has(dataType))
+        return contract("a template field's dataType must be a custom field's");
+      return {
+        fieldId: id(f["fieldId"], "a template field's fieldId"),
+        name: str(f["name"], "a template field's name"),
+        dataType: Projects.CUSTOM_TYPES.find((t) => t === dataType) ?? "TEXT",
+        options: options(f["options"]) ?? [],
+        iteration: iteration(f["iteration"]),
+      };
+    }),
+    views: list(v["views"], "template.views").map((w) => {
+      if (!isObject(w)) return contract("a template view must be an object");
+      return {
+        name: str(w["name"], "a template view's name"),
+        layout: layoutOf(w["layout"]),
+        filter: strOrNull(w["filter"], "a template view's filter"),
+        visibleFields: ids(w["visibleFields"] ?? [], "visibleFields"),
+        sortBy: sorts(w["sortBy"] ?? []),
+        groupBy: ids(w["groupBy"] ?? [], "groupBy"),
+        verticalGroupBy: ids(w["verticalGroupBy"] ?? [], "verticalGroupBy"),
+        sliceBy: idOrNull(w["sliceBy"], "sliceBy"),
+        fieldSums: fieldSums(w["fieldSums"] ?? {}),
+        roadmap: roadmap(w["roadmap"] ?? { ...Projects.ROADMAP_DEFAULT }),
+        columns: columns(w["columns"] ?? {}),
+      };
+    }),
+    workflows: list(v["workflows"], "template.workflows").map((w) => {
+      if (!isObject(w))
+        return contract("a template workflow must be an object");
+      const kind = w["kind"];
+      if (typeof kind !== "string" || !KINDS.has(kind))
+        return contract("a template workflow's kind isn't a workflow");
+      return {
+        kind:
+          Projects.WORKFLOWS.find((x) => x.kind === kind)?.kind ??
+          "item_closed",
+        enabled: boolOrNull(w["enabled"], "enabled") ?? false,
+        optionId: strOrNull(w["optionId"], "optionId"),
+      };
+    }),
+    drafts: list(v["drafts"], "template.drafts")
+      .slice(0, Projects.MAX_COPIED_DRAFTS)
+      .map((d) => {
+        if (!isObject(d)) return contract("a template draft must be an object");
+        return {
+          title: str(d["title"], "a draft's title"),
+          body: strOrNull(d["body"], "a draft's body") ?? "",
+          values: list(d["values"] ?? [], "a draft's values").map((x) => {
+            if (!isObject(x)) return contract("a value must be an object");
+            return {
+              fieldId: id(x["fieldId"], "a value's fieldId"),
+              value: value(x["value"]),
+            };
+          }),
+        };
+      }),
+  };
+}
+
+function parseCopy(b: Json): Projects.ProjectCopy {
+  return {
+    ownerId: id(b["ownerId"], "ownerId"),
+    ownerLogin: str(b["ownerLogin"], "ownerLogin"),
+    title: str(b["title"], "title"),
+    includeDrafts: boolOrNull(b["includeDrafts"], "includeDrafts") ?? false,
   };
 }
 
@@ -65,8 +159,10 @@ function parsePatch(b: Json): Projects.ProjectPatch {
     title: strOrNull(b["title"], "title"),
     shortDescription: strOrNull(b["shortDescription"], "shortDescription"),
     readme: strOrNull(b["readme"], "readme"),
+    readmeWas: strOrNull(b["readmeWas"], "readmeWas"),
     public: boolOrNull(b["public"], "public"),
     closed: boolOrNull(b["closed"], "closed"),
+    template: boolOrNull(b["template"], "template"),
   };
 }
 
@@ -143,11 +239,7 @@ function parseFieldPatch(b: Json): Projects.FieldPatch {
   };
 }
 
-function parseItemsQuery(url: URL): {
-  archived: Projects.Archived;
-  first: number;
-  after: string | undefined;
-} {
+function parseItemsQuery(url: URL): Projects.ItemsQuery {
   const a = url.searchParams.get("archived") ?? "no";
   if (a !== "no" && a !== "yes" && a !== "all")
     return contract("archived must be no, yes or all");
@@ -159,7 +251,17 @@ function parseItemsQuery(url: URL): {
     archived: a,
     first,
     after: url.searchParams.get("after") ?? undefined,
+    texts: url.searchParams.get("texts") === "1",
   };
+}
+
+/** GET /items/texts: `items`, comma-separated ids, at most a page's. */
+function parseTextItems(url: URL): number[] {
+  const raw = url.searchParams.get("items") ?? "";
+  const ids = raw === "" ? [] : raw.split(",").map(Number);
+  if (ids.length > Projects.MAX_PAGE || !ids.every(Number.isSafeInteger))
+    return contract(`items takes at most ${String(Projects.MAX_PAGE)} ids`);
+  return ids;
 }
 
 function parseItemAdd(b: Json): Projects.ItemAdd {
@@ -221,6 +323,21 @@ function parseFactsTold(b: Json): Projects.FactsTold {
     repo: str(b["repo"], "repo"),
     issue,
     extras: extrasOf(b["extras"]),
+  };
+}
+
+function parseWorkflowPatch(b: Json): Projects.WorkflowPatch {
+  return {
+    enabled: boolOrNull(b["enabled"], "enabled"),
+    optionId: strOrNull(b["optionId"], "optionId"),
+  };
+}
+
+function parseItemConvert(b: Json): Projects.ItemConvert {
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
   };
 }
 
@@ -291,9 +408,27 @@ function parseItemPatch(b: Json): Projects.ItemPatch {
             title: strOrNull(draft["title"], "draft title"),
             body: strOrNull(draft["body"], "draft body"),
           },
+    named: namedOf(b["named"]),
     position: positionOf(b["position"]),
     expect: expectOf(b["expect"]),
   };
+}
+
+function namedOf(v: unknown): Projects.NamedSet[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 50)
+    return contract("named must be a list of at most 50");
+  return v.map((n: unknown): Projects.NamedSet => {
+    if (!isObject(n)) return contract("a named value is {field, value}");
+    const value = n["value"];
+    if (
+      value !== null &&
+      typeof value !== "string" &&
+      (typeof value !== "number" || !Number.isFinite(value))
+    )
+      return contract("a named value's value is text, a number or null");
+    return { field: str(n["field"], "named.field"), value };
+  });
 }
 
 function positionOf(v: unknown): Projects.ItemPatch["position"] {
@@ -399,6 +534,19 @@ function parseViewCreate(b: Json): Projects.ViewCreate {
     sortBy: b["sortBy"] === undefined ? [] : sorts(b["sortBy"]),
     groupBy: idsOrNull(b["groupBy"], "groupBy") ?? [],
     verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy") ?? [],
+    sliceBy: idOrNull(b["sliceBy"], "sliceBy"),
+    fieldSums:
+      b["fieldSums"] === undefined || b["fieldSums"] === null
+        ? null
+        : fieldSums(b["fieldSums"]),
+    roadmap:
+      b["roadmap"] === undefined || b["roadmap"] === null
+        ? null
+        : roadmap(b["roadmap"]),
+    columns:
+      b["columns"] === undefined || b["columns"] === null
+        ? null
+        : columns(b["columns"]),
   };
 }
 
@@ -448,7 +596,7 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
         : sorts(b["sortBy"]),
     groupBy: idsOrNull(b["groupBy"], "groupBy"),
     verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy"),
-    // Present and null clears it; absent leaves it.
+    // On the wire (projects-client.ts patchView): a field id sets it, null clears it, absent leaves it.
     sliceBy: slice === undefined ? null : { field: idOrNull(slice, "sliceBy") },
     fieldSums:
       b["fieldSums"] === undefined || b["fieldSums"] === null
@@ -462,6 +610,10 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
       b["columns"] === undefined || b["columns"] === null
         ? null
         : columns(b["columns"]),
+    // On the wire: a view number places it after that view, null first, absent leaves it.
+    after: Object.hasOwn(b, "after")
+      ? { viewNumber: afterOf(b["after"]) }
+      : null,
   };
 }
 
@@ -476,7 +628,9 @@ function idsParam(url: URL, name: string): number[] | null {
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
  * `verticalGroupBy` override the saved view (empty: none); `layout` draws it as another layout
- * would; `slice` picks a slice value; `perCell`;
+ * would; `visibleFields` are the fields its rows carry values of, in place of the view's;
+ * `sliceBy` (a field id, empty: none) and `slice`, which picks a slice value; `fieldSums`
+ * (`count`, number field ids, comma-separated; empty: none); `perCell`;
  * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
  */
@@ -497,6 +651,9 @@ function parseGridQuery(url: URL): Projects.GridQuery {
   if ((group === null) !== (column === null))
     return contract("group and column page one cell together");
   const layout = p.get("layout");
+  const sliceBy = p.get("sliceBy");
+  const sums = p.get("fieldSums");
+  const summed = sums === null || sums === "" ? [] : sums.split(",");
   return {
     layout: layout === null ? null : layoutOf(layout),
     filter: p.get("filter"),
@@ -515,8 +672,22 @@ function parseGridQuery(url: URL): Projects.GridQuery {
             }),
     groupBy: idsParam(url, "groupBy"),
     verticalGroupBy: idsParam(url, "verticalGroupBy"),
+    visibleFields: idsParam(url, "visibleFields"),
     perCell,
     slice: p.get("slice"),
+    sliceBy:
+      sliceBy === null
+        ? null
+        : { field: sliceBy === "" ? null : id(Number(sliceBy), "sliceBy") },
+    fieldSums:
+      sums === null
+        ? null
+        : {
+            count: summed.includes("count"),
+            fields: summed
+              .filter((x) => x !== "count")
+              .map((x) => id(Number(x), "fieldSums")),
+          },
     page:
       group !== null && column !== null
         ? after === null
@@ -583,7 +754,11 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
   const first = f === null ? 30 : Number(f);
   if (!Number.isSafeInteger(first) || first < 1 || first > Projects.MAX_PAGE)
     return contract(`first must be 1 to ${String(Projects.MAX_PAGE)}`);
-  return { first, after: url.searchParams.get("after") };
+  return {
+    first,
+    after: url.searchParams.get("after"),
+    texts: url.searchParams.get("texts") === "1",
+  };
 }
 
 export {
@@ -596,6 +771,9 @@ export {
   parseViewPatch,
   parseCreate,
   parseDraftAdd,
+  parseItemConvert,
+  parseWorkflowPatch,
+  parseCopy,
   parseFieldCreate,
   parseFieldPatch,
   parseFactsTold,
@@ -603,6 +781,7 @@ export {
   parseItemAdd,
   parseItemPatch,
   parseItemsQuery,
+  parseTextItems,
   parsePatch,
   parsePosition,
 };

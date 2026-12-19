@@ -4,11 +4,14 @@
  * committed, consecutive runs only: each one's subject in ink, and under
  * it who pushed it (verified), for whom, when, and the session behind it (CommitWho); its checks
  * and id at the right. The claimed author is written only when it differs from the pusher.
+ * In a list that leaves merges out, a commit a merge landed names it as GitHub's commit view does:
+ * its pull request ("#123"), or "merged in <merge>" where no pull request merged as it. Where it has
+ * no checks of its own it shows the merge's, linked to them there: the checks ran on the merge.
  *
  * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
  */
 import type { Commit, CommitCheckState } from "../lib/api";
-import { commitPath, dayOf as dayFrom, subject } from "../lib/format";
+import { commitPath, dayOf as dayFrom, pullPath, short, subject } from "../lib/format";
 import CommitWho from "./CommitWho.astro";
 import Icon from "./Icon.astro";
 import { lookOf } from "./states";
@@ -21,9 +24,11 @@ interface Props {
   checks?: Record<string, CommitCheckState> | null;
 }
 const { repo, commits, caption, checks } = Astro.props;
+// A commit whose only failing checks were canceled says canceled, in gray: nobody's work failed.
+const canceledOnly = (s: CommitCheckState) => s.state === "failure" && s.canceled > 0 && s.canceled === s.failing;
 const word = (s: CommitCheckState) =>
-  s.state === "failure" ? `checks failing: ${s.failing} of ${s.total}` : s.state === "pending" ? `checks running: ${s.pending} of ${s.total}` : s.state === "success" ? `checks passing: ${s.total}` : `${s.total} neutral checks`;
-const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progress" : s.state, "run");
+  canceledOnly(s) ? `checks canceled: ${s.canceled} of ${s.total}` : s.state === "failure" ? `checks failing: ${s.failing} of ${s.total}` : s.state === "pending" ? `checks running: ${s.pending} of ${s.total}` : s.state === "success" ? `checks passing: ${s.total}` : `${s.total} neutral checks`;
+const look = (s: CommitCheckState) => lookOf(canceledOnly(s) ? "cancelled" : s.state === "pending" ? "in_progress" : s.state, "run");
 // Days, as GitHub groups history: "Commits on Dec 7, 2026", by the committer date, which
 // follows history's order; the order is history's, never re-sorted by time.
 // The day in the reader's zone (lib/format.ts).
@@ -38,7 +43,11 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
       <ol class="ct-list">
         {cs.map((c) => {
           const msg = subject(c.message);
-          const st = checks?.[c.oid];
+          const landing = c.landedIn;
+          const own = checks?.[c.oid];
+          // Its own checks first; else, the landing's, read on the merge's page.
+          const st = own ?? (landing !== undefined ? checks?.[landing] : undefined);
+          const marked = own !== undefined ? c.oid : (landing ?? c.oid);
           return (
             <li class="ct-row">
               <div class="ct-main">
@@ -46,7 +55,10 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
                 <CommitWho commit={c} />
               </div>
               <div class="ct-side">
-                {st && <a class:list={["check-mark", `label-${look(st).v}`]} href={`${commitPath(repo, c.oid)}#checks`} title={word(st)}><Icon name={look(st).icon} /><span class="sr-only">{word(st)}</span></a>}
+                {landing !== undefined && (c.landedPull !== undefined
+                  ? <a class="ct-landed" href={pullPath(repo, c.landedPull)} title={`Merged in pull request #${c.landedPull}`}>#{c.landedPull}</a>
+                  : <a class="ct-landed ct-sha" href={commitPath(repo, landing)} title={`Merged in ${short(landing)}`}>merged in {short(landing)}</a>)}
+                {st && <a class:list={["check-mark", `label-${look(st).v}`]} href={`${commitPath(repo, marked)}#checks`} title={marked === c.oid ? word(st) : `${word(st)}, on the merge ${short(landing ?? c.oid)}`}><Icon name={look(st).icon} /><span class="sr-only">{marked === c.oid ? word(st) : `${word(st)}, on the merge`}</span></a>}
                 <Oid oid={c.oid} href={commitPath(repo, c.oid)} />
               </div>
             </li>
@@ -74,6 +86,9 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
     .ct-subj { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.4; min-height: 0; padding-block: 2px; overflow-wrap: anywhere; }
   }
   .ct-side { display: flex; align-items: baseline; gap: var(--space-2); flex: none; }
+  .ct-landed { font-size: var(--text-xs); color: var(--fg-muted); white-space: nowrap; }
+  /* On a phone a merge's id would crowd the commit's; the mark, linked to the merge, says it. */
+  @media (max-width: 33.99rem) { .ct-sha { display: none; } }
   .ct-side > :global(.check-mark) { align-self: center; } /* a box among words: centered on them */
   /* The id is a tool, not a headline: quiet mono, ink on hover. */
   .ct-side :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); padding: 2px var(--space-2); border-radius: var(--radius-control); }

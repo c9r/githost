@@ -20,16 +20,40 @@ interface DirectoryCodeOwners {
   readonly ids: ReadonlyMap<string, number>;
 }
 
+/** What claiming a repository's wiki found (packages/directory claimWiki). */
+type DirectoryWikiClaim =
+  | { readonly claimed: { readonly id: number; readonly name: string } }
+  /** It has one already, as the directory holds it. */
+  | {
+      readonly held: {
+        readonly id: number;
+        readonly state: "pending" | "ready" | "deleting" | "deleted";
+      };
+    }
+  /** The repository isn't ready in the directory (being made, or deleted). */
+  | { readonly notReady: true }
+  /** `<name>.wiki` is an ordinary repository's, made before the suffix was refused. */
+  | { readonly taken: true };
+
 interface DirectoryPort {
   /**
-   * The row moves from ready to deleted (packages/directory markDeleted): hidden from every read but
+   * Claim repository `parentId`'s wiki (packages/directory claimWiki): a row `<name>.wiki`, pending
+   * until `settle`. One D1 call, or two when it has one already (read).
+   */
+  claimWiki(parentId: number): Promise<DirectoryWikiClaim>;
+  /** A claimed row's object is set up: pending becomes ready (packages/directory settleRepo). */
+  settle(repoId: number): Promise<void>;
+  /** Repository `parentId`'s wiki's id, or null (packages/directory wikiOf). One D1 call. */
+  wikiOf(parentId: number): Promise<number | null>;
+  /**
+   * The row, and its wiki's, move from ready to deleted (packages/directory markDeleted): hidden from every read but
    * its owner's deleted list, its name held until `release` or `restore`. `deletedBy`: who deleted
    * it (the deletion row's), which the restore page names; null for no one.
    */
   markDeleted(repoId: number, deletedBy: number | null): Promise<void>;
-  /** A restore: deleted back to ready under its name (packages/directory restoreRepo). */
+  /** A restore: deleted back to ready under its name, its wiki with it (packages/directory restoreRepo). */
   restore(repoId: number): Promise<void>;
-  /** Delete the repository's rows by id, freeing its name. A newer repository under the name is untouched. */
+  /** Delete the repository's rows by id, and its wiki's, freeing both names. A newer repository under the name is untouched. */
   release(repoId: number): Promise<void>;
   /**
    * A transfer: the row's owner and payer, with a redirect from the old owner's name (packages/
@@ -73,9 +97,13 @@ interface DirectoryPort {
   /**
    * Ids by login, the other way (a person's or an organization's login, a renamed one through its
    * redirect, an agent's `owner/name`), lowercased, in one D1 batch (the directory's MAX_LOOKUP a query): a
-   * restore's people. Retired agents and logins not found are left out.
+   * restore's people. Logins not found are left out, and so are retired agents unless asked for.
    */
-  ids(logins: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  ids(
+    logins: readonly string[],
+    /** "retired-too" for naming who acted (a restore's history), never for who may act. */
+    agents?: "live" | "retired-too",
+  ): Promise<ReadonlyMap<string, number>>;
   /**
    * Which of `ids` (at most the directory's MAX_NAMED) are revoked or retired, people and agents
    * alike, in one D1 batch: whom a decision mustn't be asked of or handed to. An id not found is
@@ -115,5 +143,9 @@ interface DirectoryPort {
   }>;
 }
 
-export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };
+export type {
+  DirectoryWikiClaim as WikiClaim,
+  DirectoryPort as Port,
+  DirectoryCodeOwners as CodeOwners,
+};
 export { MAX_OWNER_NAMES };

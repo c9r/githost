@@ -316,7 +316,7 @@ void describe("an agent makes, runs and retires another", () => {
     repositories: [SHOP],
   } as const;
 
-  void it("the lead can't give more than it has, or leave out the budget", async () => {
+  void it("the lead can't give more than it has", async () => {
     const wider = await refused(lead, "start_agent", {
       agent: "worker",
       grant: {
@@ -333,10 +333,6 @@ void describe("an agent makes, runs and retires another", () => {
     // A person chose the lead's grant, so widening past it is refused as that choice (#105).
     match(everywhere, /A person chose this grant/);
     match(everywhere, /repos: all/);
-    match(
-      await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
-      /budget/,
-    );
     // What it can give is named, so the lead can ask again.
     match(
       await refused(lead, "start_agent", {
@@ -450,7 +446,7 @@ void describe("an agent makes, runs and retires another", () => {
     );
     // It isn't its own supervisor, nor its maker's.
     await refused(worker, "fund", { agent: WORKER, amount_usd: 1 });
-    await refused(worker, "stop_agent", { agent: LEAD });
+    await refused(worker, "cancel_session", { agent: LEAD });
   });
 
   void it("a repository's administrator sees it there, shuts it out, and lets it back in", async () => {
@@ -483,7 +479,7 @@ void describe("an agent makes, runs and retires another", () => {
   });
 
   void it("the lead stops it: its session ends, and its token with it", async () => {
-    await tool(lead, "stop_agent", { agent: "worker" });
+    await tool(lead, "cancel_session", { agent: "worker" });
     strictEqual(await runs("stop", WORKER), workerSession);
     const report = await ended(lead, "worker");
     strictEqual(field(report, "state"), "none");
@@ -499,6 +495,7 @@ void describe("an agent makes, runs and retires another", () => {
 
   void it("the lead retires it: what it left unspent comes back", async () => {
     await tool(lead, "retire_agent", { agent: "worker" });
+    await runs("retire", WORKER);
     const left = await settled(lead, LEAD);
     strictEqual(field(left, "allotted_usd"), 0, JSON.stringify(left));
     strictEqual(field(left, "headroom_usd"), 10);
@@ -509,6 +506,90 @@ void describe("an agent makes, runs and retires another", () => {
       grant: { ...NARROW, budget_usd: 1 },
     });
     strictEqual(field(await budgetOf(lead, LEAD), "allotted_usd"), 0);
+  });
+
+  void it("a report that spends its budget waits, its lead hears and funds it, and what it left comes back on retiring", async () => {
+    const CLERK = PERSON + "/clerk";
+    await tool(lead, "start_agent", {
+      agent: "clerk",
+      grant: { ...NARROW, budget_usd: 1 },
+      message: "Count the stock",
+    });
+    const session = await runs("start", CLERK);
+    const clerk = await sessionToken(session);
+    // As githost's plugin reports a turn, at list prices: $1.20 of output.
+    const spent = 1.2;
+    await rest("POST", `/api/v3/user/sessions/${session}/usage`, clerk, {
+      turns: [
+        {
+          turn: "turn-1",
+          state: "idle",
+          at: new Date().toISOString(),
+          usage: [
+            {
+              model: "claude-opus-5-5",
+              input_tokens: 0,
+              output_tokens: 60_000,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+          ],
+        },
+      ],
+    });
+    const out = await budgetOf(lead, CLERK);
+    strictEqual(field(out, "exhausted"), true, JSON.stringify(out));
+    strictEqual(field(out, "spent_usd"), spent, JSON.stringify(out));
+
+    // The lead hears it as a delivery, in its own session.
+    const heard: unknown[] = [];
+    const told = (): unknown =>
+      heard.find(
+        (l) =>
+          field(l, "reason") === "budget" &&
+          JSON.stringify(l).includes("used up its budget"),
+      );
+    const until = Date.now() + 20_000;
+    while (told() === undefined && Date.now() < until) {
+      const took = await tool(lead, "take_delivery", { wait: 5 });
+      const id = field(took, "delivery", "id");
+      if (id === undefined) continue;
+      heard.push(...list(field(took, "delivery"), "lines"));
+      await tool(lead, "ack_delivery", { id });
+    }
+    match(JSON.stringify(told() ?? heard), /clerk.*used up its budget/);
+
+    // $1 more: $0.80 of it is left, which comes back when it retires. What it spent stays spent.
+    await tool(lead, "fund", { agent: "clerk", amount_usd: 1 });
+    strictEqual(field(await budgetOf(lead, CLERK), "exhausted"), false);
+    strictEqual(field(await budgetOf(lead, LEAD), "headroom_usd"), 8);
+    await tool(lead, "cancel_session", { agent: "clerk" });
+    strictEqual(await runs("stop", CLERK), session);
+    await tool(lead, "retire_agent", { agent: "clerk" });
+    await runs("retire", CLERK);
+    const left = await settled(lead, LEAD);
+    strictEqual(field(left, "allotted_usd"), 0, JSON.stringify(left));
+    strictEqual(field(left, "headroom_usd"), 10 - spent, JSON.stringify(left));
+  });
+
+  void it("an agent made without a budget starts, and spends from its maker's", async () => {
+    const HELPER = PERSON + "/helper";
+    const started = await tool(lead, "start_agent", {
+      agent: "helper",
+      grant: NARROW,
+      message: "Count the stock",
+    });
+    strictEqual(field(started, "made"), true, JSON.stringify(started));
+    const session = await runs("start", HELPER);
+    const its = await budgetOf(lead, HELPER);
+    strictEqual(field(its, "budget_usd"), null, JSON.stringify(its));
+    strictEqual(field(its, "spends_from"), LEAD, JSON.stringify(its));
+    // Nothing is set aside for it: it draws on the lead's as it spends.
+    strictEqual(field(await budgetOf(lead, LEAD), "allotted_usd"), 0);
+    await tool(lead, "cancel_session", { agent: "helper" });
+    strictEqual(await runs("stop", HELPER), session);
+    await tool(lead, "retire_agent", { agent: "helper" });
+    await runs("retire", HELPER);
   });
 
   void it("an organization's agent does the same, for the organization", async () => {
@@ -605,7 +686,7 @@ void describe("an agent makes, runs and retires another", () => {
     ok((await narrow({ issues: "read" })).text.includes(title));
     await refused(orgWorker, "open_issue", { repo: SHOP, title: "x" });
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
-    await tool(orgLead, "stop_agent", { agent: "worker" });
+    await tool(orgLead, "cancel_session", { agent: "worker" });
     await runs("stop", ORG + "/worker");
     // Said to it while it's stopped, so it's never heard there: whoever made it hears it instead.
     await tool(person, "send", {

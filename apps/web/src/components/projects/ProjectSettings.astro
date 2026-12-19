@@ -1,0 +1,199 @@
+---
+/**
+ * A Project's settings (GitHub's Project settings): its name and short description, its README,
+ * then the Danger zone: visibility, close or reopen, and delete behind the Confirm pattern
+ * (?confirm=delete), where the viewer types the Project's name. An admin changes all of it; a
+ * writer may close and reopen; a reader sees the facts. Each form posts to this page, one action
+ * each (lib/projects/project-settings.ts), and comes back with what happened; a refused save comes back
+ * with what was typed (`refused`).
+ *
+ * @example <ProjectSettings page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Button from "../Button.astro";
+import Confirm from "../Confirm.astro";
+import Flash from "../Flash.astro";
+import Label from "../Label.astro";
+import PageHeader from "../PageHeader.astro";
+import type { RefusedSave, SettingsPage } from "../../lib/projects/project-settings";
+import { flash } from "../../lib/page";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: SettingsPage;
+  url: URL;
+  refused?: RefusedSave | undefined;
+}
+const { page, url, refused } = Astro.props;
+const { view, base, here } = page;
+const { project, role } = view;
+const owner = project.ownerLogin;
+const admin = role === "admin";
+const write = admin || role === "write";
+const closed = project.closedAt !== null;
+const confirm = url.searchParams.get("confirm");
+const note = refused === undefined ? flash(url) : { kind: "bad" as const, text: refused.text };
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const visibility = project.public ? "public" : "private";
+---
+<Layout title={`Settings · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Settings" }]}>
+  <div class="pjs">
+    <PageHeader title="Settings" description={`${project.title}: its name, README, visibility, and closing or deleting it.`} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="pjs-flash">{note.text}</Flash>}
+    <div class="stack-lg">
+      {admin ? (
+        <section class="set-sec" aria-labelledby="pjs-about-h">
+          <h2 id="pjs-about-h">Project</h2>
+          <form method="post" action={here} class="set-sheet">
+            <div class="set-body">
+              <div class="field">
+                <label for="pjs-title">Project name</label>
+                <input id="pjs-title" name="title" type="text" required maxlength="256" value={refused?.title ?? project.title} autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="pjs-desc">Short description</label>
+                <input id="pjs-desc" name="short_description" type="text" maxlength="350" value={refused?.description ?? project.shortDescription ?? ""} aria-describedby="pjs-desc-hint" autocomplete="off" />
+                <span class="hint" id="pjs-desc-hint">Shown under the Project's name, and in lists of Projects.</span>
+              </div>
+            </div>
+            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="about">Save</Button></div>
+          </form>
+        </section>
+      ) : (
+        <section class="set-sec" aria-labelledby="pjs-about-h">
+          <h2 id="pjs-about-h">Project</h2>
+          <div class="set-sheet">
+            <dl class="facts set-body pjs-facts">
+              <dt>Name</dt><dd>{project.title}</dd>
+              <dt>Short description</dt><dd>{project.shortDescription || <span class="muted">none</span>}</dd>
+              <dt>Visibility</dt><dd><Label>{project.public ? "Public" : "Private"}</Label></dd>
+              <dt>State</dt><dd>{closed ? "Closed" : "Open"}</dd>
+            </dl>
+            <p class="set-body small muted pjs-only">Only the Project's admins change these{write ? "; you can close and reopen it, below" : ""}.</p>
+          </div>
+        </section>
+      )}
+
+      {admin ? (
+        <section class="set-sec" aria-labelledby="pjs-readme-h">
+          <h2 id="pjs-readme-h">README</h2>
+          <form method="post" action={here} class="set-sheet">
+            <div class="set-body">
+              <div class="field">
+                <label for="pjs-readme" class="sr-only">README</label>
+                <textarea id="pjs-readme" name="readme" rows="10" class="mono pjs-readme" aria-describedby="pjs-readme-hint">{refused?.readme ?? project.readme ?? ""}</textarea>
+                <input type="hidden" name="readme_was" value={project.readme ?? ""} />
+                <span class="hint" id="pjs-readme-hint">Markdown. What the Project is for, how to use it, and who to ask.</span>
+              </div>
+              {refused?.status === 409 && (
+                <details class="pjs-theirs" open>
+                  <summary>The README as it is now</summary>
+                  <pre class="pjs-readme-read">{project.readme ?? ""}</pre>
+                </details>
+              )}
+            </div>
+            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="readme">Save</Button></div>
+          </form>
+        </section>
+      ) : project.readme !== null && project.readme.trim() !== "" ? (
+        <section class="set-sec" aria-labelledby="pjs-readme-h">
+          <h2 id="pjs-readme-h">README</h2>
+          <div class="set-sheet"><pre class="set-body pjs-readme-read">{project.readme}</pre></div>
+        </section>
+      ) : null}
+
+      {!admin && refused !== undefined && (refused.readme ?? refused.description) !== undefined && (
+        <section class="set-sec" aria-labelledby="pjs-typed-h">
+          <h2 id="pjs-typed-h">What you typed</h2>
+          <div class="set-sheet"><pre class="set-body pjs-readme-read">{refused.readme ?? `${refused.title ?? ""}\n${refused.description ?? ""}`}</pre></div>
+        </section>
+      )}
+
+      {admin && project.ownerType === "Organization" && (
+        <section class="set-sec" aria-labelledby="pjs-template-h">
+          <h2 id="pjs-template-h">Template</h2>
+          <div class="set-sheet">
+            <div class="set-body set-row">
+              <div class="set-row-main">
+                <p class="set-row-h">{project.template ? "This Project is a template" : "Make this a template"}</p>
+                <p class="set-row-d">{project.template ? `When someone makes a Project in ${owner}, they can start from a copy of this one: its views, custom fields, workflows and README.` : `Offer it to ${owner}'s people when they make a Project, to start from a copy of its views, custom fields, workflows and README.`}</p>
+              </div>
+              <form method="post" action={here} class="set-row-side">
+                <input type="hidden" name="template" value={project.template ? "false" : "true"} />
+                <Button type="submit" name="action" value="template">{project.template ? "Stop offering it" : "Make a template"}</Button>
+              </form>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {write && (
+        <section id="danger" aria-labelledby="pjs-danger-h" class="set-sec">
+          <h2 id="pjs-danger-h">Danger zone</h2>
+          <div class="set-sheet danger">
+            <ul class="set-rows">
+              {admin && (
+                <li>
+                  <div class="set-row">
+                    <div class="set-row-main">
+                      <p class="set-row-h">Visibility</p>
+                      <p class="set-row-d">This Project is {visibility}. {project.public ? "Anyone can see it, signed in or not; its items from private repositories stay hidden from those who can't read them." : "Only those with access can see it."}</p>
+                    </div>
+                    <form method="post" action={`${here}#danger`} class="set-row-side">
+                      <input type="hidden" name="public" value={project.public ? "false" : "true"} />
+                      <Button type="submit" variant="outline-danger" name="action" value="visibility">{project.public ? "Make private" : "Make public"}</Button>
+                    </form>
+                  </div>
+                </li>
+              )}
+              <li>
+                <div class="set-row">
+                  <div class="set-row-main">
+                    <p class="set-row-h">{closed ? "Reopen this Project" : "Close this Project"}</p>
+                    <p class="set-row-d">{closed ? "It's closed: it stays readable, and is listed among closed Projects. Reopening lists it with the open ones again." : "Closing keeps everything in it, readable as it is, and lists it among closed Projects. You can reopen it."}</p>
+                  </div>
+                  <form method="post" action={`${here}#danger`} class="set-row-side">
+                    <input type="hidden" name="closed" value={closed ? "false" : "true"} />
+                    <Button type="submit" variant={closed ? "default" : "outline-danger"} name="action" value="state">{closed ? "Reopen this Project" : "Close this Project"}</Button>
+                  </form>
+                </div>
+              </li>
+              {admin && (
+                <li>
+                  <div class="set-row">
+                    <div class="set-row-main">
+                      <p class="set-row-h">Delete this Project</p>
+                      <p class="set-row-d">Deleting removes the Project, its views, fields and drafts for everyone. Its issues and pull requests stay in their repositories.</p>
+                    </div>
+                    {confirm !== "delete" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#danger`}>Delete this Project…</Button></div>}
+                  </div>
+                  {confirm === "delete" && (
+                    <Confirm id="delete" title={`Delete ${project.title}?`} action={here} value="delete" confirm="Delete this Project" cancel={`${here}#danger`}>
+                      This deletes {project.title}, its views, fields, values and drafts, at once and for good. Its issues and pull requests stay in their repositories.
+                      <Fragment slot="fields">
+                        <input type="hidden" name="expect" value={project.title} />
+                        <div class="field">
+                          <label for="pjs-verify">To confirm, type <strong>{project.title}</strong></label>
+                          <input id="pjs-verify" name="verify" type="text" required autocomplete="off" spellcheck="false" autocapitalize="off" />
+                        </div>
+                      </Fragment>
+                    </Confirm>
+                  )}
+                </li>
+              )}
+            </ul>
+          </div>
+        </section>
+      )}
+    </div>
+  </div>
+</Layout>
+<style>
+  .pjs { max-width: 48rem; }
+  .pjs-flash { margin-bottom: var(--space-4); }
+  .pjs-facts { font-size: var(--text-sm); align-items: baseline; }
+  .pjs-only { margin: 0; }
+  .pjs-readme { min-height: 12rem; resize: vertical; }
+  .pjs-readme-read { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--text-sm); }
+  .set-row-side { margin: 0; }
+</style>

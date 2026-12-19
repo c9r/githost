@@ -105,14 +105,16 @@ export const team = (): TeamAgent[] =>
       login: `githost/${m.who}`,
       depth: m.depth,
       started: m.started,
-      standing: {
+      condition: {
         state: "running",
         label: null,
         why: null,
+        chosen: false,
         since: ago(m.ago),
         session: null,
       },
       said,
+      withheld: false,
       spent: m.spent,
       budget: null,
       revoked: false,

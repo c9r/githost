@@ -4,7 +4,8 @@
 // reaches it with no directory read; an owner's Project by number is one directory read and the
 // Project's GET /. What each field loads is fixed in graphql-sources.ts and charged by
 // graphql-plan.ts: a list of Projects is the directory's rows alone (their counts too), and an item's
-// issue or pull request is the facts the item copied, so a page of items is one call whatever it holds.
+// issue or pull request is the facts the item copied, so a page of items is one call whatever it holds,
+// and one more when their bodies are asked for (ItemTexts).
 //
 // No import of graphql-resolvers.ts at runtime (it imports this): people and repositories here are
 // this module's own small nodes.
@@ -190,7 +191,7 @@ class ProjectData {
     },
   ): Promise<Projects.FramedItems> {
     return this.itemPages.get(String(id) + JSON.stringify(q), () =>
-      ProjectsClient.items(this.access, id, q),
+      ProjectsClient.items(this.access, id, { ...q, texts: true }),
     );
   }
 
@@ -441,16 +442,60 @@ function milestoneOf(ctx: ProjectsContext, f: Projects.ContentFacts) {
 }
 
 /**
- * An item's issue or pull request, from the facts the item holds: what a board shows. Anything
- * more (its comments, a pull's reviews) is the issue's own, read through `repository`.
+ * What a page's issues and pull requests say now, read once for them all (GET /items/texts), when
+ * the first of their bodies is asked for. The items hold no text of their own.
+ */
+class ItemTexts {
+  private readonly ctx: ProjectsContext;
+  private readonly projectId: number;
+  private readonly items: readonly Projects.ItemVal[];
+  private read: Promise<ReadonlyMap<number, string>> | undefined;
+  constructor(
+    ctx: ProjectsContext,
+    projectId: number,
+    items: readonly Projects.ItemVal[],
+  ) {
+    this.ctx = ctx;
+    this.projectId = projectId;
+    this.items = items;
+  }
+  async of(itemId: number): Promise<string> {
+    this.read ??= failing(
+      ProjectsClient.texts(
+        this.ctx.projects.access,
+        this.projectId,
+        this.items,
+      ),
+    );
+    const text = (await this.read).get(itemId);
+    // Its repository stopped being the caller's to read since the page was: not an empty body.
+    if (text === undefined)
+      throw new GqlFail("NOT_FOUND", "This item's body couldn't be read.");
+    return text;
+  }
+}
+
+/**
+ * An item's issue or pull request, from the facts the item holds: what a board shows; its body is
+ * read from the issue itself. Anything more (its comments, a pull's reviews) is the issue's own,
+ * read through `repository`.
  */
 class ContentNode {
   readonly __typename: "Issue" | "PullRequest";
   private readonly ctx: ProjectsContext;
   private readonly f: Projects.ContentFacts;
-  constructor(ctx: ProjectsContext, f: Projects.ContentFacts) {
+  private readonly itemId: number;
+  private readonly texts: ItemTexts;
+  constructor(
+    ctx: ProjectsContext,
+    f: Projects.ContentFacts,
+    itemId: number,
+    texts: ItemTexts,
+  ) {
     this.ctx = ctx;
     this.f = f;
+    this.itemId = itemId;
+    this.texts = texts;
     this.__typename = f.isPull ? "PullRequest" : "Issue";
   }
   id(): string {
@@ -465,8 +510,8 @@ class ContentNode {
   title(): string {
     return this.f.title;
   }
-  body(): string {
-    return this.f.body;
+  body(): Promise<string> {
+    return this.texts.of(this.itemId);
   }
   url(): string {
     return (
@@ -773,6 +818,38 @@ class ViewNode {
     });
     return listConnection(sorts, a);
   }
+  private node(id: number | null): FieldNode | null {
+    return id === null ? null : (this.nodes([id])[0] ?? null);
+  }
+  sliceByField(): FieldNode | null {
+    return this.node(this.v.sliceBy);
+  }
+  fieldSums() {
+    return {
+      fields: this.nodes(this.v.fieldSums.fields),
+      count: this.v.fieldSums.count,
+    };
+  }
+  roadmap() {
+    const r = this.v.roadmap;
+    return {
+      startField: this.node(r.startField),
+      targetField: this.node(r.targetField),
+      zoom: r.zoom.toUpperCase(),
+      markers: r.markers.map((m) => ({
+        kind: m.kind.toUpperCase(),
+        field: m.kind === "milestone" ? null : this.node(m.fieldId),
+      })),
+    };
+  }
+  columns() {
+    return {
+      limits: Object.entries(this.v.columns.limits).map(
+        ([optionId, limit]) => ({ optionId, limit }),
+      ),
+      hidden: this.v.columns.hidden,
+    };
+  }
 }
 
 /** A Project. What it carries depends on how it was reached (graphql-sources.ts' levels). */
@@ -1039,8 +1116,9 @@ class ProjectNode {
       after: after === "" ? undefined : after,
     });
     const project = ProjectNode.ofFramed(this.ctx, got);
+    const texts = new ItemTexts(this.ctx, this.projectId, got.page.rows);
     const edges = got.page.rows.map((item) => ({
-      node: new ItemNode(this.ctx, project, got.fields, item),
+      node: new ItemNode(this.ctx, project, got.fields, item, texts),
       cursor: Projects.itemCursor(item),
     }));
     return {
@@ -1067,16 +1145,20 @@ class ItemNode {
   private readonly projectNode: ProjectNode;
   private readonly fieldVals: readonly Projects.FieldVal[];
   readonly item: Projects.ItemVal;
+  /** Its page's bodies, read together; an item on its own reads its own. */
+  private readonly texts: ItemTexts;
   constructor(
     ctx: ProjectsContext,
     project: ProjectNode,
     fields: readonly Projects.FieldVal[],
     item: Projects.ItemVal,
+    texts?: ItemTexts,
   ) {
     this.ctx = ctx;
     this.projectNode = project;
     this.fieldVals = fields;
     this.item = item;
+    this.texts = texts ?? new ItemTexts(ctx, project.projectId, [item]);
   }
   static ofFramed(ctx: ProjectsContext, f: Projects.FramedItem): ItemNode {
     return new ItemNode(ctx, ProjectNode.ofFramed(ctx, f), f.fields, f.item);
@@ -1129,7 +1211,9 @@ class ItemNode {
         this.item,
         c.draft,
       );
-    return c.type === "Redacted" ? null : new ContentNode(this.ctx, c.facts);
+    return c.type === "Redacted"
+      ? null
+      : new ContentNode(this.ctx, c.facts, this.item.itemId, this.texts);
   }
   /** Each field's value it has, in the fields' order: GitHub's built-ins from its facts, then its own. */
   fieldValues(a: PageArgs) {
@@ -1582,8 +1666,133 @@ interface IterationInput {
 }
 
 interface ViewConfigurationInput {
-  readonly visibleFieldIds: readonly string[] | null | undefined;
+  readonly visibleFieldIds?: readonly string[] | null | undefined;
+  readonly groupByFieldIds?: readonly string[] | null | undefined;
+  readonly verticalGroupByFieldIds?: readonly string[] | null | undefined;
+  readonly sortByFields?:
+    | readonly { readonly fieldId: string; readonly direction: string }[]
+    | null
+    | undefined;
+  readonly sliceByFieldId?: string | null | undefined;
+  readonly fieldSums?:
+    | { readonly fieldIds: readonly string[]; readonly count: boolean }
+    | null
+    | undefined;
+  readonly roadmap?:
+    | {
+        readonly startFieldId?: string | null | undefined;
+        readonly targetFieldId?: string | null | undefined;
+        readonly zoom: string;
+        readonly markers?:
+          | readonly {
+              readonly kind: string;
+              readonly fieldId?: string | null | undefined;
+            }[]
+          | null
+          | undefined;
+      }
+    | null
+    | undefined;
+  readonly columns?:
+    | {
+        readonly limits?:
+          | readonly { readonly optionId: string; readonly limit: number }[]
+          | null
+          | undefined;
+        readonly hidden?: readonly string[] | null | undefined;
+      }
+    | null
+    | undefined;
 }
+
+/** A configuration's settings beside its visible fields, as a ViewPatch's: null leaves each. */
+type ViewSettings = Pick<
+  Projects.ViewPatch,
+  | "groupBy"
+  | "verticalGroupBy"
+  | "sortBy"
+  | "sliceBy"
+  | "fieldSums"
+  | "roadmap"
+  | "columns"
+>;
+
+/** The rest of a configuration, field ids made `projectId`'s; each omitted (or null) leaves it. */
+function settingsOf(
+  projectId: number,
+  c: ViewConfigurationInput | undefined,
+): ViewSettings {
+  const fid = (id: string) => fieldIdOf(projectId, id);
+  const list = (ids: readonly string[] | null | undefined) => {
+    const got = given(ids);
+    return got === undefined ? null : got.map(fid);
+  };
+  const sorts = given(c?.sortByFields);
+  const sums = given(c?.fieldSums);
+  const r = given(c?.roadmap);
+  const cols = given(c?.columns);
+  const fieldOrNull = (id: string | null | undefined) => {
+    const got = given(id);
+    return got === undefined ? null : fid(got);
+  };
+  return {
+    groupBy: list(c?.groupByFieldIds),
+    verticalGroupBy: list(c?.verticalGroupByFieldIds),
+    sortBy:
+      sorts === undefined
+        ? null
+        : sorts.map((x) => ({
+            fieldId: fid(x.fieldId),
+            direction: x.direction === "DESC" ? "desc" : "asc",
+          })),
+    // Present and null clears the slice; omitted leaves it.
+    sliceBy:
+      c === undefined || !Object.hasOwn(c, "sliceByFieldId")
+        ? null
+        : { field: fieldOrNull(c.sliceByFieldId) },
+    fieldSums:
+      sums === undefined
+        ? null
+        : { fields: sums.fieldIds.map(fid), count: sums.count },
+    roadmap:
+      r === undefined
+        ? null
+        : {
+            startField: fieldOrNull(r.startFieldId),
+            targetField: fieldOrNull(r.targetFieldId),
+            zoom: ZOOM_OF[r.zoom] ?? "month",
+            markers: (given(r.markers) ?? []).map(
+              (m): Projects.RoadmapMarker => {
+                if (m.kind === "MILESTONE") return { kind: "milestone" };
+                const id = given(m.fieldId);
+                if (id === undefined)
+                  throw unprocessable(
+                    "An ITERATION or DATE marker names its fieldId.",
+                  );
+                return {
+                  kind: m.kind === "DATE" ? "date" : "iteration",
+                  fieldId: fid(id),
+                };
+              },
+            ),
+          },
+    columns:
+      cols === undefined
+        ? null
+        : {
+            limits: Object.fromEntries(
+              (given(cols.limits) ?? []).map((l) => [l.optionId, l.limit]),
+            ),
+            hidden: given(cols.hidden) ?? [],
+          },
+  };
+}
+
+const ZOOM_OF: Readonly<Record<string, Projects.RoadmapZoom>> = {
+  MONTH: "month",
+  QUARTER: "quarter",
+  YEAR: "year",
+};
 
 const layoutInvalid = (): never => {
   throw unprocessable(
@@ -1635,6 +1844,7 @@ const CUSTOM: ReadonlySet<string> = new Set(Projects.CUSTOM_TYPES);
 
 const NO_PATCH: Projects.ItemPatch = {
   values: [],
+  named: [],
   archived: null,
   draft: null,
   position: null,
@@ -1740,8 +1950,10 @@ const projectMutations = {
         title: given(i.title) ?? null,
         shortDescription: given(i.shortDescription) ?? null,
         readme: given(i.readme) ?? null,
+        readmeWas: null,
         public: given(i.public) ?? null,
         closed: given(i.closed) ?? null,
+        template: null,
       }),
     );
     return {
@@ -1852,15 +2064,20 @@ const projectMutations = {
     const { projectId } = idOf(i.projectId, ["ProjectV2"]);
     const layout = layoutOfEnum(i.layout) ?? layoutInvalid();
     const c = given(i.configuration);
+    const set = settingsOf(projectId, c);
     const got = await failing(
       ProjectsClient.createView(ctx.projects.access, projectId, {
         name: i.name,
         layout,
         filter: null,
         visibleFields: visibleOf(projectId, c),
-        sortBy: [],
-        groupBy: [],
-        verticalGroupBy: [],
+        sortBy: set.sortBy ?? [],
+        groupBy: set.groupBy ?? [],
+        verticalGroupBy: set.verticalGroupBy ?? [],
+        sliceBy: set.sliceBy?.field ?? null,
+        fieldSums: set.fieldSums,
+        roadmap: set.roadmap,
+        columns: set.columns,
       }),
     );
     return {
@@ -1890,14 +2107,59 @@ const projectMutations = {
           raw === undefined ? null : (layoutOfEnum(raw) ?? layoutInvalid()),
         filter: given(i.filter) ?? null,
         visibleFields: visibleOf(n.projectId, given(i.configuration)),
-        sortBy: null,
-        groupBy: null,
-        verticalGroupBy: null,
-        sliceBy: null,
-        fieldSums: null,
-        roadmap: null,
-        columns: null,
+        ...settingsOf(n.projectId, given(i.configuration)),
+        after: null,
       }),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2View: ViewNode.ofFramed(ctx, got),
+    };
+  },
+
+  async updateProjectV2ViewPosition(
+    {
+      input: i,
+    }: Mutation<{
+      readonly projectId: string;
+      readonly viewId: string;
+      readonly afterId: string | null | undefined;
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+    const viewNumber = (id: string): number => {
+      const n = idOf(id, ["ProjectV2View"]);
+      if (n.projectId !== projectId || n.key === undefined)
+        throw new GqlFail(
+          "NOT_FOUND",
+          "The view " + id + " isn't in this Project.",
+        );
+      return n.key;
+    };
+    const afterId = given(i.afterId);
+    const got = await failing(
+      ProjectsClient.patchView(
+        ctx.projects.access,
+        projectId,
+        viewNumber(i.viewId),
+        {
+          name: null,
+          layout: null,
+          filter: null,
+          visibleFields: null,
+          sortBy: null,
+          groupBy: null,
+          verticalGroupBy: null,
+          sliceBy: null,
+          fieldSums: null,
+          roadmap: null,
+          columns: null,
+          after: {
+            viewNumber: afterId === undefined ? null : viewNumber(afterId),
+          },
+        },
+      ),
     );
     return {
       clientMutationId: mutationId(i),

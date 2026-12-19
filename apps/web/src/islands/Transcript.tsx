@@ -453,6 +453,11 @@ function answered(rows: Row[], answers: readonly Answer[]): Row[] {
   });
 }
 
+/** The reader is at the page's end, or near enough to be following it. */
+const atBottom = (): boolean =>
+  window.innerHeight + window.scrollY >=
+  document.documentElement.scrollHeight - 48;
+
 export default function Transcript(p: Props) {
   const [rows, setRows] = useState<Row[]>(p.first.rows);
   const [acts, setActs] = useState<ActRow[]>(p.acts);
@@ -470,6 +475,8 @@ export default function Transcript(p: Props) {
   const next = useRef<number | null>(p.first.next);
   const bytes = useRef(p.first.end);
   const following = useRef(true);
+  // An ended one: they asked for its end, so it stays in view while the rest is still being read.
+  const toEnd = useRef(false);
   const target = useRef<string>("");
   const root = useRef<HTMLDivElement>(null);
   const live = state !== "ended";
@@ -480,11 +487,9 @@ export default function Transcript(p: Props) {
     target.current = location.hash.slice(1);
     // A live session opened at its start is read from the top; the tail follows once they reach the end.
     following.current = false;
-    const atBottom = () =>
-      window.innerHeight + window.scrollY >=
-      document.documentElement.scrollHeight - 48;
     const onScroll = () => {
       following.current = atBottom();
+      if (!following.current) toEnd.current = false;
       setAway(!following.current);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -509,11 +514,13 @@ export default function Transcript(p: Props) {
       }
       return;
     }
-    if (live && following.current && rows.length > 0)
+    if ((live ? following.current : toEnd.current) && rows.length > 0)
       window.scrollTo({
         top: document.documentElement.scrollHeight,
         behavior: "instant",
       });
+    // It opens at its first words: the way to the last is offered before they scroll.
+    else setAway(!atBottom());
   }, [rows.length, acts.length, hydrated, live]);
 
   useEffect(() => {
@@ -628,6 +635,7 @@ export default function Transcript(p: Props) {
 
   const jump = () => {
     following.current = true;
+    toEnd.current = true;
     setAway(false);
     window.scrollTo({
       top: document.documentElement.scrollHeight,
@@ -758,10 +766,10 @@ export default function Transcript(p: Props) {
           {status}
         </span>
       </p>
-      {hydrated && live && away && (
+      {hydrated && away && (
         <div className="jump-latest">
           <button type="button" className="btn btn-sm" onClick={jump}>
-            Jump to latest
+            {live ? "Jump to latest" : "Jump to the end"}
           </button>
         </div>
       )}

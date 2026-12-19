@@ -2,12 +2,17 @@
 // the title and text, labels, assignees, milestone. Each page posts back to itself, then
 // redirects (303) with `done=` or `failed=` so a reload never repeats an action.
 import { HttpError } from "@githost/lib/http-error";
-import { ApiError, type Api } from "./api";
+import { ApiError } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
-import { REACTIONS } from "./collab";
+import { REACTIONS, names } from "./collab";
 
-export type Outcome = { done: string; anchor?: string | undefined };
+export type Outcome = {
+  done: string;
+  /** Why the rest of it wasn't done, when `done` is only a part: a comment posted, its close refused. */
+  failed?: string | undefined;
+  anchor?: string | undefined;
+};
 
 /** What a reaction is on, as the forms name it. */
 export type ReactTarget =
@@ -30,7 +35,7 @@ export interface IssueUpdate {
 
 /**
  * The writes the shared forms make on one issue or pull request's conversation: repo's issues
- * client (lib/repo/collab-writes.ts), or the gateway's for a page not yet ported.
+ * client (lib/repo/collab-writes.ts).
  */
 export interface IssueWrites {
   /** A comment. Who it mentions is read from its text; who wrote it decides how each agent hears it. */
@@ -48,34 +53,6 @@ export interface IssueWrites {
   setParent(to: number | null, from: number | null): Promise<void>;
 }
 
-/** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
-export function gatewayIssueWrites(
-  api: Api,
-  repo: string,
-  n: string,
-): IssueWrites {
-  return {
-    comment: (body) => api.issueComment(repo, n, body),
-    update: async (patch) => {
-      await api.updateIssue(repo, n, patch);
-    },
-    changeComment: async (entry, markdown) => {
-      await api.changeComment(repo, `issue:${n}`, entry, markdown);
-    },
-    react: async (target, content) => {
-      await api.react(repo, target, content);
-    },
-    subscribe: () => {
-      throw new ApiError(
-        422,
-        "Subscribe is on the ported issue and pull request pages",
-      );
-    },
-    setParent: () =>
-      Promise.reject(new ApiError(422, "Sub-issues are a numbered issue's.")),
-  };
-}
-
 /** A review verdict, as the forms and GitHub name them. */
 export type Verdict = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
 
@@ -91,16 +68,20 @@ export interface LineComment {
 
 /**
  * The writes the pull request forms make (pullAction): reviews and line comments, decisions, the
- * merge and its queue. Repo's clients (lib/repo/pull-writes.ts), or the gateway's for a page not
- * yet ported. People are named by login; ids are as the forms post them.
+ * merge and its queue, on repo's clients (lib/repo/pull-writes.ts). People are named by login; ids
+ * are as the forms post them.
  */
 export interface PullWrites {
-  askDecision(to: string, note: string | undefined): Promise<void>;
-  delegateDecision(
-    id: number,
-    to: string,
-    note: string | undefined,
+  /**
+   * GitHub's review requests (requested_reviewers), by login: request `add`, then withdraw
+   * `remove`'s, so a refused request leaves who was asked as it was.
+   */
+  requestReviewers(
+    add: readonly string[],
+    remove: readonly string[],
   ): Promise<void>;
+  /** A comment on its conversation, as issueAction's "comment" posts. */
+  comment(body: string): Promise<{ id: number }>;
   answerDecision(
     id: number,
     verdict: "approve" | "feedback",
@@ -146,128 +127,33 @@ export interface PullWrites {
   /** Auto-merge on: it joins the queue once it's ready. */
   mergeWhenReady(): Promise<{ base: string }>;
   setDraft(draft: boolean): Promise<void>;
+  /** The base's latest commits into the head branch; refused when `head` is no longer its tip. */
+  updateBranch(u: {
+    method: "merge" | "rebase";
+    head?: string | undefined;
+  }): Promise<void>;
   /** Out of the queue (`queued`), or auto-merge off. */
   dequeue(queued: boolean): Promise<void>;
 }
 
-const sha40 = (x: string | undefined): string | undefined =>
-  x !== undefined && /^[0-9a-f]{40}$/.test(x) ? x : undefined;
-
-/** The gateway's pull request writes, for a page not yet ported (pending-pages.ts). */
-export function gatewayPullWrites(
-  api: Api,
-  repo: string,
-  n: string,
-): PullWrites {
-  const lineOf = (c: LineComment) => {
-    const head = sha40(c.head);
+/**
+ * Close or reopen, after the comment sent with it was posted: a refusal then says the comment is
+ * there, so nobody sends it again. With no comment, the refusal is the form's, thrown as ever.
+ */
+async function stateAfter(
+  comment: string,
+  change: () => Promise<unknown>,
+): Promise<Outcome | null> {
+  try {
+    await change();
+    return null;
+  } catch (e) {
+    if (comment === "") throw e;
     return {
-      body: c.body,
-      path: c.path,
-      line: c.line,
-      side: c.side,
-      ...(head !== undefined ? { commit_id: head } : {}),
+      done: "Commented.",
+      failed: `Your comment was posted, but the rest wasn't done: ${failure(e)}`,
     };
-  };
-  return {
-    askDecision: async (to, note) => {
-      await api.askDecision(repo, Number(n), to, note);
-    },
-    delegateDecision: async (id, to, note) => {
-      await api.delegateDecision(repo, id, to, note);
-    },
-    answerDecision: async (id, verdict, note) => {
-      await api.answerDecision(repo, id, verdict, note);
-    },
-    submitReview: async (r) => {
-      const head = sha40(r.head);
-      const out = await api.submitReview(repo, n, {
-        event: r.event,
-        ...(r.body !== undefined ? { body: r.body } : {}),
-        ...(head !== undefined ? { commit_id: head } : {}),
-      });
-      return { id: Number(out.id) };
-    },
-    submitPending: async (draft, r) => {
-      const out = await api.submitPending(repo, n, draft, {
-        event: r.event,
-        ...(r.body !== undefined ? { body: r.body } : {}),
-      });
-      return { id: Number(out.id) };
-    },
-    addPending: async (draft, c) => {
-      const one = lineOf(c);
-      const head = sha40(c.head);
-      if (draft > 0) await api.addPendingComment(repo, n, draft, one);
-      else
-        await api.startPending(repo, n, {
-          comments: [one],
-          ...(head !== undefined ? { commit_id: head } : {}),
-        });
-    },
-    discardPending: async (draft) => {
-      await api.deletePending(repo, n, draft);
-    },
-    editPending: async (comment, body) => {
-      await api.editReviewComment(repo, comment, body);
-    },
-    deletePending: async (comment) => {
-      await api.deleteReviewComment(repo, comment);
-    },
-    lineComment: async (c) => {
-      const out = await api.reviewComment(repo, n, lineOf(c));
-      return { id: Number(out.id) };
-    },
-    reply: async (comment, body) => {
-      const out = await api.replyReviewComment(repo, n, comment, body);
-      return { id: Number(out.id) };
-    },
-    editLine: async (comment, body) => {
-      await api.editReviewComment(repo, comment, body);
-    },
-    deleteLine: async (comment) => {
-      await api.deleteReviewComment(repo, comment);
-    },
-    editReview: async (review, body) => {
-      await api.editReview(repo, n, review, body);
-    },
-    applySuggestion: async (comment) => {
-      const out = await api.applySuggestions(repo, n, [comment]);
-      return { sha: out.sha };
-    },
-    merge: async (m) => {
-      const sha = sha40(m.sha);
-      const out = await api.mergePull(repo, n, {
-        merge_method: m.method,
-        ...(m.title !== undefined ? { commit_title: m.title } : {}),
-        ...(m.message !== undefined ? { commit_message: m.message } : {}),
-        ...(sha !== undefined ? { sha } : {}),
-      });
-      return { sha: out.sha };
-    },
-    baseRef: () => api.pull(repo, n).then((p) => p.base.ref),
-    enqueue: async (head) => {
-      const entry = await api
-        .enqueue(repo, n, sha40(head))
-        .catch((e: unknown) => {
-          if (e instanceof ApiError && e.status === 422) return null;
-          throw e;
-        });
-      return entry === null
-        ? null
-        : { base: entry.base_ref, position: entry.position };
-    },
-    mergeWhenReady: async () => {
-      const p = await api.mergeWhenReady(repo, n);
-      return { base: p.base.ref };
-    },
-    setDraft: async (draft) => {
-      await api.setDraft(repo, n, draft);
-    },
-    dequeue: async (queued) => {
-      await api.dequeue(repo, n, queued);
-    },
-  };
+  }
 }
 
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
@@ -292,10 +178,13 @@ export async function issueAction(
           ? "not_planned"
           : "completed";
       if (body !== "") await w.comment(body);
-      await w.update({
-        state: "closed",
-        ...(noun === "issue" ? { state_reason: reason } : {}),
-      });
+      const failed = await stateAfter(body, () =>
+        w.update({
+          state: "closed",
+          ...(noun === "issue" ? { state_reason: reason } : {}),
+        }),
+      );
+      if (failed !== null) return failed;
       return {
         done:
           noun === "issue"
@@ -307,7 +196,8 @@ export async function issueAction(
     }
     case "reopen": {
       if (body !== "") await w.comment(body);
-      await w.update({ state: "open" });
+      const failed = await stateAfter(body, () => w.update({ state: "open" }));
+      if (failed !== null) return failed;
       return { done: "Reopened." };
     }
     // A comment's Edit and Delete (Comment's ⋯ menu): through the conversation, as on an issue file.
@@ -446,24 +336,26 @@ export async function pullAction(
   }
   switch (action) {
     case "review": {
-      // Delegate (docs/api/record.md "Delegation"): hand the decision you hold to someone (or back to the
-      // asker), or, with none held (the author's row), ask someone to decide the merge.
-      if (event === "DELEGATE") {
-        const named = formText(form, "delegate").trim().replace(/^@/, "");
-        const to =
-          named !== "" ? named : formText(form, "delegate_default").trim();
+      // Ask someone: their review is requested, and the viewer's own request, if they had one, is
+      // withdrawn. A request holds no words, so what they typed is their comment, once it's made.
+      if (event === "ASK") {
+        const to = formText(form, "reviewer").trim().replace(/^@/, "");
         if (to === "")
           throw new ApiError(
             422,
-            "Name who should decide: a user or an agent.",
+            "Name whose review to request: a user or an agent.",
           );
-        const id = Number(form.get("decision"));
-        const note = body !== "" ? body : undefined;
-        if (id > 0) await w.delegateDecision(id, to, note);
-        else await w.askDecision(to, note);
-        return {
-          done: `Asked ${to}. They answer in your place; you're told when they do.`,
-        };
+        const mine = formText(form, "handing_on");
+        if (to.toLowerCase() === mine.toLowerCase())
+          throw new ApiError(422, "Your review is already requested.");
+        await w.requestReviewers([to], mine !== "" ? [mine] : []);
+        const done =
+          mine !== ""
+            ? `Requested a review from ${to}. Your own request is withdrawn.`
+            : `Requested a review from ${to}.`;
+        if (body === "") return { done, anchor: "side-reviewers" };
+        const c = await w.comment(body);
+        return { done, anchor: `issuecomment-${c.id}` };
       }
       if (
         event !== "APPROVE" &&
@@ -569,12 +461,59 @@ export async function pullAction(
         anchor: "merge",
       };
     }
+    // The sidebar's Reviewers: Apply (who's ticked is asked; who was asked and isn't, withdrawn),
+    // or one person's Withdraw or Re-request.
+    case "reviewers": {
+      const ticked = new Set(
+        form.getAll("reviewer").map(String).filter(Boolean),
+      );
+      const was = new Set(form.getAll("requested").map(String).filter(Boolean));
+      const add = [...ticked].filter((l) => !was.has(l));
+      const remove = [...was].filter((l) => !ticked.has(l));
+      if (add.length === 0 && remove.length === 0)
+        return { done: "Reviewers unchanged.", anchor: "side-reviewers" };
+      await w.requestReviewers(add, remove);
+      return {
+        done: [
+          add.length > 0 ? `Requested a review from ${names(add)}.` : "",
+          remove.length > 0
+            ? `Withdrew the request from ${names(remove)}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        anchor: "side-reviewers",
+      };
+    }
+    case "request_review": {
+      const who = formText(form, "reviewer").trim().replace(/^@/, "");
+      if (who === "") throw new ApiError(422, "Name whose review to request.");
+      const withdraw = formText(form, "mode") === "withdraw";
+      await w.requestReviewers(withdraw ? [] : [who], withdraw ? [who] : []);
+      return {
+        done: withdraw
+          ? `Withdrew the request from ${who}.`
+          : `Requested a review from ${who}.`,
+        anchor: "side-reviewers",
+      };
+    }
     case "ready":
     case "draft": {
       const draft = action === "draft";
       await w.setDraft(draft);
       return {
         done: draft ? "Converted to draft." : "Marked ready for review.",
+        anchor: "merge",
+      };
+    }
+    case "update-branch": {
+      const method = formText(form, "method") === "rebase" ? "rebase" : "merge";
+      await w.updateBranch({ method, head: formText(form, "head") });
+      return {
+        done:
+          method === "rebase"
+            ? "Branch updated: its commits are rebased onto the base branch."
+            : "Branch updated: the base branch is merged into it.",
         anchor: "merge",
       };
     }
@@ -716,8 +655,10 @@ export function after(
 ): string {
   const q = new URLSearchParams();
   const failed = r.failed ?? "";
+  // Both when part of it was done: the banner says what failed, and the words aren't kept to send
+  // again (lib/kept-words.ts), since they were saved.
   if (failed !== "") q.set("failed", failed);
-  else if (r.done !== undefined && r.done !== "") q.set("done", r.done);
+  if (r.done !== undefined && r.done !== "") q.set("done", r.done);
   const sep = here.includes("?") ? "&" : "?";
   return `${here}${sep}${q}${r.anchor !== undefined && r.anchor !== "" && failed === "" ? `#${r.anchor}` : ""}`;
 }

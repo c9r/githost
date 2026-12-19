@@ -1,0 +1,87 @@
+---
+/**
+ * What's new on an agent's page since this reader last opened it: a line at the top ("Since you looked
+ * 4 hours ago: 1 merged, 2 statuses") and a "New" mark on each row that came after. Rows say when they
+ * happened and what they are (`data-at`, ms; `data-new-kind`), and where the mark goes
+ * (`data-new-here`, else the row).
+ *
+ * When the reader last looked is kept in this browser (localStorage, by agent), so it costs the page
+ * no call, and a phone and a laptop each have their own. It stands in for the reader's own cursor in
+ * the agent feed (MECHANISMS §1, "since you looked"), which keeps it server-side for every device;
+ * once that's readable, the page reads it and this keeps only the marking.
+ *
+ * @example <SinceLooked agent="harbor/team-pages" />
+ */
+interface Props {
+  /** The agent, `owner/name`: what "looked" is kept by. */
+  agent: string;
+}
+const { agent } = Astro.props;
+---
+<p class="since-looked" data-since-looked={agent} role="status" hidden></p>
+<script>
+  const box = document.querySelector<HTMLElement>("[data-since-looked]");
+  if (box !== null) {
+    const key = `githost:looked:${box.dataset["sinceLooked"] ?? ""}`;
+    const read = (k: string): number | null => {
+      try {
+        const v = localStorage.getItem(k);
+        const n = v === null ? NaN : Number(v);
+        return Number.isFinite(n) ? n : null;
+      } catch {
+        return null;
+      }
+    };
+    const now = Date.now();
+    // One visit is its looks within VISIT of each other, so a reload, or sending a message, keeps
+    // what was new when the visit began marked new.
+    const VISIT = 10 * 60_000;
+    const visitKey = `${key}:visit`;
+    const last = read(key);
+    const began = read(visitKey);
+    const was = last !== null && now - last < VISIT ? began : last;
+    if (was !== null) {
+      const rows = [...document.querySelectorAll<HTMLElement>("[data-at]")].filter((r) => Number(r.dataset["at"]) > was);
+      const counts = new Map<string, number>();
+      for (const r of rows) {
+        r.classList.add("is-new");
+        const mark = document.createElement("span");
+        mark.className = "new-mark";
+        mark.textContent = "New";
+        (r.querySelector<HTMLElement>("[data-new-here]") ?? r).append(" ", mark);
+        const k = r.dataset["newKind"] ?? "";
+        if (k !== "") counts.set(k, (counts.get(k) ?? 0) + 1);
+      }
+      const ago = (() => {
+        const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+        const s = Math.round((was - now) / 1000);
+        const steps: [Intl.RelativeTimeFormatUnit, number][] = [["day", 86_400], ["hour", 3_600], ["minute", 60]];
+        for (const [unit, size] of steps) if (Math.abs(s) >= size) return rtf.format(Math.round(s / size), unit);
+        return "just now";
+      })();
+      const WORDS: Record<string, [string, string]> = {
+        asked: ["comment to you", "comments to you"],
+        merged: ["merged", "merged"],
+        open: ["open pull request updated", "open pull requests updated"],
+        status: ["status", "statuses"],
+        wrote: ["message from it", "messages from it"],
+        said: ["said to it", "said to it"],
+        work: ["other thing it did", "other things it did"],
+      };
+      const parts = [...counts].map(([k, n]) => `${String(n)} ${(WORDS[k] ?? [k, k])[n === 1 ? 0 : 1]}`);
+      box.textContent = parts.length === 0 ? `Nothing new since you looked ${ago}.` : `Since you looked ${ago}: ${parts.join(", ")}.`;
+      box.hidden = false;
+    }
+    try {
+      localStorage.setItem(key, String(now));
+      if (was === null) localStorage.removeItem(visitKey);
+      else localStorage.setItem(visitKey, String(was));
+    } catch {
+      // Private browsing: nothing is kept, and every visit is a first.
+    }
+  }
+</script>
+<style>
+  .since-looked { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  :global(.new-mark) { display: inline-block; width: max-content; justify-self: start; padding: 0 var(--space-1); border-radius: var(--radius-full); font-size: var(--text-xs); font-weight: var(--fw-medium); line-height: 1.5; color: var(--fg-accent); border: 1px solid currentColor; vertical-align: 1px; }
+</style>

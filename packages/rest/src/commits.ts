@@ -10,6 +10,7 @@
 // `patch_too_large` says which.
 import { MAX_LOOKUP, namedByIds, type Named } from "@githost/directory/read";
 import { commitPeople, type Person } from "@githost/directory/people";
+import { simpleUser } from "@githost/github-shapes/users";
 import type {
   CodeActions,
   CodeCommit,
@@ -33,6 +34,7 @@ export const BOUNDS = {
   getProvenance: 2,
   listCommits: 4,
   compareCommits: 4,
+  compareBranches: 1,
   listPullFiles: 1,
   listPullCommits: 4,
 } as const;
@@ -85,9 +87,22 @@ function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
 function linksOf(origin: string, owner: string, name: string) {
   const repo = encodeURIComponent(owner) + "/" + encodeURIComponent(name);
   return {
+    origin,
     api: origin + "/api/v3/repos/" + repo,
     html: origin + "/" + repo,
   };
+}
+
+/** A commit email's account as GitHub's simple user (`author` beside `commit.author`), or null. */
+function personShape(origin: string, p: Person | null) {
+  return p === null
+    ? null
+    : simpleUser(origin, {
+        id: p.id,
+        login: p.login,
+        type: p.type,
+        ...(p.owner === undefined ? {} : { owner: p.owner }),
+      });
 }
 
 /** Provenance with its chain named: the chain's ids as logins, or null where one isn't found. */
@@ -115,7 +130,11 @@ function chainIds(p: CodeProvenance): number[] {
 }
 
 function commitShape(
-  links: { readonly api: string; readonly html: string },
+  links: {
+    readonly origin: string;
+    readonly api: string;
+    readonly html: string;
+  },
   c: CodeCommit & { readonly tree?: string | undefined },
   people: (email: string) => Person | null,
   named: Named,
@@ -150,8 +169,8 @@ function commitShape(
     url: links.api + "/commits/" + c.oid,
     html_url: links.html + "/commit/" + c.oid,
     comments_url: links.api + "/commits/" + c.oid + "/comments",
-    author: people(c.author.email),
-    committer: people(c.committer.email),
+    author: personShape(links.origin, people(c.author.email)),
+    committer: personShape(links.origin, people(c.committer.email)),
     parents: c.parents.map((p) => ({
       sha: p,
       url: links.api + "/commits/" + p,
@@ -526,6 +545,27 @@ export async function listCommits(
     items: commits.map((c) => commitShape(links, c, people, named)),
     next,
   };
+}
+
+/**
+ * How far branch `head` is ahead of and behind branch `base`, by their names alone (no `...` read
+ * out of them): the counts of a compare, without its commits' people. 1 call.
+ */
+export async function compareBranches(
+  deps: Deps,
+  owner: string,
+  name: string,
+  base: string,
+  head: string,
+) {
+  const c = listed<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: { base, head, page: 1, perPage: 1, files: false },
+    }),
+  );
+  return { ahead_by: c.aheadBy, behind_by: c.behindBy, status: c.status };
 }
 
 /**

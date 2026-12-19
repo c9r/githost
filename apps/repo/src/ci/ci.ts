@@ -23,6 +23,18 @@ type CiConclusion =
   | "stale"
   | "startup_failure";
 
+/**
+ * Why a job ended when its steps didn't decide it: rows of the one causes table (MECHANISMS.md §7),
+ * named with agent runs' (projects/platform/plans/agent-life.md). Here until packages/lib/src/causes.ts
+ * holds the table (ci-jobs-ops.ts CAUSES lists them). Each implies `failure`, except stop-unconfirmed, `cancelled`.
+ */
+type CiCause =
+  | "machine-stuck"
+  | "machine-lost"
+  | "never-taken"
+  | "no-machine"
+  | "stop-unconfirmed";
+
 interface WorkflowRef extends Repo.Ref {
   readonly workflowId: number;
 }
@@ -55,6 +67,15 @@ interface CiDispatchState {
   readonly error: string | null;
 }
 
+/**
+ * Why a run was canceled: someone asked (`by`, null for a workflow's token), a newer run of its
+ * concurrency group took its place (`run`), or the merge group it ran for went.
+ */
+type CiCancelWhy =
+  | { readonly kind: "asked"; readonly by: Repo.Actor | null }
+  | { readonly kind: "replaced"; readonly run: number }
+  | { readonly kind: "group" };
+
 /** Who approved a run that needed approval (a first-time contributor's pull), and when. */
 interface CiApproval {
   readonly by: Repo.Actor;
@@ -85,6 +106,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly conclusion: CiConclusion | null;
   readonly suiteId: number;
   readonly cancelRequested: boolean;
+  /** Why it was canceled, where githost recorded it (runs canceled since it began to). */
+  readonly canceled: CiCancelWhy | null;
   readonly approved: CiApproval | null;
   /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
   readonly noSecrets: string | null;
@@ -155,6 +178,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly detailsUrl: string | null;
   readonly externalId: string | null;
   readonly output: CheckOutput;
+  /** Why it ended, when not by its steps; its output says it in words. Null otherwise, and for a check. */
+  readonly cause: CiCause | null;
   /** The job's log: stored whole, live (parts uploaded while it runs, no whole log yet), expired, or none. */
   readonly log: "live" | "stored" | "expired" | "none";
   /** How many live parts the runner uploaded (one past the highest seq): GET /ci/jobs/:id/log/live pages them. */
@@ -220,6 +245,9 @@ interface CommitState {
   /** How many contexts reported (newest check run per name, newest status per context). */
   readonly total: number;
   readonly failing: number;
+  /** Of the failing, how many are check runs that were canceled: a page may say "canceled" for a
+   *  commit whose only failing checks are those, while the state stays GitHub's failure. */
+  readonly canceled: number;
   readonly pending: number;
 }
 
@@ -403,6 +431,19 @@ interface CiSuiteChecks extends Repo.Page<CheckVal> {
 /** A page of a run's jobs at one attempt, and how many it has (at most 256). */
 interface CiJobsPage extends Repo.Page<CheckVal> {
   readonly total: number;
+  /** Every job of the attempt by how it stands, whichever page this is. */
+  readonly states: {
+    readonly failed: number;
+    readonly canceled: number;
+    readonly running: number;
+    /** Not started yet: queued, or waiting for something. */
+    readonly waiting: number;
+  };
+  /** The attempt's failed jobs, in order, at most 20 of `states.failed`. */
+  readonly failing: readonly {
+    readonly checkId: number;
+    readonly name: string;
+  }[];
 }
 
 /** What the runner reports of one job. Times are milliseconds since the epoch. */
@@ -418,6 +459,8 @@ interface CiJobReport {
   readonly annotations?: readonly AnnotationWrite[] | undefined;
   /** Its `outputs:`, in the report that ends it, for the jobs that need it. */
   readonly outputs?: { readonly [name: string]: string } | undefined;
+  /** With a conclusion the runner reached for a reason of its own (its work stuck): why. */
+  readonly cause?: CiCause | undefined;
 }
 
 /** What the runner hears back: stop, or carry on. */
@@ -613,6 +656,7 @@ interface CiWorkflowDispatched {
 }
 
 export type {
+  CiCancelWhy as CancelWhy,
   CiWait as Wait,
   WorkflowState,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
@@ -626,6 +670,7 @@ export type {
   CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,
+  CiCause as Cause,
   WorkflowRef,
   WorkflowVal,
   CiDispatchState as DispatchState,

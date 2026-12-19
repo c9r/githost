@@ -641,8 +641,20 @@ describe("narrowing an agent that made agents", () => {
     expect(answer.status).toBe(202);
     for (let i = 0; i < 12; i++) {
       let ran = false;
-      for (const { id } of all)
-        ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      for (const { id } of all) {
+        const due = await within(
+          id,
+          (c) =>
+            c.sql
+              .exec<{ n: number }>(
+                "SELECT count(*) AS n FROM actor_queue WHERE scheduled <= ?",
+                Date.now(),
+              )
+              .one().n,
+        );
+        // A telling of spend waits its minutes: not work to settle.
+        if (due > 0) ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      }
       if (!ran) return;
     }
     throw new Error("never settled");
@@ -1134,12 +1146,24 @@ describe("the budget an agent is made with", () => {
 });
 
 describe("handing an agent on", () => {
-  /** Run every object's queue until none has work. */
+  /** Run every object's queue until none has work due. */
   const settle = async (all: readonly Agent[]): Promise<void> => {
     for (let i = 0; i < 16; i++) {
       let ran = false;
-      for (const { id } of all)
-        ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      for (const { id } of all) {
+        const due = await within(
+          id,
+          (c) =>
+            c.sql
+              .exec<{ n: number }>(
+                "SELECT count(*) AS n FROM actor_queue WHERE scheduled <= ?",
+                Date.now(),
+              )
+              .one().n,
+        );
+        // A telling of spend waits its minutes: not work to settle.
+        if (due > 0) ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      }
       if (!ran) return;
     }
     throw new Error("never settled");

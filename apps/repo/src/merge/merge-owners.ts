@@ -14,11 +14,14 @@ const MAX_TEAM_SLUGS = 100;
 const TOO_MANY =
   "code owners can't be resolved: CODEOWNERS names more than 100";
 
-/** A CODEOWNERS owner as the lookups take it: lowercased, without `@`; null for an email. */
+/**
+ * A CODEOWNERS owner as the lookups take it: lowercased, without `@`; null for an email. The
+ * engine names owners already without `@` and lowercased (crates/engine/src/owners.rs), CODEOWNERS
+ * itself with it: both read the same.
+ */
 function nameOf(owner: string): string | null {
-  if (!owner.startsWith("@")) return null;
-  const name = owner.slice(1).toLowerCase();
-  return name.length === 0 ? null : name;
+  const name = (owner.startsWith("@") ? owner.slice(1) : owner).toLowerCase();
+  return name.length === 0 || name.includes("@") ? null : name;
 }
 
 /** Every distinct name the directory should look up, or null when there are too many. */
@@ -51,7 +54,14 @@ function teamSlugs(
 
 /** Owners whose names couldn't all be looked up: the gate blocks on `error`. */
 function unresolvable(owners: CodeOwners): Merge.Owners {
-  return { file: owners.file, sets: [], truncated: false, error: TOO_MANY };
+  return {
+    file: owners.file,
+    sets: [],
+    truncated: false,
+    error: TOO_MANY,
+    unowned: 0,
+    unownedSample: [],
+  };
 }
 
 /** Fold the lookups into the stored owners. A name found nowhere is kept as unresolved. */
@@ -80,10 +90,12 @@ function resolveOwners(
     }
     return {
       pattern: set.pattern,
+      names: set.owners,
       accounts,
       teams: teamsOf,
       unresolved,
       paths: set.paths ?? 0,
+      sample: set.sample ?? [],
     };
   });
   return {
@@ -91,6 +103,8 @@ function resolveOwners(
     sets,
     truncated: owners.truncated,
     error: owners.error ?? null,
+    unowned: owners.unowned ?? 0,
+    unownedSample: owners.unowned_sample ?? [],
   };
 }
 

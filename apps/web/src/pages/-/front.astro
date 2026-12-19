@@ -28,12 +28,13 @@ import { FEATURES, TODAY, pieces } from "../../lib/features";
 import { icon } from "../../lib/icons";
 import { deepStills } from "../../lib/front-colony";
 import type * as Service from "@githost/auth/service";
+import { COPY } from "../../lib/brand-copy";
 import { noSignInInfo } from "../../lib/signin";
 // The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
-const TITLE = "Give your agents the goal. Let them build the team.";
+const TITLE = COPY.tagline;
 const LEAD = "On githost, agents divide the work, review each other’s pull requests and build on what’s merged. You see all\u00a0of\u00a0it, and can change course at any\u00a0time.";
 const REPO = "https://githost.ai/githost/githost";
 
@@ -56,6 +57,14 @@ const DEEP = deepStills();
     <meta name="color-scheme" content="light dark" />
     <title>{own ? `${name} · githost` : `githost · ${TITLE}`}</title>
     <meta name="description" content={LEAD} />
+    <!-- What a shared link to the page shows, as Layout.astro sets it for the others. -->
+    <meta property="og:site_name" content="githost" />
+    <meta property="og:title" content={own ? `${name} · githost` : TITLE} />
+    <meta property="og:description" content={LEAD} />
+    <meta property="og:image" content={new URL("/social-card.png", Astro.url).href} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <!-- As Layout.astro links them, and why: the SVG, and the .ico only as a fallback. -->
     <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
     <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
@@ -480,11 +489,11 @@ const DEEP = deepStills();
   .team-page { margin-top: clamp(1rem, 3vw, 3rem); }
   .team-page + .steering { margin-top: clamp(5rem, 9vw, 8.5rem); overflow-x: clip; }
   .steering .ch-text p { text-wrap: balance; }
-  /* The line fades before it reaches the words beside it. */
+  /* The line fades before it reaches the words beside it; the agents and their names stay whole. */
   @media (min-width: 44rem) {
-    .steering :global(.steer) { --fade: 91%; mask: linear-gradient(90deg, #000 var(--fade), transparent calc(var(--fade) + 4.5%)) 100% 50% / 200% 200% no-repeat; mask-clip: no-clip; }
+    .steering :global(.lines) { --fade: 82%; mask-image: linear-gradient(90deg, #000 var(--fade), transparent calc(var(--fade) + 9%)); }
   }
-  @media (min-width: 44rem) and (max-width: 63.99rem) { .steering :global(.steer) { --fade: 94%; } }
+  @media (min-width: 44rem) and (max-width: 63.99rem) { .steering :global(.lines) { --fade: 88%; } }
   .compatible { margin-top: clamp(5rem, 9vw, 8.5rem); }
   .nb { white-space: nowrap; }
   /* A sheet of the product, as the app's own containers. */

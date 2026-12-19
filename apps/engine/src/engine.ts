@@ -428,6 +428,7 @@ export type CodeAction =
   | "merge"
   | "make"
   | "reach"
+  | "merge3"
   | "tags"
   | "mergeability"
   | "hunks"
@@ -526,11 +527,17 @@ export interface CodeEngineCommit {
   committer: CodeSignature;
   message: string;
   sessions?: string[];
+  /** In a log that leaves merges out: the left-out merge that landed this commit on the line. */
+  landedIn?: string | undefined;
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
 /** A commit in a list (log, history): with its tree, which REST's commit.tree names. */
-export type CodeListedCommit = CodeCommit & { tree: string };
+export type CodeListedCommit = CodeCommit & {
+  tree: string;
+  /** With `landedIn`: the pull request that merged as that merge, if one did. */
+  landedPull?: number | undefined;
+};
 
 export interface CodeCommit extends Omit<
   CodeEngineCommit,
@@ -986,7 +993,13 @@ export interface CodeActions {
   };
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
   log: {
-    params: { ref?: string; limit?: number; after?: string };
+    /** `noMerges`: merge commits are walked through, not listed. */
+    params: {
+      ref?: string;
+      limit?: number;
+      after?: string;
+      noMerges?: boolean;
+    };
     answer: CodeListedCommit[];
   };
   /** History of a path, a page at a time: `next` is an opaque cursor. */
@@ -1184,10 +1197,11 @@ export interface CodeActions {
   };
   /**
    * A page of branches: the default first, then newest commit, then name. The Repo DO picks the
-   * page's tips and the base (the default branch, or `base`).
+   * page's tips and the base (the default branch, or `base`); `q` keeps the branches whose name
+   * contains it, ignoring case.
    */
   branches: {
-    params: { base?: string; page?: number; perPage?: number };
+    params: { base?: string; page?: number; perPage?: number; q?: string };
     answer: CodeBranches;
   };
   /** A page of tags, newest commit first: the branches answer over refs/tags (peeled), no base. */
@@ -1311,6 +1325,35 @@ export interface CodeActions {
    * directories on their edited paths with it (apps/repo/src/commits/commits-ops.ts). 404 when
    * `commit` isn't a commit here.
    */
+  /**
+   * The wiki's merge on save (merge3.rs): one page's three-way text merge by lines, as `git
+   * merge-file` merges, of the blobs `base` (the page the editor read; null for none, a page both
+   * sides added) and `theirs` (the page now) with `ours` (the save's bytes, base64). Merged, the
+   * text (base64); else each passage both sides changed differently: its first line in theirs
+   * (1-based) and its text in each, with the draft (no conflict markers) and where each sits in
+   * it. 413 when any of the three is over 1 MiB, 404 for an id that isn't a blob here, 400 for
+   * bad params. The blobs' text comes back, and the engine reads any id it's given: an id from
+   * the client (the editor's `base`) must be listed in the call's `readable.ids`, or resolved by
+   * the caller from the page's own history, never passed through.
+   */
+  merge3: {
+    params: { base: string | null; theirs: string; ours: string };
+    answer:
+      | { merged: string }
+      | {
+          /** The merge as far as it goes: theirs' changes that don't overlap, ours elsewhere (base64). */
+          draft: string;
+          passages: {
+            line: number;
+            /** Its first line in the draft (1-based), and how many lines it has there (ours'). */
+            draftLine: number;
+            draftLines: number;
+            base: string;
+            theirs: string;
+            ours: string;
+          }[];
+        };
+  };
   dirs: {
     params: { commit: string; dirs: string[] };
     answer: {

@@ -2,6 +2,7 @@
 // them (src/rest/sessions-ops.ts budgetRoute, principals-ops.ts postAdopt, messages-ops.ts).
 import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
+import type * as Goal from "@githost/auth/goal";
 import type * as Session from "@githost/auth/session";
 import type * as Inbox from "@githost/repo/inbox";
 import type { Answer, Sent } from "./fakes.ts";
@@ -14,9 +15,32 @@ const BUDGET_STATE: Budget.View["state"] = {
   exhaustedAt: null,
 };
 
+const GOAL: Goal.View = {
+  goal: {
+    sentence: "Keep main green",
+    body: "",
+    issue: null,
+    state: "working",
+    stateAt: Date.UTC(2026, 11, 17),
+    setBy: 101,
+    setAt: Date.UTC(2026, 11, 17),
+    version: 1,
+    claim: null,
+  },
+  lastCall: null,
+  mayCall: true,
+};
+
 /** auth's budget and creator routes at an agent's Account. */
 function agentAccount(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0];
+  if (path === "/goal" || path === "/goal/claim" || path === "/goal/calls")
+    return { status: path === "/goal/calls" ? 201 : 200, body: GOAL };
+  if (path === "/goal/history")
+    return {
+      status: 200,
+      body: { acts: [], next: null } satisfies Goal.History,
+    };
   if (path === "/usage/goals" && s.method === "GET")
     return {
       status: 200,
@@ -114,6 +138,8 @@ function agentAccount(s: Sent): Answer | undefined {
         session: { id: "s-1", state: "stopping" },
       } satisfies Session.Stopped,
     };
+  if (path === "/session/model" && s.method === "PUT")
+    return { status: 200, body: { model: null, effort: "high" } };
   if (path === "/remove" && s.method === "POST")
     return { status: 200, body: { job: "job-9" } };
   if (path === "/stop" && s.method === "DELETE")

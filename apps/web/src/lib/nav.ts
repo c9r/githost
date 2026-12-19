@@ -17,6 +17,8 @@ import {
   orgPeoplePath,
   orgAgentsPath,
   orgSettingsPath,
+  ownerProjectsPath,
+  runnersPath,
   yourOrgsPath,
   newOrgPath,
   newRepoPath,
@@ -137,6 +139,8 @@ export interface RepoTabContext {
   permissions?: RepoPermissions | null | undefined;
   openPulls?: number | null | undefined;
   openIssues?: number | null | undefined;
+  /** The repository's wiki is on (GitHub's `has_wiki`, on by default). Unknown shows the tab. */
+  hasWiki?: boolean | undefined;
 }
 
 export type RepoTabKey =
@@ -146,6 +150,7 @@ export type RepoTabKey =
   | "pulls"
   | "projects"
   | "actions"
+  | "wiki"
   | "settings";
 export interface RepoTab {
   key: RepoTabKey;
@@ -203,6 +208,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     icon: "play",
     href: repoActionsPath,
     enabled: true,
+  },
+  /** The repository's wiki (program#395): its pages, read like the docs, in `<repo>.wiki`. */
+  {
+    key: "wiki",
+    label: "Wiki",
+    icon: "pages",
+    href: (r) => `${repoPath(r)}/wiki`,
+    enabled: (c) => c.hasWiki !== false,
   },
   {
     key: "settings",
@@ -343,7 +356,13 @@ export const PROFILE_TABS: readonly {
 ];
 
 /** An organization's tabs. */
-export type OrgTabKey = "overview" | "people" | "teams" | "agents" | "settings";
+export type OrgTabKey =
+  | "overview"
+  | "projects"
+  | "people"
+  | "teams"
+  | "agents"
+  | "settings";
 /** An org's tabs. Teams are for members only, as on GitHub (the API refuses outsiders). */
 /** An org's tabs for the viewer's role there: Teams for members, Settings for owners only. */
 export function orgTabs(
@@ -354,8 +373,14 @@ export function orgTabs(
     [
       { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
       {
+        key: "projects",
+        label: "Projects",
+        icon: "table",
+        href: ownerProjectsPath("orgs", org),
+      },
+      {
         key: "people",
-        label: "Members",
+        label: "People",
         icon: "person",
         href: orgPeoplePath(org),
       },
@@ -431,12 +456,14 @@ export function userSettingsNav(
       href: settingsPath("sign-in"),
       enabled: viewer.human !== false,
     },
+    // Neither is listed for an agent: auth gives it no runners, and its tokens only when it signed in
+    // with its full token (the page still answers it then; otherwise both say whose they are).
     {
       key: "tokens",
       label: "Tokens",
       icon: "key",
       href: settingsPath("tokens"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "connections",
@@ -457,7 +484,7 @@ export function userSettingsNav(
       label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "billing",
@@ -502,7 +529,9 @@ export function repoSettingsNav(
     },
     {
       key: "access",
-      label: "Access",
+      // GitHub's name and URL (/settings/access). The page itself says "Collaborators and teams"
+      // where an org owns it, as GitHub's does; the nav can't tell without a read.
+      label: "Collaborators",
       icon: "people",
       href: repoSettingsPath(repo, "access"),
       enabled: settings,
@@ -534,6 +563,84 @@ export function repoSettingsNav(
       icon: "repo",
       href: repoSettingsPath(repo, "mirror"),
       enabled: detail !== undefined && viewerCan(detail, "members:admin"),
+    },
+  ];
+  return all.filter((l) => l.enabled);
+}
+
+export type OrgSettingsKey =
+  | "general"
+  | "member-privileges"
+  | "issue-types"
+  | "runners"
+  | "audit-log"
+  | "repositories"
+  | "billing";
+/**
+ * An organization's settings, as GitHub's: a side navigation of pages, grouped as GitHub groups
+ * them. Members and teams aren't settings: they're the org's People and Teams tabs, where an owner
+ * manages them. Billing shows on a host with plans.
+ */
+export function orgSettingsNav(
+  org: string,
+  viewer: { plans: boolean },
+): (SettingsLink & { key: OrgSettingsKey })[] {
+  const at = (rest: string) => `${orgSettingsPath(org)}${rest}`;
+  const all: (SettingsLink & { key: OrgSettingsKey })[] = [
+    {
+      key: "general",
+      label: "General",
+      icon: "gear",
+      href: orgSettingsPath(org),
+      enabled: true,
+    },
+    {
+      key: "member-privileges",
+      label: "Member privileges",
+      icon: "people",
+      href: at("/member-privileges"),
+      enabled: true,
+      group: "Access",
+    },
+    {
+      key: "billing",
+      label: "Billing and plans",
+      icon: "pulse",
+      href: at("/billing"),
+      enabled: viewer.plans,
+      group: "Access",
+    },
+    {
+      key: "issue-types",
+      label: "Issue types",
+      icon: "issue-opened",
+      href: at("/issue-types"),
+      enabled: true,
+      group: "Planning",
+    },
+    {
+      key: "repositories",
+      label: "Deleted repositories",
+      icon: "trash",
+      href: at("/repositories"),
+      enabled: true,
+      group: "Repository",
+    },
+    {
+      key: "runners",
+      label: "Runners",
+      icon: "device-desktop",
+      href: runnersPath(org),
+      enabled: true,
+      group: "Actions",
+    },
+    {
+      key: "audit-log",
+      label: "Audit log",
+      icon: "law",
+      href: at("/audit-log"),
+      enabled: true,
+      group: "Archives",
     },
   ];
   return all.filter((l) => l.enabled);

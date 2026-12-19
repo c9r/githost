@@ -16,7 +16,7 @@ import {
   pageQueryOf,
   pageResponse,
   tellingLeftOut,
-  wantsBodyHtml,
+  bodyMediaOf,
 } from "./rest-http.ts";
 import {
   READ_METER,
@@ -108,7 +108,7 @@ async function getPull(
     });
   }
   return json(
-    await Pulls.getPull(deps, owner, name, n, wantsBodyHtml(call.request)),
+    await Pulls.getPull(deps, owner, name, n, bodyMediaOf(call.request)),
   );
 }
 
@@ -156,6 +156,18 @@ async function putMerge(
   const { deps, body } = await writing(call);
   const answer = await Pulls.mergePull(deps, owner, name, n, body);
   return json(answer.body, answer.status);
+}
+
+/** @route PUT /api/v3/repos/:owner/:repo/pulls/:number/update-branch */
+async function putUpdateBranch(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  return json(await Pulls.updateBranch(deps, owner, name, n, body), 202);
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/pulls/:number/reviews */
@@ -501,6 +513,7 @@ export {
   postReply,
   postReview,
   putMerge,
+  putUpdateBranch,
   deleteQueue,
   putQueue,
   writing,

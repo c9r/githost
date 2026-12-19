@@ -142,7 +142,9 @@ pub(crate) const LOG_TIME: std::time::Duration = std::time::Duration::from_secs(
 pub(crate) const LOG_COMMITS: usize = 100_000;
 
 /// History from `start` (minus everything reachable from `hide`), newest first by commit time,
-/// skipping through `after` (exclusive), at most `limit`.
+/// skipping through `after` (exclusive), at most `limit`; with `noMerges`, merge commits (more
+/// than one parent) are walked through but not listed, and each commit that landed on the line by a
+/// left-out merge carries `landedIn`: that merge, whose checks and push are the landing's.
 pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Out> {
     log_capped(g, o, LOG_TIME, LOG_COMMITS)
 }
@@ -168,14 +170,37 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
     let hide = oids(o, "hide")?;
     let limit = o.get("limit").and_then(Value::as_u64).unwrap_or(50).min(1000) as usize;
     let after = o.get("after").and_then(Value::as_str).map(str::to_owned);
+    let no_merges = o.get("noMerges").and_then(Value::as_bool).unwrap_or(false);
     let commits = gix::traverse::commit::Simple::new(start, walk)
         .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
         .hide(hide)?;
     let mut skipping = after.is_some();
+    // With merges left out: the merge each commit landed in (walked newest first). A merge's first
+    // parent is the line it landed on, so it inherits the merge's own landing (none on the start's
+    // line); its other parents, and everything behind them until that line, landed in it. A commit
+    // reached both ways keeps "none": it was on the line already.
+    let mut landed: std::collections::HashMap<ObjectId, Option<ObjectId>> = std::collections::HashMap::new();
     let mut out = Vec::new();
     let mut buf = Vec::new();
     for info in commits {
         let info = info?;
+        // Before the cursor too, so a page's first commit still knows the merge that landed it.
+        let here = landed.get(&info.id).copied().flatten();
+        let mut mark = |p: ObjectId, to: Option<ObjectId>| match landed.get(&p) {
+            Some(None) => {}
+            Some(Some(_)) if to.is_some() => {}
+            _ => {
+                landed.insert(p, to);
+            }
+        };
+        if no_merges {
+            for (i, p) in info.parent_ids.iter().enumerate() {
+                mark(*p, if i == 0 { here } else { Some(here.unwrap_or(info.id)) });
+            }
+            if info.parent_ids.len() > 1 {
+                continue;
+            }
+        }
         if skipping {
             if Some(info.id.to_string()) == after {
                 skipping = false;
@@ -183,7 +208,11 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
             continue;
         }
         let data = read.try_find(&info.id, &mut buf)?.ok_or_else(|| format!("commit {} not found", info.id))?;
-        out.push(commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?);
+        let mut v = commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?;
+        if let Some(m) = here {
+            v["landedIn"] = json!(m.to_string());
+        }
+        out.push(v);
         if out.len() >= limit {
             break;
         }
@@ -371,10 +400,7 @@ pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tre
 }
 
 pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
-    use gix::diff::blob::{
-        Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
-        unified_diff::{ConsumeBinaryHunk, ContextSize},
-    };
+    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
     if is_binary(old) || is_binary(new) {
         return json!({"path": path, "oldPath": old_path, "status": status, "additions": 0, "deletions": 0,
             "binary": true, "patch": null});
@@ -384,10 +410,7 @@ pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, ol
     let patch = if old.len() + new.len() > 4 * PATCH_LIMIT {
         None
     } else {
-        UnifiedDiff::new(&d, &input, ConsumeBinaryHunk::new(String::new(), "\n"), ContextSize::symmetrical(3))
-            .consume()
-            .ok()
-            .filter(|p| p.len() <= PATCH_LIMIT)
+        crate::rawdiff::hunks(&d, &input).ok().filter(|p| p.len() <= PATCH_LIMIT)
     };
     json!({"path": path, "oldPath": old_path, "status": status, "additions": d.count_additions(),
         "deletions": d.count_removals(), "binary": false, "patch": patch})
@@ -1127,6 +1150,15 @@ mod tests {
     use std::process::{Command, Stdio};
 
     /// Past REBASE_LIMIT, only the rebase is unavailable: merge and squash still answer.
+    /// GitHub's `patch`: a new file from nothing, one line without its count, carriage returns kept.
+    #[test]
+    fn patch_headers_as_git_writes_them() {
+        let patch = |old: &str, new: &str| super::file_diff("a".into(), None, "modified", old.as_bytes(), new.as_bytes())["patch"].clone();
+        assert_eq!(patch("", "x\n"), "@@ -0,0 +1 @@\n+x\n");
+        assert_eq!(patch("x\n", ""), "@@ -1 +0,0 @@\n-x\n");
+        assert_eq!(patch("x\r\n", "y\r\n"), "@@ -1 +1 @@\n-x\r\n+y\r\n");
+    }
+
     #[test]
     fn mergeability_past_the_rebase_cap_reports_rebase_alone_unavailable() {
         let r = crate::merge::tests::Repo::new("rebase-cap");

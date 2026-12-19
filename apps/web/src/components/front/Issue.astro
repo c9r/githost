@@ -4,7 +4,7 @@
 import Comment from "../collab/Comment.astro";
 import IssueState from "../collab/IssueState.astro";
 import RepoHeader from "../RepoHeader.astro";
-import Said from "../standing/Said.astro";
+import Said from "../statuses/Said.astro";
 import Time from "../Time.astro";
 import TitleText from "../TitleText.astro";
 import Who from "../Who.astro";
@@ -16,7 +16,7 @@ const ON = [
   { who: "security", was: "Setting limits agent by agent.", now: "Passing limits to whole teams." },
 ];
 const issue = goal();
-const detail: RepoDetail = { name: "githost", full_name: REPO, owner: "githost", visibility: "public", url: "", role: "reader", defaultBranch: "main", createdAt: ago(60 * DAY), protected: ["main"], inside: false };
+const detail: RepoDetail = { name: "githost", full_name: REPO, owner: "githost", visibility: "public", url: "", role: "reader", defaultBranch: "main", createdAt: ago(60 * DAY), protected: ["main"], inside: false, archived: false, has_wiki: false };
 const at = (login: string) => `<a class="user-mention">@${login}</a>`;
 const mentioned = ON.map((a) => a.who);
 ---

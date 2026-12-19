@@ -1,23 +1,86 @@
 ---
-// Something went wrong building the page. Says so plainly, offers to try again, and shows the
+// githost couldn't build the page. Says so plainly, without alarm, offers to try again, and shows the
 // error's message only when there is one worth reporting (never a stand-in like "unknown error").
+//
+// A call the page made that was refused (403) or found nothing (404) isn't something going wrong:
+// it's said as what it is, a page that isn't the reader's to see or isn't there, with a way back to
+// the repository or owner in the address. A page that knows more says it itself, with the same
+// title (Settings › Actions, keys); this is the shape for every page that doesn't. No grant text,
+// no "reloading": reloading won't change a refusal.
+//
+// A deploy's changeover isn't an error either: githost is updating, and the page reloads itself.
+//
+// Asked for directly (/500, which the ui gate loads to look at it), it's the plain error page.
+import { HttpError } from "@githost/lib/http-error";
 import Button from "../components/Button.astro";
 import ErrorState from "../components/ErrorState.astro";
+import Refused from "../components/Refused.astro";
 import Layout from "../layouts/Layout.astro";
+import { COPY } from "../lib/brand-copy";
 import { dashboardPath } from "../lib/format";
-interface Props { error: unknown }
+import { TOP_LEVEL } from "../lib/nav";
+import { UPDATING_RELOAD_S, isChangeover } from "../lib/changeover";
+interface Props { error?: unknown }
 const { error } = Astro.props;
-const message = error instanceof Error && error.message !== "" ? error.message : undefined;
 const signedIn = Astro.locals.me !== null;
 const here = Astro.url.pathname + Astro.url.search;
+// A deploy reaching every Worker (lib/changeover.ts): githost is updating, which isn't anyone's
+// error. Said calmly, and the page reloads itself; the call already waited once (lib/grant.ts).
+const updating = Astro.locals.changeover === true || isChangeover(error);
+// A form sent mid-deploy was refused before anything was done (the seal couldn't be opened), so it
+// wasn't saved. Say so, and don't reload: a reload is a GET, and would drop what they sent unseen.
+const sent = Astro.request.method !== "GET" && Astro.request.method !== "HEAD";
+// Back to the page the form was on, when that page was this instance's.
+const referer = Astro.request.headers.get("referer");
+const from = referer !== null && URL.canParse(referer) && new URL(referer).origin === Astro.url.origin
+  ? new URL(referer).pathname + new URL(referer).search
+  : undefined;
+const status = updating ? 503 : error instanceof HttpError && (error.status === 403 || error.status === 404) ? error.status : 500;
+Astro.response.status = status;
+if (updating) {
+  Astro.response.headers.set("retry-after", String(UPDATING_RELOAD_S));
+  if (!sent) Astro.response.headers.set("refresh", String(UPDATING_RELOAD_S));
+  Astro.response.headers.set("cache-control", "no-store");
+}
+const message = status === 500 && error instanceof Error && error.message !== "" ? error.message : undefined;
+// The repository, or the owner, in the address: where to go back to from a refusal.
+const [owner, repo] = Astro.url.pathname.split("/").slice(1);
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const ownerOk = owner !== undefined && NAME.test(owner) && !new Set<string>(TOP_LEVEL).has(owner);
+const within = !ownerOk ? undefined : repo !== undefined && NAME.test(repo) ? `${owner}/${repo}` : owner;
+const backHref = within === undefined || `/${within}` === Astro.url.pathname ? undefined : `/${within}`;
 ---
-<Layout title="Something went wrong">
-  <ErrorState status={500} title="Something went wrong" icon="alert">
-    <p>githost couldn't show this page. Reloading often works.{message !== undefined && " If it keeps happening, report this message:"}</p>
+{updating ? (
+<Layout title="Updating">
+  <ErrorState status={503} title="githost is updating" icon="history">
+    {sent ? <p>A new version of githost is reaching every server, which takes a minute or two.</p>
+      : <p>A new version of githost is reaching every server, which takes a minute or two. This page will open by itself in a moment: there’s nothing you need to do.</p>}
+    {sent && <p>This change wasn’t saved. Send it again in a minute, when githost has finished updating.</p>}
+    <Fragment slot="actions">{sent
+      ? from !== undefined && <Button href={from}>Back to the page</Button>
+      : <Button href={here}>Reload now</Button>}</Fragment>
+  </ErrorState>
+</Layout>
+) : status === 403 ? (
+<Layout title="Not yours to see">
+  <Refused />
+</Layout>
+) : status === 404 ? (
+<Layout title="Not found">
+  <ErrorState status={404} title={COPY.notFound.title} icon="alert">
+    <p>{signedIn ? COPY.notFound.body : COPY.notFound.bodySignedOut}</p>
+    <Fragment slot="actions">{backHref !== undefined && <Button variant="primary" href={backHref}>Back to {within}</Button>}<Button variant={backHref === undefined ? "primary" : "default"} href={signedIn ? dashboardPath() : "/docs"}>{signedIn ? "Go home" : "Docs"}</Button></Fragment>
+  </ErrorState>
+</Layout>
+) : (
+<Layout title="This page didn't load">
+  <ErrorState status={500} title="This page didn't load" icon="alert">
+    <p>githost couldn't put this page together. Trying again often works.{message !== undefined && " If it keeps happening, tell whoever runs this instance, with this message:"}</p>
     {message !== undefined && <pre class="err-msg" role="alert">{message}</pre>}
     <Fragment slot="actions"><Button variant="primary" href={here}>Try again</Button>{signedIn ? <Button href={dashboardPath()}>Go home</Button> : <Button href="/docs">Docs</Button>}</Fragment>
   </ErrorState>
 </Layout>
+)}
 <style>
   .err-msg { margin: 0; padding: var(--space-3); border-radius: var(--radius-control); background: var(--bg-inset); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

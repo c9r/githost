@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
 import { GrantStale } from "../src/lib/code/reads.ts";
 import { PENDING_TRIES, withGrant } from "../src/lib/grant.ts";
+import { isChangeover } from "../src/lib/changeover.ts";
 
 const pending = (retryAfter?: number) =>
   new HttpError({
@@ -115,4 +116,27 @@ void test("however the refusals come, at most 1 + PENDING_TRIES + 1 calls and on
   await assert.rejects(withGrant(w.deps, w.call));
   assert.ok(w.seals.length <= PENDING_TRIES + 2);
   assert.equal(w.verifies(), 1);
+});
+
+void test("a deploy's changeover waits once, then stands for the page to say updating", async () => {
+  const changeover = () =>
+    new HttpError({
+      status: 503,
+      type: "claims-invalid",
+      message:
+        "The seal's payload has a key this Worker doesn't know; retry shortly",
+      retryAfter: 5,
+    });
+  const once = world([changeover()]);
+  assert.equal((await withGrant(once.deps, once.call)).value, "ok:first");
+  assert.deepEqual([once.seals.length, once.slept], [2, [5000]]);
+  const twice = world([changeover(), changeover()]);
+  await assert.rejects(withGrant(twice.deps, twice.call), (e: unknown) => {
+    assert.ok(isChangeover(e));
+    return true;
+  });
+  assert.deepEqual(
+    [twice.seals.length, twice.slept, twice.verifies()],
+    [2, [5000], 0],
+  );
 });
