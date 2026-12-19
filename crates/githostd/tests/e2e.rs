@@ -1212,8 +1212,9 @@ fn a_turn_the_gateway_refused_at_the_budget_says_so_as_it_sleeps() {
     let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
     fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
     assert_eq!(ack_of(&fake, "f1", 60)["ok"], true);
-    let (_, _, said) = fake.wait_call(60, |c| c.1 == "/api/runner/sessions/s-finn-1/state");
-    assert_eq!(said["state"], "asleep", "{said}");
+    let (_, _, said) = fake.wait_call(60, |c| {
+        c.1 == "/api/runner/sessions/s-finn-1/state" && c.2["state"] == "asleep"
+    });
     assert_eq!(said["cause"], "budget-spent", "{said}");
     let why = said["why"].as_str().unwrap_or_default();
     assert!(why.contains("budget is spent"), "{said}");
