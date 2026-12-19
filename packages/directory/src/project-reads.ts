@@ -253,10 +253,10 @@ const SORT_COLUMN = {
  * (public ones, the caller's own, and `seen.insideOf`'s). The page and the counts in one batch: one
  * subrequest, however many there are.
  *
- * Rows read: the counts read every row of the owner's (projects_owner_number) or the repository's
- * links (project_links' key), as a count must. An owner's page walks the index for its order
- * (projects_owner_number, _updated, _created, _title: owner_id, the column, then the rowid) from the
- * cursor, so it reads about the page in any order. A repository's page sorts its linked Projects in a
+ * Rows read: an owner's counts are one kept row (project_counts) unless the list searches titles;
+ * a search's counts, and a repository's, read every row they count (the owner's, or the links). An
+ * owner's page walks the index for its order (projects_owner_number, _updated, _created, _title:
+ * owner_id, the column, then the rowid) from the cursor, so it reads about the page in any order. A repository's page sorts its linked Projects in a
  * temporary b-tree: a repository links few, so no index holds those orders.
  */
 export async function listedProjects(
@@ -289,15 +289,19 @@ export async function listedProjects(
     seen.viewerId ?? null,
     seen.insideOf ?? null,
   ];
-  // One aggregate row, not GROUP BY closed: a group needs a temporary b-tree, billed as its rows again.
-  const counted: Query<{ n: number; closed: number }[]> = {
-    sql:
-      "SELECT count(*) AS n, coalesce(sum(p.closed), 0) AS closed FROM " +
-      from +
-      " WHERE " +
-      where,
-    params,
-  };
+  const counted: Query<{ n: number; closed: number }[]> =
+    scope.owner !== undefined && q.query === ""
+      ? keptCounts(scope.owner, seen, q.visibility)
+      : // One aggregate row, not GROUP BY closed: a group needs a temporary b-tree, billed as its
+        // rows again. A repository links few; a title search counts what it matches.
+        {
+          sql:
+            "SELECT count(*) AS n, coalesce(sum(p.closed), 0) AS closed FROM " +
+            from +
+            " WHERE " +
+            where,
+          params,
+        };
   const col = SORT_COLUMN[sort.by];
   const past = sort.dir === "desc" ? "<" : ">";
   const dir = sort.dir === "desc" ? "DESC" : "ASC";
@@ -333,6 +337,32 @@ export async function listedProjects(
     open: n - closed,
     closed,
     next: rows.length > first && last !== undefined ? last.id : undefined,
+  };
+}
+
+/**
+ * An owner's counts, kept on its project_counts row (directory 0018): all of them for a caller who
+ * sees its private Projects (the owner, or one inside it), the public ones for anyone else. One row.
+ */
+function keptCounts(
+  owner: number,
+  seen: ProjectsSeen,
+  visibility: ListQuery["visibility"],
+): Query<{ n: number; closed: number }[]> {
+  const whole = seen.viewerId === owner || seen.insideOf === owner;
+  const [n, closed] =
+    visibility === "public"
+      ? ["public", "public_closed"]
+      : !whole
+        ? visibility === "private"
+          ? ["0", "0"]
+          : ["public", "public_closed"]
+        : visibility === "private"
+          ? ["n - public", "closed - public_closed"]
+          : ["n", "closed"];
+  return {
+    sql: `SELECT ${n} AS n, ${closed} AS closed FROM project_counts WHERE owner_id = ?`,
+    params: [owner],
   };
 }
 
