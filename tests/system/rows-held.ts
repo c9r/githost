@@ -155,14 +155,19 @@ export async function heldActions({
       );
     return { may: true };
   };
+  // MECHANISMS.md §9: a held-back secret's use reads at most 70 rows and writes none, across the
+  // five objects it reaches.
+  const rows = { read: 70, written: 0 };
   return [
     {
       name: "held-back secret's use, a repository's",
       act: () => use(`r${String(repoId)}:OF_REPO`),
+      rows,
     },
     {
       name: "held-back secret's use, a person's",
       act: () => use(`a${String(personId)}:OF_PERSON`),
+      rows,
     },
   ];
 }
