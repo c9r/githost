@@ -1593,7 +1593,7 @@ class TenantDomain extends DurableObject<Env> {
               ? undefined
               : role === "none"
                 ? null
-                : oneOf(url, "role", [
+                : oneOf<Role>(url, "role", [
                     "admin",
                     "maintain",
                     "write",

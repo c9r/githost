@@ -3274,6 +3274,51 @@ describe("lists", () => {
     await badRole.text();
   });
 
+  it("puts people before agents in Members' order, an agent from either id range", async () => {
+    const t = tenantName("org");
+    const PERSON = 900_001;
+    const NEW_AGENT = 2 ** 30 + 7;
+    const OLD_AGENT = 2 ** 40 + 8;
+    const order = await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        seeded(state, () => {
+          // Logins that would put either agent first, were it read as a person.
+          for (const [id, login] of [
+            [PERSON, "zed"],
+            [NEW_AGENT, "aaa-new"],
+            [OLD_AGENT, "aab-old"],
+          ] as const) {
+            sql.exec(
+              "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'read', NULL, NULL)",
+              REPOS.orgRepo,
+              id,
+            );
+            sql.exec(
+              "INSERT OR REPLACE INTO logins (account_id, login_lc, holds) VALUES (?, ?, 1)",
+              id,
+              login,
+            );
+          }
+        });
+        return ReachSql.peopleInOrder(
+          sql,
+          REPOS.orgRepo,
+          "direct",
+          "none",
+          null,
+          10,
+        ).filter((k) => [PERSON, NEW_AGENT, OLD_AGENT].includes(k.accountId));
+      },
+    );
+    expect(order).toEqual([
+      { agent: 0, login: "zed", accountId: PERSON },
+      { agent: 1, login: "aaa-new", accountId: NEW_AGENT },
+      { agent: 1, login: "aab-old", accountId: OLD_AGENT },
+    ]);
+  });
+
   it("lists the Users by login: where each stands, and the repositories a grant gives more on, filtered for a non-owner", async () => {
     const o = tenantName("org");
     // A second private repository, 503.

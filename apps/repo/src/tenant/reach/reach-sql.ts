@@ -31,7 +31,7 @@ import migration0020 from "../../../migrations/reach/0020-chain-roles.sql";
 import migration0021 from "../../../migrations/reach/0021-askers-in-memory.sql";
 import migration0022 from "../../../migrations/reach/0022-team-maintainers.sql";
 import roleGivers0001 from "../../../migrations/role-givers/0001-role-givers.sql";
-import { isAgentId } from "@githost/directory/read";
+import { AGENT_IDS, isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -1577,8 +1577,8 @@ function peopleByLogin(
 /** A place in the Members order: people (0) before agents (1), then by login. */
 type GroupKey = LoginKey & { readonly agent: 0 | 1 };
 
-/** Agents' ids start here (lib's isAgentId). */
-const AGENT_IDS = 2 ** 40;
+// Agents' ids are AGENT_IDS and up (the older ones from LEGACY_AGENT_IDS, above it), and an
+// organization's or a person's below it, so one comparison sorts people before agents.
 const GROUP_KEY =
   "(l.account_id >= " +
   String(AGENT_IDS) +

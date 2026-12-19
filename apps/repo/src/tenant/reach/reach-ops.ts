@@ -1979,7 +1979,7 @@ function peopleHere(
  * and a write have it. Trimmed, the org's roles are hidden, and with them an owner's: no limits show.
  * Calls: at most one, the directory's owners of the agents this Tenant holds no row for.
  */
-async function withLimits(
+async function actingAsHere(
   context: Tenant.Context,
   r: PeopleReader,
   people: readonly Person[],
@@ -2059,7 +2059,7 @@ async function people(
         ? null
         : cursorOf(through);
   const { people: out, shutOut } = peopleHere(context, r, page);
-  const people = await withLimits(context, r, out);
+  const people = await actingAsHere(context, r, out);
   return { people, shutOut, next, trimmed: r.trimmed };
 }
 
@@ -2140,7 +2140,7 @@ async function peopleByRole(
     groupAfter(a, b) ? 1 : groupAfter(b, a) ? -1 : 0,
   );
   const { people: rows, shutOut } = peopleHere(context, r, ordered);
-  const acting = await withLimits(context, r, rows);
+  const acting = await actingAsHere(context, r, rows);
   const keyOf = new Map(ordered.map((k) => [k.accountId, k]));
   const windowEnd = cut && end !== undefined ? groupCursorOf(end) : null;
   const roles = q.role === undefined ? GROUP_ROLES : [q.role];
