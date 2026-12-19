@@ -8,7 +8,7 @@ import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
 import migration0006 from "../../../migrations/slots/0006-askers-gone.sql";
-import migration0007 from "../../../migrations/slots/0007-unacked.sql";
+import unacked0001 from "../../../migrations/slots-unacked/0001-slots-unacked.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -23,11 +23,16 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
   { aspect: "slots", version: 6, name: "askers-gone", sql: migration0006 },
-  { aspect: "slots", version: 7, name: "unacked", sql: migration0007 },
+  {
+    aspect: "slots-unacked",
+    version: 1,
+    name: "slots-unacked",
+    sql: unacked0001,
+  },
 ];
 
 /**
- * What fired and isn't acknowledged, read through its partial index (0007-unacked.sql) and driven
+ * What fired and isn't acknowledged, read through its partial index (slots-unacked/0001) and driven
  * from it (CROSS JOIN fixes the order; `+` keeps the thread's flags from choosing a threads index),
  * so a read's rows follow live state: the threads kept for months, read or not, are never walked.
  */
