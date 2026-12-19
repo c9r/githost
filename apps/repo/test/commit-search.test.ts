@@ -4,7 +4,10 @@
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { DurableObjectStub } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStub,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type {
   CodeAction,
@@ -172,6 +175,47 @@ function moveMain(c: Repo.Context, from: string, to: string): void {
   });
 }
 
+/**
+ * `c` with each statement's cursor kept, and the rows they read and wrote summed when asked, as the
+ * row meter (packages/lib/src/row-meter.ts) sums them: a cursor's counts grow as it's read.
+ */
+function counted(c: Repo.Context): {
+  context: Repo.Context;
+  rows: () => { read: number; written: number };
+} {
+  const cursors: { readonly rowsRead: number; readonly rowsWritten: number }[] =
+    [];
+  const sql = new Proxy(c.sql, {
+    get(target, key) {
+      if (key === "exec")
+        return (query: string, ...bindings: SqlStorageValue[]) => {
+          const cursor = target.exec(query, ...bindings);
+          cursors.push(cursor);
+          return cursor;
+        };
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === "function"
+        ? (v as (...args: never[]) => unknown).bind(target)
+        : v;
+    },
+  });
+  return {
+    context: { ...c, sql },
+    rows: () => ({
+      read: cursors.reduce((n, k) => n + k.rowsRead, 0),
+      written: cursors.reduce((n, k) => n + k.rowsWritten, 0),
+    }),
+  };
+}
+
+/** A message of `CommitsSql.MAX_MESSAGE` bytes whose words no other message has: full-text search's worst. */
+function longest(n: number): string {
+  let text = "";
+  for (let w = 0; text.length < CommitsSql.MAX_MESSAGE; w++)
+    text += `c${String(n)}w${String(w)} `;
+  return text.slice(0, CommitsSql.MAX_MESSAGE);
+}
+
 /** Walk until nothing is due, each step made due now. → the steps taken. */
 async function walkAll(c: Repo.Context): Promise<number> {
   let steps = 0;
@@ -260,12 +304,89 @@ describe("commit search's index", () => {
     });
   });
 
+  it("writes full-text search's rows inside the insert's statements, where they're counted, not at the commit", async () => {
+    await repository(9410, history());
+    await inRepo(9410, (c) => {
+      const segments = (): number =>
+        c.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM commits_fts_data")
+          .one().n;
+      const [before, after] = c.storage.transactionSync(() => {
+        const was = segments();
+        CommitsSql.insertCommits(c.sql, [
+          commit(1, 1, [], "Initial import"),
+          commit(2, 2, [1], "Wrap the header"),
+        ]);
+        return [was, segments()];
+      });
+      expect(after).toBeGreaterThan(before);
+    });
+  });
+
+  it("holds a step to the rows packs/commits declares, at the worst: a whole page of the longest messages, into an index a page deep", async () => {
+    const { PAGE, WALK_ROWS } = CommitsOps;
+    const commits = Array.from({ length: 2 * PAGE }, (_, i) =>
+      commit(i + 1, i, i === 0 ? [] : [i], longest(i + 1)),
+    );
+    const h: History = {
+      commits: new Map(commits.map((c) => [c.oid, c])),
+      logs: [],
+      fail: undefined,
+    };
+    await repository(9409, h);
+    await inRepo(9409, async (c) => {
+      moveMain(c, ZERO_OID, oid(2 * PAGE));
+      PacksSql.setWork(c.sql, "commits", Date.now() - 1);
+      await CommitsOps.walk(c);
+      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(PAGE)]);
+      PacksSql.setWork(c.sql, "commits", Date.now() - 1);
+      // SQLite's clock, which runs while the step does (a Worker's Date.now waits on I/O).
+      const clock = (): number =>
+        c.sql
+          .exec<{ t: number }>("SELECT unixepoch('subsec') * 1000 AS t")
+          .one().t;
+      const segments = (): number =>
+        c.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM commits_fts_data")
+          .one().n;
+      // Every row the step changed, FTS5's shadow tables and triggers' included, which no cursor
+      // counts (row-meter's probe: 7.6 hidden a row inserted into a full-text table).
+      const changes = (): number =>
+        c.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+      const [held, changed, began] = [segments(), changes(), clock()];
+      const m = counted(c);
+      await CommitsOps.walk(m.context);
+      const took = clock() - began;
+      expect(CommitsSql.selectWalk(c.sql).indexedTip).toBe(oid(2 * PAGE));
+      const rows = m.rows();
+      // Nothing of full-text search's is left to write after the step: whatever an optimize then
+      // writes is a rewrite of what's stored, not terms the step held back where nobody counted.
+      const grew = segments() - held;
+      // Less the page's own commit rows, which the cursors count already (row-meter's fts count:
+      // total_changes() less each statement's own changes).
+      const hidden = changes() - changed - PAGE;
+      const optimize = c.sql.exec(
+        "INSERT INTO commits_fts (commits_fts) VALUES ('optimize')",
+      );
+      optimize.toArray();
+      console.log(
+        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; ${String(hidden)} more beneath the cursors (total_changes()); an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
+      );
+      expect(rows.read).toBeLessThanOrEqual(WALK_ROWS.read);
+      // What the cursors count, and every row changed beneath them.
+      expect(rows.written + hidden).toBeLessThanOrEqual(WALK_ROWS.written);
+    });
+  });
+
   it("reads a deep history in steps of one page each, keeps its place when a step fails, and backs off", async () => {
-    const commits = Array.from({ length: 1201 }, (_, i) =>
+    // Two pages and 200 commits more, then one pushed.
+    const { PAGE } = CommitsOps;
+    const deep = 2 * PAGE + 200;
+    const commits = Array.from({ length: deep + 1 }, (_, i) =>
       commit(i + 1, i, i === 0 ? [] : [i], "change " + String(i + 1)),
     );
     const h: History = {
-      commits: new Map(commits.slice(0, 1200).map((c) => [c.oid, c])),
+      commits: new Map(commits.slice(0, deep).map((c) => [c.oid, c])),
       logs: [],
       fail: undefined,
     };
@@ -279,31 +400,38 @@ describe("commit search's index", () => {
     };
     await repository(9402, h);
     await inRepo(9402, async (c) => {
-      moveMain(c, ZERO_OID, oid(1200));
+      moveMain(c, ZERO_OID, oid(deep));
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
-      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(700)]);
+      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(deep - PAGE)]);
       // The engine fails: the walk keeps its place, and waits an hour.
       h.fail = 503;
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
       const failed = CommitsSql.selectWalk(c.sql);
-      expect(failed).toMatchObject({ frontier: [oid(700)], failures: 1 });
+      expect(failed).toMatchObject({
+        frontier: [oid(deep - PAGE)],
+        failures: 1,
+      });
       expect(failed.retryAt ?? 0).toBeGreaterThan(Date.now() + 59 * 60_000);
       expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
       // A search says it's incomplete, finds what's indexed, and asks for nothing sooner.
       const r = await readAction(call(c), "searchCommits", { q: "change" });
       expect(r).toMatchObject({
         ok: true,
-        value: { total_count: 500, incomplete_results: true, indexed: null },
+        value: {
+          total_count: PAGE,
+          incomplete_results: true,
+          indexed: null,
+        },
       });
       expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
       // A push doesn't hurry it: its step is put off to the wait's end, reading nothing.
       h.fail = undefined;
-      const next = commits[1200];
-      if (next === undefined) throw new Error("no commit 1201");
+      const next = commits[deep];
+      if (next === undefined) throw new Error("no pushed commit");
       h.commits.set(next.oid, next);
-      moveMain(c, oid(1200), oid(1201));
+      moveMain(c, oid(deep), oid(deep + 1));
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
       expect(h.logs).toHaveLength(2);
@@ -320,15 +448,15 @@ describe("commit search's index", () => {
       waited(c);
       expect(await walkAll(c)).toBe(3);
       expect(h.logs.map((p) => p["start"])).toEqual([
-        [oid(1200)],
-        [oid(700)],
-        [oid(700)],
-        [oid(700)],
+        [oid(deep)],
+        [oid(deep - PAGE)],
+        [oid(deep - PAGE)],
+        [oid(deep - PAGE)],
         [oid(200)],
-        [oid(1201)],
+        [oid(deep + 1)],
       ]);
       expect(CommitsSql.selectWalk(c.sql)).toEqual({
-        indexedTip: oid(1201),
+        indexedTip: oid(deep + 1),
         walkTip: null,
         frontier: [],
         failures: 0,
@@ -339,9 +467,9 @@ describe("commit search's index", () => {
       ).toMatchObject({
         ok: true,
         value: {
-          total_count: 1000,
+          total_count: Math.min(deep + 1, 1000),
           incomplete_results: false,
-          indexed: oid(1201),
+          indexed: oid(deep + 1),
         },
       });
     });

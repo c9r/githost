@@ -57,6 +57,8 @@ interface Props {
   halted: boolean;
   revoked: boolean;
   retired: boolean;
+  /** Whether the viewer may read its sessions: without them its state isn't known, and the line says nothing rather than "Not running". */
+  stateKnown?: boolean;
   /** Where its tokens are managed, for the viewer; null where they aren't the viewer's to see. */
   tokens: string | null;
   /** The viewer may revoke it (its person or chain, not itself). */
@@ -66,7 +68,7 @@ interface Props {
   /** Its name's heading level: the page's title (1), or lower in a picture of this header on another page. */
   level?: 1 | 2 | 3 | undefined;
 }
-const { login, short, name = null, state, viewer, creator, newest, uses = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null, level = 1 } = Astro.props;
+const { login, short, name = null, state, viewer, creator, newest, uses = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, stateKnown = true, tokens, mayRevoke, restore = null, level = 1 } = Astro.props;
 const here = agentPath(login);
 const who = (l: string) => (l === viewer ? "you" : l);
 const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
@@ -114,7 +116,11 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
 // suspension (Stopped) keeps its own "by", since stopping the agent is another act than starting a session.
 const sameHand = state.label === "Session ended" && state.by !== null && newest !== undefined && newest.cause === null && newest.startedBy === state.by;
 const left = budget !== null ? Math.max(0, budget.headroom ?? (budget.budget ?? 0) - budget.spent - budget.allotted) : 0;
-const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts");
+// A slot the page fills with a conditional is "there" even when it renders nothing: count what it renders.
+const actsSlot = Astro.slots.has("acts") ? (await Astro.slots.render("acts")).trim() : "";
+// More only with something in it: a reader who may do nothing here sees no menu at all.
+const hasMore = (steer && !halted) || (canFund && limited) || (tokens !== null && !gone) || (mayRevoke && !gone) || (!gone && (keys !== null || holds));
+const hasActs = steer || hasMore || actsSlot !== "";
 ---
 <header class="ah">
   <div class="ah-top">
@@ -123,12 +129,12 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
       <h1 class="ah-name" aria-level={level === 1 ? undefined : level}>{name ?? short}{labels.map((l) => <> <Label variant={l.variant ?? "default"}>{l.text}</Label></>)}</h1>
       {name !== null && <p class="ah-login mono">{login}</p>}
       <p class="ah-line">
-        <span class="ah-state">
+        {stateKnown && <span class="ah-state">
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
           {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
           {state.at !== null && <slot name="since"><span>{state.by !== null && !sameHand && <>by {who(state.by)} · </>}<Time at={state.at} format={state.live ? "lasting" : "relative"} /></span></slot>}
           {state.unheard !== undefined && <span class="ah-unheard">not getting messages <Time at={state.unheard} format="lasting" /></span>}
-        </span>
+        </span>}
       </p>
       <p class="ah-line ah-from">
         {sameHand ? <span class="ah-sep">started and ended by <a href={whoHref(state.by!)}>{who(state.by!)}</a></span> : newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
@@ -159,8 +165,8 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
           <Button type="submit" size="sm" name="action" value="wake" icon="play">Wake</Button>
         </form>
       )}
-          <slot name="acts" />
-          <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
+          {actsSlot !== "" && <Fragment set:html={actsSlot} />}
+          {hasMore && <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
             <ul class="menu-list">
               {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
               {steer && !halted && running && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
@@ -190,7 +196,7 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
                 </ul>
               </div>
             )}
-          </Menu>
+          </Menu>}
         </div>
       )}
     </div>
