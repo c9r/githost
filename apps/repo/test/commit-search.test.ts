@@ -349,7 +349,11 @@ describe("commit search's index", () => {
         c.sql
           .exec<{ n: number }>("SELECT count(*) AS n FROM commits_fts_data")
           .one().n;
-      const [held, began] = [segments(), clock()];
+      // Every row the step changed, FTS5's shadow tables and triggers' included, which no cursor
+      // counts (row-meter's probe: 7.6 hidden a row inserted into a full-text table).
+      const changes = (): number =>
+        c.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+      const [held, changed, began] = [segments(), changes(), clock()];
       const m = counted(c);
       await CommitsOps.walk(m.context);
       const took = clock() - began;
@@ -358,16 +362,18 @@ describe("commit search's index", () => {
       // Nothing of full-text search's is left to write after the step: whatever an optimize then
       // writes is a rewrite of what's stored, not terms the step held back where nobody counted.
       const grew = segments() - held;
+      const hidden = changes() - changed;
       const optimize = c.sql.exec(
         "INSERT INTO commits_fts (commits_fts) VALUES ('optimize')",
       );
       optimize.toArray();
       console.log(
-        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
+        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; total_changes() moved ${String(hidden)}; an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
       );
       expect(rows.read).toBeLessThanOrEqual(WALK_ROWS.read);
-      // What the cursors count, and full-text search's rows, which they don't.
-      expect(rows.written + grew).toBeLessThanOrEqual(WALK_ROWS.written);
+      // What the cursors count, and every row changed beneath them: high, since a row the cursors
+      // counted is counted again, which a ceiling may be.
+      expect(rows.written + hidden).toBeLessThanOrEqual(WALK_ROWS.written);
     });
   });
 
