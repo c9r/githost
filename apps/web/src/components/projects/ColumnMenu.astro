@@ -1,0 +1,100 @@
+---
+/**
+ * A board column's menu, GitHub's "⋯" on its header, for someone who may write: Set limit (this view's,
+ * and advisory: a card over it still drops), Edit details (the option's name, color and description, in
+ * every view of the Project) and Hide from view. A column that isn't a single select's option ("No
+ * Status", an iteration, a person) has no details of its own here.
+ *
+ * Each is a plain form posting to the view (lib/projects/moves.ts ColumnForm, OptionForm), in a native
+ * popover, so all of it works with no JavaScript. Each writes the one column, never the view's or the
+ * field's whole list: what someone else changed meanwhile stays.
+ *
+ * @example <ColumnMenu c={column} field={moves.field} action={moves.action} />
+ */
+import type { FieldVal, GridColumn } from "@githost/repo/projects";
+import { MAX_COLUMN_LIMIT, MAX_OPTION_DESCRIPTION, MAX_OPTION_NAME, OPTION_COLORS } from "../../lib/projects/moves";
+import Icon from "../Icon.astro";
+import OptionDot from "./OptionDot.astro";
+
+interface Props {
+  c: GridColumn;
+  /** The field the columns are the values of. */
+  field: FieldVal;
+  action: string;
+}
+const { c, field, action } = Astro.props;
+const option = field.dataType === "SINGLE_SELECT" ? field.options.find((o) => o.id === c.key) : undefined;
+const id = `cm-${crypto.randomUUID().slice(0, 8)}`;
+const anchor = `position-anchor: --${id}`;
+---
+<div class="cm">
+  <button type="button" class="btn btn-sm btn-invisible cm-b" popovertarget={id} aria-label={`Column “${c.name}”: limit, details and hiding`} style={`anchor-name: --${id}`}><Icon name="kebab-horizontal" /></button>
+  <div id={id} class="pop-panel menu-panel cm-menu align-end" popover="auto" style={anchor}>
+    <ul class="menu-list">
+      <li><button type="button" class="menu-item" popovertarget={`${id}-limit`}><Icon name="sliders" />Set limit…{c.limit !== null && <span class="cm-now muted">{c.limit}</span>}</button></li>
+      {option !== undefined && <li><button type="button" class="menu-item" popovertarget={`${id}-edit`}><Icon name="pencil" />Edit details…</button></li>}
+      <li>
+        <form method="post" action={action}>
+          <input type="hidden" name="op" value="view-column" />
+          <input type="hidden" name="field" value={field.fieldId} />
+          <input type="hidden" name="key" value={c.key} />
+          <input type="hidden" name="name" value={c.name} />
+          <button type="submit" class="menu-item" name="hidden" value="1"><Icon name="eye-closed" />Hide from view</button>
+        </form>
+      </li>
+    </ul>
+  </div>
+  <div id={`${id}-limit`} class="pop-panel cm-form align-end" popover="auto" style={anchor}>
+    <form method="post" action={action} class="cm-body">
+      <input type="hidden" name="op" value="view-column" />
+      <input type="hidden" name="field" value={field.fieldId} />
+      <input type="hidden" name="key" value={c.key} />
+      <input type="hidden" name="name" value={c.name} />
+      <label class="cm-label" for={`${id}-n`}>Limit for {c.name}</label>
+      <input id={`${id}-n`} class="input" type="number" name="limit" min="1" max={MAX_COLUMN_LIMIT} step="1" inputmode="numeric" autocomplete="off" value={c.limit ?? ""} aria-describedby={`${id}-nn`} data-focus-on-open />
+      <p id={`${id}-nn`} class="small muted cm-note">The count stands out when the column holds more than this. Nothing is stopped. Leave it empty for no limit.</p>
+      <div class="cm-acts"><button class="btn btn-sm btn-primary" type="submit">Save limit</button></div>
+    </form>
+  </div>
+  {option !== undefined && (
+    <div id={`${id}-edit`} class="pop-panel cm-form align-end" popover="auto" style={anchor}>
+      <form method="post" action={action} class="cm-body">
+        <input type="hidden" name="op" value="view-option" />
+        <input type="hidden" name="field" value={field.fieldId} />
+        <input type="hidden" name="key" value={c.key} />
+        <label class="cm-label" for={`${id}-name`}>Name</label>
+        <input id={`${id}-name`} class="input" name="name" required maxlength={MAX_OPTION_NAME} autocomplete="off" value={option.name} data-focus-on-open />
+        <fieldset class="cm-colors">
+          <legend class="cm-label">Color</legend>
+          {OPTION_COLORS.map((o) => (
+            <label><input type="radio" name="color" value={o} checked={o === option.color} /><OptionDot color={o} />{o.charAt(0) + o.slice(1).toLowerCase()}</label>
+          ))}
+        </fieldset>
+        <label class="cm-label" for={`${id}-desc`}>Description</label>
+        <textarea id={`${id}-desc`} class="input" name="description" rows="2" maxlength={MAX_OPTION_DESCRIPTION}>{option.description}</textarea>
+        <p class="small muted cm-note">{field.name} is the Project's, so this changes it in every view.</p>
+        <div class="cm-acts"><button class="btn btn-sm btn-primary" type="submit">Save details</button></div>
+      </form>
+    </div>
+  )}
+</div>
+<style>
+  .cm { flex: none; margin-inline-start: auto; }
+  .cm form { margin: 0; }
+  .cm-b { min-width: 24px; min-height: 24px; padding-inline: var(--space-1); color: var(--fg-subtle); }
+  .cm-b:hover, .cm-b:focus-visible { color: var(--fg-default); }
+  .cm-menu { min-width: 13rem; }
+  .cm-now { margin-inline-start: auto; padding-inline-start: var(--space-3); font-variant-numeric: tabular-nums; }
+  .cm-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
+  .cm-body { display: grid; gap: var(--space-2); }
+  .cm-label { margin: 0; padding: 0; font-size: var(--text-body); font-weight: var(--fw-semibold); }
+  .cm-note { margin: 0; font-weight: var(--fw-normal); }
+  .cm-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-3); margin: 0; padding: 0; border: 0; font-size: var(--text-body); }
+  .cm-colors label { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; cursor: pointer; }
+  .cm-colors input { margin: 0; }
+  .cm-acts { display: flex; justify-content: flex-end; }
+  @media (pointer: coarse) {
+    .cm-b { min-width: 44px; min-height: 44px; }
+    .cm-colors label { min-height: 44px; }
+  }
+</style>

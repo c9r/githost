@@ -531,8 +531,10 @@ const sources = new Map<number, Views.SourcesAnswer>([
       sources: [
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
+        // A collaborator on one of its repositories, not its member: not listed.
+        { sourceId: ORG + 1, sig: "s", epoch: 1, role: null },
       ],
-      total: 2,
+      total: 3,
     },
   ],
 ]);
@@ -1325,6 +1327,7 @@ function ci(
       rules: [
         {
           pattern: "refs/heads/release/*",
+          number: 3,
           rule: {
             reviews: {
               count: 1,

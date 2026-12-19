@@ -11,10 +11,12 @@ import {
   type Membership,
   type ProjectHolding,
 } from "./project-items.ts";
+import type * as Projects from "../projects/projects.ts";
 import migration0001 from "../../migrations/project-items/0001-project-items.sql";
 import migration0002 from "../../migrations/project-items/0002-status.sql";
 import migration0003 from "../../migrations/project-items/0003-folders.sql";
 import migration0004 from "../../migrations/project-items/0004-auto-add.sql";
+import migration0005 from "../../migrations/project-items/0005-linked-pulls.sql";
 
 const projectItemsMigrations: readonly Migration[] = [
   {
@@ -26,6 +28,12 @@ const projectItemsMigrations: readonly Migration[] = [
   { aspect: "project-items", version: 2, name: "status", sql: migration0002 },
   { aspect: "project-items", version: 3, name: "folders", sql: migration0003 },
   { aspect: "project-items", version: 4, name: "auto-add", sql: migration0004 },
+  {
+    aspect: "project-items",
+    version: 5,
+    name: "linked-pulls",
+    sql: migration0005,
+  },
 ];
 
 /** The issue is item `itemId` of Project `projectId`: recorded, or its item id told again. */
@@ -195,6 +203,69 @@ function projectsOf(
     );
 }
 
+/**
+ * The pull requests here that named issue `number` (its cross-references, as its page lists them),
+ * the latest to name it first: a seek on issue_events_xref.
+ */
+function linkedPulls(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  limit: number,
+): Projects.LinkedPull[] {
+  return sql
+    .exec<{
+      number: number;
+      title: string;
+      state: string;
+      mergedAt: number | null;
+      draft: number;
+    }>(
+      "SELECT p.number, p.title, p.state, p.merged_at AS mergedAt, d.draft AS draft " +
+        "FROM issue_events e JOIN issues p ON p.number = json_extract(e.data, '$.sourceNumber') " +
+        "JOIN pulls d ON d.number = p.number " +
+        "WHERE e.event = 'cross-referenced' AND e.number = ? AND json_extract(e.data, '$.sourceRepoId') = ? " +
+        "AND p.is_pull = 1 ORDER BY e.event_id DESC LIMIT ?",
+      number,
+      repoId,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      state: r.state === "closed" ? "closed" : "open",
+      merged: r.mergedAt !== null,
+      draft: r.draft !== 0,
+    }));
+}
+
+/** The most issues one change to a pull request tells the Projects of. */
+const MAX_NAMED = 100;
+
+/**
+ * The issues here that pull `number` named and that are items of a Project, the latest named first:
+ * a seek on issue_events_xref_source, whose expressions this query repeats exactly.
+ */
+function issuesNamedBy(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT e.number FROM issue_events e WHERE e.event = 'cross-referenced' " +
+        "AND json_extract(e.data, '$.sourceRepoId') = ? AND json_extract(e.data, '$.sourceNumber') = ? " +
+        "AND EXISTS (SELECT 1 FROM project_items m WHERE m.number = e.number) " +
+        "ORDER BY e.event_id DESC LIMIT ?",
+      repoId,
+      number,
+      MAX_NAMED,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /** Project `projectId` is the board of folder `path` here, or (null) of none here. */
 function setFolder(
   sql: SqlStorage,
@@ -301,6 +372,8 @@ function takeOffer(
 export type { ItemStatus, Listed, ListedPage, Membership };
 export {
   projectsOf,
+  issuesNamedBy,
+  linkedPulls,
   projectItemsMigrations as migrations,
   folderOf,
   foldersOf,

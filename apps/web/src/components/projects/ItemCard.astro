@@ -5,22 +5,25 @@
  * icon, then `#n` (`owner/repo #n` where the Project spans repositories) and its type; a draft's
  * holds the icon alone. Then its title in ink, the whole card's link, which opens the item panel
  * as on GitHub (the panel links out to an issue's own page); then one footer of facts (the parent it's
- * part of, the visible custom fields' values, its sub-issues done of all, its labels) with its
+ * part of, the visible custom fields' values, its sub-issues done of all, its labels,
+ * and where the view shows them its linked pull requests and reviewers) with its
  * assignees' marks at the end, agents square and people round.
  *
  * For someone who may write, its Move menu (⋯) at the top right, and what ProjectDrag reads to drag
  * it: its id, title and `expect`. "Saving…" shows on it while a drag's write is on its way.
  *
- * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} open={paneHref(href, row.itemId)} />
+ * @example <ItemCard row={row} fields={fields} shown={types} spans={false} omit={[statusId]} open={paneHref(href, row.itemId)} />
  */
-import type { FieldVal, GridRow } from "@githost/repo/projects";
+import type { FieldType, FieldVal, GridRow } from "@githost/repo/projects";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
 import FieldValue from "./FieldValue.astro";
 import ItemState from "./ItemState.astro";
+import LinkedPulls from "./LinkedPulls.astro";
 import MoveMenu from "./MoveMenu.astro";
+import ReviewerList from "./ReviewerList.astro";
 import { rowHref, rowRef } from "../../lib/projects/rows";
 import type { Steer } from "../../lib/projects/steer";
 
@@ -28,6 +31,8 @@ interface Props {
   row: GridRow;
   /** The Project's fields, by id: they name the values. */
   fields: ReadonlyMap<number, FieldVal>;
+  /** The types of field the view shows: linked pull requests and reviewers show only when chosen. */
+  shown: ReadonlySet<FieldType>;
   /** The Project spans repositories: the card names its own. */
   spans: boolean;
   /** Fields whose value the card leaves out: the column's and the swimlane's, which say it already. */
@@ -39,14 +44,16 @@ interface Props {
   /** Where its title opens it in the item panel, as on GitHub; the panel links out to its own page. */
   open?: string | undefined;
 }
-const { row: r, fields, spans, omit, steer, marked = false, open } = Astro.props;
+const { row: r, fields, shown, spans, omit, steer, marked = false, open } = Astro.props;
 const href = open ?? rowHref(r);
 const ref = rowRef(r, spans);
 const values = r.values.filter((v) => !omit.includes(v.fieldId) && fields.has(v.fieldId));
 const progress = r.subIssues.total > 0 ? r.subIssues : null;
 const people = r.assignees;
 const names = people.map((p) => p.login).join(", ");
-const facts = r.parent !== null || values.length > 0 || progress !== null || r.labels.length > 0 || people.length > 0;
+const linked = shown.has("LINKED_PULL_REQUESTS") && r.linkedPulls.length > 0;
+const reviewed = shown.has("REVIEWERS") && r.reviewers.length > 0;
+const facts = linked || reviewed || r.parent !== null || values.length > 0 || progress !== null || r.labels.length > 0 || people.length > 0;
 ---
 <li class:list={["pj-card", { steer: steer !== undefined, "pj-landed": marked }]} data-item={r.itemId} {...(steer !== undefined ? { "data-pj-item": "", "data-title": r.title, "data-expect": String(r.itemUpdatedAt) } : {})}>
   <p class="pj-card-m small muted">
@@ -62,7 +69,7 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
   )}
   {facts && (
     <div class="pj-card-f">
-      <p class="pj-card-facts small">
+      <div class="pj-card-facts small">
         {r.parent !== null && <span class="pj-card-parent muted">Part of {r.parent.title ?? `#${r.parent.number}`}</span>}
         {values.map((v) => <span class="muted"><FieldValue value={v} field={fields.get(v.fieldId)} named /></span>)}
         {progress !== null && (
@@ -72,7 +79,9 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
           </span>
         )}
         {r.labels.map((l) => <Label size="sm">{l.name}</Label>)}
-      </p>
+        {linked && <LinkedPulls row={r} />}
+        {reviewed && <ReviewerList reviewers={r.reviewers} />}
+      </div>
       {people.length > 0 && (
         <p class="pj-people" title={names}>
           <span class="sr-only">Assigned to {names}</span>
