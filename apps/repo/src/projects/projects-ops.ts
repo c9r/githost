@@ -930,11 +930,12 @@ function iterationOf(
       ? given.iterations.map((it) => {
           if (!Number.isSafeInteger(it.duration) || it.duration < 1)
             invalid("an iteration's duration must be a number of days");
+          const kept = it.id !== null && had(it.id) ? it.id : undefined;
           // As the field's own: an iteration active today then started within the last 98 days,
           // which is how the kept window finds every active one (projects-sql.ts keptIterationsOf).
-          if (it.duration > 98)
+          // One stored before the cap keeps its length, so a field holding one can still be saved.
+          if (it.duration > 98 && kept === undefined)
             invalid("an iteration's duration must be at most 98 days");
-          const kept = it.id !== null && had(it.id) ? it.id : undefined;
           return {
             id: kept ?? newId(),
             title: checkName(it.title),
