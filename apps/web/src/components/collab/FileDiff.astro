@@ -3,7 +3,9 @@ import type { ComponentProps } from "astro/types";
 /**
  * One changed file of a pull request with its review threads under the lines they are on. For
  * whoever may comment, each line number is a link that opens a comment form under that line
- * (`?line=<file>:<side>:<n>`: a URL, so it works without JavaScript).
+ * (`?line=<file>:<side>:<n>`: a URL, so it works without JavaScript). Split (`split`), old beside new,
+ * each row a pair (lib/diff.ts splitRows): a pair's threads, annotations and comment form go under it,
+ * whichever side they're on; content.css stacks the pairs on a phone.
  *
  * @example <FileDiff file={f} index={0} threads={byFile.get(f.filename)} here={url} can={can} head={pull.head.sha} />
  */
@@ -11,7 +13,7 @@ import LineCounts from "../LineCounts.astro";
 import type { Abilities } from "../../lib/collab";
 import type { BudgetedFile } from "../../lib/diff-budget";
 import { WHITESPACE_ONLY } from "../../lib/diff-view";
-import { indentStyle, parsePatch, tokenLookup, type Tokens } from "../../lib/diff";
+import { indentStyle, parsePatch, splitRows, tokenLookup, type DiffLine, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
 import type { Thread } from "../../lib/threads";
 import Label from "../Label.astro";
@@ -46,8 +48,10 @@ interface Props {
   load?: string | undefined;
   /** Where a thread cut short is read whole (this page with `?replies=1`); absent, it's read whole here. */
   moreOf?: ((t: Thread) => string) | undefined;
+  /** Old beside new (DiffOptions' Split). */
+  split?: boolean;
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners, load, moreOf, reach } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners, load, moreOf, reach, split = false } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -63,7 +67,38 @@ const tokensAt = (side: "LEFT" | "RIGHT", line: number, text: string): Tokens | 
 const sep = here.includes("?") ? "&" : "?";
 const link = (side: "LEFT" | "RIGHT", line: number) => `${here}${sep}line=${index}:${side}:${line}#f${index}-${side}${line}`;
 const status = { added: "added", removed: "deleted", modified: "modified", renamed: "renamed", copied: "copied", changed: "changed", unchanged: "unchanged" }[f.status];
-const cols = 4;
+const cols = split ? 6 : 4;
+type Code = Exclude<DiffLine, { t: "hunk" | "meta" }> & { i: number };
+const codeAt = (i: number | null): Code | null => {
+  const l = i === null ? undefined : lines[i];
+  return l === undefined || l.t === "hunk" || l.t === "meta" ? null : { ...l, i: i! };
+};
+// Each row the table draws: a hunk's header, or a line (unified) or a pair (split), with what goes
+// under it, the threads on its lines, the check annotations on its new line, and the comment form
+// when one of its lines is the one asked for. A removed line takes comments on its old side; any
+// other, on its new.
+type Row =
+  | { t: "hunk"; text: string }
+  | { t: "code"; left: Code | null; right: Code | null; same: boolean; threads: Thread[]; notes: CheckAnnotation[]; form: { side: "LEFT" | "RIGHT"; num: number; text: string } | null };
+const commentable = (c: Code | null): { side: "LEFT" | "RIGHT"; num: number; text: string } | null =>
+  c === null ? null : c.t === "del" ? { side: "LEFT", num: c.old!, text: c.text } : { side: "RIGHT", num: c.new!, text: c.text };
+const rowOf = (left: Code | null, right: Code | null, same: boolean): Row => {
+  const del = left?.t === "del" ? left : right?.t === "del" ? right : null;
+  const neu = right !== null && right.t !== "del" ? right : left !== null && left.t !== "del" ? left : null;
+  const places = [commentable(neu), commentable(del)].filter((x) => x !== null);
+  return {
+    t: "code",
+    left,
+    right,
+    same,
+    threads: [...at("RIGHT", neu?.new ?? null), ...at("LEFT", del?.old ?? null)],
+    notes: neu === null ? [] : annotations.filter((a) => a.end_line === neu.new),
+    form: places.find((x) => open === `${x.side}:${x.num}`) ?? null,
+  };
+};
+const rows: Row[] = split
+  ? splitRows(lines).map((p) => (p.t === "pair" ? rowOf(codeAt(p.left), codeAt(p.right), p.left === p.right) : { t: "hunk", text: (lines[p.at] as { text: string }).text }))
+  : lines.map((l, i) => (l.t === "hunk" || l.t === "meta" ? { t: "hunk", text: l.text } : rowOf(codeAt(i), null, false)));
 const cut = f.filename.lastIndexOf("/");
 // Five blocks, GitHub's diffstat: green for added, red for removed, gray for the rest.
 const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Array(5).fill("n"); const a = Math.round((f.additions / t) * 5); return [...Array(a).fill("a"), ...Array(5 - a).fill("d")]; })();
@@ -84,39 +119,57 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
     {f.held !== undefined ? (
       <p class="panel-pad muted">{f.held === "large" ? "A large diff isn't drawn with the page." : "This page has drawn as much diff as it draws at once."}{load !== undefined && <> <a href={load}>Load diff</a></>}</p>
     ) : !f.patch ? <p class="panel-pad muted">{f.omitted === "whitespace" ? WHITESPACE_ONLY : f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
-      <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
-        <caption class="sr-only">Changes to {f.filename}</caption>
-        <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
+      <table class:list={["code", f.hl && "hl", split ? "split" : f.status === "added" && "only-new"]}>
+        <caption class="sr-only">Changes to {f.filename}{split && ", old beside new"}</caption>
+        {split && <colgroup><col class="ln" /><col class="mk" /><col /><col class="ln" /><col class="mk" /><col /></colgroup>}
+        <thead class="sr-only">{split
+          ? <tr><th scope="col">Old line</th><th scope="col">Change</th><th scope="col">Old content</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">New content</th></tr>
+          : <tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr>}</thead>
         <tbody>
-          {lines.map((l, i) => {
-            if (l.t === "hunk" || l.t === "meta") return <tr class="hunk"><td colspan={cols}>{l.text}</td></tr>;
+          {rows.map((r) => {
+            if (r.t === "hunk") return <tr class="hunk"><td colspan={cols}>{r.text}</td></tr>;
+            const l = r.left!;
             const side = l.t === "del" ? "LEFT" : "RIGHT";
             const num = side === "LEFT" ? l.old! : l.new!;
-            const isOpen = open === `${side}:${num}`;
-            const here_ = [...at("RIGHT", l.new), ...(l.t === "del" ? at("LEFT", l.old) : [])];
-            const notes = l.t === "del" ? [] : annotations.filter((a) => a.end_line === l.new);
+            // A line's number: a link that opens a comment form under it, for whoever may comment.
+            const numLink = (c: Code, s: "LEFT" | "RIGHT") => {
+              const n = s === "LEFT" ? c.old! : c.new!;
+              return can.can_comment.ok ? <a href={link(s, n)} aria-label={`Comment on ${s === "LEFT" ? "old" : "new"} line ${n} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{n}</a> : n;
+            };
+            const kind = (c: Code | null) => (c === null ? "none" : c.t);
             return (
               <>
-                <tr class={l.t} id={`f${index}-${side}${num}`}>
-                  <td class="ln">{side === "LEFT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on old line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.old ?? "")}</td>
-                  <td class="ln">{side === "RIGHT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on new line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.new ?? "")}</td>
-                  <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
-                  <td style={indentStyle(l.text)}><Hl tokens={tok.at(i)} text={l.text} /></td>
-                </tr>
-                {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
-                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" here={reach} /></td></tr>)}
-                {isOpen && (
+                {split ? (
+                  <tr class:list={["pair", { same: r.same }]}>
+                    <td class:list={["ln", kind(r.left)]} id={r.left?.t === "del" ? `f${index}-LEFT${r.left.old}` : undefined}>{r.left === null ? "" : r.left.t === "del" ? numLink(r.left, "LEFT") : r.left.old}</td>
+                    <td class:list={["mk", kind(r.left)]} />
+                    <td class:list={["code", kind(r.left)]} style={r.left === null ? undefined : indentStyle(r.left.text)}>{r.left !== null && <Hl tokens={tok.at(r.left.i)} text={r.left.text} />}</td>
+                    <td class:list={["ln", "r", kind(r.right)]} id={r.right === null ? undefined : `f${index}-RIGHT${r.right.new}`}>{r.right === null ? "" : numLink(r.right, "RIGHT")}</td>
+                    <td class:list={["mk", "r", kind(r.right)]} />
+                    <td class:list={["code", "r", kind(r.right)]} style={r.right === null ? undefined : indentStyle(r.right.text)}>{r.right !== null && <Hl tokens={tok.at(r.right.i)} text={r.right.text} />}</td>
+                  </tr>
+                ) : (
+                  <tr class={l.t} id={`f${index}-${side}${num}`}>
+                    <td class="ln">{side === "LEFT" ? numLink(l, "LEFT") : (l.old ?? "")}</td>
+                    <td class="ln">{side === "RIGHT" ? numLink(l, "RIGHT") : (l.new ?? "")}</td>
+                    <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
+                    <td style={indentStyle(l.text)}><Hl tokens={tok.at(l.i)} text={l.text} /></td>
+                  </tr>
+                )}
+                {r.notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
+                {r.threads.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" here={reach} /></td></tr>)}
+                {r.form !== null && (
                   <tr class="note"><td colspan={cols}>
                     <form method="post" class="stack-sm line-form" action={here}>
                       <input type="hidden" name="action" value="line-comment" />
                       <input type="hidden" name="path" value={f.filename} />
-                      <input type="hidden" name="line" value={String(num)} />
-                      <input type="hidden" name="side" value={side} />
+                      <input type="hidden" name="line" value={String(r.form.num)} />
+                      <input type="hidden" name="side" value={r.form.side} />
                       <input type="hidden" name="head" value={head} />
                       {pending !== null && <input type="hidden" name="pending" value={String(pending)} />}
-                      <label for={`lc-${index}`}>Comment on {side === "LEFT" ? "old" : "new"} line {num}</label>
-                      <textarea id={`lc-${index}`} name="body" rows={side === "RIGHT" ? Math.max(4, l.text.split("\n").length + 3) : 4} class:list={[{ suggest: side === "RIGHT" }]} required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{side === "RIGHT" ? "```suggestion\n" + l.text + "\n```\n" : ""}</textarea>
-                      <p class="hint" id={`lc-${index}-hint`}>{side === "RIGHT" ? "Edit the suggestion block to propose a change the author can apply, or replace it with a comment." : "A comment on a removed line."}</p>
+                      <label for={`lc-${index}`}>Comment on {r.form.side === "LEFT" ? "old" : "new"} line {r.form.num}</label>
+                      <textarea id={`lc-${index}`} name="body" rows={r.form.side === "RIGHT" ? Math.max(4, r.form.text.split("\n").length + 3) : 4} class:list={[{ suggest: r.form.side === "RIGHT" }]} required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{r.form.side === "RIGHT" ? "```suggestion\n" + r.form.text + "\n```\n" : ""}</textarea>
+                      <p class="hint" id={`lc-${index}-hint`}>{r.form.side === "RIGHT" ? "Edit the suggestion block to propose a change the author can apply, or replace it with a comment." : "A comment on a removed line."}</p>
                       {reach !== undefined && <Reach repo={reach.repo} here={reach} />}
                       <div class="btn-group">
                         {/* Into your pending review (seen by you alone until you finish it), or posted now on its own. */}
