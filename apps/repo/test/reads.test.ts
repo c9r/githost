@@ -1545,6 +1545,13 @@ describe("the merged reads", () => {
       },
     });
     expect(await asked(stranger)).toEqual({ found: open, unread: [] });
+    // Nor is it there for someone who isn't signed in, who reads what a public repository's point to.
+    const visitor = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "reads", anonymous: true },
+    });
+    expect(await asked(visitor)).toEqual({ found: open, unread: [] });
     for (const bad of [[], Array.from({ length: 101 }, () => refs[0])]) {
       const res = await service(
         "POST",
