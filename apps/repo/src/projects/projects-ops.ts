@@ -306,12 +306,21 @@ const framed = (
   fields: fieldsWith(ctx.sql, items),
 });
 
-/** The fields, with the iterations `items` name that their kept windows leave out. */
+/**
+ * The fields, with the iterations `items` name that their kept windows leave out, and those that
+ * `filters` (the ones about to be compiled against them) name by title (ProjectsSql.fieldsTitled):
+ * a saved filter can name an older iteration by its title.
+ */
 const fieldsWith = (
   sql: SqlStorage,
   items: readonly Projects.ItemVal[],
+  filters: readonly (string | null)[] = [],
 ): Projects.FieldVal[] =>
-  ProjectsSql.fieldsNaming(sql, ProjectsSql.selectFields(sql), items);
+  ProjectsSql.fieldsTitled(
+    sql,
+    ProjectsSql.fieldsNaming(sql, ProjectsSql.selectFields(sql), items),
+    filters,
+  );
 
 const callerOf = (ctx: ProjectContext): Projects.ProjectPerson =>
   ctx.caller ?? forbidden("Sign in to change a Project");
@@ -934,6 +943,11 @@ function iterationOf(
           if (!Number.isSafeInteger(it.duration) || it.duration < 1)
             invalid("an iteration's duration must be a number of days");
           const kept = it.id !== null && had(it.id) ? it.id : undefined;
+          // As the field's own: an iteration active today then started within the last 98 days,
+          // which is how the kept window finds every active one (projects-sql.ts keptIterationsOf).
+          // One stored before the cap keeps its length, so a field holding one can still be saved.
+          if (it.duration > 98 && kept === undefined)
+            invalid("an iteration's duration must be at most 98 days");
           return {
             id: kept ?? newId(),
             title: checkName(it.title),
@@ -1731,7 +1745,9 @@ async function archiveDue(
   const { errors } = compile(ProjectsSql.selectFields(sql));
   const live = errors.length > 0 ? [] : ProjectsSql.selectLiveItems(sql);
   // Matched with the iterations the items name besides the kept ones (an older sprint by title).
-  const matched = live.filter(compile(fieldsWith(sql, live)).match);
+  const matched = live.filter(
+    compile(fieldsWith(sql, live, [archive.filter])).match,
+  );
   const kept = ProjectsSql.selectArchiveKept(sql);
   const found = matched.filter((i) => !kept.has(i.itemId));
   if (errors.length === 0) {
@@ -2895,7 +2911,7 @@ async function grid(
   const view = views.find((v) => v.number === number) ?? notFound();
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
-  const fields = fieldsWith(ctx.sql, items);
+  const fields = fieldsWith(ctx.sql, items, [query.filter ?? view.filter]);
   // Overrides are checked as a saved view's would be: a field here, groupable, one at most.
   checkView(fields, {
     ...view,
@@ -2931,7 +2947,7 @@ async function roadmap(
   const view = views.find((v) => v.number === number) ?? notFound();
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
-  const fields = fieldsWith(ctx.sql, items);
+  const fields = fieldsWith(ctx.sql, items, [query.filter ?? view.filter]);
   // Overrides are checked as a saved view's would be: start and target date or iteration fields.
   checkView(fields, {
     ...view,
@@ -2994,7 +3010,7 @@ async function viewItems(
     notFound();
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
-  const fields = fieldsWith(ctx.sql, items);
+  const fields = fieldsWith(ctx.sql, items, [view.filter]);
   const got = ProjectsGrid.viewItems(
     {
       project,
@@ -3094,13 +3110,13 @@ async function insights(
   const items = live
     .map((i) => seen(readable, i))
     .filter((i) => i.content.type !== "Redacted");
-  const fields = fieldsWith(ctx.sql, items);
+  const named = fieldsWith(ctx.sql, items);
   const charts = ProjectsSql.selectCharts(ctx.sql).map((c) =>
-    resolveChart(fields, c),
+    resolveChart(named, c),
   );
   const saved =
     q.chart === null || q.chart === 0
-      ? (charts[0] ?? defaultChart(fields))
+      ? (charts[0] ?? defaultChart(named))
       : (charts.find((c) => c.number === q.chart) ?? notFound());
   const drawn: Projects.ChartVal = {
     ...saved,
@@ -3111,6 +3127,8 @@ async function insights(
     filter:
       q.filter === null ? saved.filter : q.filter === "" ? null : q.filter,
   };
+  // With the iterations the drawn filter names by title (an older sprint's).
+  const fields = ProjectsSql.fieldsTitled(ctx.sql, named, [drawn.filter]);
   const { number: _n, ...save } = drawn;
   checkChart(fields, save);
   return {

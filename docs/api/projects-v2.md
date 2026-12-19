@@ -117,6 +117,8 @@ Where githost differs:
 
 - `items(query:)` isn't served yet: filtering comes with views.
 - Multi-select fields, team links and a draft's assignees aren't served yet.
+- An iteration field's full history of completed iterations isn't listed yet: `completedIterations`
+  shows the last 3, plus any that an item names.
 - `projectsV2` lists by number, newest first, whatever `orderBy` asks.
 - An issue's or pull request's `projectItems` (what `gh issue view` and `gh pr view` show) comes from
   its repository, which keeps the projects it's in and each item's Status. So it answers each item's
