@@ -33,14 +33,23 @@ export {
 };
 export type { Resolved };
 
+/** Whether a page's name can be a file's: with `.md`, at most 255 bytes, or the wiki can't be cloned. */
+export const fits = (name: string): boolean =>
+  new TextEncoder().encode(`${name}.md`).length <= 255;
+
 /** The repository that holds `repo`'s wiki. */
 export const wikiRepo = (repo: string): string => `${repo}.wiki`;
 
 const seg = (name: string) => encodeURIComponent(name === "" ? HOME : name);
-/** The URL of a page: `/owner/x/wiki/Product-Status`; Home is the wiki's own root. */
+/** Whether a name is the wiki's own sidebar or footer: written like a page, and shown on every one. */
+export const isOwn = (name: string): boolean =>
+  name === SIDEBAR || name === FOOTER;
+/** The URL of a page: `/owner/x/wiki/Product-Status`; Home is the wiki's own root, where its sidebar and footer read too. */
 export function wikiPath(repo: string, name = HOME): string {
   const base = `${repoPath(repo)}/wiki`;
-  return name === HOME || name === "" ? base : `${base}/${seg(name)}`;
+  return name === HOME || name === "" || isOwn(name)
+    ? base
+    : `${base}/${seg(name)}`;
 }
 /** A page's own views: its history and its edit form, as GitHub's `/wiki/<Name>/_history`. */
 export const wikiView = (
@@ -51,6 +60,11 @@ export const wikiView = (
 /** One edit to a page, read as what it changed. */
 export const wikiEditPath = (repo: string, name: string, sha: string): string =>
   `${repoPath(repo)}/wiki/${seg(name)}/_compare/${encodeURIComponent(sha)}`;
+/** A page's file as its record's links carry it once the page is gone, when no list says where it was. */
+export const withFile = (path: string, file: string | undefined): string =>
+  file === undefined
+    ? path
+    : `${path}${path.includes("?") ? "&" : "?"}${new URLSearchParams({ file }).toString()}`;
 /** Two versions of a page, older first, as GitHub's `/wiki/<Name>/_compare/<a>...<b>`. */
 export const wikiComparePath = (
   repo: string,
@@ -125,7 +139,8 @@ export function routeOf(param: string | undefined): WikiRoute | null {
     return { name: HOME, view: "recent", arg: undefined };
   if (parts.length === 1 && first === "_pages")
     return { name: HOME, view: "pages", arg: undefined };
-  if (first.startsWith("_")) return null;
+  if (first.startsWith("_") && !(isOwn(first) && second !== undefined))
+    return null;
   const name = first.replace(/\.md$/i, "");
   if (second === undefined)
     return /\.md$/i.test(first)
@@ -319,3 +334,39 @@ export function neighbors(
 /** Whether an entry holds the current page, so its section opens. */
 export const holds = (item: NavItem, name: string): boolean =>
   item.name === name || item.kids.some((k) => holds(k, name));
+
+/** A page's Markdown with its links to `from` giving `to`: `[[From]]`, `[[From|words]]` and `[words](From)`. */
+export function renameLinks(src: string, from: string, to: string): string {
+  const is = (target: string) =>
+    nameOfTitle(target).toLowerCase() === from.toLowerCase();
+  return src
+    .replace(
+      /\[\[([^\]|]+?)(\|[^\]]+)?\]\]/g,
+      (all, target: string, words: string | undefined) =>
+        is(target) ? `[[${titleOf(to)}${words ?? ""}]]` : all,
+    )
+    .replace(
+      /\]\(([^)\s#]+)(#[^)\s]*)?\)/g,
+      (all, url: string, hash: string | undefined) => {
+        if (/^[a-z]+:|^\//i.test(url) || !URL.canParse(url, "http://x/"))
+          return all;
+        let path: string;
+        try {
+          path = decodeURIComponent(url);
+        } catch {
+          return all;
+        }
+        if (!is(path)) return all;
+        const folder = url.slice(0, url.lastIndexOf("/") + 1);
+        return `](${folder}${encodeURIComponent(to)}${/\.md$/i.test(url) ? ".md" : ""}${hash ?? ""})`;
+      },
+    );
+}
+
+/** The files a wiki holds that were written as pages in a format githost doesn't show. */
+export const otherFormats = (paths: readonly string[]): string[] =>
+  paths.filter((p) =>
+    /\.(?:markdown|mdown|mkdn?|textile|rst|rest|asciidoc|adoc|asc|mediawiki|wiki|org|creole|pod|rdoc)$/i.test(
+      p,
+    ),
+  );

@@ -3,6 +3,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/replication/0001-replication.sql";
 import type { Migration } from "@githost/lib/migrate";
+import { isObject } from "../tenant/tenant-parse.ts";
 import migration0002 from "../../migrations/replication/0002-inbox.sql";
 import {
   MAX_DELIVER_BYTES,
@@ -11,6 +12,7 @@ import {
   type Body,
   type Dest,
   type DestKind,
+  type Unread,
 } from "./replication.ts";
 
 const replicationMigrations: readonly Migration[] = [
@@ -93,19 +95,20 @@ function append(sql: SqlStorage, dest: Dest, body: Body, at: number): number {
 
 /**
  * The events after `acked`, in seq order, read by `parse` (the destination kind's reader): at most
- * MAX_DELIVER_EVENTS, and about MAX_DELIVER_BYTES.
+ * MAX_DELIVER_EVENTS, and about MAX_DELIVER_BYTES. One that doesn't read is sent all the same
+ * (Unread): a destination takes a stream only without gaps.
  */
 function selectPending<E>(
   sql: SqlStorage,
   dest: string,
   acked: number,
   parse: (v: unknown) => E | null,
-): E[] {
-  const out: E[] = [];
+): (E | Unread)[] {
+  const out: (E | Unread)[] = [];
   let bytes = 0;
   for (const row of sql
-    .exec<{ readonly event: string }>(
-      "SELECT event FROM replication_out WHERE dest = ? AND seq > ? ORDER BY seq LIMIT ?",
+    .exec<{ readonly seq: number; readonly event: string }>(
+      "SELECT seq, event FROM replication_out WHERE dest = ? AND seq > ? ORDER BY seq LIMIT ?",
       dest,
       acked,
       MAX_DELIVER_EVENTS,
@@ -113,10 +116,11 @@ function selectPending<E>(
     .toArray()) {
     bytes += row.event.length;
     if (out.length > 0 && bytes > MAX_DELIVER_BYTES) break;
-    // Written by append from a typed body, so it parses; one that doesn't is a bug, skipped loudly.
-    const event = parse(JSON.parse(row.event));
-    if (event === null) console.error("replication: an unreadable row", dest);
-    else out.push(event);
+    const stored: unknown = JSON.parse(row.event);
+    const event = parse(stored);
+    if (event === null)
+      console.error("replication: an unreadable row", dest, row.seq);
+    out.push(event ?? { ...(isObject(stored) ? stored : {}), seq: row.seq });
   }
   return out;
 }

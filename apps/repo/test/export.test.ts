@@ -8,12 +8,13 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
-import type { Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import { HOLD_MS, type Manifest } from "../src/export/export.ts";
+import { PROJECT_TABLES, TENANT_TABLES } from "../src/export/owner-tables.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
 import * as RestoreSql from "../src/export/restore-sql.ts";
@@ -220,6 +221,51 @@ describe("export: the tables", () => {
       ),
     ).toEqual([]);
   });
+});
+
+describe("export: the owner's tables", () => {
+  /** Every table in an object its Domain has just built. */
+  const tablesOf = (
+    objects: DurableObjectNamespace,
+    name: string,
+  ): Promise<string[]> =>
+    runInDurableObject(
+      objects.getByName(name),
+      (o, state: DurableObjectState) => {
+        const schema: unknown = Reflect.get(o, "schema");
+        if (!(schema instanceof Schema)) throw new Error("no schema to build");
+        schema.build();
+        return state.storage.sql
+          .exec<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+          )
+          .toArray()
+          .map((t) => t.name)
+          .filter((t) => !t.startsWith("_cf_"));
+      },
+    );
+
+  it.each([
+    ["Tenant", "t990001", TENANT_TABLES],
+    ["Project", "p990001", PROJECT_TABLES],
+  ] as const)(
+    "sorts every table of the %s: in a backup, missing from it, or not for one",
+    async (kind, name, lists) => {
+      const made = await tablesOf(
+        kind === "Tenant" ? env.TenantDomain : env.ProjectDomain,
+        name,
+      );
+      const sorted = [lists.carried, lists.missing, lists.leftOut].flatMap(
+        (l) => Object.keys(l),
+      );
+      // A table here is new and unsorted: say in owner-tables.ts whether a backup holds it.
+      expect(made.filter((t) => !sorted.includes(t))).toEqual([]);
+      // One here is gone: take its line out.
+      expect(sorted.filter((t) => !made.includes(t))).toEqual([]);
+      // And none stands in two lists.
+      expect(sorted.filter((t, i) => sorted.indexOf(t) !== i)).toEqual([]);
+    },
+  );
 });
 
 describe("RepoService /export", () => {
@@ -1440,11 +1486,14 @@ describe("restore", () => {
     const src = await repository("private");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     expect(m.migrations).toContain("cancel-why/1");
+    expect(m.migrations).toContain("job-cause/1");
     const fresh = await schema((await repository("private")).repoId);
-    // This githost's export, then one from before cancel-why, which adds columns to ci_runs.
+    // This githost's export, then one from before cancel-why, which adds columns to ci_runs, and one
+    // from before job-cause, which adds one to ci_checks.
     for (const migrations of [
       m.migrations,
       m.migrations.filter((k) => k !== "cancel-why/1"),
+      m.migrations.filter((k) => k !== "job-cause/1"),
     ]) {
       const dst = await repository("private");
       await payer(dst.repoId);

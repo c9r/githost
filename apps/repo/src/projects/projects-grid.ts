@@ -539,7 +539,7 @@ function build(input: GridInput): {
     }
     return { count: asked.count ? n : null, fields: totals };
   };
-  const visible = new Set(view.visibleFields);
+  const visible = new Set(query.visibleFields ?? view.visibleFields);
   const fieldOf = (ids: readonly number[]) => {
     const id = ids[0];
     return id === undefined ? undefined : fields.find((f) => f.fieldId === id);
@@ -925,12 +925,14 @@ function viewItems(
         slice: null,
         sliceBy: null,
         fieldSums: null,
+        visibleFields: null,
       },
       input.fields,
     ),
   );
   const from = offsetOf("V", q.after);
-  const page = items.slice(from, from + q.first);
+  const asked = items.slice(from, from + q.first);
+  const page = q.texts ? Projects.withinTextRepos(asked) : asked;
   const next = from + page.length;
   return {
     items: page,

@@ -131,7 +131,6 @@ describe("Projects' REST shapes", () => {
           number: 42,
           isPull: false,
           title: "Fix <hooks>",
-          body: "b",
           state: "open",
           stateReason: null,
           merged: false,
@@ -157,16 +156,21 @@ describe("Projects' REST shapes", () => {
         { fieldId: 13, kind: "date", date: "2027-01-05" },
       ],
     };
-    const shaped = itemShape(ORIGIN, project, item, [
-      TITLE,
-      STATUS,
-      DUE,
-      SPRINT,
-    ]);
+    const shaped = itemShape(
+      ORIGIN,
+      project,
+      item,
+      [TITLE, STATUS, DUE, SPRINT],
+      new Map([[4, "What it says now"]]),
+    );
     expect(shaped).toMatchObject({
       id: 4,
       content_type: "Issue",
-      content: { number: 42, html_url: ORIGIN + "/acme/pin/issues/42" },
+      content: {
+        number: 42,
+        body: "What it says now",
+        html_url: ORIGIN + "/acme/pin/issues/42",
+      },
       item_url: ORIGIN + "/api/v3/orgs/acme/projectsV2/3/items/4",
     });
     expect(shaped.fields).toMatchObject([

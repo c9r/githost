@@ -19,7 +19,7 @@ import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { accountPath, agentsPath, orgPeoplePath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
-import { flash } from "../../../lib/page";
+import { flash, unsent } from "../../../lib/page";
 import { orgMembers, readOrg } from "../../../lib/account/orgs";
 import { cancelInvite, ownerCount, removeMember, setMember, settingsPeople } from "../../../lib/account/org-settings";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery, loginKey } from "../../../lib/paging";
@@ -41,6 +41,8 @@ if (Astro.request.method === "POST") {
   try {
     switch (action) {
       case "member": {
+        const gone = unsent(form, { role: "role" });
+        if (gone !== null) return Astro.redirect(back({ failed: gone }), 303);
         const role = form.get("role") === "owner" ? "owner" : "member";
         if (login === "") return Astro.redirect(back({ failed: "Name the person or agent to add." }), 303);
         const how = await setMember(services, o, login, role);

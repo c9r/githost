@@ -23,6 +23,18 @@ type CiConclusion =
   | "stale"
   | "startup_failure";
 
+/**
+ * Why a job ended when its steps didn't decide it: rows of the one causes table (MECHANISMS.md §7),
+ * named with agent runs' (projects/platform/plans/agent-life.md). Here until packages/lib/src/causes.ts
+ * holds the table (ci-jobs-ops.ts CAUSES lists them). Each implies `failure`, except stop-unconfirmed, `cancelled`.
+ */
+type CiCause =
+  | "machine-stuck"
+  | "machine-lost"
+  | "never-taken"
+  | "no-machine"
+  | "stop-unconfirmed";
+
 interface WorkflowRef extends Repo.Ref {
   readonly workflowId: number;
 }
@@ -166,6 +178,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly detailsUrl: string | null;
   readonly externalId: string | null;
   readonly output: CheckOutput;
+  /** Why it ended, when not by its steps; its output says it in words. Null otherwise, and for a check. */
+  readonly cause: CiCause | null;
   /** The job's log: stored whole, live (parts uploaded while it runs, no whole log yet), expired, or none. */
   readonly log: "live" | "stored" | "expired" | "none";
   /** How many live parts the runner uploaded (one past the highest seq): GET /ci/jobs/:id/log/live pages them. */
@@ -445,6 +459,8 @@ interface CiJobReport {
   readonly annotations?: readonly AnnotationWrite[] | undefined;
   /** Its `outputs:`, in the report that ends it, for the jobs that need it. */
   readonly outputs?: { readonly [name: string]: string } | undefined;
+  /** With a conclusion the runner reached for a reason of its own (its work stuck): why. */
+  readonly cause?: CiCause | undefined;
 }
 
 /** What the runner hears back: stop, or carry on. */
@@ -654,6 +670,7 @@ export type {
   CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,
+  CiCause as Cause,
   WorkflowRef,
   WorkflowVal,
   CiDispatchState as DispatchState,

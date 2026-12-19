@@ -2,9 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  fits,
   nameOfTitle,
   neighbors,
+  otherFormats,
   pagesNav,
+  renameLinks,
   resolveLink,
   routeOf,
   sidebarNav,
@@ -178,5 +181,38 @@ void test("no sidebar: Home, then every page by title", () => {
   assert.deepEqual(
     nav[0]?.items.map((i) => i.label),
     ["Home", "Principles", "Product Plan", "Product Status", "The walk"],
+  );
+});
+
+void test("the sidebar's and footer's own addresses: written and recorded like a page, read on Home", () => {
+  assert.equal(routeOf("_Sidebar/_edit")?.view, "edit");
+  assert.equal(routeOf("_Footer/_history")?.view, "history");
+  assert.equal(routeOf("_Sidebar"), null);
+  assert.equal(routeOf("_Other/_edit"), null);
+  assert.equal(wikiPath("acme/x", "_Sidebar"), "/acme/x/wiki");
+});
+
+void test("a renamed page's links give its new name, and no other link changes", () => {
+  assert.equal(
+    renameLinks(
+      "- [[Product Status]]\n- [[Product-Status|Status]]\n- [[Product Plan]]\n- [s](product/Product-Status.md#now)\n- [x](https://a.test/Product-Status)\n- [y](Product-Status)\n",
+      "Product-Status",
+      "Where-We-Are",
+    ),
+    "- [[Where We Are]]\n- [[Where We Are|Status]]\n- [[Product Plan]]\n- [s](product/Where-We-Are.md#now)\n- [x](https://a.test/Product-Status)\n- [y](Where-We-Are)\n",
+  );
+});
+
+void test("a page's name is measured as its file's, in bytes", () => {
+  assert.equal(fits("a".repeat(252)), true);
+  assert.equal(fits("a".repeat(253)), false);
+  assert.equal(fits("\u9801".repeat(84)), true);
+  assert.equal(fits("\u9801".repeat(85)), false);
+});
+
+void test("pages in formats githost doesn't show are named, images and data aren't", () => {
+  assert.deepEqual(
+    otherFormats(["Home.md", "Old.textile", "a/B.mediawiki", "x.png", "d.csv"]),
+    ["Old.textile", "a/B.mediawiki"],
   );
 });
