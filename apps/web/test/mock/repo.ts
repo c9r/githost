@@ -137,10 +137,13 @@ const refs = [
   { name: "refs/tags/v0.1", oid: oid(0x9f), peeled: null },
 ];
 
-/** Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. */
+/**
+ * Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. The
+ * first has a commit of its own, so there's something in it to propose; the rest are where main is.
+ */
 const topics = Array.from({ length: 100 }, (_, i) => ({
   name: `refs/heads/topic/${String(i).padStart(3, "0")}`,
-  oid: oid(0xa0),
+  oid: oid(i === 0 ? 0xa4 : 0xa0),
   peeled: null,
 }));
 
@@ -2196,7 +2199,7 @@ function atlasLog() {
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
-    update(s + 6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
+    update(s + 6, "refs/heads/topic/000", zero, oid(0xa4), ADA, "push", t - H),
     update(
       s + 5,
       "refs/reviews/3",
