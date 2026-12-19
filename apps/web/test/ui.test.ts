@@ -5707,6 +5707,35 @@ void describe("server rendering", () => {
       decodeURIComponent(
         (r.headers.get("location") ?? "").replaceAll("+", " "),
       );
+    // An invitation waiting shows on the viewer's organizations, with who sent it and a way to answer.
+    const orgs = await (
+      await fetch(`${base}/orgs`, { headers: { cookie } })
+    ).text();
+    assert.match(orgs, /grace<\/a> invited you as an owner/);
+    assert.match(orgs, /href="\/orgs\/acceptance\/invitation"/);
+    // Accepting her own leads to the organization's page, which says she's in.
+    const joined = await fetch(`${base}/orgs/acceptance/invitation`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "accept", id: "21", invitee: "ada" }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    const joinedStamp = /githost_flash=([^;]*)/.exec(
+      joined.headers.get("set-cookie") ?? "",
+    )?.[1];
+    const opened = await (
+      await fetch(new URL(joined.headers.get("location") ?? "", base), {
+        headers: { cookie: `${cookie}; githost_flash=${joinedStamp}` },
+      })
+    ).text();
+    assert.ok(
+      /You.{1,6}re now a member of acceptance\./.test(opened),
+      "the organization's page says she joined",
+    );
     const accepted = await post("accept", "8");
     assert.equal(accepted.status, 303);
     assert.match(

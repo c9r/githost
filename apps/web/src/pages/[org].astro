@@ -20,7 +20,7 @@ import { accountPath, agentPath, agentsPath, loginParam, orgAgentsPath, orgPeopl
 import { orgTabs } from "../lib/nav";
 import { orgMembers, orgRepos, readLogin } from "../lib/account/orgs";
 import { listOwned } from "../lib/account/agents";
-import { load } from "../lib/page";
+import { flash, load } from "../lib/page";
 import { exactly, withParam, type Paged } from "../lib/paging";
 import { readRepo } from "../lib/repo/read";
 import type { AccountRepo } from "../lib/users";
@@ -81,6 +81,8 @@ if (named.org === null) {
   return Astro.rewrite("/404");
 }
 const o = named.org;
+// Said once, as an invitation accepted: an organization's page is where that leads.
+const note = flash(Astro.url);
 const repos = found.repoPage;
 // An organization's profile is public, as on GitHub and as GET /api/v3/orgs/<org> answers anyone:
 // someone outside it who reads none of its repositories still sees its name, description and age.
@@ -127,6 +129,7 @@ const repoPage: Paged<AccountRepo> | null =
     {o.baseRole && <><dt>Base permissions</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
   {o.viewerRole === "owner" && !o.description && <p slot="aside" class="org-describe ink-links"><a href={`${orgSettingsPath(o.login)}#org-description`}>Say what {o.login} is</a></p>}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   {madeBaseRead && <Flash variant="success" title={`${o.name ?? o.login} is made.`} focus>Its base permissions are still Read; change them in <a href={`${orgSettingsPath(o.login)}/member-privileges`}>Member privileges</a>.</Flash>}
   <div class="stack-lg">
   {team !== null && (

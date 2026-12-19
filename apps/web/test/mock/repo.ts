@@ -4321,6 +4321,9 @@ const TENANTS: Record<
     // One that expired.
     if (method === "POST" && url.pathname === "/reach/invitations/12/accept")
       return json({ type: "expired", message: "This invitation expired" }, 410);
+    // ada's own to the organization: she joins (204).
+    if (method === "POST" && url.pathname === "/reach/invitations/21/accept")
+      return new Response(null, { status: 204 });
     // Only a person can join an organization.
     if (method === "POST" && url.pathname === "/reach/invitations/8/accept")
       return json(
@@ -4641,6 +4644,26 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/views/sources")
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    // ada is invited to acceptance, as an owner, by grace.
+    if (method === "GET" && url.pathname === "/views/invitations")
+      return json({
+        invitations: [
+          {
+            inviteId: 21,
+            tenantId: 1,
+            kind: "org",
+            repoId: null,
+            inviteeId: ADA,
+            invitedBy: 102,
+            role: "owner",
+            refs: null,
+            paths: null,
+            createdAt: now - 2 * H,
+            expiresAt: now + 100 * H,
+          },
+        ],
+        cursor: null,
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
