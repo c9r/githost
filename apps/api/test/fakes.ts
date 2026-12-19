@@ -28,6 +28,7 @@ import type {
   accountsByLoginsQuery,
   agentsByIdsQuery,
   agentsByLoginsQuery,
+  inOwnTreeQuery,
   repoByNameQuery,
   repoTenantQuery,
   reposByIdsQuery,
@@ -2659,7 +2660,13 @@ async function fakeTenant(
           status: 200,
           body: {
             grants: [
-              { accountId: 101, role: "admin", refs: null, paths: null },
+              {
+                accountId: 101,
+                role: "admin",
+                refs: null,
+                paths: null,
+                giverRoot: null,
+              },
             ],
             next: null,
           } satisfies Reach.GrantsAnswer,
@@ -2673,8 +2680,16 @@ async function fakeTenant(
                 role: "write",
                 refs: ["refs/heads/bot/**"],
                 paths: ["docs"],
+                // Given by its own tree's first agent: itself.
+                giverRoot: SCOUT_ID,
               },
-              { accountId: 9999, role: "read", refs: null, paths: null },
+              {
+                accountId: 9999,
+                role: "read",
+                refs: null,
+                paths: null,
+                giverRoot: null,
+              },
             ],
             next: 9999,
           } satisfies Reach.GrantsAnswer,
@@ -4566,8 +4581,9 @@ function fakeIssues(s: Sent): Answer | undefined {
       status: 200,
       body: {
         items: [{ ...issue, number: 2, parent: 1 }],
+        order: [{ repoId: null, number: 2 }],
         next: null,
-      } satisfies Repo.Page<Issues.Val>,
+      } satisfies Issues.SubIssuePage,
     };
   if (
     /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
@@ -4938,6 +4954,16 @@ function directoryRows(
       return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
+  // inOwnTreeQuery: no agent here was made by an agent, so an agent's own tree above it is itself.
+  if (sql.startsWith("WITH RECURSIVE p (agent, root)"))
+    return jsonParam(params).flatMap((pair: unknown) => {
+      if (!Array.isArray(pair)) return [];
+      const agent: unknown = pair[0];
+      const root: unknown = pair[1];
+      return typeof agent === "number" && agent === root
+        ? [{ agent, root } satisfies RowOf<typeof inOwnTreeQuery>]
+        : [];
+    });
   if (sql.includes("FROM json_each(?) p"))
     return jsonParam(params).flatMap((pair) => {
       if (!Array.isArray(pair)) return [];

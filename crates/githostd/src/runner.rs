@@ -564,7 +564,16 @@ pub struct Runner {
     /// The machine's state as GitHub's codespaces name it (`Starting`, `Available`,
     /// `ShuttingDown`) and since when. Shutdown and Failed are githost's to see, never said here.
     machine: Mutex<(&'static str, i64)>,
+    /// What happened that the person should hear once (a save that failed, a session that fell
+    /// asleep on a limit): said in the next report, then gone.
     warnings: Mutex<Vec<String>>,
+    /// What stands on this computer while githostd runs (a permission mode it replaced, a folder
+    /// Claude Code doesn't trust, a sandbox that can't start), a sentence each: said in every report,
+    /// so githost's page for the computer shows it until it no longer holds.
+    conditions: Mutex<Vec<String>>,
+    /// When the trust condition was last looked at again (s): while it stands, Claude Code's own
+    /// file is read again at most every TRUST_RECHECK_SECS, so trusting the folder clears it.
+    trust_checked: Mutex<i64>,
     /// Sessions asleep here that githost still takes for running (`tell_asleep`).
     untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
@@ -1327,6 +1336,26 @@ fn after_copied(copy: &[u8], copied: &[u8]) -> u64 {
 /// How long after its launch a session may take to be listed as alive.
 const LAUNCH_SECS: i64 = 5;
 
+/// How a condition that Claude Code doesn't trust the agents' folder begins.
+const NOT_TRUSTED: &str = "Claude Code doesn't trust";
+/// How often, at most, a standing trust condition is looked at again.
+const TRUST_RECHECK_SECS: i64 = 5;
+
+/// A condition as githost shows it: the person's home folder as `~`, since others who may run
+/// agents on an organization's computer read its page.
+fn homeless(said: &str) -> String {
+    home_as_tilde(said, &person_home())
+}
+
+fn home_as_tilde(said: &str, home: &Path) -> String {
+    let home = home.to_string_lossy();
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return said.to_string();
+    }
+    said.replace(&format!("{home}/"), "~/")
+}
+
 /// On a person's computer, Claude Code's tools that write files: off, so that every write goes
 /// through the shell, which the sandbox holds to the agent's folder.
 const WALLED_DENY: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
@@ -1410,6 +1439,8 @@ impl Runner {
             watched: Mutex::new(None),
             machine: Mutex::new(("Starting", now())),
             warnings: Mutex::default(),
+            conditions: Mutex::default(),
+            trust_checked: Mutex::new(0),
             untold: Mutex::default(),
             helper: Mutex::default(),
             machine_door: Mutex::default(),
@@ -2791,6 +2822,10 @@ impl Runner {
                   so the sandbox holds every write: write and edit files with your shell (a heredoc, \
                   sed, a script), inside your own folder. Reading and searching work as usual.";
         }
+        // Nobody answers a prompt here, so a tool the session isn't allowed is refused at once
+        // (`denyInsteadOfPrompting`). The person can allow it only if they hear which one.
+        p += "\nIf a tool you need is refused, say in your githost status which one and what it was \
+              for, then carry on without it where you can: the person who can allow it reads that.";
         // In a container only the home is kept across sleeps, and Claude Code's own guidance sends
         // scratch work to $CLAUDE_JOB_DIR/tmp, which isn't: agents cloned and built venvs there and
         // remade them at every wake, leaving the runner's clones unused (sh-sysdog's break-it run 3).
@@ -4942,6 +4977,7 @@ impl Runner {
     /// keepalives (MECHANISMS.md rule 3: nothing writes when nothing changed, and an idle agent
     /// costs nothing).
     fn report_if_changed(&self) {
+        self.recheck_trust();
         let keepalive = now() - *self.last_report.lock().unwrap() >= self.cfg.report_secs as i64;
         let changed = {
             let said = self.said();
@@ -4952,6 +4988,26 @@ impl Runner {
         };
         if keepalive || changed {
             self.report();
+        }
+    }
+
+    /// While the trust condition stands, whether the folder has been trusted since (`githostd
+    /// trust`, or Claude Code's own dialog): then the condition goes, and the next report says so.
+    fn recheck_trust(&self) {
+        let stands = |c: &Vec<String>| c.iter().any(|w| w.starts_with(NOT_TRUSTED));
+        if !stands(&self.conditions.lock().unwrap()) {
+            return;
+        }
+        {
+            let mut at = self.trust_checked.lock().unwrap();
+            if now() - *at < TRUST_RECHECK_SECS {
+                return;
+            }
+            *at = now();
+        }
+        let root = self.root().canonicalize().unwrap_or_else(|_| self.root());
+        if crate::trust::trusted(&crate::trust::state_file(), &root) {
+            self.conditions.lock().unwrap().retain(|w| !w.starts_with(NOT_TRUSTED));
         }
     }
 
@@ -5001,6 +5057,7 @@ impl Runner {
             "machine": { "state": mstate, "since": since * 1000, "idle_timeout_minutes": self.idle_timeout_minutes() },
             "capacity": self.cfg.capacity,
             "budgets": self.budget_plugin().is_ok(),
+            "conditions": self.conditions.lock().unwrap().clone(),
         })
     }
 
@@ -5042,7 +5099,7 @@ impl Runner {
                 ));
             }
         }
-        let body = json!({ "sessions": sessions, "machine": said["machine"], "folders": folders, "disk_free": disk::free(&self.root()), "disk_total": disk::total(&self.root()), "capacity": said["capacity"], "warnings": warnings, "budgets": said["budgets"] });
+        let body = json!({ "sessions": sessions, "machine": said["machine"], "folders": folders, "disk_free": disk::free(&self.root()), "disk_total": disk::total(&self.root()), "capacity": said["capacity"], "warnings": warnings, "budgets": said["budgets"], "conditions": said["conditions"] });
         match self.api.report(&body) {
             Ok(a) => {
                 *self.last_sent.lock().unwrap() = Some(said);
@@ -5448,20 +5505,21 @@ impl Runner {
         let root = self.root().canonicalize().unwrap_or_else(|_| self.root());
         if !crate::trust::trusted(&crate::trust::state_file(), &root) {
             let w = format!(
-                "Claude Code doesn't trust {} yet, so `claude --bg` will refuse to start sessions there: run `githostd trust`",
+                "{NOT_TRUSTED} {} yet, so `claude --bg` will refuse to start sessions there: run `githostd trust`",
                 root.display()
             );
             record(&self.home, json!({ "warning": w }));
-            self.warnings.lock().unwrap().push(w);
+            self.conditions.lock().unwrap().push(homeless(&w));
         }
         if let Some(was) = &self.claude.mode_changed_from {
             let w = format!(
                 "sessions here run in acceptEdits, not the {was} this computer was set to: on a \
                  person's own computer githostd uses acceptEdits for every session. Set \
-                 permission_mode to acceptEdits in config.json, or remove it, to stop this warning"
+                 permission_mode to acceptEdits in config.json, or remove it, and restart githostd \
+                 to stop this warning"
             );
             record(&self.home, json!({ "warning": w }));
-            self.warnings.lock().unwrap().push(w);
+            self.conditions.lock().unwrap().push(homeless(&w));
         }
         // Restored and listening: what reaches it now is answered.
         self.machine_is("Available");
@@ -5469,7 +5527,7 @@ impl Runner {
         if let Err(w) = self.check_sandbox() {
             eprintln!("githostd: {w}");
             record(&self.home, json!({ "warning": w }));
-            self.warnings.lock().unwrap().push(w);
+            self.conditions.lock().unwrap().push(homeless(&w));
         }
         self.tick();
         let me = self.clone();
@@ -6794,6 +6852,19 @@ mod tests {
         std::fs::write(&p, [ask, answered, said, ask, after, ask, ask].join("\n")).unwrap();
         assert_eq!(unanswered(&p), 3);
         assert_eq!(unanswered(Path::new("/nowhere")), 0);
+    }
+
+    #[test]
+    fn a_condition_shows_the_persons_home_as_a_tilde_and_nothing_else() {
+        let home = Path::new("/h/ada");
+        assert_eq!(
+            home_as_tilde("Claude Code doesn't trust /h/ada/.githostd/agents yet", home),
+            "Claude Code doesn't trust ~/.githostd/agents yet"
+        );
+        // Another folder that only begins with the same letters isn't the home.
+        assert_eq!(home_as_tilde("in /h/adam/x", home), "in /h/adam/x");
+        assert_eq!(home_as_tilde("in /h/ada/x", Path::new("/h/ada/")), "in ~/x");
+        assert_eq!(home_as_tilde("in /x", Path::new("")), "in /x");
     }
 
     #[test]

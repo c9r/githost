@@ -3290,6 +3290,60 @@ jobs:
     }
   });
   await check(
+    "forks: a fork says what it was forked from; its parent's forks page to a reader; a reader syncs nothing",
+    async () => {
+      // The fork (an earlier check), with ada invited to read it.
+      await searchable();
+      // It says what it was forked from, the parent lists it, and someone who may only read it is
+      // offered no sync.
+      for (const path of [
+        "/acceptance-agents/atlas-fork",
+        "/acceptance-agents/atlas-fork/tree",
+      ]) {
+        const r = await b.get(path);
+        expect(
+          /forked from <a[^>]*href="\/acceptance\/atlas"/.test(r.html),
+          `${path}: forked from acceptance/atlas`,
+        );
+        expect(!r.html.includes("Sync fork"), `${path}: a reader syncs`);
+      }
+      // A private fork is listed to its owner and maker only (forks-sql's selectForks), so ada, who
+      // reads it by invitation, gets the parent's page without it; critic, who made it, is listed it
+      // by the read the page makes (rest's listForks).
+      const page = await b.get("/acceptance/atlas/forks");
+      expect(
+        page.status === 200 && page.html.includes("No forks you can see"),
+        `the parent's forks page, to a reader: ${page.status} ${
+          /<main[\s\S]*?<\/main>/
+            .exec(page.html)?.[0]
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 300) ?? "no main"
+        }`,
+      );
+      const forks = await audit("/acceptance/atlas/forks", page.html);
+      expect(forks.length === 0, `forks: axe ${JSON.stringify(forks)}`);
+      const made = await api<{ full_name: string }[]>(
+        "GET",
+        "/api/v3/repos/acceptance/atlas/forks",
+        { auth: `Bearer ${critic.token}` },
+      );
+      expect(
+        made.some((x) => x.full_name === "acceptance-agents/atlas-fork"),
+        `the parent lists its fork to its maker: ${JSON.stringify(made.map((x) => x.full_name))}`,
+      );
+      const sync = await b.post("/acceptance-agents/atlas-fork/sync", {
+        branch: "main",
+        back: "/acceptance-agents/atlas-fork",
+      });
+      expect(
+        sync.status === 303 && (sync.location ?? "").includes("failed="),
+        `a reader's sync is refused: ${sync.status} ${sync.location}`,
+      );
+    },
+  );
+
+  await check(
     "search: Code results with highlighted matches once the default branch is indexed, axe-clean",
     async () => {
       await searchable();
@@ -3874,6 +3928,19 @@ jobs:
         "Add a required check",
       ])
         expect(r.html.includes(t), `rule page: missing "${t}"`);
+      // The API's link to a ruleset opens that rule's page, for anyone who reads the repository.
+      const sets = await api<{ _links: { html: { href: string } } }[]>(
+        "GET",
+        "/api/v3/repos/acceptance/atlas/rulesets",
+      );
+      const at = new URL(sets[0]?._links.html.href ?? BASE).pathname;
+      const rule = await b.get(at);
+      expect(
+        rule.status === 200 && rule.html.includes("has to pass"),
+        `a ruleset's link: ${at} ${rule.status}`,
+      );
+      const rv = await audit(at, rule.html);
+      expect(rv.length === 0, rv.join("\n    "));
       const v = await audit("/acceptance/atlas/settings/branches/main", r.html);
       expect(v.length === 0, `rule page: ${v.join("\n    ")}`);
     },
@@ -13345,9 +13412,9 @@ jobs:
         "query{viewer{id}}",
       );
       const mine = await gql<{
-        createProjectV2: { projectV2: { number: number } };
+        createProjectV2: { projectV2: { id: string; number: number } };
       }>(
-        `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Reading list"}){projectV2{number}}}`,
+        `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Reading list"}){projectV2{id number}}}`,
       );
       const home = `/users/ada/projects/${mine.createProjectV2.projectV2.number}`;
       const to = await b.get(home);
@@ -13369,6 +13436,25 @@ jobs:
       const choose = await b.get(`${home}/views/1/add`);
       expect(choose.status === 200, `${home}/views/1/add: ${choose.status}`);
       inBudget(`${home}/views/1/add`, choose);
+      // Its archive, with an item in it: the directory's number and one page of items, as an org's.
+      const projectId = JSON.stringify(mine.createProjectV2.projectV2.id);
+      const draft = await gql<{
+        addProjectV2DraftIssue: { projectItem: { id: string } };
+      }>(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${projectId},title:"Finish the field guide"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{archiveProjectV2Item(input:{projectId:${projectId},itemId:${JSON.stringify(draft.addProjectV2DraftIssue.projectItem.id)}}){item{id}}}`,
+      );
+      const archived = await b.get(`${home}/archive`);
+      expect(
+        archived.status === 200 &&
+          shows(archived.html, "Finish the field guide"),
+        `${home}/archive: ${archived.status}`,
+      );
+      inBudget(`${home}/archive`, archived);
+      v = await audit(`${home}/archive`, archived.html);
+      expect(v.length === 0, v.join("\n    "));
     },
   );
 
@@ -14641,6 +14727,11 @@ jobs:
           asks.status === 303 && (asks.location ?? "").startsWith("/signin"),
           `${end} for a visitor: ${asks.status}`,
         );
+        // The subrequest audit asks each URL again, signed in, after its worst-case data: ask it
+        // signed in now too, so what it's held to is the page's own count and not a visitor's
+        // redirect, which makes no calls.
+        const member = await b.get(`${list}/${zebra}/${end}`);
+        expect(member.status === 200, `${end} for ada: ${member.status}`);
       }
       // Made private, it's gone from a visitor's next request.
       const { organization: held } = await gql<{
