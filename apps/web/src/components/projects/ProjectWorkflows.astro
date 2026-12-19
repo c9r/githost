@@ -149,7 +149,7 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
 </Layout>
 <style>
   .pjw { max-width: 48rem; }
-  .pjw-flash { margin-bottom: var(--space-4); }
+  :global(.pjw-flash) { margin-bottom: var(--space-4); }
   .pjw-list { list-style: none; margin: 0; padding: 0; }
   .pjw-item form { margin: 0; }
   .pjw-body { display: grid; gap: var(--space-2); }

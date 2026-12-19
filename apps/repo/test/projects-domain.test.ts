@@ -1463,6 +1463,11 @@ describe("its items follow their issues", () => {
       await texts(await sealOf(MEMBER), item.itemId, draft.itemId),
     ).toEqual({ status: 200, body: { texts: [] } });
     expect((await texts(await sealOf(STRANGER), item.itemId)).status).toBe(404);
+    // Nor is the issue in a member's chart, which says one item is left out.
+    const drawn = await ok(
+      call<Projects.Insights>(P, await sealOf(MEMBER), "GET", "/insights"),
+    );
+    expect([drawn.total, drawn.unread]).toEqual([1, 1]);
 
     // A token says what it says of the repository itself: without Issues, no issue's text.
     const token = async (scopes: Record<string, "read">) =>

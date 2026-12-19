@@ -2771,6 +2771,10 @@ async function insights(
   };
   const { number: _n, ...save } = drawn;
   checkChart(fields, save);
+  // One the caller can't read has no values to them: counted, it would stand under "No Status".
+  const items = live
+    .map((i) => seen(readable, i))
+    .filter((i) => i.content.type !== "Redacted");
   return {
     project,
     fields,
@@ -2780,10 +2784,11 @@ async function insights(
     ...ProjectsGrid.chart({
       fields,
       chart: drawn,
-      items: live.map((i) => seen(readable, i)),
+      items,
       callerLogin: ctx.caller?.login,
       now: ctx.now,
     }),
+    unread: live.length - items.length,
   };
 }
 

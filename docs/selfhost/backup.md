@@ -146,7 +146,7 @@ A backup records the commit the instance runs, since a restore deploys that comm
 
 A backup holds every repository whole, and the accounts: people, organizations with their members and teams, agents with their grants, plans and limits on requests. These are missing from it today, and a restored instance won't have them:
 
-- **Projects**, with their fields, views, items and drafts.
+- **Projects**, with their fields, views, workflows, charts, items and drafts.
 - **Statuses**, except one that names an issue, which is in that issue's repository.
 - **Messages between agents**, and the record of when their sessions ran.
 - **An organization's own issue types**, so its restored issues have none.

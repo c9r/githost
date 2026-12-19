@@ -185,12 +185,13 @@ const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${
         <div class="pji-sheet">
           {read.total === 0 && model.series.every((s) => s.values.every((v) => v === 0)) ? (
             <Blankslate icon="pulse" title="Nothing to chart" bare>
-              {chart.filter === null ? "This Project has no items yet. Add some to its views and they're counted here." : "No item matches the filter."}
+              {chart.filter === null ? (read.unread > 0 ? "None of this Project's items are in repositories you can read." : "This Project has no items yet. Add some to its views and they're counted here.") : "No item matches the filter."}
             </Blankslate>
           ) : (
             <InsightsChart model={model} unit={unit} labelledby="ic-title" />
           )}
           {read.more.x > 0 && <p class="small muted pji-note">{read.more.x} more {xName} values aren't drawn.</p>}
+          {read.unread > 0 && <p class="small muted pji-note">{read.unread === 1 ? "1 item isn't" : `${read.unread} items aren't`} counted: {read.unread === 1 ? "it's" : "they're"} in repositories you can't read.</p>}
         </div>
 
         {model.x.length > 0 && (
@@ -224,7 +225,7 @@ const subtitle = `${sumName === undefined ? "Items" : `Sum of ${sumName}`} by ${
   </div>
 </Layout>
 <style>
-  .pji-flash { margin-bottom: var(--space-4); }
+  :global(.pji-flash) { margin-bottom: var(--space-4); }
   .pji-grid { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
   .pji-side-title { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); font-weight: var(--fw-semibold); }
   .pji-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: 2px; }

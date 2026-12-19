@@ -613,6 +613,8 @@ type Insights = Framed & {
   /** X values or groups past MAX_CHART_KEYS, left out. */
   readonly more: { readonly x: number; readonly groups: number };
   readonly total: number;
+  /** Items in repositories the caller doesn't read: in no count, and said beside the chart. */
+  readonly unread: number;
   readonly filterErrors: readonly FilterError[];
 };
 
