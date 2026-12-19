@@ -118,7 +118,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   <li class="ev" id={chunk === "first" ? "timeline-chunk" : `event-${e.id}`} data-more-chunk={chunk ? "" : undefined} tabindex={chunk === "first" ? -1 : undefined}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text ink-links">
-      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} /> : !bare && <span>{byHost ? "githost" : "Someone"}</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} via={e.via ?? undefined} /> : !bare && <span>{byHost ? "githost" : "Someone"}</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (self(e.assignee) ? (from !== undefined ? <>took this on</> : <>self-assigned this</>) : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} saidFor={said(e.assignee)} /></>)}
@@ -135,6 +135,14 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "blocked_by_removed" && e.related && <>marked this as no longer blocked by <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "blocking_added" && e.related && <>marked this as blocking <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "blocking_removed" && e.related && <>marked this as no longer blocking <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
+      {ev === "sub_issue_added" && e.elsewhere && <>added an issue in another repository as a sub-issue</>}
+      {ev === "sub_issue_removed" && e.elsewhere && <>removed a sub-issue in another repository</>}
+      {ev === "parent_issue_added" && e.elsewhere && <>made this a sub-issue of an issue in another repository</>}
+      {ev === "parent_issue_removed" && e.elsewhere && <>removed this as a sub-issue of an issue in another repository</>}
+      {ev === "blocked_by_added" && e.elsewhere && <>marked this as blocked by an issue in another repository</>}
+      {ev === "blocked_by_removed" && e.elsewhere && <>marked this as no longer blocked by an issue in another repository</>}
+      {ev === "blocking_added" && e.elsewhere && <>marked this as blocking an issue in another repository</>}
+      {ev === "blocking_removed" && e.elsewhere && <>marked this as no longer blocking an issue in another repository</>}
       {ev === "issue_type_added" && e.issue_type && <>added the <strong>{e.issue_type.name}</strong> type</>}
       {ev === "issue_type_changed" && e.issue_type && <>changed the type from <strong>{e.issue_type.from}</strong> to <strong>{e.issue_type.name}</strong></>}
       {ev === "issue_type_removed" && e.issue_type && <>removed the <strong>{e.issue_type.from ?? "issue"}</strong> type</>}

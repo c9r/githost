@@ -179,6 +179,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "GET",
+    path: "/apps/:appId",
+    accepts: [service(["api"], "apps")],
+    subrequests: 0,
+    // One token, by its app id's index (CredentialSql.selectByAppId).
+    rows: { read: 10, written: 0 },
+    summary:
+      "A person's named token as GitHub's app, by the random app id its acts carry (githost#112): its name, to api for whoever holds its slug; a 404 for an id no token shows as a program's, the same as one no token has.",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
     path: "/tokens",
     accepts: [principal],
     subrequests: 2,
@@ -771,6 +782,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Forget the key; its agents' next call to Claude is refused: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "GET",
+    path: "/claude",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Whether this instance runs agents in its containers and, with ?agent=, whether that agent could run there now: the person itself, or an org member (whichMembers, 1), and the account's keys object (1), which says only whether a Claude credential is kept for it. An old Claude key kept here counts as one.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "claude",
@@ -1649,7 +1670,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth", "repo"], "leaked")],
     subrequests: 1,
     summary:
-      "{hashes: [≤32 SHA-256 hex], where}: end each live credential of this account they name (a personal token, a web session, an agent's session token), found leaked (a transcript, a write a repository would publish), and tell its people by notice. S(auth|repo, leaked) for this account. Credential.LeakedResult {revoked, unknown}; an agent's grant change reaches its home Tenant (1).",
+      "{hashes: [≤32 SHA-256 hex], where}: end each live credential of this account they name (a personal token, a web session, an agent's session token, a connector token, whose connection ends), found leaked (a transcript, a write a repository would publish), and tell its people by notice. S(auth|repo, leaked) for this account. Credential.LeakedResult {revoked, unknown}; an agent's grant change reaches its home Tenant (1).",
   },
   {
     aspect: "credential",

@@ -2486,6 +2486,15 @@ export class RepoDomain {
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
+    if (url.pathname === "/ci/secrets/public-key")
+      return secretsAnswer("GET", "/public-key");
+    if (url.pathname.startsWith("/ci/secrets"))
+      return secretsAnswer(request.method, url.pathname.slice("/ci".length));
+    if (url.pathname.startsWith("/codespaces/"))
+      return secretsAnswer(
+        request.method,
+        url.pathname.slice("/codespaces".length),
+      );
     if (url.pathname.startsWith("/ci/")) {
       const ci = ciAnswer(url);
       if (ci !== undefined) return ci;
@@ -4461,6 +4470,29 @@ const TENANTS: Record<
     agent: boolean,
   ) => Response | undefined
 > = {
+  // orchard, which nobody runs: grace is named its owner; hopper has been since the page was drawn.
+  t121: (method, url) => {
+    if (method !== "PUT" || !url.pathname.startsWith("/reach/owners/"))
+      return undefined;
+    const accountId = Number(url.pathname.split("/").at(-1));
+    if (accountId === 103)
+      return json(
+        {
+          type: "has-owner",
+          message: "An owner of this organization can act",
+        },
+        409,
+      );
+    if (accountId === 120)
+      return json(
+        {
+          type: "not-a-user",
+          message: "An owner is a person whose account is live",
+        },
+        422,
+      );
+    return json({ accountId, role: "owner", state: "active" });
+  },
   t1: (method, url, body, agent) => {
     // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
     // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
@@ -5230,6 +5262,8 @@ const TENANTS: Record<
         toKind: received ? "agent" : "user",
         text,
         session: "s2",
+        // The person's older note came through a program of theirs (githost#112).
+        via: id === "m1" ? "agent-programs" : null,
         steering: received,
         heard:
           received && heard
@@ -5941,6 +5975,54 @@ export class InboxDomain {
   }
 }
 /** A Project (repo's ProjectDomain, 842e0f706): none here, so every read answers 404. */
+/** The secrets every level has: DEPLOY_TOKEN, held back to one host, and NPM_TOKEN in the environment. */
+const secretsKept = [
+  { name: "DEPLOY_TOKEN", place: { hosts: ["api.cloudflare.com"] } },
+  { name: "NPM_TOKEN", place: null },
+].map((x, i) => ({
+  createdAt: now - 9 * H,
+  updatedAt: now - (i + 1) * H,
+  updatedBy: 101,
+  version: 1,
+  visibility: "selected",
+  selectedCount: 1,
+  agents: i === 0 ? "selected" : "all",
+  selectedAgentsCount: i === 0 ? 1 : 0,
+  ...x,
+}));
+/** A level's secrets, at `path` past its own prefix: `/public-key`, `/secrets[/NAME[/repositories|/agents]]`. */
+function secretsAnswer(method: string, path: string): Response {
+  const [, at, name, rest] = path.split("/");
+  if (at === "public-key")
+    return json({
+      keyId: "1",
+      key: "L6x5Zh8bH3kq0mF7uQWJx2nV4yT9cRgPdEoKsA1iBlU=",
+    });
+  if (name === undefined)
+    return json({ totalCount: secretsKept.length, secrets: secretsKept });
+  if (method === "PUT") return json({ created: true, secret: secretsKept[1] });
+  if (method === "DELETE") return new Response(null, { status: 204 });
+  const secret = secretsKept.find((x) => x.name === name);
+  if (secret === undefined)
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  if (rest === "repositories") return json({ totalCount: 1, repoIds: [7] });
+  if (rest === "agents")
+    return json({ totalCount: 1, agentIds: [2 ** 40 + 1] });
+  return json(secret);
+}
+
+/** The keys object of a person or an organization, for a caller auth gave a claim. */
+export class KeysDomain {
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("authorization") !== "Bearer codespaces-claim")
+      return json({ type: "claims-invalid", message: "no claim" }, 403);
+    return secretsAnswer(
+      request.method,
+      new URL(request.url).pathname.slice("/codespaces".length),
+    );
+  }
+}
+
 export class ProjectDomain {
   async fetch(): Promise<Response> {
     return json({ type: "not-found", message: "Not Found" }, 404);

@@ -866,6 +866,7 @@ export {
   closeQueue,
   listAllowed,
   containerAgentOf,
+  credentialFor,
   getRunner,
   leaveRunner,
   listRunners,

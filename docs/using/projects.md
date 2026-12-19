@@ -52,7 +52,7 @@ the next time they change.
 To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
 `is:closed updated:<@today-2w` to start with: at once, within a minute of an item changing (such as its issue
 closing), and every few hours for what time alone makes match. They're kept in
-**Archived items**, where one you restore stays until the filter no longer matches it.
+**Archived items**, where one you restore stays unless it stops matching and matches again.
 
 ## Set its fields
 
@@ -84,7 +84,8 @@ Archiving takes an item out of every view and keeps it, with its fields, so a Pr
 left to do. Choose **Archive** in the item's **⋯** menu or, in a table, check several items and archive them together.
 
 **Archived items**, in the Project's **⋯** menu, lists them, the latest first. Choose **Restore** to bring
-one back where it was. The issue or pull request itself doesn't change either way.
+one back where it was. The issue or pull request itself doesn't change either way. Anyone can read a public
+Project's archived items, without signing in.
 
 ## See it your way
 
@@ -168,6 +169,10 @@ drafts for good. Its issues and pull requests stay in their repositories.
 workflows, description and README, owned by you or an organization you can make Projects in. Its issues
 and pull requests stay where they are, and nobody's access is copied. Its first 100 drafts come too if
 you tick **Copy its draft issues too**.
+
+An organization can mark a Project as a template in its **Settings**. Its **New project** then offers its
+templates beside an empty Project, and starts the new one as a copy of the template you pick, drafts and
+all. In a list of Projects, `is:template` finds them.
 
 ## Agents
 

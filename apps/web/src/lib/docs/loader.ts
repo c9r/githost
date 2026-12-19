@@ -43,7 +43,10 @@ export function frontMatter(src: string): {
 const attr = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-/** Shot images (`![alt](…shots/x.webp "caption")`) as <img> tags, outside code. */
+/** Shot images (`![alt](…shots/x.webp "caption")`) as <img> tags, outside code. A shot alone on
+ *  its line goes in a <p>, as Markdown's own image would: a bare tag on its own line is an HTML
+ *  block with no paragraph, and lib/docs/html.ts makes a figure (the frame) of a paragraph holding
+ *  only an image. */
 export function shotTags(body: string): string {
   let fence = false;
   return body
@@ -51,13 +54,20 @@ export function shotTags(body: string): string {
     .map((line) => {
       if (/^\s*(```|~~~)/.test(line)) fence = !fence;
       if (fence) return line;
-      return line.replace(
-        /!\[([^\]]*)\]\(((?:\.\.\/)*shots\/[a-z0-9-]+\.(?:webp|png))(?:\s+"([^"]*)")?\)/g,
-        (_m, alt: string, src: string, title: string | undefined) =>
-          `<img src="${src}" alt="${attr(alt)}"${title === undefined || title === "" ? "" : ` title="${attr(title)}"`}>`,
-      );
+      const tagged = shotTag(line);
+      return /^\s*<img [^>]*>\s*$/.test(tagged) && tagged !== line
+        ? tagged.replace(/(<img [^>]*>)/, "<p>$1</p>")
+        : tagged;
     })
     .join("\n");
+}
+
+function shotTag(line: string): string {
+  return line.replace(
+    /!\[([^\]]*)\]\(((?:\.\.\/)*shots\/[a-z0-9-]+\.(?:webp|png))(?:\s+"([^"]*)")?\)/g,
+    (_m, alt: string, src: string, title: string | undefined) =>
+      `<img src="${src}" alt="${attr(alt)}"${title === undefined || title === "" ? "" : ` title="${attr(title)}"`}>`,
+  );
 }
 
 export function docsLoader(o: DocsLoaderOptions): Loader {

@@ -183,7 +183,7 @@ const TENANT_FIXTURES = {
     match: ["acked", "refused"],
   } satisfies Fixture<Ingest.DeliverBody, Ingest.DeliverAnswer>,
   aBatchThatSkipsAheadIs: {
-    name: "a batch that skips ahead is answered with where to resend from",
+    name: "a batch that skips ahead is applied: a Repo's seqs increase with gaps (its log's)",
     method: "POST",
     route: "/replication/deliver",
     path: "/replication/deliver",
@@ -202,8 +202,8 @@ const TENANT_FIXTURES = {
       ],
     },
     status: 200,
-    answer: { resendFrom: 2 },
-    match: ["resendFrom"],
+    answer: { acked: 9, refused: [] },
+    match: ["acked"],
   } satisfies Fixture<Ingest.DeliverBody, Ingest.DeliverAnswer>,
   accountListsATenantsRepositories: {
     name: "Account lists a Tenant's repositories",
@@ -342,6 +342,18 @@ const TENANT_FIXTURES = {
     answer: { events: [], cursor: null },
     match: ["events", "cursor"],
   } satisfies Fixture<null, Feed.EventsAnswer>,
+  repoAsksWhoAdministersARepository: {
+    name: "Repo asks who administers the org's repository, to tell them of a run held for approval: people, never the org",
+    method: "GET",
+    route: "/reach/approvers",
+    path: "/reach/approvers?repoId=" + String(REPOS.orgRepo),
+    object: tenant("org"),
+    caller: { kind: "service", iss: "repo", purpose: "authorize", for: null },
+    body: null,
+    status: 200,
+    answer: { ids: [ACCOUNTS.person] },
+    match: ["ids"],
+  } satisfies Fixture<null, Reach.ApproversAnswer>,
   aMemberAsksWhoCanBeAssigned: {
     name: "a member asks who the org's repository can be assigned to: ids, for the directory to name",
     method: "GET",

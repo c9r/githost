@@ -681,6 +681,9 @@ importers:
       '@fontsource/red-hat-text':
         specifier: 'catalog:'
         version: 5.3.1
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 2.5.0
       '@xterm/addon-fit':
         specifier: 'catalog:'
         version: 0.11.0
@@ -705,6 +708,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      tweetnacl:
+        specifier: 'catalog:'
+        version: 1.0.3
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261211.1

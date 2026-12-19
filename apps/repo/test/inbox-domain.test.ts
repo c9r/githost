@@ -54,6 +54,7 @@ import { noGrant } from "../src/tenant/reach/reach-grant.ts";
 import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = ACCOUNTS;
 
@@ -1016,6 +1017,75 @@ describe("the Inbox's edge", () => {
     ]);
   });
 
+  it("says which of a person's messages a program sent through their token, at the line and the home (githost#112)", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const name = await fresh("agent");
+    fake.recorded = [];
+    fake.recordFails = null;
+    const sendAs = async (
+      credential: Principal["credential"],
+      text: string,
+    ): Promise<void> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { ...principal("person"), credential },
+      });
+      const res = await stubOf(name).fetch("https://inbox.local/messages", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text, repoId: null }),
+      });
+      expect(res.status, await res.text()).toBe(201);
+    };
+    await sendAs(
+      { kind: "token", id: "t-1", expiresAt: null, via: "agent-programs" },
+      "Keep the sandbox.",
+    );
+    await sendAs({ kind: "signed-in" }, "Drop the sandbox.");
+    await settle(name, 2 * 60_000);
+    expect(
+      fake.recorded.flatMap((r) =>
+        r.body.messages.map((m) => [m.text, m.fromId, m.via]),
+      ),
+    ).toEqual([
+      ["Keep the sandbox.", A.person, "agent-programs"],
+      ["Drop the sandbox.", A.person, null],
+    ]);
+    const seal = await sealFor(as("agent"));
+    const res = await stubOf(name).fetch(
+      "https://inbox.local/deliveries/take",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + (seal ?? "") },
+      },
+    );
+    expect(res.status).toBe(200);
+    const taken = await res.json<{
+      delivery: { threads: readonly Inbox.Thread[] };
+    }>();
+    const byText = new Map(
+      taken.delivery.threads.map((t) => [t.text, t.actor] as const),
+    );
+    expect(byText.get("Keep the sandbox.")).toMatchObject({
+      accountId: A.person,
+      via: "agent-programs",
+    });
+    expect(byText.get("Drop the sandbox.")).toMatchObject({
+      accountId: A.person,
+    });
+    expect(byText.get("Drop the sandbox.")).not.toHaveProperty("via");
+  });
+
   it("tells a message's sender when it was read, its session having taken it in, and tells no one else", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await env.directory
@@ -1636,7 +1706,7 @@ describe("a Repo's stream of notifications", () => {
       events,
     });
 
-  it("applies in order, acks a resend again without applying it twice, and answers a gap", async () => {
+  it("applies in order, acks a resend again without applying it twice, and applies past a gap", async () => {
     const name = await fresh("person");
     expect(await send(name, [item(1), item(2)])).toEqual({
       acked: 2,
@@ -1646,14 +1716,16 @@ describe("a Repo's stream of notifications", () => {
       acked: 3,
       refused: [],
     });
-    expect(await send(name, [item(6)])).toEqual({ resendFrom: 4 });
+    // A Repo numbers its items by its log, so a stream's seqs increase with gaps.
+    expect(await send(name, [item(6)])).toEqual({ acked: 6, refused: [] });
+    expect(await send(name, [item(5)])).toEqual({ acked: 6, refused: [] });
     await settle(name);
     const list = await threadsOf(name, "person");
     expect(
       list.threads
         .map((t) => t.subject.number)
         .sort((x, y) => (x ?? 0) - (y ?? 0)),
-    ).toEqual([21, 22, 23]);
+    ).toEqual([21, 22, 23, 26]);
   });
 
   it("refuses an event that isn't a delivery and acks past it", async () => {
@@ -2536,6 +2608,54 @@ describe("threads: settling, counts and reads", () => {
     ]);
   });
 
+  it("rings for a run that waits for approval, once for all its workflows, and stops once it's approved, read or not", async () => {
+    const name = await fresh("stranger");
+    const runs = (v: number, facets: Record<string, [string, string]>) =>
+      delivery(8, {
+        event: "a" + String(v),
+        reason: "approval_requested",
+        at: v * 1000,
+        state: {
+          v,
+          was: Object.fromEntries(
+            Object.entries(facets).map(([k, [was]]) => ["approval:" + k, was]),
+          ),
+          now: Object.fromEntries(
+            Object.entries(facets).map(([k, [, now]]) => [
+              "approval:" + k,
+              now,
+            ]),
+          ),
+        },
+      });
+    await deliver(name, runs(1, { ci: ["", "h1"] }));
+    await deliver(name, runs(2, { lint: ["", "h1"] }));
+    await settle(name);
+    const [t1] = (await threadsOf(name, "stranger")).threads;
+    expect(t1).toMatchObject({ reason: "approval_requested" });
+    expect(t1?.change?.items).toEqual([{ kind: "approval_requested" }]);
+    expect(await unread(name, "stranger")).toBe(1);
+    // One approved, the other still waits; both, and it waits for no one.
+    await deliver(name, runs(3, { ci: ["h1", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    await deliver(name, runs(4, { lint: ["h1", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+    // A newer push asks again; read, its approval by someone else is no news.
+    await deliver(name, runs(5, { ci: ["", "h2"] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    await ok(name, "POST", "/subjects/read", as("stranger"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 8, path: null },
+      ],
+    });
+    await deliver(name, runs(6, { ci: ["h2", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+  });
+
   describe("words edited or deleted after they were told", () => {
     const KEY = "wrote:comment:11";
     const said = (words: string): string =>
@@ -2613,6 +2733,48 @@ describe("threads: settling, counts and reads", () => {
       expect(wordsOf(gone)).toEqual([]);
       expect(await stored(name)).not.toMatch(/old secret|First new|Second new/);
       expect(await statsOf(name, "stranger")).toMatchObject({ delivered: 1 });
+    });
+
+    it("follows the sentence that named an issue: edited, edited again with nothing between, then deleted", async () => {
+      const REF = "referenced:7.2.11";
+      const ref = (words: string): string =>
+        JSON.stringify({ from: "here", number: 2, title: "Billing", words });
+      const named = (v: number, words: string | null, event: string) =>
+        delivery(6, {
+          event,
+          reason: v === 1 ? "subscribed" : null,
+          ...(v === 1 ? {} : { rewrite: true }),
+          state: {
+            v,
+            now: { [REF]: words === null ? "" : ref(words) },
+            was: { [REF]: "" },
+          },
+        });
+      const refWords = (t: Inbox.Thread | undefined): string[] =>
+        (t?.change?.items ?? []).flatMap((c) =>
+          c.kind === "referenced" && c.from === "here" ? [c.words] : [],
+        );
+      const name = await fresh("stranger");
+      await deliver(name, named(1, "#6 leaks the old secret.", "x1"));
+      await settle(name);
+      expect(refWords((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "#6 leaks the old secret.",
+      ]);
+      await deliver(name, named(4, "#6 is fine.", "n4a"));
+      // Another repository's text edited twice with no event of its own between: the same version,
+      // and the later words stand.
+      await deliver(name, named(4, "#6 is fine now.", "n4b"));
+      await settle(name);
+      const [edited] = (await threadsOf(name, "stranger")).threads;
+      expect(refWords(edited)).toEqual(["#6 is fine now."]);
+      expect(edited?.change?.text).toBe(
+        'mentioned in #2 "Billing": "#6 is fine now."',
+      );
+      // Deleted, or edited to name it no more: the line it made is taken back.
+      await deliver(name, named(5, null, "n5"));
+      await settle(name);
+      expect((await threadsOf(name, "stranger")).threads).toEqual([]);
+      expect(await stored(name)).not.toMatch(/old secret|is fine/);
     });
 
     it("writes nothing but the stream's place where none of them is held", async () => {
@@ -5559,12 +5721,8 @@ describe("what an agent's line says changed", () => {
   ): Promise<Inbox.Delivery[]> {
     return withCollab((access) => {
       change(access);
-      return access.context.sql
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-          "inbox:" + String(A.agent) + "%",
-        )
-        .toArray()
+      return ReplicationOps.pending(access.context)
+        .filter((r) => r.dest === "inbox:" + String(A.agent))
         .flatMap((r) => {
           const item: unknown = JSON.parse(r.event);
           if (

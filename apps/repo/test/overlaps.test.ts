@@ -23,6 +23,7 @@ import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import {
   AGENT,
   OWNER,
@@ -895,12 +896,8 @@ function notices(
   access: Repo.ContextAccess,
   accountId: number,
 ): Inbox.Delivery[] {
-  return access.context.sql
-    .exec<{ event: string }>(
-      "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-      "inbox:" + String(accountId) + "@%",
-    )
-    .toArray()
+  return ReplicationOps.pending(access.context)
+    .filter((r) => r.dest === "inbox:" + String(accountId))
     .flatMap((r) => {
       const v = JSON.parse(r.event) as {
         type: string;
