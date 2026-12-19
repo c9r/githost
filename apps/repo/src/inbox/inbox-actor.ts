@@ -3,7 +3,7 @@
 // one per delay class waits, and the alarm's declared cost is 1 + 1 + 8 + 1 (retention's prune is 0;
 // timeline/send's is 1). A
 // retired agent's handoff (3) has no mark: each turn queues the next, and one too many finds nothing.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import * as HandoffOps from "./heir/handoff-ops.ts";
 import type * as Ctx from "./inbox-context.ts";
 import * as PushOps from "./push/push-ops.ts";
@@ -41,6 +41,8 @@ async function receiveInboxMessage(
       return TimelineOps.send(access, message);
     case "mentions/send":
       return MentionsOps.send(access, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

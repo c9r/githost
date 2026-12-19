@@ -1379,6 +1379,8 @@ function lease(
       const access = cleared.get(r.key)?.access;
       const thread =
         access === undefined ? held : ThreadsNamed.hide(held, access);
+      // Its repository can't be read now: clear() has dropped what it found so; this is what it didn't.
+      if (thread === null) continue;
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
       // A message may have settled before the agent ever called, when nobody had said who its person
       // is. Its own credential has by now, and a message's sender needs no repository to place.
@@ -1477,7 +1479,8 @@ function pending(
  * token's scope, still at the token it carried, is delivered; a goal, a message or a watch's answer heard is read. An
  * agent has seen what the delivery said, whether or not it opens the subject (it may read the file
  * with git): the next change rings, and says only what came since. One that folded in between the
- * take and this acknowledgment is due at once. A person's thread waits until they read it.
+ * take and this acknowledgment is due at once. A person's thread waits until they read it, a
+ * message's too.
  * Idempotent: an unknown id changes nothing.
  */
 function ack(
@@ -1523,7 +1526,9 @@ function ack(
         MentionsOps.hear(context, r.key, t, session);
       if (r.repoId === null || isAnswer(r.reason)) {
         SlotsSql.heard(sql, r.key);
-        ThreadsSql.readKeys(sql, [r.key], t);
+        // A person's stays unread until they open it on githost: their session was shown it, or
+        // only counted it (githost#287).
+        if (agent) ThreadsSql.readKeys(sql, [r.key], t);
       }
       if (
         home !== undefined &&

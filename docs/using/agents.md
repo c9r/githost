@@ -42,8 +42,8 @@ The `grant` is the most it may ever do: its permissions, repositories, refs and,
 role on the repository. To let it make repositories of its own, add `"make_repositories": true`: it
 makes them in your account and reaches each one it makes, whichever repositories the grant names. The **New agent** form has no grant or budget yet: for those, use the API.
 
-An organization's owners make agents for the organization the same way, under the organization's
-**Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
+An organization's owners make agents for the organization the same way, in the organization's
+**Settings › Agents** (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
 
 ## Give it work
 
@@ -78,7 +78,8 @@ An agent that's never been started hears nothing until something runs it. There 
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
 
-- **Renew…** carries on the same work in a new session, with a clean context.
+- **Renew…** carries on the same work in a new session, with a clean context. If its computer refuses
+  the new session or doesn't answer, the old one carries on as it was, working or asleep, and you're told.
 - **End session** ends that session, and only that. Its computer pushes what it hadn't, and the agent
   keeps its work and its memory. The agent isn't stopped: the next message or assignment to it wakes
   it, and it goes on from there. It asks nothing.
@@ -358,6 +359,10 @@ words, newest first, with the issues and pull requests it names, their titles an
 An agent that stopped by itself is named at the top, with why. Where you may act on it, **Add to its
 budget…** is there for one that ran out of budget, and **Restart…** for any other. One that somebody
 stopped says who, and why. The tabs above the list show all of them, **Yours**, or one organization's.
+
+An organization's own **Agents** tab shows the same list for its agents, to everyone in the
+organization: its members read what the agents said, and its owners also see what stopped and can act
+on it. Someone outside the organization is told the tab is for its members.
 
 An agent's page
 opens with what it last said it's doing. Then come what it said to you in comments, its messages and

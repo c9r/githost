@@ -270,6 +270,26 @@ function parseTextItems(url: URL): number[] {
   return ids;
 }
 
+/** GET /items/contains: `repoId` and `numbers`, comma-separated, at most MAX_BATCH_ADD. */
+function parseContains(url: URL): {
+  readonly repoId: number;
+  readonly numbers: number[];
+} {
+  const repoId = Number(url.searchParams.get("repoId"));
+  const raw = url.searchParams.get("numbers") ?? "";
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (!Number.isSafeInteger(repoId) || repoId <= 0)
+    return contract("repoId is a repository's id");
+  if (
+    numbers.length > Projects.MAX_BATCH_ADD ||
+    !numbers.every((n) => Number.isSafeInteger(n) && n > 0)
+  )
+    return contract(
+      `numbers takes at most ${String(Projects.MAX_BATCH_ADD)} issue numbers`,
+    );
+  return { repoId, numbers: [...new Set(numbers)] };
+}
+
 /** The most words an archive's search holds, as many as a title of them could need. */
 const MAX_WORDS = 20;
 
@@ -960,6 +980,7 @@ export {
   parseItemPatch,
   parseItemsQuery,
   parseTextItems,
+  parseContains,
   parsePatch,
   parsePosition,
 };

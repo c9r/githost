@@ -6,7 +6,7 @@
 // it, so the request's calls stay its own. And the stop of a revoked or retired agent's session, to its
 // runner (session/stop), and a retired agent's folder reclaimed there when no session was open to stop
 // (session/retire).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Session from "./session.ts";
 import * as SessionOps from "./session-ops.ts";
@@ -143,6 +143,8 @@ async function receiveSessionMessage(
       return await SessionOps.tellRested(access.context, message);
     case "session/retire":
       return await SessionOps.tellRetire(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

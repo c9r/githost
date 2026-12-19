@@ -246,18 +246,24 @@ void describe("threads", () => {
     });
     assert.deepEqual(t.retired_mention, { login: "bo" });
   });
-  void it("says why a thread doesn't name its repository, and links only to the reader's notifications", () => {
+  void it("says a thread's repository couldn't be checked, and links only to the reader's notifications", () => {
     const t = threadShape(
       {
         ...thread,
-        hidden: "unreadable",
-        subject: { ...thread.subject, url: "/notifications" },
+        hidden: "unchecked",
+        subject: {
+          type: thread.subject.type,
+          title: "",
+          url: "/notifications",
+        },
+        actor: null,
+        change: null,
       },
       { origin: ORIGIN, repository: null, fullName: null, people: lookup },
     );
     assert.equal(t.repository, null);
-    assert.equal(t.repository_hidden, "unreadable");
-    assert.equal(t.subject.title, thread.subject.title);
+    assert.equal(t.repository_hidden, "unchecked");
+    assert.equal(t.subject.title, "");
     assert.equal(t.subject.url, null);
     assert.equal(t.subject.html_url, ORIGIN + "/notifications");
     const named = threadShape(thread, {

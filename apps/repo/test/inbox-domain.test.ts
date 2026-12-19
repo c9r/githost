@@ -1141,6 +1141,51 @@ describe("the Inbox's edge", () => {
     await stranger.text();
   });
 
+  it("leaves a person's message unread when their session takes and acknowledges it, until they open it", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const inbox = await fresh("person");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), chain: [A.person] },
+    });
+    const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Which page first?", repoId: null }),
+    });
+    expect(res.status).toBe(201);
+    await res.text();
+    await settle(inbox);
+    const taken = (await ok(
+      inbox,
+      "POST",
+      "/deliveries/take",
+      as("person"),
+    )) as Inbox.TakeAnswer;
+    const id = taken.delivery?.deliveryId ?? "";
+    expect(id).not.toBe("");
+    await ok(inbox, "POST", "/deliveries/" + id + "/ack", as("person"));
+    await settle(inbox, 2 * 60_000);
+    const unread = async () =>
+      (await threadsOf(inbox, "person", "?all=true")).threads.find(
+        (t) => t.subject.type === "Message",
+      );
+    // Shown in their session, or only counted there: still unread on githost (githost#287).
+    const thread = await unread();
+    expect(thread?.unread).toBe(true);
+    await ok(
+      inbox,
+      "POST",
+      "/threads/" + String(thread?.threadId) + "/read",
+      as("person"),
+    );
+    expect((await unread())?.unread).toBe(false);
+  });
+
   it("keeps a message in the timeline of each agent at either end, at its home, once the home answers", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await env.directory
@@ -2062,38 +2107,56 @@ describe("threads: settling, counts and reads", () => {
       fake.roles.set(String(repoId) + ":" + String(A.person), null);
     };
 
-    it("keeps the thread and drops the repository, in the list and alone, and it can still be read and done", async () => {
+    it("leaves out a thread whose repository its reader can't read now, in the list and alone, and stops counting it", async () => {
       const name = await fresh("person");
       await tell(name, [7301, 7302]);
+      const before = (await threadsOf(name, "person")).threads;
+      const lost = before.find((t) => t.subject.title === "Issue in 7302");
+      const kept = before.find((t) => t.subject.title === "Issue in 7301");
+      if (lost === undefined || kept === undefined) throw new Error("threads");
+      expect(await unread(name, "person")).toBe(2);
       lose(7302);
-      const { threads } = await threadsOf(name, "person");
-      const lost = threads.find((t) => t.subject.title === "Issue in 7302");
-      const kept = threads.find((t) => t.subject.title === "Issue in 7301");
-      expect(kept?.repo?.repoId).toBe(7301);
-      expect(kept).not.toHaveProperty("hidden");
-      expect(lost).toMatchObject({ repo: null, hidden: "unreadable" });
-      expect(JSON.stringify(lost).replace("Issue in 7302", "")).not.toContain(
-        "7302",
+      const after = await threadsOf(name, "person", "?all=true");
+      expect(after.threads.map((t) => t.threadId)).toEqual([kept.threadId]);
+      expect(JSON.stringify(after)).not.toContain("7302");
+      const alone = await call(
+        name,
+        "GET",
+        "/threads/" + String(lost.threadId),
+        as("person"),
       );
-      const at = "/threads/" + String(lost?.threadId);
-      expect(await ok(name, "GET", at, as("person"))).toEqual(lost);
-      await ok(name, "POST", at + "/read", as("person"));
-      await ok(name, "POST", at + "/done", as("person"));
-      expect((await threadsOf(name, "person", "?all=true")).threads).toEqual([
-        kept,
-      ]);
+      expect(alone.status).toBe(404);
+      await alone.text();
+      // Done with, as a delivery would be: the count follows, and it doesn't come back.
+      expect(await unread(name, "person")).toBe(1);
+      fake.roles.set("7302:" + String(A.person), "read");
+      expect(
+        (await threadsOf(name, "person", "?all=true")).threads.map(
+          (t) => t.threadId,
+        ),
+      ).toEqual([kept.threadId]);
     });
 
-    it("says a repository couldn't be checked when its Tenant doesn't answer, and still lists", async () => {
+    it("shows a thread it couldn't check by its type alone, and asks again on the next read", async () => {
       const name = await fresh("person");
       await tell(name, [7311]);
       fake.readableThrows = true;
-      expect((await threadsOf(name, "person")).threads).toMatchObject([
-        { repo: null, hidden: "unchecked" },
+      const page = await threadsOf(name, "person");
+      expect(page.threads).toMatchObject([
+        {
+          repo: null,
+          hidden: "unchecked",
+          subject: { type: "Issue", title: "", url: "/notifications" },
+          actor: null,
+          change: null,
+        },
       ]);
+      expect(JSON.stringify(page)).not.toContain("Issue in 7311");
+      const at = "/threads/" + String(page.threads[0]?.threadId);
+      expect(await ok(name, "GET", at, as("person"))).toEqual(page.threads[0]);
       fake.readableThrows = false;
       expect((await threadsOf(name, "person")).threads).toMatchObject([
-        { repo: { repoId: 7311 } },
+        { repo: { repoId: 7311 }, subject: { title: "Issue in 7311" } },
       ]);
     });
 

@@ -212,6 +212,31 @@ async function itemTexts(
   return new Map(got.texts.map((t) => [t.itemId, t.body]));
 }
 
+/**
+ * Which of one repository's issue and pull request numbers are items in the Project, archived ones
+ * included (GET /items/contains, 1): at most MAX_BATCH_ADD. None for a repository the caller can't read.
+ */
+async function contains(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  repoId: number,
+  numbers: readonly number[],
+): Promise<readonly number[]> {
+  if (numbers.length === 0) return [];
+  const got = await (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/items/contains?repoId=" +
+        String(repoId) +
+        "&numbers=" +
+        numbers.join(","),
+    )
+  ).json<Projects.Contains>();
+  return got.numbers;
+}
+
 /** GET /archive: the archived items, the latest archived first, by words of their titles. */
 async function listArchive(
   access: Projects.ProjectAccess,
@@ -803,6 +828,7 @@ export {
   listArchive as archive,
   listItems as items,
   itemTexts as texts,
+  contains,
   moveItem,
   patchField,
   patchItem,

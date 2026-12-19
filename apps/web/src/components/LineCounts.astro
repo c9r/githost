@@ -1,0 +1,18 @@
+---
+/**
+ * Lines added and removed, as "+12 −3": a side that's zero isn't shown (none at all when both
+ * are), and each count is read aloud with what it counts. The numbers' colors are the page's
+ * `.adds` and `.dels`.
+ *
+ * @example <LineCounts adds={f.additions} dels={f.deletions} />
+ */
+interface Props {
+  adds: number | null | undefined;
+  dels: number | null | undefined;
+  /** Thousands separated ("1,980"), for totals. */
+  grouped?: boolean;
+}
+const { adds, dels, grouped = false } = Astro.props;
+const n = (v: number) => (grouped ? v.toLocaleString("en-US") : String(v));
+---
+{(adds ?? 0) > 0 && <span class="adds">+{n(adds ?? 0)}<span class="sr-only"> lines added</span></span>}{(adds ?? 0) > 0 && (dels ?? 0) > 0 && " "}{(dels ?? 0) > 0 && <span class="dels">−{n(dels ?? 0)}<span class="sr-only"> lines removed</span></span>}

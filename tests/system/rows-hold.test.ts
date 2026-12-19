@@ -4,13 +4,17 @@ import { deepStrictEqual, ok } from "node:assert/strict";
 import { describe, it } from "node:test";
 import * as Engine from "../../apps/engine/src/routes.ts";
 import {
+  type ActionCost,
   type Part,
+  actionsAboveDesign,
+  actionsOver,
   type Use,
   findCeilings,
   findGrowth,
   formatFinding,
   formatSkipped,
   holdCeilings,
+  wholeRows,
 } from "./rows.ts";
 
 /** receive-pack's declared ceiling: EngineDomain's request floor plus the route's own. */
@@ -197,6 +201,48 @@ void describe("findGrowth", () => {
       "EngineDomain POST /jobs: read 10 → 900, written 1 → 1 (pack upkeep: its jobs run when the packs call for one, not when the round says)",
       "EngineDomain POST /receive-pack: read 100 → 110, written 1 → 1, no longer grows: delete its rows.json entry (a log read)",
       "RepoDomain GET /gone: not measured this run (fixed elsewhere)",
+    ]);
+  });
+});
+
+void describe("an action held whole", () => {
+  const cost = (over: Partial<ActionCost> = {}): ActionCost => ({
+    name: "a secret's use",
+    read: 58,
+    written: 0,
+    rows: { read: 70, written: 0 },
+    ...over,
+  });
+
+  void it("sums every use it reached, on every object", () => {
+    deepStrictEqual(
+      wholeRows([
+        use({ read: 40, written: 3 }),
+        use({ class: "AccountDomain", read: 18, written: 1 }),
+      ]),
+      { read: 58, written: 4 },
+    );
+  });
+
+  void it("passes one within its ceiling, and fails one over it, either way", () => {
+    deepStrictEqual(actionsOver([cost()]), []);
+    deepStrictEqual(actionsOver([cost({ read: 71 }), cost({ written: 1 })]), [
+      "a secret's use: read 71 of 70, written 0 of 0",
+      "a secret's use: read 58 of 70, written 1 of 0",
+    ]);
+  });
+
+  void it("lists one held above the design's figure, without failing it", () => {
+    const above = cost({
+      name: "move an item",
+      read: 229,
+      written: 4,
+      rows: { read: 260, written: 6 },
+      design: { read: 10, written: 4 },
+    });
+    deepStrictEqual(actionsOver([above]), []);
+    deepStrictEqual(actionsAboveDesign([cost(), above]), [
+      "move an item: 229 R 4 W, where the design says 10 R 4 W",
     ]);
   });
 });
