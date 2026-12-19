@@ -9,7 +9,11 @@ async function getPage(
   url: URL,
 ): Promise<Response> {
   return AccountOps.json(
-    await PageOps.read(access, PageOps.parseQuery(url.searchParams)),
+    await PageOps.read(
+      access,
+      PageOps.parseQuery(url.searchParams),
+      Date.now(),
+    ),
   );
 }
 
