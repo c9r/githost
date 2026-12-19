@@ -11,7 +11,7 @@ import * as RecordTop from "../src/record/record-top.ts";
 import type * as Record_ from "../src/record/record.ts";
 import { withCollab } from "./fixtures/collab-world.ts";
 import { declared } from "./rows-of.ts";
-import issuesMigration from "../migrations/issues/0022-board-top.sql";
+import issuesMigration from "../migrations/issues/0023-board-top.sql";
 import recordMigration from "../migrations/record/0016-board-top.sql";
 
 type SqlValue = ArrayBuffer | string | number | null;
