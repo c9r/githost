@@ -29,6 +29,11 @@ export interface Config {
    * say. Upstream's when absent (apps/web/src/lib/docs/sections.ts).
    */
   sourceRepo?: string;
+  /**
+   * A scratch repository on the instance, OWNER/NAME, that the deploying agent can push to: every
+   * deploy pushes there to know that agents can work (docs/selfhost/deploy.md, "Pushes, checked").
+   */
+  checkRepo?: string;
   rateLimitNamespace?: string | number;
   /**
    * The gateway's optional settings, as Worker vars (docs/selfhost/deploy.md, "Optional
@@ -80,6 +85,14 @@ export function validHost(h: unknown): boolean {
     /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
       h,
     )
+  );
+}
+
+/** A repository's full name: OWNER/NAME, the owner possibly an agent's OWNER/AGENT. */
+export function validRepo(r: unknown): boolean {
+  return (
+    typeof r === "string" &&
+    /^[A-Za-z0-9][\w.-]*(\/[A-Za-z0-9][\w.-]*){1,2}$/.test(r)
   );
 }
 

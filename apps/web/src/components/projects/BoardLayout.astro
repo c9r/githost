@@ -21,7 +21,7 @@
  * @example <BoardLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
  */
 import type { Grid, GridCell, GridColumn, GridGroup, GridRow } from "@githost/repo/projects";
-import type { KeySet } from "../../lib/projects/moves";
+import { settable, type KeySet } from "../../lib/projects/moves";
 import { movesOf, steerOf, type Steer } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
 import { fieldsById, spansRepos } from "../../lib/projects/rows";
@@ -29,6 +29,7 @@ import { PER_CELL } from "../../lib/projects/view-href";
 import { plural } from "../../lib/format";
 import Icon from "../Icon.astro";
 import HeadingName from "./HeadingName.astro";
+import SumWords from "./SumWords.astro";
 import ItemCard from "./ItemCard.astro";
 import { paneHref } from "../../lib/projects/item-pane";
 import OptionDot from "./OptionDot.astro";
@@ -50,7 +51,10 @@ const moves = can.write ? movesOf(grid, href) : undefined;
 const steer = (g: GridGroup, cell: GridCell | undefined, r: GridRow): Steer | undefined =>
   moves === undefined || cell === undefined ? undefined : steerOf(moves, g, cell, r);
 // What a draft added in a cell starts with: its column's value and its lane's ("No <field>" is none).
+// So does the slice's value, else the new item would be out of the view it was added in.
+const sliced: KeySet[] = grid.slice === null || grid.slice.applied === null || grid.slice.applied === "none" || !settable(grid.slice.applied) ? [] : [{ fieldId: grid.slice.field, key: grid.slice.applied }];
 const presets = (c: GridColumn, g: GridGroup): KeySet[] => [
+  ...sliced,
   ...(moves?.field !== undefined && c.key !== "none" ? [{ fieldId: moves.field.fieldId, key: c.key }] : []),
   ...(moves?.lane !== undefined && g.key !== "none" ? [{ fieldId: moves.lane.fieldId, key: g.key }] : []),
 ];
@@ -84,7 +88,7 @@ const boardData =
             <p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
               {c.color !== null && <OptionDot color={c.color} />}
               <span class="pj-col-name">{c.name}</span>
-              <Count c={c} />
+              <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
             </p>
             {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
           </div>
@@ -94,7 +98,7 @@ const boardData =
         const lane = `pj-lane-${gi}`;
         return (
           <section class="pj-lane" aria-labelledby={lane}>
-            <h2 class="pj-lane-h" id={lane}><HeadingName heading={g} count={g.count} /></h2>
+            <h2 class="pj-lane-h" id={lane}><HeadingName heading={g} count={g.count} /><SumWords sums={g.sums} fields={grid.fields} /></h2>
             {shown.map((c, ci) => {
               const cell = cellOf(g.cells, c);
               const rows = cell?.rows ?? [];
@@ -140,7 +144,7 @@ const boardData =
               <h2 id={id} class="pj-col-h" title={described(c) ? (c.description ?? undefined) : undefined}>
                 {c.color !== null && <OptionDot color={c.color} />}
                 <span class="pj-col-name">{c.name}</span>
-                <Count c={c} />
+                <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
               </h2>
               {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
               {rows.length === 0 && moves === undefined ? (

@@ -15,10 +15,11 @@ GITHOST_URL=https://git.example.com GITHOST_TOKEN=<admin token> pnpm backup back
 pnpm selfhost --host git.example.com … --backup ./backups
 ```
 
-The deploy won't go over a live instance without a backup from the last 24 hours, and it checks
-every file of the one you name ([Before a deploy](deploy.md#before-a-deploy-a-recent-backup)). If
-the new version turns out wrong, deploy the version the backup records and [restore the backup onto
-it](backup.md#restore-a-whole-instance).
+The deploy checks every file of the backup you name. If that one won't do, or you name none and it
+finds none from the last 24 hours, it warns at the start and again at the end, and goes on
+([Before a deploy](deploy.md#before-a-deploy-a-recent-backup)). If the new version
+turns out wrong, deploy the version the backup records and
+[restore the backup onto it](backup.md#restore-a-whole-instance).
 
 Beyond that, the only check against what the instance ran before is this: before uploading anything,
 the plan and the deploy confirm that Cloudflare will accept each Worker's upload in turn (see

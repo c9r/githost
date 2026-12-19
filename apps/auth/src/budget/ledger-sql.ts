@@ -8,11 +8,13 @@ import type { Migration } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import migration0001 from "../../migrations/ledger/0001-ledger.sql";
+import migration0002 from "../../migrations/ledger/0002-spend-told.sql";
 import * as Ledger from "./ledger.ts";
 
 /** The ledger aspect's migrations, spread into the Domain's list. Append only. */
 const ledgerMigrations: readonly Migration[] = [
   { aspect: "ledger", version: 1, name: "ledger", sql: migration0001 },
+  { aspect: "ledger", version: 2, name: "spend-told", sql: migration0002 },
 ];
 
 const COLUMNS =
@@ -41,6 +43,58 @@ function fromRow(row: EntryRow): Ledger.Entry {
   const kind = KINDS.find((k) => k === row.kind);
   if (kind === undefined) throw new Error("a ledger entry's kind doesn't read");
   return { ...row, kind };
+}
+
+/** What the agent's home was last told of its spend, and when the queued telling is due. */
+interface SpendTold {
+  readonly toldAt: number | null;
+  readonly said: string | null;
+  readonly dueAt: number | null;
+}
+
+function selectTold(sql: SqlStorage, accountId: number): SpendTold | undefined {
+  return sql
+    .exec<{ toldAt: number | null; said: string | null; dueAt: number | null }>(
+      "SELECT toldAt, said, dueAt FROM SpendTold WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+function setTold(
+  sql: SqlStorage,
+  accountId: number,
+  toldAt: number,
+  said: string,
+): void {
+  sql.exec(
+    "INSERT INTO SpendTold (accountId, toldAt, said) VALUES (?, ?, ?) ON CONFLICT (accountId) " +
+      "DO UPDATE SET toldAt = excluded.toldAt, said = excluded.said",
+    accountId,
+    toldAt,
+    said,
+  );
+}
+
+function setToldDue(
+  sql: SqlStorage,
+  accountId: number,
+  dueAt: number | null,
+): void {
+  sql.exec(
+    "INSERT INTO SpendTold (accountId, dueAt) VALUES (?, ?) ON CONFLICT (accountId) " +
+      "DO UPDATE SET dueAt = excluded.dueAt",
+    accountId,
+    dueAt,
+  );
+}
+
+/** Forget what was told, so the next telling is said whatever it says. */
+function forgetTold(sql: SqlStorage, accountId: number): void {
+  sql.exec(
+    "UPDATE SpendTold SET toldAt = NULL, said = NULL WHERE accountId = ?",
+    accountId,
+  );
 }
 
 /** The ledger added up, with the last entry written: while that's there, the sums are the table's. */
@@ -240,6 +294,10 @@ function selectAllFrom(sql: SqlStorage, accountId: number): number[] {
 }
 
 export {
+  forgetTold,
+  selectTold,
+  setTold,
+  setToldDue,
   append,
   booksAt,
   booksOf,
