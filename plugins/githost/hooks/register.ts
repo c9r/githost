@@ -1459,6 +1459,7 @@ export class Nudge {
 export interface TurnEnd {
   /** Undefined when it has none: never set, cleared, or called done. */
   goal:
+    /** `saysDone`: it waits on an answer to what it said of its goal (done, or a new one offered). */
     | { sentence: string; url: string; version: number; saysDone: boolean }
     | undefined;
   /** What of its own is pending on githost: a review, a check, a merge, a mention. */
@@ -1492,7 +1493,9 @@ export function parseTurnEnd(x: unknown): TurnEnd | undefined {
       sentence,
       url: str(x.goal, "url") ?? "",
       version,
-      saysDone: x.goal.state === "says_done",
+      // Any state but working waits on someone's answer: "says_done" today, an offered goal next, and
+      // whatever comes after, so a new one needs no new plugin.
+      saysDone: x.goal.state !== "working",
     },
     waiting,
   };
