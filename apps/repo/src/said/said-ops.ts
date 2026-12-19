@@ -26,7 +26,7 @@ import * as SaidNamesOps from "./said-names-ops.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
-/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then who may be told of each (5). */
+/** `POST /statuses`, once can() has allowed issues:write: what it names (1 call), then who may be told of each (5). */
 async function keep(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -249,17 +249,35 @@ function issues(
   );
   const file = (path: string, issue: Said.Issue): Said.IssueNow[] => {
     const f = files.get(path);
-    return f === undefined ? [] : [{ issue, title: f.title, open: f.open }];
+    return f === undefined
+      ? []
+      : [
+          {
+            issue,
+            title: f.title,
+            isPull: false,
+            state: f.open ? "open" : "closed",
+          },
+        ];
   };
   return [
-    ...IssuesSql.selectTitles(sql, numbers).map(({ number, title, open }) => ({
+    ...IssuesSql.selectTitles(sql, numbers).map(({ number, ...now }) => ({
       issue: { number },
-      title,
-      open,
+      ...now,
     })),
     ...numbered.flatMap((f) => file(f.path, { number: f.number })),
     ...paths.flatMap((path) => file(path, { path })),
   ];
 }
 
-export { get, issues, keep, list, remove };
+export {
+  get,
+  issues,
+  keep,
+  list,
+  namesOf,
+  readerOf,
+  remove,
+  saidTo,
+  shownAmong,
+};

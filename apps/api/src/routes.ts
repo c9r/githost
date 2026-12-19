@@ -117,7 +117,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}; 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
+      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}. With wiki: true, {name}.wiki is that repository's wiki, made in it on S(api, admin): the repository from the directory's primary (1), its object's POST /wiki (1), 200 when it has one, 404 with no such repository; 422 a name ending .wiki without it. 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
   },
   {
     aspect: "admin",
@@ -1184,6 +1184,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name} (owners): 200 the team renamed, its slug from the name, its members and grants kept; a taken name 422: org-v3 patchTeam (≤3: the org from the directory, the Tenant's teamsWhich, its PUT /reach/teams/:id).",
+  },
+  {
+    aspect: "rest",
     method: "DELETE",
     path: "/api/v3/orgs/:org/teams/:team_slug",
     accepts: [raw],
@@ -1198,7 +1207,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "(owners) `{role: member, state: active}`; someone not the org's member 422 with how to add them: org-v3 putTeamMembership (≤3: one directory batch, the Tenant's teamsWhich, its PUT /reach/teams/:id/members/:id).",
+      "{role?: member} (owners): `{role: member, state: active}`; `maintainer` 422, since teams have none; someone not the org's member 422 with how to add them: org-v3 putTeamMembership (≤3: one directory batch, the Tenant's teamsWhich, its PUT /reach/teams/:id/members/:id).",
   },
   {
     aspect: "rest",
@@ -3647,7 +3656,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The repository's keys (program#364): `keys`, every key with its box still sealed and its giving to workflows; `users`, a page of their givings to agents; `used`, a page of their record of use (?after= the last page's next). Accounts by login. Live, not of the snapshot: RepoService (1), and the directory and the keys object there. 404 another part.",
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The repository's keys (program#364): `keys`, every key with its box still sealed and its giving to workflows; `users`, a page of their givings to agents; `used`, a page of their record of use; `secrets`, a page of its Codespaces secrets, each box still sealed (?after= the last page's next). Accounts by login. Live, not of the snapshot: RepoService (1), and the directory and the keys object there. 404 another part.",
   },
   {
     aspect: "rest",
@@ -3737,7 +3746,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The repository's keys (program#364): `keys`, every key with its box still sealed and its giving to workflows; `users`, a page of their givings to agents; `used`, a page of their record of use (?after= the last page's next). Accounts by login. Live, not of the snapshot: RepoService (1), and the directory and the keys object there. 404 another part. (the repository as owner%2Fname, as backup.ts names it)",
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. The repository's keys (program#364): `keys`, every key with its box still sealed and its giving to workflows; `users`, a page of their givings to agents; `used`, a page of their record of use; `secrets`, a page of its Codespaces secrets, each box still sealed (?after= the last page's next). Accounts by login. Live, not of the snapshot: RepoService (1), and the directory and the keys object there. 404 another part. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -3804,6 +3813,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/publish",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A restored repository made public, as its backup had it: RepoService (1), the directory and the Repo there. 200 {visibility}; 409 when the backup didn't have it public, its owner made it, or anyone has acted in it since; 422 a fork or a wiki.",
+  },
+  {
+    aspect: "rest",
     method: "DELETE",
     path: "/api/repos/:owner/:repo/restore/:id",
     accepts: [raw],
@@ -3818,7 +3836,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {rows}, a page of an export's keys (program#364), before the commit: `keys`, each sealed under the id the restore's manifest names; `users` and `used`, givings and the record of use of keys restored here, by login. RepoService (1), and the directory and the keys object there. {restored, skipped, dropped}: the agents dropped have no account of that login here. 409 keys-elsewhere when the repository's owner isn't the export's, keys-here when it has keys of its own.",
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {rows}, a page of an export's keys (program#364), before the commit: `keys`, each sealed under the id the restore's manifest names; `users` and `used`, givings and the record of use of keys restored here, by login; `secrets`, its Codespaces secrets, which open here as sealed there. RepoService (1), and the directory and the keys object there. {restored, skipped, dropped}: the agents dropped have no account of that login here. 409 keys-elsewhere when the repository's owner isn't the export's, keys-here or secrets-here when it has its own.",
   },
   {
     aspect: "rest",
@@ -3899,7 +3917,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {rows}, a page of an export's keys (program#364), before the commit: `keys`, each sealed under the id the restore's manifest names; `users` and `used`, givings and the record of use of keys restored here, by login. RepoService (1), and the directory and the keys object there. {restored, skipped, dropped}: the agents dropped have no account of that login here. 409 keys-elsewhere when the repository's owner isn't the export's, keys-here when it has keys of its own. (the repository as owner%2Fname, as backup.ts names it)",
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. {rows}, a page of an export's keys (program#364), before the commit: `keys`, each sealed under the id the restore's manifest names; `users` and `used`, givings and the record of use of keys restored here, by login; `secrets`, its Codespaces secrets, which open here as sealed there. RepoService (1), and the directory and the keys object there. {restored, skipped, dropped}: the agents dropped have no account of that login here. 409 keys-elsewhere when the repository's owner isn't the export's, keys-here or secrets-here when it has its own. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -4869,6 +4887,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/agents/now",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "What a repository's agents are doing: the newest each said about it in the last day, whoever spoke last first, for its Agents page; 404 while the caller may not open it. ?page=, ?per_page= (30, at most 100), of at most 100 agents. Signed out, charged to the address's own limit for this (NowLimiter) and answered from a shared copy up to 5 seconds old: whether it's public (RepoService's beacon, cached) (1), the copy (1), and on a miss the Repo's GET /agents/now (1), the names (1) and keeping it (1). Signed in, the repository (1), the same read (1) and the names (1).",
+  },
+  {
+    aspect: "rest",
     method: "DELETE",
     path: "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
     accepts: [raw],
@@ -4928,7 +4955,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `held_back` (or `where`), `agents` and selected_agent_ids: kept sealed to the engine. A new one starts as access.md §5 says (lib's personDefaults: the model login for all agents, held back; anything else for none until chosen). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories and agents checked in one directory batch (1), the keys object (1).",
+      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `held_back` (or `where`), `agents` and selected_agent_ids: kept sealed to the engine. A new one starts as access.md §5 says (lib's newSecretDefaults: the model login for all agents, held back; anything else for none until chosen). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories and agents checked in one directory batch (1), the keys object (1).",
   },
   {
     aspect: "principals",
@@ -5042,7 +5069,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{encrypted_value, key_id} or {value}, visibility, selected_repository_ids, githost's `where`: kept sealed to the engine. 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: the org's id from the directory (1), auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
+      "{encrypted_value, key_id} or {value}, visibility, selected_repository_ids, githost's `held_back`: kept sealed to the engine. A new ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN starts held back to Anthropic's API (lib's newSecretDefaults). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: the org's id from the directory (1), auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
   },
   {
     aspect: "principals",
@@ -5123,7 +5150,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{encrypted_value, key_id} or {value}, githost's `where`: kept sealed to the engine (secrets:write, a person who chose to). 201 new, 204 changed; 422 for CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON, an account's only: directory repoByName (1), the Repo (1).",
+      "{encrypted_value, key_id} or {value}, githost's `held_back`: kept sealed to the engine (codespaces-secrets:admin, a person who chose to). A new ANTHROPIC_API_KEY starts held back to Anthropic's API (lib's newSecretDefaults). 201 new, 204 changed; 422 for CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON, an account's only: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -5132,7 +5159,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Forget it (secrets:write, a person who chose to). 204: directory repoByName (1), the Repo (1).",
+      "Forget it (codespaces-secrets:admin, a person who chose to). 204: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "principals",

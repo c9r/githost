@@ -178,6 +178,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/archive",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "The archived items, the latest archived first (?first ≤ 100, ?after the last page's cursor, ?query words of a title, matched only in what the caller reads): Projects.FramedArchive. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/archive",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "Projects.ArchiveSet {items ≤ 100, archived} (a writer's): items archived, or brought back, in one write → Projects.FramedArchived, the ones it changed. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/items",
     accepts: WRITE,
@@ -341,9 +359,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/collaborators",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "updateProjectV2Collaborators (an admin's): {collaborators: [{id, login, type, role}]}, each a person's or an agent's role on this Project, or none to take it away → Projects.FramedCollaborators, every collaborator after it. A collaborator's role applies when it's higher than their standing gives. The Tenant (1).",
+      "updateProjectV2Collaborators (an admin's): {collaborators: [{id, login, type, role}]}, each a person's or an agent's role on this Project, or none to take it away → Projects.FramedCollaborators, every collaborator after it. A collaborator's role applies when it's higher than their standing gives. A retired agent's role is deleted first; a revoked one's is kept, unlisted; neither is given one (422). The Tenant (1), the directory's agents (1).",
   },
   {
     aspect: "projects",

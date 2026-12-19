@@ -19,6 +19,7 @@ import * as AuditActs from "../src/tenant/audit-acts.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
@@ -1687,6 +1688,16 @@ describe("membership", () => {
       as("person"),
       { role: "write" },
     );
+    expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
+      role: "write",
+    });
+    // Renamed, it keeps its members and its grants.
+    expect(
+      await ok(t(), "PUT", at, as("person"), {
+        slug: "makers",
+        name: "Makers",
+      }),
+    ).toMatchObject({ slug: "makers", members: 1 });
     expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
       role: "write",
     });
@@ -3884,6 +3895,38 @@ describe("roles for an Inbox's settle", () => {
     ).toEqual(roles([A.orgAgent]));
   });
 
+  it("answers an agent's role as judged, when asked: no more than its person's, and none with no person in its chain", async () => {
+    const o = tenantName("org");
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    const asked = async (chain: readonly number[], judged = true) => {
+      const { roles } = (await ok(
+        o,
+        "POST",
+        "/reach/roles",
+        repoSvc("authorize"),
+        {
+          repos: [REPOS.orgRepo],
+          accounts: [A.orgAgent],
+          chains: [{ accountId: A.orgAgent, chain }],
+          judged,
+        },
+      )) as Reach.RolesAnswer;
+      return roles.map((role) => role.role);
+    };
+    // Its own grant, unless judged; then the lowest over it and its chain.
+    expect(await asked([A.member], false)).toEqual(["admin"]);
+    expect(await asked([A.person])).toEqual(["admin"]);
+    expect(await asked([A.member])).toEqual(["read"]);
+    expect(await asked([A.stranger])).toEqual([]);
+    expect(await asked([])).toEqual([]);
+  });
+
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
     // Agents hold their owner's repositories by explicit grants (A-339).
     await ok(
@@ -4644,14 +4687,16 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       });
     await invite(A.stranger);
     await invite(A.agent);
-    // To the org too: the world's invitation declined, and stranger invited again.
+    // To the org too, as its People page invites: the world's invitation declined, and stranger
+    // invited again.
     await ok(org(), "DELETE", "/reach/invitations/1", as("stranger"));
-    await ok(org(), "POST", "/reach/invitations", as("person"), {
-      kind: "org",
-      repoId: null,
-      inviteeId: A.stranger,
-      role: "member",
-    });
+    await ok(
+      org(),
+      "PUT",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+      { role: "member" },
+    );
     // The notices wait behind what else the invitations queued.
     for (let i = 0; i < 4; i += 1) await drainOrg();
     // Each Inbox holds the line: a repository's as a slot, to settle on its own queue
@@ -12481,6 +12526,8 @@ describe("archived repositories, as the Tenant learns of them", () => {
         env.TenantDomain.getByName(t()),
         async (instance: TenantDomain, state: DurableObjectState) => {
           await state.storage.deleteAlarm();
+          // A wake holds nothing of the queue, nor of the alarm this deleted.
+          QueueSql.forget(state.storage.sql);
           Reflect.set(instance, "context", undefined);
           instance.initContext();
         },

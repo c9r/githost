@@ -870,6 +870,44 @@ describe("a Project", () => {
       call<Projects.FramedItems>(P, owner, "GET", "/items?first=1"),
     );
     expect(ownerSees.page.rows[0]?.values.length).toBeGreaterThan(0);
+    // Archived, they're hidden the same, and no search finds, or counts, what its reader can't read.
+    const all = await ok(
+      call<Projects.FramedItems>(P, owner, "GET", "/items?first=10"),
+    );
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: all.page.rows.map((r) => r.itemId),
+        archived: true,
+      }),
+    );
+    const archived = async (token: string | undefined, query: string) => {
+      const { page } = await ok(
+        call<Projects.FramedArchive>(P, token, "GET", "/archive" + query),
+      );
+      return [page.total, shown(page.rows)];
+    };
+    const readsB = await sealOf(READS_B);
+    expect(await archived(undefined, "")).toEqual([
+      2,
+      ["Redacted", "Redacted"],
+    ]);
+    expect(await archived(undefined, "?query=alpha")).toEqual([0, []]);
+    expect(await archived(readsB, "")).toEqual([2, ["Bravo task", "Redacted"]]);
+    expect(await archived(readsB, "?query=alpha")).toEqual([0, []]);
+    expect(await archived(readsB, "?query=TASK")).toEqual([1, ["Bravo task"]]);
+    expect(await archived(owner, "?query=task%20alp")).toEqual([
+      1,
+      ["Alpha task"],
+    ]);
+    // One who only reads the Project archives nothing and brings nothing back.
+    expect(
+      (
+        await call(P, readsB, "POST", "/archive", {
+          items: all.page.rows.map((r) => r.itemId),
+          archived: false,
+        })
+      ).status,
+    ).toBe(403);
   });
 });
 
@@ -1141,6 +1179,73 @@ describe("its fields and items", () => {
     expect(first.views.map((v) => v.name)).toEqual(["Board", "View 1"]);
     expect(first.page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
     expect((await call(P, owner, "GET", "/views/99/items")).status).toBe(404);
+  });
+
+  it("archives several items in one write, lists the latest archived first, and brings them back in place", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Archive");
+    const P = projectOf(p.id);
+    const ids: number[] = [];
+    for (const title of ["One", "Two", "Three", "Four"])
+      ids.push(
+        (
+          await ok(
+            call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+          )
+        ).item.itemId,
+      );
+    const [one = 0, two = 0, three = 0, four = 0] = ids;
+    const set = async (items: readonly number[], archived: boolean) =>
+      (
+        await ok(
+          call<Projects.FramedArchived>(P, owner, "POST", "/archive", {
+            items,
+            archived,
+          }),
+        )
+      ).items.map((i) => i.itemId);
+    const list = async (query: string) =>
+      (
+        await ok(
+          call<Projects.FramedArchive>(P, owner, "GET", "/archive" + query),
+        )
+      ).page;
+    const live = async () =>
+      (
+        await ok(call<Projects.FramedItems>(P, owner, "GET", "/items"))
+      ).page.rows.map((r) => r.itemId);
+
+    expect(await set([three], true)).toEqual([three]);
+    await new Promise((r) => setTimeout(r, 5));
+    // One there already, and one that isn't here, are left out of the answer.
+    expect(await set([two, one, three, 9999], true)).toEqual([one, two]);
+    expect(await live()).toEqual([four]);
+
+    // Two went together, after Three: the latest first, a page at a time.
+    const first = await list("?first=2");
+    expect(first.rows.map((r) => r.itemId)).toEqual([two, one]);
+    expect(first.total).toBe(3);
+    const rest = await list("?first=2&after=" + String(first.after));
+    expect(rest.rows.map((r) => r.itemId)).toEqual([three]);
+    expect(rest.after).toBeNull();
+
+    // Back where they were, and the directory's count with them.
+    expect(await set([three, one], false)).toEqual([one, three]);
+    expect(await live()).toEqual([one, three, four]);
+    expect((await list("")).rows.map((r) => r.itemId)).toEqual([two]);
+    const row = await projectByNumber(reads(env.directory), "p4801", p.number);
+    expect(row?.items).toBe(3);
+
+    const status = async (body: unknown) =>
+      (await call(P, owner, "POST", "/archive", body)).status;
+    expect(await status({ items: [], archived: true })).toBe(400);
+    expect(await status({ items: [one] })).toBe(400);
+    expect(
+      await status({
+        items: Array.from({ length: 101 }, (_, i) => i + 1),
+        archived: true,
+      }),
+    ).toBe(400);
   });
 
   it("drops a card in one write, says what it was, and refuses a stale one", async () => {
@@ -2551,6 +2656,68 @@ describe("a view's grid", () => {
     ]).toEqual(["grid", "table"]);
   });
 
+  it("keeps the target a roadmap was drawing when only a start is chosen, tried or saved", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4804", OWNER, "Dates one at a time");
+    const P = projectOf(p.id);
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+        title: "Pilot guide",
+      }),
+    );
+    const field = async (name: string) =>
+      (
+        await ok(
+          call<Projects.FramedField>(P, owner, "POST", "/fields", {
+            name,
+            dataType: "DATE",
+          }),
+        )
+      ).field.fieldId;
+    const target = await field("Target date");
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+        values: [{ fieldId: target, value: { date: "2026-12-20" } }],
+      }),
+    );
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Plan",
+        layout: "roadmap",
+      }),
+    );
+    const at = "/views/" + String(view.number);
+    const drawn = async (query: string) => {
+      const r = await ok(
+        call<Projects.Roadmap>(P, owner, "GET", at + "/roadmap" + query),
+      );
+      return [
+        r.applied.startField,
+        r.applied.targetField,
+        r.groups[0]?.rows[0]?.target,
+      ];
+    };
+    const dated = { date: "2026-12-20" };
+    expect(await drawn("")).toEqual([null, target, dated]);
+    const start = await field("Start date");
+    expect(await drawn("?startField=" + String(start))).toEqual([
+      start,
+      target,
+      dated,
+    ]);
+    await ok(
+      call(P, owner, "PATCH", at, {
+        roadmap: {
+          zoom: "month",
+          startField: start,
+          targetField: null,
+          markers: [],
+        },
+      }),
+    );
+    expect(await drawn("")).toEqual([start, target, dated]);
+  });
+
   it("slices a view by a field, counting each value under the filter, and sums its number fields per column, group and cell", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4803", OWNER, "Slices");
@@ -2878,6 +3045,90 @@ describe("a Project's admins (githost#133)", () => {
       organization_projects: "read",
     });
     expect(await share(await noProjects())).toBe(403);
+  });
+
+  it("deletes a retired agent's role as the list next changes, hides a revoked one's until it's restored, and gives neither one (githost#134)", async () => {
+    const MAKER = 2 ** 40 + 4815;
+    const OTHER = 2 ** 40 + 4816;
+    const seal = await orgAgent(MAKER, OWNER, {
+      organization_projects: "write",
+    });
+    const made = await ok(
+      call<Projects.ProjectVal>(
+        tenantOf(ORG),
+        await seal(),
+        "POST",
+        "/projects",
+        { title: "Made by one retired since", ownerLogin: "projorg" },
+      ),
+    );
+    await ok(
+      call(projectOf(made.id), await sealOf(OWNER), "PUT", "/collaborators", {
+        collaborators: [
+          { id: OTHER, login: "a" + String(OTHER), type: "Bot", role: "write" },
+        ],
+      }),
+    );
+    // As auth's saga copies it to the directory: MAKER retired, OTHER revoked.
+    await env.directory
+      .prepare(
+        "INSERT INTO agents (id, owner_id, name, name_lc, retired_at, revoked) VALUES (?, ?, ?, ?, ?, 0), (?, ?, ?, ?, NULL, 1)",
+      )
+      .bind(
+        MAKER,
+        ORG,
+        "maker",
+        "maker",
+        Date.now(),
+        OTHER,
+        ORG,
+        "other",
+        "other",
+      )
+      .run();
+    const put = async (collaborators: unknown[]) =>
+      call<Projects.FramedCollaborators>(
+        projectOf(made.id),
+        await sealOf(OWNER),
+        "PUT",
+        "/collaborators",
+        { collaborators },
+      );
+    // Giving one a role is refused, and nothing changes.
+    expect(
+      (
+        await put([
+          { id: MAKER, login: "a" + String(MAKER), type: "Bot", role: "read" },
+        ])
+      ).status,
+    ).toBe(422);
+    // The next change deletes the retired one's, an act by nobody saying why, and hides the revoked one's.
+    const after = await ok(
+      put([{ id: STRANGER, login: "p4803", type: "User", role: "read" }]),
+    );
+    expect(after.collaborators.map((c) => c.person.id)).toEqual([STRANGER]);
+    const swept = (await auditOf(made.id)).filter(
+      (e) => e.after === null && e.on.kind === "project",
+    );
+    expect(swept.map((e) => [e.who?.id, e.by, e.from?.why])).toEqual([
+      [MAKER, null, "agent-retired"],
+    ]);
+    // Restored, the revoked one has the role it had.
+    await env.directory
+      .prepare("UPDATE agents SET revoked = 0 WHERE id = ?")
+      .bind(OTHER)
+      .run();
+    const restored = await ok(
+      put([{ id: STRANGER, login: "p4803", type: "User", role: "write" }]),
+    );
+    expect(
+      restored.collaborators
+        .map((c) => [c.person.id, c.role])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [STRANGER, "write"],
+      [OTHER, "write"],
+    ]);
   });
 
   it("links a repository only for an admin who writes it", async () => {

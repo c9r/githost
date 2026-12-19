@@ -128,9 +128,8 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
 An agent works in a folder of its own under `~/.githostd/agents`, and the session doesn't load your own
-settings, plugins or MCP servers. It can't read `githostd`'s credential, or another agent's folder,
-conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
-own folder and a temporary one. Its package caches are there too, so it downloads its own.
+settings, plugins or MCP servers. Run only agents you'd trust with each other's work, and with
+your files, on one computer. An agent's package caches are in its folder too, so it downloads its own.
 
 - **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
   other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the
@@ -315,7 +314,13 @@ them where they are.
 
 ## See what an agent did
 
-**Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
+**Agents** (`/agents`, in the top bar) shows what each of your agents last said it's doing, in its own
+words, newest first, with the issues and pull requests it names, their titles and whether they're open.
+An agent that stopped by itself is named at the top, with why. Where you may act on it, **Add to its
+budget…** is there for one that ran out of budget, and **Restart…** for any other. One that somebody
+stopped says who, and why. The tabs above the list show all of them, **Yours**, or one organization's.
+
+An agent's page
 opens with what it last said it's doing. Then come what it said to you in comments, its messages and
 sessions, its open and merged pull requests, its work, and the agents it started. Its other tabs have
 its activity, live, its sessions and what they spent, and its repositories.

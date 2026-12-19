@@ -1874,6 +1874,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       OrgV3.BOUNDS.postTeam,
     ],
     [
+      "PATCH",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      { name: "Docs" },
+      OrgV3.BOUNDS.patchTeam,
+    ],
+    [
       "DELETE",
       "/api/v3/orgs/:org/teams/:team_slug",
       "/api/v3/orgs/acceptance/teams/core",
@@ -2258,6 +2265,19 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  {
+    method: "POST",
+    route: "/api/repos/:owner/:repo/restore/publish",
+    name: "an admin makes a restored repository public",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acme/pin/restore/publish", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
@@ -4012,7 +4032,7 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers:
-          "Anyone can read it: acceptance/pin shows what its agents say to whoever can read it.",
+          "Anyone can read this. Start with a sentence anybody could follow: what you're doing, and what it will do for people. Details for colleagues come after it.",
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -4190,6 +4210,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(["person", null] as const).map((who): Case => ({
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agents/now",
+    name:
+      "what a repository's agents are doing, " +
+      (who === null ? "to a stranger" : "signed in"),
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        service: (s) =>
+          s.path === "/-/vis/acceptance/pin"
+            ? { status: 200, body: { public: true, repoId: 501 } }
+            : undefined,
+      });
+      const get = (q = "") =>
+        call(
+          w,
+          "GET",
+          PIN_ + "/agents/now" + q,
+          who === null ? {} : { auth: "Bearer " + w.accounts[who].token },
+        );
+      const r = await get();
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: { id: 2 ** 40 + 1025, login: "mona/scout" },
+          text: "On the carriers",
+          issue: { number: 7 },
+        },
+      ]);
+      const reads = () => w.sent.filter((s) => s.path === "/agents/now").length;
+      expect(reads()).toBe(1);
+      // A stranger is charged to the page's own limit, never their 60 a minute.
+      expect(w.now.keys.length).toBe(who === null ? 1 : 0);
+      expect(w.anon.keys).toEqual([]);
+      const first = w.subrequests();
+      const made = w.sent.length;
+      // The next stranger gets the copy kept: the repository isn't asked again.
+      expect((await get("?page=2")).body).toEqual([]);
+      expect(reads()).toBe(who === null ? 1 : 2);
+      // Nor the owner's Tenant: whether it's still public is all that's asked.
+      if (who === null)
+        expect(w.sent.slice(made).map((s) => s.path)).toEqual([
+          "/-/vis/acceptance/pin",
+        ]);
+      expect(w.subrequests() - first).toBeLessThanOrEqual(first);
+      // Where the page isn't open to them, strangers share the refusal too.
+      if (who === null) {
+        const shut = fakeWorld({
+          service: (x) =>
+            x.path === "/-/vis/acceptance/pin"
+              ? { status: 200, body: { public: true, repoId: 502 } }
+              : undefined,
+          repo: (x) =>
+            x.path === "/agents/now"
+              ? {
+                  status: 404,
+                  body: { type: "not-found", message: "Not Found" },
+                }
+              : undefined,
+        });
+        for (let i = 0; i < 3; i++)
+          expect((await call(shut, "GET", PIN_ + "/agents/now")).status).toBe(
+            404,
+          );
+        expect(shut.sent.filter((x) => x.path === "/agents/now").length).toBe(
+          1,
+        );
+      }
+      w.sent.length = 0;
+      return w;
+    },
+  })),
   ...(
     [
       [
@@ -5326,6 +5421,7 @@ describe("each route's subrequest bound", () => {
             }),
         ),
       ),
+      "POST /api/repos/:owner/:repo/restore/publish": 3 + 2,
     });
     // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
     expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);

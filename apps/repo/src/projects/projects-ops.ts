@@ -101,6 +101,13 @@ interface ProjectPorts {
     repoId: number,
     numbers: readonly number[],
   ) => Promise<Issues.Texts["texts"]>;
+  /**
+   * Which of these agents are retired or revoked, as the directory has them: one read. At most
+   * the Project's MAX_COLLABORATORS and as many again in the change, well within MAX_NAMED.
+   */
+  readonly agentsGone: (
+    ids: readonly number[],
+  ) => Promise<ReadonlyMap<number, "retired" | "revoked">>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
   /** The directory's counts: items not archived, and fields. */
@@ -1094,6 +1101,94 @@ async function texts(
   return { texts: read.flat() };
 }
 
+/** The cursor of an archived item: when it was archived, then its id. */
+const archivedCursorOf = (i: Projects.ItemVal): string =>
+  cursorOf({ ...i, position: i.archivedAt ?? 0 });
+
+/**
+ * GET /archive: the archived items, the latest archived first, for anyone who reads the Project. A
+ * search asks which repositories the caller reads first, so it matches only what they can; without
+ * one, only the page's own are asked about (≤ MAX_PAGE), however many the archive holds.
+ */
+async function archive(
+  ctx: ProjectContext,
+  q: Projects.ArchiveQuery,
+): Promise<Projects.FramedArchive> {
+  const read = (readable: readonly number[]) =>
+    ProjectsSql.selectArchived(ctx.sql, {
+      words: q.words,
+      readable,
+      first: Math.min(Math.max(q.first, 0), Projects.MAX_PAGE),
+      after: q.after === undefined ? undefined : parseCursor(q.after),
+    });
+  const whole = q.words.length === 0 ? read([]) : undefined;
+  const { role, readable } = await allowed(
+    ctx,
+    "read",
+    whole === undefined
+      ? ProjectsSql.selectArchivedRepos(ctx.sql)
+      : reposOf(whole.items),
+  );
+  const page = whole ?? read([...readable]);
+  const last = page.items.at(-1);
+  return {
+    ...framed(ctx),
+    role,
+    page: {
+      rows: page.items.map((i) => seen(readable, i)),
+      total: page.total,
+      after: page.more && last !== undefined ? archivedCursorOf(last) : null,
+    },
+  };
+}
+
+/** A person archives an item or brings it back; one archived already keeps when it was. */
+function archiveByHand(
+  ctx: ProjectContext,
+  had: Pick<Projects.ItemVal, "itemId" | "archivedAt">,
+  archived: boolean,
+): void {
+  ProjectsSql.setArchived(
+    ctx.sql,
+    had.itemId,
+    archived ? (had.archivedAt ?? ctx.now) : null,
+    ctx.now,
+  );
+}
+
+/**
+ * POST /archive: items archived, or brought back, in one write. One that's gone, or is already as
+ * asked, is left as it is and out of the answer, so what it says changed did.
+ */
+async function setArchived(
+  ctx: ProjectContext,
+  p: Projects.ArchiveSet,
+): Promise<Projects.FramedArchived> {
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOf(ProjectsSql.selectItemsById(ctx.sql, p.items)),
+  );
+  await mayWriteItems(ctx, project);
+  // Read again after the waits: another write may have come between.
+  const ids: number[] = [];
+  for (const had of ProjectsSql.selectItemsById(ctx.sql, p.items)) {
+    if ((had.archivedAt !== null) === p.archived) continue;
+    archiveByHand(ctx, had, p.archived);
+    ids.push(had.itemId);
+  }
+  if (ids.length > 0) {
+    ProjectsSql.touchProject(ctx.sql, ctx.now);
+    await recount(ctx);
+  }
+  return {
+    ...framed(ctx),
+    items: ProjectsSql.selectItemsById(ctx.sql, ids).map((i) =>
+      seen(readable, i),
+    ),
+  };
+}
+
 async function item(ctx: ProjectContext, itemId: number): Promise<WithItem> {
   const { readable } = await allowed(ctx, "read", reposOfItem(ctx, itemId));
   return withItem(ctx, itemId, readable);
@@ -1640,13 +1735,7 @@ async function patchItem(
   });
   for (const s of sets)
     ProjectsSql.setValue(ctx.sql, itemId, s.fieldId, s.stored, ctx.now);
-  if (p.archived !== null)
-    ProjectsSql.setArchived(
-      ctx.sql,
-      itemId,
-      p.archived ? (had.archivedAt ?? ctx.now) : null,
-      ctx.now,
-    );
+  if (p.archived !== null) archiveByHand(ctx, had, p.archived);
   if (p.draft !== null) {
     if (had.content.type !== "DraftIssue")
       invalid("only a draft's title and body are the Project's to change");
@@ -2056,6 +2145,34 @@ async function patchView(
   };
 }
 
+/** Take away the retired agents' roles, each its own act by nobody, saying why. */
+function sweepRetired(
+  ctx: ProjectContext,
+  project: Projects.ProjectVal,
+  had: readonly Projects.Collaborator[],
+  gone: ReadonlyMap<number, "retired" | "revoked">,
+): void {
+  for (const c of had) {
+    if (gone.get(c.person.id) !== "retired") continue;
+    ProjectsAudit.act(
+      ctx.storage,
+      {
+        actor: { by: null, through: null, login: null },
+        ownerId: project.ownerId,
+        now: ctx.now,
+        from: { act: null, why: "agent-retired" },
+      },
+      () => {
+        ProjectsSql.setCollaborators(
+          ctx.sql,
+          [{ person: c.person, role: "none" }],
+          ctx.now,
+        );
+      },
+    );
+  }
+}
+
 /**
  * updateProjectV2Collaborators: an admin's. Each set gives a person or an agent a role on this
  * Project, or takes it away ("none"); the answer is every collaborator after it.
@@ -2064,18 +2181,48 @@ async function updateCollaborators(
   ctx: ProjectContext,
   sets: readonly Projects.CollaboratorSet[],
 ): Promise<Projects.FramedCollaborators> {
-  await allowed(ctx, "admin");
-  // Counted before anything is written: a refusal leaves the collaborators as they were.
+  const { project } = await allowed(ctx, "admin");
+  const had = ProjectsSql.selectCollaborators(ctx.sql);
+  // A retired or revoked agent is neither listed here nor given a role (githost#134). The cap already
+  // left its role nothing (roleOf: its grant gives no organization_projects). Retiring is never
+  // undone, so a retired agent's role is deleted as the list next changes, and that stands even when
+  // the change below is refused. A revoked one's is kept and only left out of the answer: restoring
+  // the agent brings it back, and the directory can go on saying revoked for a while after a restore.
+  // Any other read that shows collaborators leaves gone agents out too.
+  const agents = [
+    ...new Set(
+      [...had.map((c) => c.person), ...sets.map((x) => x.person)]
+        .filter((p) => p.type === "Bot")
+        .map((p) => p.id),
+    ),
+  ];
+  const gone =
+    agents.length === 0
+      ? new Map<number, "retired" | "revoked">()
+      : await ctx.ports.agentsGone(agents);
+  for (const x of sets)
+    if (x.role !== "none" && gone.has(x.person.id))
+      invalid(
+        `${x.person.login} is ${String(gone.get(x.person.id))}, so it can't be given a role`,
+      );
+  sweepRetired(ctx, project, had, gone);
+  // Counted before the change is written: a refusal leaves the collaborators as the sweep left them.
   const after = new Map(
     ProjectsSql.selectCollaborators(ctx.sql).map((c) => [c.person.id, c.role]),
   );
   for (const s of sets)
     if (s.role === "none") after.delete(s.person.id);
     else after.set(s.person.id, s.role);
-  if (after.size > Projects.MAX_COLLABORATORS)
+  if (after.size > Projects.MAX_COLLABORATORS) {
+    // Revoked agents count, since a restore brings them back: say so, as the list doesn't show them.
+    const unseen = [...after.keys()].filter((id) => gone.has(id)).length;
     invalid(
-      `a Project has at most ${String(Projects.MAX_COLLABORATORS)} collaborators`,
+      `a Project has at most ${String(Projects.MAX_COLLABORATORS)} collaborators` +
+        (unseen === 0
+          ? ""
+          : `, counting revoked agents that keep their role (${String(unseen)} here)`),
     );
+  }
   ProjectsAudit.act(
     ctx.storage,
     { actor: ctx.actor, ownerId: projectOf(ctx).ownerId, now: ctx.now },
@@ -2085,7 +2232,9 @@ async function updateCollaborators(
   );
   return {
     ...framed(ctx),
-    collaborators: ProjectsSql.selectCollaborators(ctx.sql),
+    collaborators: ProjectsSql.selectCollaborators(ctx.sql).filter(
+      (c) => !gone.has(c.person.id),
+    ),
   };
 }
 
@@ -2265,6 +2414,7 @@ export {
   workflows,
   patchWorkflow,
   addItem,
+  archive,
   contentChanged,
   create,
   createField,
@@ -2280,6 +2430,7 @@ export {
   patchField,
   patchItem,
   remove,
+  setArchived,
   setFolder,
   roleOf,
   view,

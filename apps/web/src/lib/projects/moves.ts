@@ -123,6 +123,8 @@ export interface MoveForm {
   /** The board's column field, which the outcome names the item's place by. */
   readonly field: number | undefined;
   readonly undo: boolean;
+  /** Sent again after an answer was lost (ProjectDrag's Try again): the first may have landed. */
+  readonly again: boolean;
 }
 
 /** One field's value as `op=set` posts it: `value:<fieldId>=<value>`, read by the field's kind; null clears it. */
@@ -141,6 +143,8 @@ export interface SetForm {
   readonly item: number;
   readonly expect: number | undefined;
   readonly values: readonly RawSet[];
+  /** As MoveForm's. */
+  readonly again: boolean;
 }
 
 /** An issue or pull request named in Add item: `owner/repo#12`, or its address pasted. */
@@ -173,19 +177,22 @@ export interface AddForm {
 }
 
 /**
- * A new date field, as a roadmap with none offers it (GitHub's Date fields › New field): its name. The
- * roadmap then uses it (projects-grid.ts datesGuessed), so the next step is giving an item a date.
+ * New date fields, as a roadmap with none offers them (GitHub's Date fields › New field): a start and
+ * a target together, since a bar needs both to be dragged, or one when the other is left empty. The
+ * roadmap then uses them (projects-grid.ts datesGuessed), so the next step is giving an item dates.
  */
 export interface FieldForm {
   readonly op: "field";
-  readonly name: string;
+  /** One or two names, each once. */
+  readonly names: readonly string[];
 }
 
 /**
  * A view's own writes (GitHub's view tabs and view menu), each through the Project's views:
  * `view-new` a view of a layout, named "View <n>" as GitHub names one; `view-save` the address's
  * unsaved changes into this view; `view-copy` this view, with the address's changes, as a new one by
- * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`.
+ * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`; `view-move`, which puts view
+ * `view` after view `after`, or first for 0.
  */
 export type ViewForm =
   | { readonly op: "view-new"; readonly layout: ViewLayout }
@@ -196,19 +203,41 @@ export type ViewForm =
       readonly changes: boolean;
     }
   | { readonly op: "view-rename"; readonly name: string }
-  | { readonly op: "view-delete" };
+  | { readonly op: "view-delete" }
+  | {
+      readonly op: "view-move";
+      readonly view: number;
+      /** The view it goes after; null for first. */
+      readonly after: number | null;
+    };
 
-export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
+/** Items archived (`op=archive`, one `item` each), or brought back (`op=restore`), in one write. */
+export interface ArchiveForm {
+  readonly op: "archive" | "restore";
+  readonly items: readonly number[];
+}
+
+export type WriteForm =
+  | MoveForm
+  | SetForm
+  | AddForm
+  | FieldForm
+  | ArchiveForm
+  | ViewForm;
 
 export const isViewForm = (f: WriteForm): f is ViewForm =>
   f.op.startsWith("view-");
 
 /** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
 const MAX_VALUES = 8;
+/** The most items one write archives or brings back (projects.ts MAX_PAGE; this file imports types only). */
+const MAX_ARCHIVED = 100;
 /** The longest view name, the Project's own (projects.ts MAX_VIEW_NAME; this file imports types only). */
 const MAX_VIEW_NAME = 256;
 /** The longest field name a form gives. */
 const MAX_FIELD_NAME = 100;
+/** The fields one form makes: a roadmap's start and its target, a write each. */
+const MAX_NEW_FIELDS = 2;
 /** GitHub's longest draft title. */
 const MAX_TITLE = 256;
 
@@ -244,6 +273,23 @@ function viewFormOf(
   get: (k: string) => string,
 ): ViewForm | { readonly bad: string } {
   if (op === "view-save" || op === "view-delete") return { op };
+  if (op === "view-move") {
+    const NUMBER = /^(0|[1-9]\d{0,9})$/;
+    const view = get("view");
+    const after = get("after");
+    if (
+      !NUMBER.test(view) ||
+      view === "0" ||
+      !NUMBER.test(after) ||
+      view === after
+    )
+      return { bad: "a move names a view and the one it goes after" };
+    return {
+      op,
+      view: Number(view),
+      after: after === "0" ? null : Number(after),
+    };
+  }
   if (op === "view-new") {
     const layout = get("layout");
     return layout === "table" || layout === "board" || layout === "roadmap"
@@ -257,6 +303,18 @@ function viewFormOf(
   if (op === "view-rename") return { op, name };
   if (op === "view-copy") return { op, name, changes: get("changes") === "1" };
   return { bad: "the form names no write" };
+}
+
+/** The items a form names, each once; a reason when it names none, or more than one write takes. */
+export function archiveFormOf(
+  op: ArchiveForm["op"],
+  named: readonly string[],
+): ArchiveForm | { readonly bad: string } {
+  const items = [...new Set(named.map(id))].filter((n) => n !== undefined);
+  if (items.length === 0) return { bad: "choose an item first" };
+  if (items.length > MAX_ARCHIVED)
+    return { bad: `choose at most ${MAX_ARCHIVED} items at a time` };
+  return { op, items };
 }
 
 /** A posted write, or a reason it can't be read (a form this page never draws). */
@@ -276,11 +334,17 @@ export function writeFormOf(
   const field = id(get("field"));
   if (op.startsWith("view-")) return viewFormOf(op, get);
   if (op === "field") {
-    const name = get("name").trim();
-    if (name === "") return { bad: "a field needs a name" };
-    if (name.length > MAX_FIELD_NAME)
+    const names = all("name")
+      .map((n) => n.trim())
+      .filter((n) => n !== "");
+    if (names.length === 0) return { bad: "a field needs a name" };
+    if (names.length > MAX_NEW_FIELDS)
+      return { bad: "a roadmap takes a start and a target field" };
+    if (names.some((n) => n.length > MAX_FIELD_NAME))
       return { bad: `a field's name is at most ${MAX_FIELD_NAME} characters` };
-    return { op, name };
+    if (new Set(names.map((n) => n.toLowerCase())).size < names.length)
+      return { bad: "the two fields need different names" };
+    return { op, names };
   }
   if (op === "add") {
     const title = get("title").trim();
@@ -295,6 +359,8 @@ export function writeFormOf(
       field,
     };
   }
+  if (op === "archive" || op === "restore")
+    return archiveFormOf(op, all("item"));
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
   const expectRaw = get("expect");
@@ -320,6 +386,7 @@ export function writeFormOf(
       item,
       expect,
       values: [...new Map(sets.map((x) => [x.fieldId, x])).values()],
+      again: get("again") === "1",
     };
   }
   if (op !== "move") return { bad: "the form names no write" };
@@ -339,7 +406,16 @@ export function writeFormOf(
     place = undefined;
   if (place === undefined && values.length === 0)
     return { bad: "the form doesn't say where to" };
-  return { op, item, expect, place, values, field, undo: get("undo") === "1" };
+  return {
+    op,
+    item,
+    expect,
+    place,
+    values,
+    field,
+    undo: get("undo") === "1",
+    again: get("again") === "1",
+  };
 }
 
 // ---- The outcome, as the redirect's address carries it back to the page.
@@ -353,12 +429,19 @@ export interface UndoState {
   readonly values: readonly KeySet[];
 }
 
+/**
+ * `conflict`: someone changed the item since the page was drawn. `stood`: the same, for a write sent
+ * again after its first answer was lost, when the first may be what changed it.
+ */
 export type OutcomeKind =
   | "moved"
   | "set"
   | "added"
+  | "archived"
+  | "restored"
   | "view"
   | "conflict"
+  | "stood"
   | "refused";
 
 export interface Outcome {
@@ -368,6 +451,8 @@ export interface Outcome {
   /** What happened, in a sentence. */
   readonly said: string;
   readonly undo: UndoState | undefined;
+  /** The items it archived, which its own Undo brings back. */
+  readonly archived?: readonly number[];
 }
 
 /**
@@ -380,8 +465,11 @@ const KINDS: readonly OutcomeKind[] = [
   "moved",
   "set",
   "added",
+  "archived",
+  "restored",
   "view",
   "conflict",
+  "stood",
   "refused",
 ];
 const MAX_SAID = 400;
@@ -390,6 +478,7 @@ const MAX_SAID = 400;
 export function outcomeParam(o: Outcome): string {
   const p = new URLSearchParams({ k: o.kind, said: o.said.slice(0, MAX_SAID) });
   if (o.item !== undefined) p.set("item", String(o.item));
+  if (o.archived !== undefined) p.set("ar", o.archived.join("."));
   if (o.undo !== undefined) {
     p.set("ua", o.undo.after === null ? "" : String(o.undo.after));
     p.set("ue", String(o.undo.expect));
@@ -421,5 +510,8 @@ export function outcomeOf(url: URLSearchParams): Outcome | undefined {
     values.every((v) => v !== undefined)
       ? { after, expect, values }
       : undefined;
-  return { kind, item, said, undo };
+  const named = archiveFormOf("restore", (q.get("ar") ?? "").split("."));
+  return kind === "archived" && !("bad" in named)
+    ? { kind, item, said, undo, archived: named.items }
+    : { kind, item, said, undo };
 }

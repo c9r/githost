@@ -68,6 +68,7 @@ import type * as Said from "@githost/repo/said";
 import type * as Webhooks from "@githost/repo/webhooks";
 import { REACTIONS } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
+import type * as Wiki from "@githost/repo/wiki";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Pulls from "@githost/repo/pulls";
@@ -2273,6 +2274,24 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  if (s.method === "PUT" && s.path === "/reach/teams/7")
+    return field(s.body, "slug") === "scout"
+      ? {
+          status: 409,
+          body: {
+            type: "slug-taken",
+            message: "One of the organization's agents has that name",
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            teamId: 7,
+            slug: textOf(field(s.body, "slug")),
+            name: textOf(field(s.body, "name")),
+            members: 1,
+          } satisfies Reach.Team,
+        };
   if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
@@ -3030,6 +3049,24 @@ async function fakeRepo(
     return { status: 200, body: editedRepo(s.body) };
   if (s.method === "DELETE" && s.path === "/")
     return { status: 204, body: null };
+  // What its agents are doing (repo-agents-ops.ts).
+  if (s.method === "GET" && s.path === "/agents/now")
+    return {
+      status: 200,
+      body: {
+        statuses: [
+          {
+            homeId: 101,
+            statusId: 4,
+            agentId: 2 ** 40 + 1025,
+            at: Date.UTC(2026, 11, 3),
+            text: "On the carriers",
+            issue: { number: 7 },
+            removed: null,
+          },
+        ],
+      } satisfies Said.Now,
+    };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
     if (s.method === "POST")
@@ -3138,6 +3175,16 @@ async function fakeRepo(
     return {
       status: 200,
       body: { id: "done", ...CHECKED } satisfies CheckState,
+    };
+  // A repository's wiki, made in it (an administrator's restore).
+  if (s.method === "POST" && s.path === "/wiki")
+    return {
+      status: 200,
+      body: {
+        wikiId: 7777,
+        name: "pin.wiki",
+        created: true,
+      } satisfies Wiki.Made,
     };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
@@ -4754,6 +4801,8 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
+  /** Its parent's id, for a repository's wiki. */
+  readonly wiki_of?: number | undefined;
 }
 
 function directoryRows(
@@ -4776,6 +4825,17 @@ function directoryRows(
       .map((r): RowOf<typeof repoTenantQuery> => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
+    // isWikiNamed: only whose wiki the repository of that name is.
+    if (sql.startsWith("SELECT w.wiki_of"))
+      return repos
+        .filter(
+          (r) =>
+            r.name === lc(name) &&
+            DIRECTORY.accounts.some(
+              (o) => o.id === r.owner_id && o.login === lc(owner),
+            ),
+        )
+        .map((r) => ({ wiki_of: r.wiki_of ?? null }));
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
@@ -4968,6 +5028,8 @@ interface FakeWorld {
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
   readonly verify: FakeLimiter;
+  /** Signed-out reads of Agents pages. */
+  readonly now: FakeLimiter;
   readonly credentials: FakeLimiter;
   /** Every subrequest made: the calls the fakes received and the limiters' charges. */
   subrequests(): number;
@@ -5209,6 +5271,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const anon = new FakeLimiter(options.anonAllow);
   const verify = new FakeLimiter(options.verifyAllow);
   const credentials = new FakeLimiter();
+  const now = new FakeLimiter();
   const accounts = newAccounts();
   const known = Object.values(accounts);
   const log = options.log ?? [];
@@ -5319,6 +5382,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       AnonLimiter: anon,
       CredentialLimiter: credentials,
       VerifyLimiter: verify,
+      NowLimiter: now,
       SERVICE_KEYS: env.SERVICE_KEYS,
       ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
@@ -5331,11 +5395,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     sent,
     anon,
     verify,
+    now,
     credentials,
     subrequests: () =>
       sent.length +
       anon.keys.length +
       verify.keys.length +
+      now.keys.length +
       credentials.keys.length,
     writes: () =>
       sent.filter(

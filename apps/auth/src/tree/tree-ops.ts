@@ -1475,12 +1475,15 @@ async function workPage(
 const plural = (n: number, one: string, many: string): string =>
   String(n) + " " + (n === 1 ? one : many);
 
-/** What a retired agent's creator is told once all it left is theirs. It names no repository: they may not read it. */
-function retiredTitle(
+/**
+ * What a retired agent's creator is told once all it left is theirs. It names no repository: they
+ * may not read it. `handed`: some of it is theirs to do now; with none, it's only information.
+ */
+function retiredNews(
   login: string,
   { workHanded, moved }: Pick<TreeSql.State, "workHanded" | "moved">,
   unreached: number,
-): string {
+): { readonly title: string; readonly handed: boolean } {
   const given = workHanded - unreached;
   const parts = [
     ...(given === 0
@@ -1501,15 +1504,27 @@ function retiredTitle(
             " to you now",
         ]),
   ];
-  return (
-    login + " was retired" + (parts.length === 0 ? "" : ": " + parts.join("; "))
-  );
+  return {
+    title:
+      login +
+      " was retired" +
+      (parts.length === 0 ? "" : ": " + parts.join("; ")),
+    handed: given > 0,
+  };
 }
+
+/**
+ * The open issues and pull requests that involve the reader, latest first: what was just handed to
+ * them leads it. Not those items alone: only how many there were is counted.
+ */
+const OPEN_WORK = "/search?type=issues&q=is%3Aopen";
 
 /** The notice a retirement ends with (tree/notice). */
 interface RetiredNotice {
   readonly to: number;
   readonly title: string;
+  /** Open items came to them. Absent (queued before this was kept): told as information. */
+  readonly handed?: boolean | undefined;
   readonly at: number;
   /** Failures before it. */
   readonly attempt?: number | undefined;
@@ -1559,9 +1574,10 @@ async function tellNotice(
         subject: {
           type: "AccountNotice",
           title: notice.title,
-          url: "/agents/" + entity.login,
+          url: notice.handed === true ? OPEN_WORK : "/agents/" + entity.login,
         },
-        reason: "account",
+        // Work handed over is ready for them; a retirement that left them none is information.
+        reason: notice.handed === true ? "account" : "state_change",
         involved: null,
         actor: null,
         retiredMentionId: null,
@@ -1658,7 +1674,7 @@ async function retirePage(
       if (!now.workPending)
         enqueueNotice(context, {
           to: tree.creatorId,
-          title: retiredTitle(entity.login, now, TreeSql.selectUnreached(sql)),
+          ...retiredNews(entity.login, now, TreeSql.selectUnreached(sql)),
           at: Date.now(),
         });
     });

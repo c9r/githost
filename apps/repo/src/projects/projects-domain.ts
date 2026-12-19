@@ -169,6 +169,14 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         number,
         projectId,
       ),
+    agentsGone: async (ids) => {
+      const named = await namedByIds(directory, ids);
+      const gone = new Map<number, "retired" | "revoked">();
+      for (const [id, a] of named.agents)
+        if (a.retiredAt !== undefined) gone.set(id, "retired");
+        else if (a.revoked) gone.set(id, "revoked");
+      return gone;
+    },
     people: async (ids) => {
       const named = await namedByIds(directory, ids);
       return ids.flatMap((id): Projects.ProjectPerson[] => {
@@ -412,6 +420,17 @@ class ProjectDomain extends DurableObject<Env> {
       case "GET /items/texts":
         return json(
           await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
+        );
+      case "GET /archive":
+        return json(
+          await ProjectsOps.archive(ctx, ProjectsParse.parseArchiveQuery(url)),
+        );
+      case "POST /archive":
+        return json(
+          await ProjectsOps.setArchived(
+            ctx,
+            ProjectsParse.parseArchiveSet(await readObject(request)),
+          ),
         );
       case "POST /items":
         return json(

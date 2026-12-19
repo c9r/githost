@@ -24,7 +24,11 @@
 // - The alarm's receivers: see each (slots-ops.ts, wake-ops.ts, push-ops.ts).
 // - Every write is one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState, WebSocket } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+  WebSocket,
+} from "@cloudflare/workers-types";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -341,11 +345,12 @@ class InboxDomain extends DurableObject<Env> {
     }
   }
 
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Ctx.Context, InboxActor.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "inbox:" + Inbox.objectName(context.entity),
         ...QueueOps.drainBudget<Ctx.Context, InboxActor.Message>(
           ALARM_BUDGETS.InboxDomain,
@@ -794,6 +799,7 @@ class InboxDomain extends DurableObject<Env> {
       }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    if (this.context !== undefined) QueueOps.forget(this.context);
     this.context = undefined;
     this.schema.forget();
     return noContent();
@@ -828,6 +834,7 @@ class InboxDomain extends DurableObject<Env> {
           repoId: optionalInt(url, "repoId"),
           place: placeParam(url),
           reason: reasonParam(url),
+          ready: flagParam(url, "ready"),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
           skip: skipParam(url),

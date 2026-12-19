@@ -1903,8 +1903,9 @@ describe("reclaim", () => {
     const [p0] = await repository(9230, 1, started);
     if (p0 === undefined) throw new Error("one pack");
     const FLOOD = 2000;
+    // One visit to the object, so its own alarm takes nothing in between: this test is the queue's
+    // consumer, and the alarm is the only other (a claim is in memory, so two would both run one).
     await inRepo(9230, async (c) => {
-      // Nor its own alarm, which runs while a step here awaits: it took the reclaim this had claimed.
       await c.storage.deleteAlarm();
       c.sql.exec("DELETE FROM actor_queue");
       c.sql.exec(
@@ -1915,8 +1916,8 @@ describe("reclaim", () => {
       // Due long before the removal: first in line among equals.
       c.sql.exec(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) " +
-          "INSERT INTO actor_queue (type, payload, priority, scheduled, createdAt) " +
-          "SELECT 'packs/repack', '{\"type\":\"packs/repack\"}', ?, 1, 1 FROM n",
+          "INSERT INTO actor_queue (type, payload, messageId, priority, scheduled) " +
+          "SELECT 'packs/repack', '{\"type\":\"packs/repack\",\"n\":' || i || '}', i, ?, 1 FROM n",
         FLOOD,
         Queue.PRIORITY_BACKGROUND,
       );
@@ -1935,21 +1936,18 @@ describe("reclaim", () => {
       const take = async (): Promise<string> => {
         const head = QueueSql.claim<
           RefsActor.Message | ReclaimMessage | SwapMessage | RepackMessage
-        >(c.sql, Date.now());
+        >(c.sql, Date.now()).claimed;
         if (head === undefined) return "nothing";
         const { payload } = head;
         if (payload.type === "packs/repack") {
-          QueueSql.release(c.sql, head, {
-            heldUntil: undefined,
-            ran: false,
-          });
+          QueueSql.unclaim(c.sql);
           return payload.type;
         }
         if (payload.type === "refs/expire-kept")
           await RefsActor.receive({ context: c }, payload);
         else if (payload.type === "packs/reclaim") await ReclaimOps.reclaim(c);
         else JobsOps.swap(c, payload);
-        QueueSql.delete(c.sql, head);
+        QueueSql.ack(c.sql, head);
         return payload.type;
       };
       const report = (

@@ -4,8 +4,10 @@
 //! Zip, not tar: GitHub's artifacts are zips (the API serves `archive_format: zip`), so an
 //! artifact downloaded from githost's API opens the same as one from GitHub. The writer streams
 //! each file through deflate to a file on disk and patches its local header afterwards; no
-//! zip64, so one artifact holds < 65,535 files and < 4 GiB ([`MAX_ARTIFACT_BYTES`]).
+//! zip64, so one artifact holds < 65,535 files and < 4 GiB ([`MAX_ARTIFACT_BYTES`]). Each beats the
+//! job's pulse as its bytes move, so a large archive never looks stuck.
 
+use crate::pulse::Pulse;
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -191,7 +193,7 @@ fn walk(p: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Write `files` (path on disk, name in the zip) as a zip at `dest`. Returns its size and
 /// `sha256:<hex>`.
-pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64, String), String> {
+pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32, pulse: &Pulse) -> Result<(u64, String), String> {
     let f = std::fs::File::create(dest).map_err(|e| e.to_string())?;
     let mut w = BufWriter::with_capacity(1 << 20, f);
     let mut central = Vec::new();
@@ -220,7 +222,8 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
         h.extend(name_b);
         w.write_all(&h).map_err(|e| e.to_string())?;
         let data_start = w.stream_position().map_err(|e| e.to_string())?;
-        let mut src = std::fs::File::open(path).map_err(|e| format!("{name}: {e}"))?;
+        pulse.beat();
+        let mut src = pulse.reading(std::fs::File::open(path).map_err(|e| format!("{name}: {e}"))?);
         let mut crc = crc32fast::Hasher::new();
         let mut size: u64 = 0;
         let mut buf = vec![0u8; 256 * 1024];
@@ -285,11 +288,11 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
     if size > MAX_ARTIFACT_BYTES {
         return Err(format!("the artifact is over {} MiB; split it", MAX_ARTIFACT_BYTES >> 20));
     }
-    Ok((size, sha256_file(dest)?))
+    Ok((size, sha256_file(dest, pulse)?))
 }
 
-pub fn sha256_file(p: &Path) -> Result<String, String> {
-    let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+pub fn sha256_file(p: &Path, pulse: &Pulse) -> Result<String, String> {
+    let mut f = pulse.reading(std::fs::File::open(p).map_err(|e| e.to_string())?);
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
@@ -311,7 +314,7 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
 
 /// Extract the zip at `src` into `dest`. Names that would land outside `dest` (absolute, `..`)
 /// are refused. Returns the number of files.
-pub fn unzip(src: &Path, dest: &Path) -> Result<usize, String> {
+pub fn unzip(src: &Path, dest: &Path, pulse: &Pulse) -> Result<usize, String> {
     let bad = |m: &str| format!("not a readable artifact zip: {m}");
     let mut f = std::fs::File::open(src).map_err(|e| e.to_string())?;
     let len = f.metadata().map_err(|e| e.to_string())?.len();
@@ -333,6 +336,7 @@ pub fn unzip(src: &Path, dest: &Path) -> Result<usize, String> {
         if u32_at(&cd, p) != Some(0x0201_4b50) {
             return Err(bad("central entry"));
         }
+        pulse.beat();
         let method = u16_at(&cd, p + 10).ok_or_else(|| bad("entry"))?;
         let crc = u32_at(&cd, p + 16).ok_or_else(|| bad("entry"))?;
         let csize = u32_at(&cd, p + 20).ok_or_else(|| bad("entry"))? as u64;
@@ -361,7 +365,7 @@ pub fn unzip(src: &Path, dest: &Path) -> Result<usize, String> {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let mut w = BufWriter::new(std::fs::File::create(&out).map_err(|e| format!("{name}: {e}"))?);
-        let raw = (&mut f).take(csize);
+        let raw = pulse.reading((&mut f).take(csize));
         let mut hasher = crc32fast::Hasher::new();
         let mut copy = |r: &mut dyn Read| -> io::Result<()> {
             let mut buf = vec![0u8; 256 * 1024];
@@ -461,10 +465,10 @@ mod tests {
         let (_, files) = select("src", &dir, &dir, false).unwrap();
         for level in [0, 6] {
             let z = dir.join(format!("a{level}.zip"));
-            let (size, digest) = zip(&files, &z, level).unwrap();
+            let (size, digest) = zip(&files, &z, level, &Pulse::default()).unwrap();
             assert!(size > 0 && digest.starts_with("sha256:") && digest.len() == 71);
             let out = dir.join(format!("out{level}"));
-            assert_eq!(unzip(&z, &out).unwrap(), 3);
+            assert_eq!(unzip(&z, &out, &Pulse::default()).unwrap(), 3);
             assert_eq!(std::fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
             assert_eq!(std::fs::read(out.join("deep/b.bin")).unwrap().len(), 300_000);
             assert_eq!(std::fs::read(out.join("empty")).unwrap().len(), 0);
@@ -486,11 +490,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("art-evil-{}", std::process::id()));
         tree(&dir, &[("x", "evil")]);
         let z = dir.join("evil.zip");
-        zip(&[(dir.join("x"), "../escape".into())], &z, 6).unwrap();
-        assert!(unzip(&z, &dir.join("out")).unwrap_err().contains("outside"));
+        zip(&[(dir.join("x"), "../escape".into())], &z, 6, &Pulse::default()).unwrap();
+        assert!(unzip(&z, &dir.join("out"), &Pulse::default()).unwrap_err().contains("outside"));
         assert!(!dir.join("escape").exists());
         std::fs::write(dir.join("junk.zip"), b"not a zip").unwrap();
-        assert!(unzip(&dir.join("junk.zip"), &dir.join("out2")).is_err());
+        assert!(unzip(&dir.join("junk.zip"), &dir.join("out2"), &Pulse::default()).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

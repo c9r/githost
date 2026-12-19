@@ -12,6 +12,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
 import {
+  AROUND_NAMES,
   agentNowView,
   isMadeByPerson,
   sessionNowView,
@@ -396,8 +397,9 @@ const statuses: Tool = {
   annotations: { title: "What agents said they were on", ...READ },
   purpose: "status",
   otherPurposes: [COLLAB_PURPOSE, READS_PURPOSE],
-  // The account or repository, the statuses, which of them the caller reads, their agents' names.
-  bound: 4,
+  // The account or repository, the statuses, what their words name, which of them the caller reads,
+  // their agents' names.
+  bound: 4 + AROUND_NAMES,
   write: false,
   async handler(a, ctx) {
     const agent = str(a, "agent");

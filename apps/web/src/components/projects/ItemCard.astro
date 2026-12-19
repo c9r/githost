@@ -14,6 +14,7 @@
  * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} open={paneHref(href, row.itemId)} />
  */
 import type { FieldVal, GridRow } from "@githost/repo/projects";
+import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
@@ -52,6 +53,7 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
     <ItemState row={r} />
     {ref !== "" && <span>{ref}</span>}
     {r.issueType !== null && <span class="pj-card-type">{r.issueType}</span>}
+    {r.blocked && <span class="pj-card-blocked" title="Blocked"><Icon name="blocked" label="Blocked" /></span>}
   </p>
   {href !== undefined ? (
     <a class="pj-card-t" href={href}><TitleText text={r.title} /></a>
@@ -99,6 +101,7 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
   .pj-card.pj-landed { animation: pj-land 2.4s ease-out 0.6s backwards; }
   @keyframes pj-land { from { box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
   @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
+  .pj-card-blocked { display: inline-flex; color: var(--fg-danger); }
   .pj-card-parent { min-width: 0; overflow-wrap: anywhere; }
   .pj-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   a.pj-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
