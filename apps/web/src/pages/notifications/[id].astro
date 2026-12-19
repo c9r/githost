@@ -6,10 +6,15 @@
  * other thread is read and opens where its one act is instead (Inbox.actOf): every row on
  * Notifications links here, so opening one is what reads it.
  *
- * Calls: the thread (2), marking it read when unread (1); a reply adds the send (2), done (1).
+ * Under it, what you've sent its agent since, from the agent's own timeline (githost/program#185), so a
+ * back-and-forth reads as one after a reload.
+ *
+ * Calls: the thread (2), marking it read when unread (1), your replies to an agent (2); a reply adds
+ * the send (2), done (1).
  */
 import Button from "../../components/Button.astro";
 import Comment from "../../components/collab/Comment.astro";
+import CouldntRead from "../../components/CouldntRead.astro";
 import Flash from "../../components/Flash.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
@@ -61,8 +66,14 @@ if (Astro.request.method === "POST") {
     }
   }
 }
-// Opening it reads it.
-if (t.unread) await Inbox.markRead(s, id);
+// Opening it reads it; what you sent an agent since is read beside it.
+const sentAt = t.updated_at === null ? 0 : Date.parse(t.updated_at);
+const [replies] = await Promise.all([
+  from?.type === "Bot" ? Inbox.repliesTo(s, from.login, sentAt) : Promise.resolve([] as const),
+  t.unread ? Inbox.markRead(s, id) : Promise.resolve(),
+]);
+const me = Astro.locals.me ?? null;
+const meUser: User | null = me === null ? null : { login: me.name, type: me.kind === "agent" ? "Bot" : "User" };
 
 const note = failed !== null ? { kind: "bad" as const, text: failed } : flash(Astro.url);
 const user: User | null =
@@ -87,6 +98,12 @@ const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.
   {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
   <div class="msg">
     {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} />}
+    {replies === null && <CouldntRead what={`what you've sent ${name} since`} />}
+    {meUser !== null && replies !== null && replies.length > 0 && (
+      <section class="sent" aria-label={`What you've sent ${name} since`}>
+        {replies.map((r) => <Comment id={`sent-${r.id}`} user={meUser} at={new Date(r.at).toISOString()} verb="replied" body={unwrap(r.text)} />)}
+      </section>
+    )}
     {from !== null && (
       <section class="reply" aria-labelledby="reply-h">
         <h2 id="reply-h" class="reply-h">Reply to {from.login}</h2>
@@ -131,6 +148,10 @@ const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.
     border-radius: var(--radius-container);
     background: var(--bg-canvas);
     box-shadow: var(--shadow-card);
+  }
+  .sent {
+    display: grid;
+    gap: var(--space-5);
   }
   .reply-h {
     font-size: var(--text-md);
