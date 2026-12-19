@@ -8,7 +8,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
-import type { Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
@@ -223,11 +223,6 @@ describe("export: the tables", () => {
   });
 });
 
-/** What the Tenant and the Project share here: the schema each builds when it's first written. */
-interface Built {
-  readonly schema: { build(): void };
-}
-
 describe("export: the owner's tables", () => {
   /** Every table in an object its Domain has just built. */
   const tablesOf = (
@@ -236,8 +231,10 @@ describe("export: the owner's tables", () => {
   ): Promise<string[]> =>
     runInDurableObject(
       objects.getByName(name),
-      (o: unknown, state: DurableObjectState) => {
-        (o as Built).schema.build();
+      (o, state: DurableObjectState) => {
+        const schema: unknown = Reflect.get(o, "schema");
+        if (!(schema instanceof Schema)) throw new Error("no schema to build");
+        schema.build();
         return state.storage.sql
           .exec<{ name: string }>(
             "SELECT name FROM sqlite_master WHERE type = 'table'",
