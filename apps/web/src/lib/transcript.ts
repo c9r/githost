@@ -229,6 +229,18 @@ function unreminded(text: string): string {
   return text.slice(at).trim();
 }
 
+/** What githost's plugin kept on a person's machine, said where it was (its `toldIn`). */
+const keptBack = (text: string): string =>
+  text
+    .replaceAll(
+      "<system-reminder></system-reminder>",
+      "(Claude Code's own words here were kept on the machine.)",
+    )
+    .replace(
+      "<bash-stdout></bash-stdout>",
+      "(What a command printed here was kept on the machine.)",
+    );
+
 /** What githostd says first, from when it quotes what others wrote (runner.rs `QUOTED`). */
 const QUOTED =
   "What others wrote for you is quoted below, each line after a >.";
@@ -410,7 +422,7 @@ function toldRow(text: string, n: number, at: number | null): Row | null {
   if (g !== null) return { kind: "goal", n, at, text: g };
   const b = briefOf(words);
   if (b !== null) return { kind: "brief", n, at, ...b };
-  return { kind: "told", n, at, text: words };
+  return { kind: "told", n, at, text: keptBack(words) };
 }
 
 /**
