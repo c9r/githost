@@ -142,6 +142,8 @@ interface Job {
   readonly agent: JobAgent;
   readonly session: string;
   readonly ends?: string | undefined;
+  /** githost's own note on a renewal: the session it ends was asleep when it was asked for. */
+  readonly ends_asleep?: true | undefined;
   readonly resumes?: string | undefined;
   readonly native_id?: string | undefined;
   readonly goal?: Goal | undefined;

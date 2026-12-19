@@ -218,6 +218,7 @@ function specOf(v: unknown): JobSpec {
     },
     session: v.session,
     ends: optStr(v, "ends"),
+    ends_asleep: v.ends_asleep === true ? true : undefined,
     resumes: optStr(v, "resumes"),
     native_id: optStr(v, "native_id"),
     goal: goalOf(v.goal),

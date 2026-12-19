@@ -4265,12 +4265,13 @@ async function sessionMoved(
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
   const notRenewed = body.why === Inbound.NOT_RENEWED;
-  // The renewal's own new session still live here: its end, which the queue sends first, hasn't been
-  // applied yet (a retry put it behind). Taken now, the revert would be skipped for good and the old
-  // session left stopping while it runs; refused, this move comes back after that end.
+  // A renewal of it still starting here: its end, which the queue sends first, hasn't been applied yet
+  // (a retry put it behind), or it was itself renewed and that one's refusal is on its way. Taken now,
+  // the revert would be skipped for good and the old session left stopping while it runs; refused,
+  // this move comes back after that end.
   if (notRenewed && session.state === "stopping") {
     const live = SessionSql.selectLive(context.sql, ref.accountId);
-    if (live !== undefined && live.renews === session.id)
+    if (live?.state === "starting" && live.renews !== null)
       throw new HttpError({
         status: 503,
         type: "renewal-unsettled",
@@ -4285,9 +4286,9 @@ async function sessionMoved(
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
-    // A renewal its runner never answered: the old session wasn't ended there and may still run, so
-    // it goes back from the stopping its renew put it in (`Inbound.NOT_RENEWED`). Not if the agent
-    // was stopped, revoked or retired since, or another session of its is live: that stopping stands.
+    // A renewal that didn't start: its runner never said it ended the old session, so that one goes
+    // back from the stopping its renew put it in (`Inbound.NOT_RENEWED`). Not if the agent was
+    // stopped, revoked or retired since, or another session of its is live: that stopping stands.
     if (
       notRenewed &&
       session.state === "stopping" &&
@@ -4301,6 +4302,16 @@ async function sessionMoved(
       ) {
         SessionSql.revert(context.sql, ref, body.state, now);
         caught.notRenewed = true;
+        // Asleep on its owner's limit: the wake at its reset may have come and gone meanwhile.
+        if (body.state === "asleep" && session.waitsUntil !== null)
+          QueueSql.enqueue(
+            context.sql,
+            { type: "session/waited", session: ref.id },
+            {
+              priority: Queue.PRIORITY_FOREGROUND,
+              scheduled: Math.max(now, session.waitsUntil),
+            },
+          );
       }
     }
     // A resuming session's runner says whether it resumed, as its first running move's why.
@@ -4325,10 +4336,13 @@ async function sessionMoved(
         ref,
         after.state === "asleep" ? until : null,
       );
-    // Put back to work: whoever made it, told its renewal didn't start, hears this one goes on.
-    // (The revert already moved it, so the move after it changes nothing.)
+    // Put back to work: whoever made it, told its renewal didn't start, hears this one goes on. One
+    // put back to sleep did no work, so nobody's told it's back at it. The revert already moved it,
+    // so the move after it changes nothing: what it was asleep on (a wait, a refusal) stays.
     moment = caught.notRenewed
-      ? { moment: "resumed", why: null, until: null, detail: null }
+      ? body.state === "running"
+        ? { moment: "resumed", why: null, until: null, detail: null }
+        : undefined
       : after === undefined
         ? undefined
         : momentOf(session, body, until);
@@ -4403,7 +4417,7 @@ async function sessionMoved(
       context.entity,
       context.entity.login +
         (caught.notRenewed
-          ? " is back at work in its session: its renewal got no answer, so that one goes on"
+          ? " is back at work in its session: its renewal didn't start, so that one goes on"
           : " is back at work"),
       "resumed",
       now,
@@ -4427,14 +4441,15 @@ async function sessionMoved(
           }
         : undefined,
     );
-  if (moved?.state !== "asleep") return;
-  if (body.why !== null) {
+  const backAsleep = caught.notRenewed && body.state === "asleep";
+  if (moved?.state !== "asleep" && !backAsleep) return;
+  if (body.why !== null && !backAsleep) {
     if (session.wakeRefused === null)
       await tellWakeRefused(access, context.entity, body.why, now);
     return;
   }
   // Each time a wait begins: at most once a reset, since it must have run since the last.
-  if (until !== null && session.waitsUntil === null)
+  if (until !== null && session.waitsUntil === null && !backAsleep)
     await tellWaiting(access, context.entity, until, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {

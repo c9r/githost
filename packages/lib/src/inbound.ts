@@ -138,12 +138,11 @@ interface InboundSessionMovedMessage {
 }
 
 /**
- * A moved session's `why` that undoes a renewal: its runner never answered the renewal (a lapsed lease,
- * a boot given up, a failure before the old session was ended), so the old session wasn't ended there
- * and may still run. It goes back from the stopping its renew put it in, to the state moved to.
+ * A moved session's `why` that undoes a renewal: its runner never said it ended the old session (a
+ * lapsed lease, a boot given up, a renewal refused first). So the old session goes back from the
+ * stopping its renew put it in, to the state moved to: what it was, or asleep if no machine is up.
  */
-const NOT_RENEWED =
-  "not renewed: its renewal got no answer, so it may still run";
+const NOT_RENEWED = "not renewed: its renewal didn't start";
 
 /**
  * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
